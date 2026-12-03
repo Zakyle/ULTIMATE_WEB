@@ -1164,17 +1164,17 @@ class TeleDriveAppService:
             sources.append((RECOMMENDATION_JSON_FILE, "recommendations"))
         for file_path, root_key in sources:
             try:
-                repo = JsonDocumentRepository(file_path, root_key)
-                for item in repo.read_items():
-                    if str(item.get("id") or "").strip() != normalized_id:
-                        continue
-                    if str(item.get("plugin_id") or "") == TELEDRIVE_PLUGIN_ID:
-                        display = item.get("display") if isinstance(item.get("display"), dict) else {}
-                        teledrive = display.get("teledrive") if isinstance(display.get("teledrive"), dict) else {}
-                        if str(teledrive.get("type") or "") == "comic":
-                            return dict(item)
-                    if file_path == JSON_FILE and not include_recommendation:
-                        return None
+                # 每次读漫画图片都会走到这里：用快照 + id 索引查找，避免整库解析
+                item = JsonDocumentRepository(file_path, root_key).find_item(normalized_id)
+                if item is None:
+                    continue
+                if str(item.get("plugin_id") or "") == TELEDRIVE_PLUGIN_ID:
+                    display = item.get("display") if isinstance(item.get("display"), dict) else {}
+                    teledrive = display.get("teledrive") if isinstance(display.get("teledrive"), dict) else {}
+                    if str(teledrive.get("type") or "") == "comic":
+                        return item
+                if file_path == JSON_FILE and not include_recommendation:
+                    return None
             except Exception:
                 continue
         return None

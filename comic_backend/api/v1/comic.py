@@ -2,6 +2,7 @@ from flask import Blueprint, Response, request, jsonify, send_file, stream_with_
 from application.comic_app_service import ComicAppService
 from application.database_organize_service import DatabaseOrganizeService
 from application.local_comic_import_service import local_comic_import_service
+from application.page_dimension_service import page_dimension_service
 from application.persisted_content_metadata import build_persisted_annotation, normalize_data_relative_path
 from application.recommendation_app_service import RecommendationAppService
 from application.softref_comic_reader import (
@@ -17,6 +18,7 @@ from utils.file_parser import file_parser
 from utils.image_handler import image_handler
 from core.constants import (
     CACHE_MAX_AGE,
+    IMAGE_CACHE_MAX_AGE,
     COMIC_DIR,
     COVER_DIR,
     JSON_FILE,
@@ -556,6 +558,30 @@ def comic_images():
         return error_response(500, "服务器内部错误")
 
 
+@comic_bp.route('/page_dims', methods=['GET'])
+def comic_page_dims():
+    """返回每页图片的 [宽, 高]，供阅读器在图片加载前预留占位。
+
+    暂不支持的来源（TeleDrive、软链接压缩包）返回空列表，前端会退回原有逻辑。
+    """
+    try:
+        comic_id = request.args.get('comic_id')
+        if not comic_id:
+            return error_response(400, "缺少参数")
+
+        if _get_teledrive_comic_pages(comic_id) is not None:
+            return success_response({"dims": []})
+        if softref_comic_reader.is_soft_ref_content(comic_id):
+            return success_response({"dims": []})
+
+        image_paths = file_parser.parse_comic_images(comic_id)
+        dims = page_dimension_service.get_dims(f"comic:{comic_id}", image_paths)
+        return success_response({"dims": dims})
+    except Exception as e:
+        error_logger.error(f"获取页面宽高失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
 @comic_bp.route('/image', methods=['GET'])
 def comic_image():
     try:
@@ -581,7 +607,7 @@ def comic_image():
             except ValueError as exc:
                 return error_response(404, str(exc))
             response = send_file(stream, mimetype=mimetype or 'image/jpeg')
-            response.headers['Cache-Control'] = f'public, max-age={CACHE_MAX_AGE}'
+            response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
             return response
         
         image_paths = file_parser.parse_comic_images(comic_id)
@@ -603,9 +629,9 @@ def comic_image():
         if ext == 'jpg':
             mimetype = 'image/jpeg'
         
-        app_logger.info(f"获取图片成功: {comic_id}, 第 {page_num} 页")
-        response = send_file(image_path, mimetype=mimetype)
-        response.headers['Cache-Control'] = f'public, max-age={CACHE_MAX_AGE}'
+        app_logger.debug(f"获取图片成功: {comic_id}, 第 {page_num} 页")
+        response = send_file(image_path, mimetype=mimetype, conditional=True, etag=True)
+        response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
         return response
     except Exception as e:
         error_logger.error(f"获取图片失败: {e}")

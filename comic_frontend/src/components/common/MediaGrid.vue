@@ -1,99 +1,120 @@
 <template>
   <div ref="gridRef" class="media-grid" :class="gridClassList" :style="virtualGridStyle">
-    <div 
+    <div
       v-for="(item, index) in renderItems"
-      :key="item.id" 
+      :key="item.id"
       class="media-card"
       :class="{
         'list-mode-card': isListMode,
-        'video-item': isVideoItem(item)
+        'video-item': isVideoItem(item),
+        'is-selected': selectable && isSelected(item),
+        'is-selectable': selectable
       }"
+      :style="{ '--card-delay': `${Math.min(index, 12) * 28}ms` }"
       @click="$emit('click', item)"
-      @mouseenter="onCardEnter(item)"
-      @mouseleave="onCardLeave(item)"
     >
       <template v-if="!isListMode">
-        <div class="media-cover" :style="getCoverStyle(item)">
-          <div
-            v-if="!isVideoItem(item)"
-            class="read-now-btn"
-            :class="{ visible: showReadButtonIds.has(String(item.id)) }"
-            @click.stop="$emit('direct-read', item)"
-          >
-            <van-icon name="play-circle-o" size="16" />
-            <span></span>
-          </div>
-          <van-image 
-            :src="getCoverUrl(item)" 
+        <div class="media-cover" :class="{ 'is-loaded': isCoverLoaded(item) }" :style="getCoverStyle(item)">
+          <van-image
+            :src="getCoverUrl(item)"
             :fit="resolveCoverFit(item)"
             class="cover-image"
+            :show-loading="false"
             :lazy-load="shouldLazyLoadCover(renderStartIndex + index)"
+            @load="markCoverLoaded(item)"
+            @error="markCoverLoaded(item)"
           />
+          <div class="cover-scrim" aria-hidden="true" />
+
           <div v-if="shouldRenderPlatformBadge(item)" class="media-platform">{{ getPlatformBadgeLabel(item) }}</div>
-          <div v-if="item.code" class="media-code">{{ item.code }}</div>
           <div v-if="item.score" class="media-score score-badge">{{ formatScore(item.score) }}</div>
-          <div v-if="showProgress && item.current_page && item.current_page > 0" class="media-progress">
-            {{ item.current_page }}{{ item.total_page ? `/${item.total_page}` : '' }}
-          </div>
-          
-          <div v-if="showFavorite" class="favorite-btn" @click.stop="$emit('toggle-favorite', item)">
-            <van-icon 
-              :name="isFavorited(item) ? 'star' : 'star-o'" 
-              :color="isFavorited(item) ? '#ff9500' : '#fff'" 
-            />
+          <div v-if="item.code" class="media-code">{{ item.code }}</div>
+
+          <button
+            v-if="!isVideoItem(item) && !selectable"
+            type="button"
+            class="read-now-btn"
+            :aria-label="hasProgress(item) ? '继续阅读' : '开始阅读'"
+            @click.stop="$emit('direct-read', item)"
+          >
+            <AppIcon name="play" :size="12" />
+            <span>{{ hasProgress(item) ? '继续' : '阅读' }}</span>
+          </button>
+
+          <button
+            v-if="isVideoItem(item) && !selectable"
+            type="button"
+            class="play-btn"
+            aria-label="播放"
+            @click.stop="$emit('play', item)"
+          >
+            <AppIcon name="play" :size="20" />
+          </button>
+
+          <button
+            v-if="showFavorite && !selectable"
+            type="button"
+            class="favorite-btn"
+            :class="{ active: isFavorited(item) }"
+            :aria-label="isFavorited(item) ? '取消收藏' : '收藏'"
+            @click.stop="$emit('toggle-favorite', item)"
+          >
+            <van-icon :name="isFavorited(item) ? 'star' : 'star-o'" />
+          </button>
+
+          <div v-if="showProgress && progressPercent(item) > 0" class="media-progress" aria-hidden="true">
+            <div class="media-progress__bar" :style="{ width: `${progressPercent(item)}%` }" />
           </div>
 
-          <div v-if="isVideoItem(item)" class="play-btn" @click.stop="$emit('play', item)">
-            <van-icon name="play-circle-o" size="48" />
-          </div>
-
-          <div v-if="selectable" class="select-overlay" :class="{ selected: isSelected(item) }" @click.stop="$emit('select', item)">
-            <van-icon name="success" class="select-icon" />
+          <div v-if="selectable" class="select-overlay" @click.stop="$emit('select', item)">
+            <span class="select-check">
+              <AppIcon name="check" :size="14" :stroke-width="3" />
+            </span>
           </div>
         </div>
-        
+
         <div class="media-info">
-          <div class="media-title">{{ item.title }}</div>
-          <div v-if="displaySubtitle(item)" class="media-subtitle">
-            {{ displaySubtitle(item) }}
-          </div>
-          <div v-if="displayMeta(item)" class="media-meta">
-            <span>{{ displayMeta(item) }}</span>
+          <div class="media-title" :title="item.title">{{ item.title }}</div>
+          <div class="media-subline">
+            <span v-if="displaySubtitle(item)" class="media-subtitle">{{ displaySubtitle(item) }}</span>
+            <span v-if="displayMetaText(item)" class="media-meta">{{ displayMetaText(item) }}</span>
           </div>
         </div>
       </template>
 
       <template v-else>
         <div class="list-content">
+          <div class="list-thumb" :style="getCoverStyle(item)">
+            <van-image :src="getCoverUrl(item)" fit="cover" :show-loading="false" :lazy-load="true" />
+          </div>
           <div class="list-main">
             <div class="media-title">{{ item.title }}</div>
-            <div v-if="displaySubtitle(item)" class="media-subtitle">
-              {{ displaySubtitle(item) }}
-            </div>
-            <div class="media-meta">
-              <span v-if="showProgress && item.current_page && item.current_page > 0">
-                {{ item.current_page }}{{ item.total_page ? `/${item.total_page}` : '' }}
-              </span>
-              <span v-else-if="displayMeta(item)">{{ displayMeta(item) }}</span>
-              <span v-else>-</span>
+            <div class="media-subline">
+              <span v-if="displaySubtitle(item)" class="media-subtitle">{{ displaySubtitle(item) }}</span>
+              <span v-if="displayMetaText(item)" class="media-meta">{{ displayMetaText(item) }}</span>
             </div>
           </div>
 
           <div class="list-side">
-            <div v-if="showFavorite" class="favorite-btn list-favorite" @click.stop="$emit('toggle-favorite', item)">
-              <van-icon 
-                :name="isFavorited(item) ? 'star' : 'star-o'" 
-                :color="isFavorited(item) ? '#ff9500' : '#999'" 
-              />
-            </div>
-            <div
+            <span v-if="item.score" class="score-badge">{{ formatScore(item.score) }}</span>
+            <button
+              v-if="showFavorite && !selectable"
+              type="button"
+              class="list-favorite"
+              :class="{ active: isFavorited(item) }"
+              @click.stop="$emit('toggle-favorite', item)"
+            >
+              <van-icon :name="isFavorited(item) ? 'star' : 'star-o'" />
+            </button>
+            <button
               v-if="selectable"
+              type="button"
               class="list-select"
               :class="{ selected: isSelected(item) }"
               @click.stop="$emit('select', item)"
             >
-              <van-icon :name="isSelected(item) ? 'success' : 'circle'" />
-            </div>
+              <AppIcon name="check" :size="13" :stroke-width="3" />
+            </button>
           </div>
         </div>
       </template>
@@ -105,6 +126,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useDevice } from '@/composables/useDevice'
 import { useModeStore } from '@/stores'
+import AppIcon from '@/components/common/AppIcon.vue'
 import {
   buildDisplayCoverStyle,
   getCoverUrl as resolveCoverUrl,
@@ -160,9 +182,8 @@ const props = defineProps({
 const emit = defineEmits(['click', 'toggle-favorite', 'select', 'play', 'direct-read'])
 const { isMobile, isDesktop } = useDevice()
 
-const HOVER_DELAY = 600
-const hoverTimers = reactive({})
-const showReadButtonIds = reactive(new Set())
+// 已加载完成的封面（用于淡入 + 去掉流光占位）
+const loadedCoverKeys = reactive(new Set())
 const gridRef = ref(null)
 const viewportTop = ref(0)
 const viewportHeight = ref(0)
@@ -171,20 +192,28 @@ const gridWidth = ref(0)
 let resizeObserver = null
 let ticking = false
 
-function onCardEnter(item) {
-  if (isVideoItem(item)) return
-  const id = String(item.id)
-  clearTimeout(hoverTimers[id])
-  hoverTimers[id] = setTimeout(() => {
-    showReadButtonIds.add(id)
-  }, HOVER_DELAY)
+function coverKey(item) {
+  return `${item?.id}|${getCoverUrl(item)}`
 }
 
-function onCardLeave(item) {
-  const id = String(item.id)
-  clearTimeout(hoverTimers[id])
-  delete hoverTimers[id]
-  showReadButtonIds.delete(id)
+function isCoverLoaded(item) {
+  return loadedCoverKeys.has(coverKey(item))
+}
+
+function markCoverLoaded(item) {
+  if (loadedCoverKeys.size > 2000) loadedCoverKeys.clear()
+  loadedCoverKeys.add(coverKey(item))
+}
+
+function hasProgress(item) {
+  return Number(item?.current_page) > 1
+}
+
+function progressPercent(item) {
+  const current = Number(item?.current_page) || 0
+  const total = Number(item?.total_page) || 0
+  if (current <= 1 || total <= 0) return 0
+  return Math.max(2, Math.min(100, Math.round((current / total) * 100)))
 }
 
 const modeStore = useModeStore()
@@ -235,7 +264,7 @@ const columnCount = computed(() => {
 
 const estimatedRowHeight = computed(() => {
   if (isListMode.value) {
-    return isMobile.value ? 76 : 84
+    return 68
   }
 
   const columns = columnCount.value
@@ -243,8 +272,8 @@ const estimatedRowHeight = computed(() => {
   const usableWidth = Math.max(1, gridWidth.value - config.padding * 2 - config.gap * Math.max(0, columns - 1))
   const cardWidth = Math.max(80, usableWidth / columns)
   const coverHeight = cardWidth * 1.5
-  const infoHeight = resolvedViewMode.value === 'small' ? 58 : 68
-  return Math.ceil(coverHeight + infoHeight + config.gap)
+  const infoHeight = getInfoHeight()
+  return Math.ceil(coverHeight + infoHeight + (config.rowGap ?? config.gap))
 })
 
 const virtualWindow = computed(() => {
@@ -299,8 +328,11 @@ function shouldLazyLoadCover(index) {
   return Number(index) >= priorityCoverCount.value
 }
 
+// 选择模式下每张卡片渲染时都会调用 isSelected，用 Set 避免 O(n²) 的 includes 扫描
+const selectedIdSet = computed(() => new Set(props.selectedIds || []))
+
 function isSelected(item) {
-  return props.selectedIds.includes(item.id)
+  return selectedIdSet.value.has(item.id)
 }
 
 function isVideoItem(item) {
@@ -350,6 +382,25 @@ function displaySubtitle(item) {
   return item.author || item.creator || item.actor || ''
 }
 
+// 与样式中 .media-info 的固定高度保持一致，虚拟滚动据此估算行高
+function getInfoHeight() {
+  if (isMobile.value) {
+    return resolvedViewMode.value === 'large' ? 62 : 52
+  }
+  return resolvedViewMode.value === 'small' ? 56 : 68
+}
+
+function displayMetaText(item) {
+  if (showProgressText(item)) {
+    return `${item.current_page}/${item.total_page}`
+  }
+  return displayMeta(item)
+}
+
+function showProgressText(item) {
+  return props.showProgress && hasProgress(item) && Number(item?.total_page) > 0
+}
+
 function displayMeta(item) {
   if (isVideoItem(item)) {
     return ''
@@ -361,16 +412,19 @@ function displayMeta(item) {
 
 function getDesktopGridConfig() {
   if (resolvedViewMode.value === 'small') {
-    return { minWidth: 128, gap: 12, padding: 12 }
+    return { minWidth: 128, gap: 12, rowGap: 18, padding: 12 }
   }
   if (resolvedViewMode.value === 'medium') {
-    return { minWidth: 156, gap: 16, padding: 16 }
+    return { minWidth: 156, gap: 16, rowGap: 24, padding: 16 }
   }
-  return { minWidth: 210, gap: 18, padding: 16 }
+  return { minWidth: 196, gap: 20, rowGap: 28, padding: 16 }
 }
 
 function getMobileGridConfig() {
-  return { minWidth: 0, gap: 10, padding: 10 }
+  if (resolvedViewMode.value === 'large') {
+    return { minWidth: 0, gap: 10, rowGap: 18, padding: 12 }
+  }
+  return { minWidth: 0, gap: 8, rowGap: 14, padding: 12 }
 }
 
 function updateViewportState() {
@@ -424,7 +478,7 @@ watch(
 <style scoped>
 .media-grid {
   display: grid;
-  gap: 14px;
+  gap: 22px 16px;
   padding: 12px;
 }
 
@@ -437,325 +491,508 @@ watch(
 }
 
 .grid-mobile.mode-small {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
 }
 
-.grid-mobile.mode-list {
+.grid-mobile.mode-list,
+.grid-desktop.mode-list {
   grid-template-columns: 1fr;
-  gap: 8px;
-  padding-inline: 4px;
+  gap: 2px;
 }
 
 .grid-desktop.mode-large {
-  grid-template-columns: repeat(auto-fill, minmax(198px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 28px 20px;
   padding: 16px;
 }
 
 .grid-desktop.mode-medium {
   grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-  gap: 16px;
+  gap: 24px 16px;
   padding: 16px;
 }
 
 .grid-desktop.mode-small {
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-  gap: 12px;
+  gap: 18px 12px;
   padding: 12px;
 }
 
 .grid-desktop.mode-list {
-  grid-template-columns: 1fr;
-  gap: 10px;
   max-width: 1100px;
   margin: 0 auto;
+  padding: 12px;
 }
 
+/* ============================== 卡片 ============================== */
 .media-card {
-  background: var(--surface-2);
-  border: 1px solid rgba(78, 104, 155, 0.14);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow: 0 8px 18px rgba(17, 27, 45, 0.08);
-  transition:
-    transform var(--motion-base) var(--ease-standard),
-    box-shadow var(--motion-base) var(--ease-standard),
-    border-color var(--motion-base) var(--ease-standard);
-  cursor: pointer;
   position: relative;
-  isolation: isolate;
-}
-
-.media-card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(130deg, rgba(122, 160, 223, 0.12), transparent 55%);
-  opacity: 0;
-  transition: opacity var(--motion-base) var(--ease-standard);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.list-mode-card {
-  transform: none !important;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(17, 27, 45, 0.08);
-}
-
-.media-card:hover {
-  transform: translateY(-4px);
-  border-color: rgba(47, 116, 255, 0.32);
-  box-shadow: 0 18px 34px rgba(22, 44, 84, 0.16);
-}
-
-.media-card:hover::before {
-  opacity: 1;
+  min-width: 0;
+  cursor: pointer;
+  animation-delay: var(--card-delay, 0ms);
+  -webkit-touch-callout: none;
 }
 
 .media-cover {
   position: relative;
+  overflow: hidden;
   aspect-ratio: var(--media-cover-aspect-ratio, 2 / 3);
-  background: linear-gradient(145deg, rgba(70, 108, 171, 0.24) 0%, rgba(102, 138, 198, 0.2) 100%);
+  border-radius: 12px;
+  background: var(--surface-sunken);
+  box-shadow: var(--shadow-sm);
+  isolation: isolate;
+  transform: translateZ(0);
+  transition:
+    transform 420ms var(--ease-out),
+    box-shadow 420ms var(--ease-out);
+}
+
+/* 封面加载前的流光占位 */
+.media-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.35) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: coverShimmer 1.5s var(--ease-standard) infinite;
+}
+
+html[data-theme='dark'] .media-cover::before {
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.05) 50%, transparent 80%);
+}
+
+.media-cover.is-loaded::before {
+  display: none;
+}
+
+/* 封面内描边，让浅色封面在浅色背景上也有清晰边界 */
+.media-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  pointer-events: none;
+}
+
+html[data-theme='dark'] .media-cover::after {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+@keyframes coverShimmer {
+  to {
+    transform: translateX(100%);
+  }
 }
 
 .cover-image {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
+  opacity: 0;
+  transform: scale(1.02);
+  transition:
+    opacity 480ms var(--ease-out),
+    transform 700ms var(--ease-out);
+}
+
+.media-cover.is-loaded .cover-image {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.cover-image :deep(.van-image__error) {
+  background: var(--surface-sunken);
+}
+
+.cover-scrim {
+  position: absolute;
+  inset: 45% 0 0;
+  z-index: 2;
+  background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.55) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 320ms var(--ease-standard);
+}
+
+/* ---------- 角标 ---------- */
+.media-platform,
+.media-code {
+  position: absolute;
+  z-index: 4;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(10, 10, 14, 0.58);
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .media-platform {
-  position: absolute;
   top: 8px;
   left: 8px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
-  color: var(--text-primary);
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  z-index: 1;
-  backdrop-filter: blur(4px);
-  max-width: calc(100% - 72px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: calc(100% - 64px);
 }
 
 .media-code {
-  position: absolute;
-  right: 8px;
+  left: 8px;
   bottom: 8px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
-  color: var(--text-primary);
-  padding: 2px 6px;
-  border-radius: 999px;
+  font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 600;
-  backdrop-filter: blur(4px);
-  z-index: 2;
-  max-width: calc(100% - 16px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  transition: opacity 240ms var(--ease-standard);
 }
 
 .media-score {
   position: absolute;
   top: 8px;
   right: 8px;
-  z-index: 2;
+  z-index: 4;
 }
 
-.media-card.video-item .favorite-btn {
-  bottom: 40px;
-}
-
+/* ---------- 进度条 ---------- */
 .media-progress {
   position: absolute;
-  bottom: 8px;
-  left: 8px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
-  backdrop-filter: blur(4px);
-  color: var(--text-primary);
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  height: 3px;
+  background: rgba(0, 0, 0, 0.28);
 }
 
-.favorite-btn {
-  position: absolute;
-  bottom: 8px;
-  right: 8px;
-  padding: 4px;
-  background: rgba(20, 31, 49, 0.18);
-  border: 1px solid var(--border-soft);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(6px);
-  z-index: 2;
+.media-progress__bar {
+  height: 100%;
+  border-radius: 0 3px 3px 0;
+  background: var(--brand-500);
+  box-shadow: 0 0 8px rgb(var(--brand-rgb) / 0.6);
 }
 
+/* ---------- 悬停操作 ---------- */
+.read-now-btn,
+.favorite-btn,
 .play-btn {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  color: #fff;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
-  z-index: 3;
-  opacity: 0.9;
-  background: transparent;
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  border-radius: 50%;
-  width: 52px;
-  height: 52px;
-  display: flex;
+  z-index: 5;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+  border: 0;
+  color: #fff;
+  font: inherit;
   cursor: pointer;
-}
-
-.play-btn:hover {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 1);
-  transform: translate(-50%, -50%) scale(1.08);
-}
-
-.play-btn:active {
-  transform: translate(-50%, -50%) scale(0.95);
+  -webkit-tap-highlight-color: transparent;
 }
 
 .read-now-btn {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  background: rgba(255, 255, 255, 0.12);
-  border: 1.5px solid rgba(255, 255, 255, 0.75);
-  border-radius: 999px;
-  color: #fff;
-  padding: 7px 16px 7px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  z-index: 5;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  display: inline-flex;
-  align-items: center;
+  left: 8px;
+  bottom: 10px;
   gap: 5px;
+  height: 28px;
+  padding: 0 11px 0 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #111;
+  font-size: 12px;
+  font-weight: 650;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
   opacity: 0;
-  pointer-events: none;
-  white-space: nowrap;
+  transform: translateY(6px);
   transition:
-    opacity 0.22s ease,
-    transform 0.22s ease,
-    background 0.2s ease,
-    border-color 0.2s ease;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
-}
-
-.read-now-btn.visible {
-  opacity: 1;
-  pointer-events: auto;
+    opacity 240ms var(--ease-standard),
+    transform 320ms var(--ease-out),
+    background-color var(--motion-fast) var(--ease-standard);
 }
 
 .read-now-btn:hover {
-  background: rgba(255, 255, 255, 0.22);
-  border-color: rgba(255, 255, 255, 0.95);
-  transform: translate(-50%, -50%) scale(1.06);
+  background: #fff;
 }
 
 .read-now-btn:active {
-  transform: translate(-50%, -50%) scale(0.95);
+  transform: scale(0.95);
 }
 
-@media (hover: none) {
-  .read-now-btn {
-    opacity: 1;
-    pointer-events: auto;
+.favorite-btn {
+  right: 8px;
+  bottom: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(10, 10, 14, 0.5);
+  font-size: 15px;
+  opacity: 0;
+  transform: scale(0.85);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition:
+    opacity 240ms var(--ease-standard),
+    transform 320ms var(--ease-spring),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.favorite-btn.active {
+  opacity: 1;
+  transform: scale(1);
+  color: #ffb020;
+}
+
+.favorite-btn:hover {
+  background: rgba(10, 10, 14, 0.72);
+}
+
+.favorite-btn:active {
+  transform: scale(0.88);
+}
+
+.play-btn {
+  top: 50%;
+  left: 50%;
+  width: 46px;
+  height: 46px;
+  padding-left: 3px;
+  border-radius: 50%;
+  background: rgba(10, 10, 14, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  transform: translate(-50%, -50%) scale(0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition:
+    transform 360ms var(--ease-spring),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.play-btn:hover {
+  background: var(--brand-600);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .media-card:hover .media-cover {
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-lg);
   }
-}
 
-@keyframes playPulse {
-  0%,
-  100% {
-    opacity: 0.86;
+  .media-card:hover .cover-image {
+    transform: scale(1.04);
+  }
+
+  .media-card:hover .cover-scrim {
+    opacity: 1;
+  }
+
+  .media-card:hover .read-now-btn {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .media-card:hover .favorite-btn {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .media-card:hover .media-code {
+    opacity: 0;
+  }
+
+  .media-card:hover .play-btn {
     transform: translate(-50%, -50%) scale(1);
   }
-  50% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1.05);
+
+  .media-card:hover .media-title {
+    color: var(--brand-600);
   }
 }
 
+/* 触屏：常驻显示收藏状态，不依赖悬停 */
+@media (hover: none), (pointer: coarse) {
+  .favorite-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+    opacity: 1;
+    transform: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(10, 10, 14, 0.42);
+  }
+
+  .media-platform,
+  .media-code,
+  .play-btn {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .media-card:active .media-cover {
+    transform: scale(0.97);
+    transition-duration: 160ms;
+  }
+}
+
+/* ---------- 文本 ---------- */
 .media-info {
-  padding: 11px 11px 12px;
-  position: relative;
-  z-index: 1;
+  height: 68px;
+  padding: 10px 2px 0;
+  overflow: hidden;
 }
 
 .mode-small .media-info {
-  padding: 8px;
+  height: 56px;
+  padding-top: 8px;
 }
 
 .media-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-strong);
-  margin-bottom: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
   -webkit-box-orient: vertical;
-  line-height: 1.4;
+  -webkit-line-clamp: 2;
+  transition: color var(--motion-base) var(--ease-standard);
 }
 
 .mode-small .media-title {
   font-size: 12px;
 }
 
-.media-subtitle {
+.media-subline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 3px;
+  color: var(--text-tertiary);
   font-size: 12px;
-  color: var(--text-secondary);
-  margin-bottom: 5px;
+  line-height: 17px;
+}
+
+.mode-small .media-subline {
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.media-subtitle {
+  min-width: 0;
   overflow: hidden;
+  color: var(--text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .media-meta {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  font-weight: 500;
+  flex-shrink: 0;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.mode-small .media-meta {
-  font-size: 10px;
+/* ---------- 多选 ---------- */
+.select-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 8px;
+  border-radius: inherit;
+  background: transparent;
+  transition: background-color var(--motion-base) var(--ease-standard), box-shadow var(--motion-base) var(--ease-standard);
+}
+
+.select-check {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.25);
+  color: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    transform 320ms var(--ease-spring),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.media-card.is-selected .select-overlay {
+  background: rgb(var(--brand-rgb) / 0.18);
+  box-shadow: inset 0 0 0 3px var(--brand-600);
+}
+
+.media-card.is-selected .select-check {
+  border-color: var(--brand-600);
+  background: var(--brand-600);
+  color: #fff;
+  transform: scale(1.08);
+}
+
+.media-card.is-selectable .media-cover {
+  transform: none;
+}
+
+.media-card.is-selected .media-cover {
+  transform: scale(0.96);
+}
+
+/* ============================== 列表模式 ============================== */
+.list-mode-card {
+  border-radius: 12px;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.list-mode-card:hover {
+  background: var(--surface-hover);
+}
+
+.list-mode-card.is-selected {
+  background: var(--brand-soft);
 }
 
 .list-content {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 14px;
+  padding: 8px 10px;
+}
+
+.list-thumb {
+  flex-shrink: 0;
+  width: 44px;
+  aspect-ratio: var(--media-cover-aspect-ratio, 2 / 3);
+  max-height: 66px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--surface-sunken);
+  box-shadow: var(--shadow-xs);
+}
+
+.list-thumb :deep(.van-image) {
+  width: 100%;
+  height: 100%;
 }
 
 .list-main {
-  min-width: 0;
   flex: 1;
+  min-width: 0;
+}
+
+.list-main .media-title {
+  -webkit-line-clamp: 1;
 }
 
 .list-side {
@@ -764,115 +1001,121 @@ watch(
   gap: 8px;
 }
 
-.list-favorite {
-  position: static;
-  background: transparent;
-  border: none;
+.list-favorite,
+.list-select {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
   padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 17px;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.list-favorite:hover {
+  background: var(--surface-hover);
+}
+
+.list-favorite.active {
+  color: #ffb020;
 }
 
 .list-select {
   width: 24px;
   height: 24px;
-  border-radius: 50%;
-  border: 1px solid rgba(73, 98, 146, 0.25);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-tertiary);
+  border: 2px solid var(--border-strong);
+  color: transparent;
 }
 
 .list-select.selected {
   border-color: var(--brand-600);
-  color: var(--brand-600);
-}
-
-.select-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(20, 31, 49, 0.2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-standard);
-}
-
-.select-overlay.selected {
-  opacity: 1;
-  background: rgba(47, 116, 255, 0.28);
-  border: 2px solid var(--brand-500);
-}
-
-.select-icon {
-  font-size: 32px;
+  background: var(--brand-600);
   color: #fff;
-  background: var(--brand-500);
-  border-radius: 50%;
-  padding: 8px;
 }
 
 @media (max-width: 767px) {
   .media-grid {
-    gap: 10px;
-    padding: 10px;
+    gap: 18px 10px;
+    padding: 10px 12px;
   }
 
-  .grid-mobile.mode-small {
-    grid-template-columns: repeat(3, 1fr);
+  .grid-mobile.mode-small,
+  .grid-mobile.mode-medium {
+    gap: 14px 8px;
   }
 
-  .media-card {
-    border-radius: 12px;
+  .media-cover {
+    aspect-ratio: var(--media-cover-aspect-ratio-mobile, var(--media-cover-aspect-ratio, 2 / 3));
+    border-radius: 10px;
   }
 
   .media-info {
-    padding: 8px 8px 10px;
+    height: 62px;
+    padding-top: 8px;
+  }
+
+  .mode-small .media-info,
+  .mode-medium .media-info {
+    height: 52px;
+    padding-top: 6px;
   }
 
   .media-title {
     font-size: 13px;
   }
 
-  .media-card.video-item .media-info {
-    padding: 7px 8px 9px;
+  .mode-small .media-title,
+  .mode-medium .media-title {
+    font-size: 11.5px;
   }
 
-  .media-card.video-item .media-title {
+  .mode-small .media-subline,
+  .mode-medium .media-subline {
+    font-size: 10px;
+    line-height: 14px;
+  }
+
+  .mode-small .media-score,
+  .mode-medium .media-score {
+    top: 5px;
+    right: 5px;
+    min-width: 22px;
+    height: 17px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+
+  .mode-small .media-platform,
+  .mode-medium .media-platform,
+  .mode-small .media-code,
+  .mode-medium .media-code {
+    padding: 1px 5px;
+    font-size: 9px;
+    line-height: 14px;
+  }
+
+  .mode-small .favorite-btn,
+  .mode-medium .favorite-btn {
+    width: 24px;
+    height: 24px;
+    right: 5px;
+    bottom: 5px;
     font-size: 12px;
-    line-height: 1.35;
-    margin-bottom: 3px;
-  }
-
-  .media-card.video-item .media-subtitle {
-    font-size: 10px;
-    margin-bottom: 3px;
-  }
-
-  .media-card.video-item .media-meta {
-    font-size: 10px;
-  }
-
-  .media-cover {
-    aspect-ratio: var(--media-cover-aspect-ratio-mobile, var(--media-cover-aspect-ratio, 2 / 3));
-  }
-}
-
-@media (min-width: 1024px) {
-  .grid-desktop.mode-large {
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .media-card,
-  .media-card::before,
-  .select-overlay,
-  .play-btn,
-  .read-now-btn {
+  .media-cover,
+  .cover-image,
+  .read-now-btn,
+  .favorite-btn,
+  .play-btn {
     transition: none;
     animation: none;
   }

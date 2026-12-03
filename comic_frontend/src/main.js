@@ -4,7 +4,9 @@ import router from './router'
 import { createPinia } from 'pinia'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import { useAppUpdateStore, useConfigStore } from '@/stores'
-import Vant, { Lazyload } from 'vant'
+// Vant 组件由 unplugin-vue-components 按需注册（见 vite.config.js），这里只保留懒加载指令
+import { Lazyload } from 'vant'
+// 样式整体引入，放在 style.css 之前，保持原有的覆盖顺序
 import 'vant/lib/index.css'
 import './style.css'
 
@@ -68,12 +70,8 @@ const app = createApp(App)
 app.use(router)
 app.use(pinia)
 const configStore = useConfigStore(pinia)
-const appUpdateStore = useAppUpdateStore(pinia)
-configStore.applyAppTheme(configStore.defaultBackground)
-app.use(Vant)
+configStore.applyAppTheme()
 app.use(Lazyload)
 app.mount('#app')
 
-appUpdateStore.checkForUpdates({ source: 'startup', showPrompt: true }).catch((error) => {
-  console.warn('[Update] startup check failed:', error)
-})
+// 启动时不再自动检查版本更新（也不再访问 GitHub API），需要时在「管理」页手动检查。

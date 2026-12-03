@@ -757,7 +757,7 @@ onUnmounted(() => {
 
 .back-icon:hover {
   color: var(--brand-600);
-  background: rgba(89, 160, 255, 0.12);
+  background: rgb(var(--brand-rgb) / 0.12);
 }
 
 .header-copy {
@@ -812,8 +812,8 @@ onUnmounted(() => {
 }
 
 .platform-pill.active {
-  border-color: rgba(47, 116, 255, 0.5);
-  background: rgba(89, 160, 255, 0.18);
+  border-color: rgb(var(--brand-rgb) / 0.5);
+  background: rgb(var(--brand-rgb) / 0.18);
   color: var(--brand-700);
   font-weight: 600;
 }
@@ -886,8 +886,8 @@ onUnmounted(() => {
 }
 
 .tag-pill.selected {
-  border-color: rgba(47, 116, 255, 0.5);
-  background: rgba(89, 160, 255, 0.18);
+  border-color: rgb(var(--brand-rgb) / 0.5);
+  background: rgb(var(--brand-rgb) / 0.18);
   color: var(--brand-700);
   font-weight: 600;
 }
@@ -963,8 +963,8 @@ onUnmounted(() => {
 }
 
 .remote-result-card.selected {
-  border-color: rgba(47, 116, 255, 0.52);
-  box-shadow: 0 10px 24px rgba(47, 116, 255, 0.2);
+  border-color: rgb(var(--brand-rgb) / 0.52);
+  box-shadow: 0 10px 24px rgb(var(--brand-rgb) / 0.2);
 }
 
 .card-cover {
@@ -1005,7 +1005,7 @@ onUnmounted(() => {
 .select-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(47, 116, 255, 0.22);
+  background: rgb(var(--brand-rgb) / 0.22);
   display: flex;
   justify-content: center;
   align-items: center;

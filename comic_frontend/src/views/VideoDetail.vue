@@ -1,7 +1,7 @@
 <template>
   <div class="video-detail desktop-page-shell" :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile }">
     <van-nav-bar
-      :title="video?.title || '视频详情'"
+      title="视频详情"
       left-arrow
       @click-left="goBack"
     >
@@ -22,9 +22,16 @@
       </template>
     </van-nav-bar>
     
-    <van-loading v-if="loading" type="spinner" color="#1989fa" class="loading-center" />
+    <div v-if="loading" class="video-skeleton" aria-busy="true">
+      <div class="ui-skeleton video-skeleton__stage" />
+      <div class="ui-skeleton video-skeleton__line" style="width: 58%; height: 26px" />
+      <div class="ui-skeleton video-skeleton__line" style="width: 32%" />
+      <div class="ui-skeleton video-skeleton__line" style="width: 44%" />
+    </div>
     
     <div v-else-if="video" class="detail-content">
+      <div class="video-stage" :style="{ '--hero-cover': preferredCoverUrl ? `url(&quot;${preferredCoverUrl}&quot;)` : 'none' }">
+        <div class="hero-backdrop" aria-hidden="true" />
       <!-- 视频播放器 -->
       <div class="video-player-section" v-if="showPlayer">
         <div class="video-wrapper">
@@ -87,23 +94,14 @@
             <van-icon name="video-o" />
             <span>暂无封面</span>
           </div>
-          <van-tag
-            v-if="video.source === 'preview'"
-            type="primary"
-            size="small"
-            class="source-tag"
-          >预览库</van-tag>
-          <van-tag
-            v-else
-            type="success"
-            size="small"
-            class="source-tag"
-          >本地库</van-tag>
         </div>
         <div class="play-overlay">
-          <van-icon name="play-circle-o" class="play-icon" />
+          <span class="play-orb">
+            <AppIcon name="play" :size="26" :stroke-width="2" />
+          </span>
           <span class="play-text">点击播放</span>
         </div>
+      </div>
       </div>
 
       <div v-if="detailEpisodeList.length > 1" class="episode-section">
@@ -126,108 +124,126 @@
         </div>
       </div>
       
-      <div class="video-info">
-        <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
-        <div class="video-title">{{ video.title }}</div>
+      <section class="video-info">
+        <header class="video-head">
+          <div class="video-eyebrow">
+            <span class="eyebrow-chip" :class="isLocalVideo ? 'is-local' : 'is-preview'">{{ isLocalVideo ? '本地库' : '预览库' }}</span>
+            <span v-if="video.platform" class="eyebrow-text">{{ video.platform }}</span>
+            <span v-if="video.date" class="eyebrow-text">{{ video.date }}</span>
+          </div>
+          <h1 class="video-title">{{ video.title }}</h1>
+          <div class="meta-chips">
+            <span class="meta-chip meta-chip--mono" :title="'番号 ' + (video.code || '-')">{{ video.code || '-' }}</span>
+            <span v-if="video.series" class="meta-chip">系列 · {{ video.series }}</span>
+            <span v-if="video.creator" class="meta-chip">{{ video.creator }}</span>
+          </div>
+          <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
+        </header>
 
-        <div v-if="video.actors && video.actors.length > 0" class="info-row">
-          <span class="label">演员:</span>
-          <div class="actor-tags">
-            <div v-for="actor in video.actors" :key="actor" class="actor-item">
-              <van-tag 
-                type="primary" 
+        <div v-if="!isThirdParty" class="detail-action-strip">
+          <van-button
+            size="small"
+            plain
+            class="favorite-action"
+            :class="{ 'is-active': isFavoritedVideo }"
+            :icon="isFavoritedVideo ? 'star' : 'star-o'"
+            @click="toggleFavorite"
+          >
+            {{ isFavoritedVideo ? '已收藏' : '收藏' }}
+          </van-button>
+          <van-button size="small" plain icon="records-o" @click="openListManager">
+            加入清单
+          </van-button>
+          <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
+            删除
+          </van-button>
+        </div>
+
+        <dl class="info-grid">
+          <div v-if="video.actors && video.actors.length > 0" class="info-row">
+            <dt class="label">演员</dt>
+            <dd class="actor-tags">
+              <div v-for="actor in video.actors" :key="actor" class="actor-item">
+                <button type="button" class="actor-chip" @click="goToActor(actor)">
+                  <span class="actor-avatar">{{ String(actor).slice(0, 1) }}</span>
+                  <span class="actor-name">{{ actor }}</span>
+                </button>
+                <van-button
+                  v-if="!isActorSubscribed(actor)"
+                  size="mini"
+                  type="primary"
+                  plain
+                  class="subscribe-button"
+                  @click="subscribeActor(actor)"
+                  :loading="subscribingActors.includes(actor)"
+                >
+                  订阅
+                </van-button>
+                <span v-else class="subscribed-tag">已订阅</span>
+              </div>
+            </dd>
+          </div>
+
+          <div class="info-row score-row">
+            <dt class="label">评分</dt>
+            <dd class="score-controls">
+              <van-rate
+                v-model="scoreValue"
+                :count="12"
+                allow-half
+                @change="updateScore"
+              />
+              <span class="score-value">{{ scoreValue ? Number(scoreValue).toFixed(1) : '未评分' }}</span>
+            </dd>
+          </div>
+
+          <div class="info-row">
+            <dt class="label">标签</dt>
+            <dd class="tag-list">
+              <van-tag
+                v-for="tag in video.tags"
+                :key="tag.id"
                 plain
-                class="actor-tag"
-                @click="goToActor(actor)"
+                class="tag-item"
+                :closeable="showTagRemove"
+                @click="filterByTag(tag.id)"
+                @close="handleRemoveTag(tag)"
               >
-                {{ actor }}
+                {{ tag.name }}
               </van-tag>
-              <van-button 
-                v-if="!isActorSubscribed(actor)" 
-                size="mini" 
-                type="primary" 
-                plain
-                class="subscribe-button"
-                @click="subscribeActor(actor)"
-                :loading="subscribingActors.includes(actor)"
+              <button type="button" class="tag-tool" title="添加标签" @click="openAddTagPopup">
+                <van-icon name="plus" size="12" />
+              </button>
+              <button
+                v-if="video.tags && video.tags.length"
+                type="button"
+                class="tag-tool tag-tool--danger"
+                :class="{ 'is-active': showTagRemove }"
+                :title="showTagRemove ? '完成' : '移除标签'"
+                @click="showTagRemove = !showTagRemove"
               >
-                订阅
-              </van-button>
-              <van-tag v-else type="success" size="mini" class="subscribed-tag">
-                已订阅
-              </van-tag>
-            </div>
+                <van-icon :name="showTagRemove ? 'success' : 'minus'" size="12" />
+              </button>
+            </dd>
           </div>
-        </div>
 
-        <div class="info-row">
-          <span class="label">番号:</span>
-          <span class="value">{{ video.code || '-' }}</span>
-        </div>
-        
-        <div v-if="video.series" class="info-row">
-          <span class="label">系列:</span>
-          <span class="value">{{ video.series }}</span>
-        </div>
+          <div v-if="videoStoragePath" class="info-row">
+            <dt class="label">路径</dt>
+            <dd class="value path-value" :title="videoStoragePath">{{ videoStoragePath }}</dd>
+          </div>
+        </dl>
 
-        <div v-if="videoStoragePath" class="info-row">
-          <span class="label">Path:</span>
-          <span class="value path-value" :title="videoStoragePath">{{ videoStoragePath }}</span>
+        <div v-if="isThirdParty && preferredThumbnailImages.length > 0" class="thumbnail-actions">
+          <van-button
+            type="default"
+            plain
+            size="small"
+            @click="showPreviewImages = !showPreviewImages"
+          >
+            {{ showPreviewImages ? '隐藏预览图' : `显示预览图（${preferredThumbnailImages.length} 张）` }}
+          </van-button>
         </div>
-        
-        <div class="info-row score-row">
-          <span class="label">评分:</span>
-          <div class="score-controls">
-            <van-rate 
-              v-model="scoreValue" 
-              :count="12" 
-              allow-half 
-              @change="updateScore"
-            />
-          </div>
-        </div>
-        
-        <div class="info-row">
-          <span class="label">标签:</span>
-          <div class="tag-list">
-            <van-tag 
-              v-for="tag in video.tags" 
-              :key="tag.id" 
-              plain 
-              class="tag-item"
-              :closeable="showTagRemove"
-              @click="filterByTag(tag.id)"
-              @close="handleRemoveTag(tag)"
-            >
-              {{ tag.name }}
-            </van-tag>
-            <van-tag 
-              class="tag-item tag-add"
-              @click="openAddTagPopup"
-            >
-              <van-icon name="plus" size="12" />
-            </van-tag>
-            <van-tag
-              class="tag-item tag-remove"
-              type="danger"
-              :plain="!showTagRemove"
-              @click="showTagRemove = !showTagRemove"
-            >
-              <van-icon name="minus" size="12" />
-            </van-tag>
-          </div>
-      </div>
-      <div v-if="isThirdParty && preferredThumbnailImages.length > 0" class="thumbnail-actions" style="margin-top: 12px;">
-        <van-button
-          type="default"
-          plain
-          size="small"
-          @click="showPreviewImages = !showPreviewImages"
-        >
-          {{ showPreviewImages ? '隐藏预览图' : `显示预览图（${preferredThumbnailImages.length} 张）` }}
-        </van-button>
-      </div>
-    </div>
+      </section>
       
       <div v-if="video.magnets && video.magnets.length > 0" class="magnets-section">
         <van-cell
@@ -393,24 +409,6 @@
             暂无本地缩略图
           </div>
         </van-cell-group>
-      </div>
-      <div v-if="!isThirdParty" class="action-section">
-        <div class="detail-action-strip">
-          <van-button
-            size="small"
-            type="warning"
-            :icon="isFavoritedVideo ? 'star' : 'star-o'"
-            @click="toggleFavorite"
-          >
-            {{ isFavoritedVideo ? '已收藏' : '收藏' }}
-          </van-button>
-          <van-button size="small" type="primary" icon="records-o" @click="openListManager">
-            加入清单
-          </van-button>
-          <van-button size="small" type="danger" icon="delete-o" @click="handleMoveToTrash">
-            删除
-          </van-button>
-        </div>
       </div>
     </div>
     
@@ -645,7 +643,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { nextTick } from 'vue'
 import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview, showLoadingToast, closeToast } from 'vant'
 import { useVideoStore, useListStore, useActorStore, useTagStore } from '@/stores'
 import { tagApi } from '@/api/tag'
@@ -653,16 +650,13 @@ import { videoApi } from '@/api/video'
 import { downloadApi } from '@/api/download'
 import { historyApi } from '@/api/history'
 import { EmptyState } from '@/components'
+import AppIcon from '@/components/common/AppIcon.vue'
 import { useDevice } from '@/composables/useDevice'
 import { copyTextToClipboard } from '@/runtime/browser'
 import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from '@/utils'
-import { toBackendUrl } from '@/utils/url'
-import {
-  buildEpisodeListFromPlayableSources,
-  resolvePlayProviderGroups,
-  resolveVideoPlaybackModel
-} from '@/utils/videoPlaybackModel'
-import Hls from 'hls.js'
+import { useVideoPlayback } from '@/composables/useVideoPlayback'
+import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
+import { isLocalPreviewAssetPath } from '@/utils/videoStream'
 
 const route = useRoute()
 const router = useRouter()
@@ -675,7 +669,6 @@ const { isDesktop, isMobile } = useDevice()
 const video = ref(null)
 const loading = ref(true)
 const showActions = ref(false)
-const showQualityPicker = ref(false)
 const showThumbnailPicker = ref(false)
 const showEditPopup = ref(false)
 const showTagPopup = ref(false)
@@ -702,19 +695,6 @@ const editForm = ref({
   desc: ''
 })
 
-// 播放器相关
-const showPlayer = ref(false)
-const videoPlayer = ref(null)
-const playSources = ref([])
-const playerProviderGroups = ref([])
-const loadedPlaybackSourceKey = ref('')
-const currentSource = ref('')
-const currentStreams = ref([])
-const currentQuality = ref(0)
-const activePrimarySourceKey = ref('')
-const activeProviderKey = ref('')
-const previewVideoPlayer = ref(null)
-const activePreviewAssetKey = ref('')
 const assetRefreshTimer = ref(null)
 const assetRefreshAttempts = ref(0)
 const refreshingPreviewVideo = ref(false)
@@ -722,14 +702,58 @@ const refreshingLocalMetadata = ref(false)
 const generatingLocalThumbnails = ref(false)
 const savingThumbnailCover = ref(false)
 
-const hls = ref(null)
-const previewHls = ref(null)
 const MAX_ASSET_REFRESH_ATTEMPTS = 4
 const ASSET_REFRESH_DELAY_MS = 2500
 
 const videoId = computed(() => route.params.id)
 const isLocalVideo = computed(() => video.value?.source !== 'preview')
 const isThirdParty = computed(() => Boolean(route.query.platform))
+
+// 主播放器与预览视频（与推荐视频详情共用）
+const {
+  showPlayer,
+  showQualityPicker,
+  videoPlayer,
+  currentStreams,
+  currentQuality,
+  activePrimarySourceKey,
+  activeProviderKey,
+  primarySourceGroups,
+  activePrimarySourceLabel,
+  currentProviderGroups,
+  detailEpisodeList,
+  qualityOptions,
+  currentEpisodeIndex,
+  syncPrimarySourceSelection,
+  playEpisode,
+  loadPlayUrls,
+  switchProviderGroup,
+  switchPrimarySourceGroup,
+  onQualitySelect,
+  handlePlayerElementError
+} = useVideoPlayback({
+  media: video,
+  canLoad: () => Boolean(video.value?.code) || hasLocalPlayableSource.value,
+  fetchPlayUrls: (params) => {
+    // 第三方视频传递 platform 参数
+    if (route.query.platform) {
+      params.platform = route.query.platform
+    }
+    return videoStore.getPlayUrls(videoId.value, params)
+  },
+  logContext: () => ({ videoId: videoId.value })
+})
+
+const {
+  previewVideoPlayer,
+  activePreviewAssetKey,
+  previewAssetList,
+  hasPreviewVideo,
+  syncPreviewAssetSelection,
+  selectPreviewAsset,
+  handlePreviewVideoError,
+  mountPreviewVideoSource
+} = usePreviewVideo({ media: video, loading })
 
 const actions = computed(() => {
   if (video.value?.is_deleted) {
@@ -814,71 +838,7 @@ const preferredThumbnailImages = computed(() => {
   }
   return merged
 })
-const playbackModel = computed(() => resolveVideoPlaybackModel(video.value))
-const primaryPlayback = computed(() => playbackModel.value.primary || {})
-const previewPlayback = computed(() => playbackModel.value.preview || {})
-const primarySourceGroups = computed(() => {
-  const groups = Array.isArray(primaryPlayback.value.source_groups) ? primaryPlayback.value.source_groups : []
-  return groups.filter((group) => group && group.available)
-})
-const activePrimarySourceGroup = computed(() => {
-  const groups = primarySourceGroups.value
-  if (!groups.length) {
-    return null
-  }
-  return groups.find((group) => group.key === activePrimarySourceKey.value) || groups[0]
-})
-const activePrimarySourceLabel = computed(() => {
-  return String(activePrimarySourceGroup.value?.label || '当前').trim() || '当前'
-})
-const currentProviderGroups = computed(() => {
-  return playerProviderGroups.value.filter((group) => group)
-})
-const activeProviderGroup = computed(() => {
-  const groups = currentProviderGroups.value
-  if (!groups.length) {
-    return null
-  }
-  return groups.find((group) => group.key === activeProviderKey.value) || groups[0]
-})
-const previewAssetList = computed(() => {
-  const assets = Array.isArray(previewPlayback.value.assets) ? previewPlayback.value.assets : []
-  return assets.filter((asset) => String(asset?.url || '').trim())
-})
-const activePreviewAsset = computed(() => {
-  const assets = previewAssetList.value
-  if (!assets.length) {
-    return null
-  }
-  return assets.find((asset) => asset.key === activePreviewAssetKey.value) || assets[0]
-})
-const previewVideoPlayerUrl = computed(() => {
-  return resolvePreviewVideoUrl(activePreviewAsset.value?.url || '')
-})
 const previewRefreshSource = computed(() => (video.value?.source === 'preview' ? 'preview' : 'local'))
-const hasPreviewVideo = computed(() => Boolean(previewVideoPlayerUrl.value))
-const detailEpisodeList = computed(() => {
-  if (showPlayer.value && loadedPlaybackSourceKey.value === activePrimarySourceKey.value) {
-    const providerGroup = activeProviderGroup.value
-    if (providerGroup?.selection_mode === 'episodes') {
-      return buildEpisodeListFromPlayableSources(providerGroup.sources)
-    }
-    return []
-  }
-
-  const episodes = Array.isArray(activePrimarySourceGroup.value?.episodes) ? activePrimarySourceGroup.value.episodes : []
-  return episodes
-    .map((episode, index) => {
-      const fallbackIndex = index + 1
-      const normalizedIndex = Number(episode?.index) || fallbackIndex
-      const name = String(episode?.name || `第 ${normalizedIndex} 集`).trim()
-      return {
-        index: normalizedIndex,
-        name: name || `第 ${normalizedIndex} 集`
-      }
-    })
-    .filter((episode) => episode.index > 0)
-})
 const hasLocalPlayableSource = computed(() => {
   return Boolean(
     primarySourceGroups.value.length > 0 ||
@@ -959,64 +919,6 @@ function clearAssetRefreshTimer() {
   }
 }
 
-function syncPreviewAssetSelection(detail = video.value) {
-  const model = resolveVideoPlaybackModel(detail)
-  const assets = Array.isArray(model?.preview?.assets) ? model.preview.assets : []
-  if (!assets.length) {
-    activePreviewAssetKey.value = ''
-    return
-  }
-
-  if (assets.some((asset) => asset.key === activePreviewAssetKey.value)) {
-    return
-  }
-
-  activePreviewAssetKey.value = String(model?.preview?.default_asset_key || assets[0]?.key || '').trim()
-}
-
-function syncPrimarySourceSelection(detail = video.value) {
-  const model = resolveVideoPlaybackModel(detail)
-  const groups = Array.isArray(model?.primary?.source_groups) ? model.primary.source_groups : []
-  if (!groups.length) {
-    activePrimarySourceKey.value = ''
-    return
-  }
-
-  const defaultSourceKey = String(model?.primary?.default_source_key || groups[0]?.key || '').trim()
-  const matchedGroup = groups.find((group) => group.key === activePrimarySourceKey.value)
-  const activeGroup = matchedGroup || groups.find((group) => group.key === defaultSourceKey) || groups[0]
-  activePrimarySourceKey.value = String(activeGroup?.key || '').trim()
-}
-
-function selectPreviewAsset(assetKey) {
-  const normalizedKey = String(assetKey || '').trim()
-  if (!normalizedKey || normalizedKey === activePreviewAssetKey.value) {
-    return
-  }
-  activePreviewAssetKey.value = normalizedKey
-}
-
-function isLocalPreviewAssetPath(path) {
-  if (!path || typeof path !== 'string') {
-    return false
-  }
-  return path.startsWith('/media/')
-}
-
-function hasPendingPreviewAssetDownload(detail) {
-  const model = resolveVideoPlaybackModel(detail)
-  const assets = Array.isArray(model?.preview?.assets) ? model.preview.assets : []
-  const hasRemoteAsset = assets.some((asset) => {
-    const url = String(asset?.url || '').trim()
-    return Boolean(url) && String(asset?.origin || '').trim().toLowerCase() === 'remote'
-  })
-  const hasLocalAsset = assets.some((asset) => {
-    const url = String(asset?.url || '').trim()
-    return Boolean(url) && String(asset?.origin || '').trim().toLowerCase() === 'local' && isLocalPreviewAssetPath(url)
-  })
-  return hasRemoteAsset && !hasLocalAsset
-}
-
 function hasPendingLocalAssets(detail) {
   if (!detail || typeof detail !== 'object') {
     return false
@@ -1071,162 +973,6 @@ function scheduleLocalAssetRefresh() {
       }
     }
   }, ASSET_REFRESH_DELAY_MS)
-}
-
-function isLikelyPreviewMediaUrl(url) {
-  if (!url || typeof url !== 'string') {
-    return false
-  }
-
-  const lower = url.toLowerCase()
-  if (
-    lower.startsWith('/api/v1/video/proxy2') ||
-    lower.startsWith('/v1/video/proxy2') ||
-    lower.startsWith('/proxy2?') ||
-    lower.startsWith('/proxy/')
-  ) {
-    return true
-  }
-
-  return /\.(mp4|m3u8|webm|mov|m4v)(?:$|[?#])/i.test(lower)
-}
-
-function resolvePreviewVideoUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') {
-    return ''
-  }
-
-  let url = rawUrl.trim()
-  if (!url || url.startsWith('blob:')) {
-    return ''
-  }
-
-  if (url.startsWith('//')) {
-    url = `https:${url}`
-  }
-
-  if (url.startsWith('/api/v1/video/proxy2')) {
-    return url
-  }
-
-  if (url.startsWith('/v1/video/proxy2')) {
-    return `/api${url}`
-  }
-
-  if (url.startsWith('/proxy2?') || url.startsWith('/proxy/')) {
-    return `/api/v1/video${url}`
-  }
-
-  if (/^https?:\/\//i.test(url)) {
-    if (!isLikelyPreviewMediaUrl(url)) {
-      return ''
-    }
-    return `/api/v1/video/proxy2?url=${encodeURIComponent(url)}`
-  }
-
-  if (url.startsWith('/')) {
-    if (!isLikelyPreviewMediaUrl(url)) {
-      return ''
-    }
-    return toBackendUrl(url)
-  }
-
-  if (!isLikelyPreviewMediaUrl(url)) {
-    return ''
-  }
-
-  return `/api/v1/video/proxy2?url=${encodeURIComponent(`https://${url}`)}`
-}
-
-function handlePreviewVideoError(event) {
-  const mediaErrorCode = event?.target?.error?.code
-  console.warn('预览视频加载失败', {
-    url: previewVideoPlayerUrl.value,
-    mediaErrorCode
-  })
-}
-
-function isM3u8Url(url) {
-  if (!url || typeof url !== 'string') {
-    return false
-  }
-  return /\.m3u8(?:$|[?#])/i.test(url) || url.toLowerCase().includes('m3u8')
-}
-
-function destroyPreviewHls() {
-  if (previewHls.value) {
-    previewHls.value.destroy()
-    previewHls.value = null
-  }
-}
-
-async function mountPreviewVideoSource() {
-  await nextTick()
-
-  const videoEl = previewVideoPlayer.value
-  const src = previewVideoPlayerUrl.value
-  if (!videoEl) {
-    return
-  }
-
-  destroyPreviewHls()
-  videoEl.pause()
-  videoEl.removeAttribute('src')
-  videoEl.load()
-
-  if (!src) {
-    return
-  }
-
-  // In the packaged Android WebView, relative media URLs resolve against
-  // https://localhost instead of the embedded backend listener.
-  const playableSrc = toBackendUrl(src) || src
-
-  if (isM3u8Url(playableSrc)) {
-    if (Hls.isSupported()) {
-      const instance = new Hls({
-        debug: false,
-        enableWorker: true,
-        xhrSetup: (xhr) => {
-          xhr.withCredentials = true
-          const token = window.__ULTIMATE_NORMAL_AUTH_TOKEN
-          if (token) xhr.setRequestHeader('X-Ultimate-Normal-Token', token)
-        },
-        fetchSetup: (context, initParams) => ({
-          ...(initParams || {}),
-          credentials: 'include',
-          headers: {
-            ...((initParams || {}).headers || {}),
-            ...(window.__ULTIMATE_NORMAL_AUTH_TOKEN
-              ? { 'X-Ultimate-Normal-Token': window.__ULTIMATE_NORMAL_AUTH_TOKEN }
-              : {})
-          }
-        })
-      })
-
-      previewHls.value = instance
-      instance.loadSource(playableSrc)
-      instance.attachMedia(videoEl)
-      instance.on(Hls.Events.ERROR, (event, data) => {
-        console.error('预览视频 HLS 错误:', event, data)
-        if (data?.fatal) {
-          showFailToast('预览视频播放失败，请稍后重试')
-          destroyPreviewHls()
-        }
-      })
-      return
-    }
-
-    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-      videoEl.src = playableSrc
-      return
-    }
-
-    showFailToast('当前浏览器不支持 m3u8 预览播放')
-    return
-  }
-
-  videoEl.src = playableSrc
 }
 
 async function refreshPreviewVideo() {
@@ -2026,375 +1772,6 @@ async function handleRemoveTag(tag) {
   }
 }
 
-// 播放器相关函数
-const availableSources = computed(() => {
-  return playSources.value.filter(s => s.available)
-})
-
-const qualityOptions = computed(() => {
-  return currentStreams.value.map((stream, index) => ({
-    name: stream.resolution || '未知画质',
-    value: index
-  }))
-})
-
-const currentEpisodeIndex = computed(() => {
-  const matchedSource = availableSources.value.find((source) => sourceKey(source) === currentSource.value)
-  if (matchedSource) {
-    return Number(matchedSource.episode_index) || 0
-  }
-  const matched = String(currentSource.value || '').match(/_episode_(\d+)$/)
-  return matched ? Number(matched[1]) || 0 : 0
-})
-
-function findSourceByEpisodeIndex(index, sources = availableSources.value) {
-  const normalizedIndex = Number(index) || 0
-  if (normalizedIndex <= 0) {
-    return null
-  }
-  return sources.find((source) => {
-    return Number(source?.episode_index) === normalizedIndex || String(sourceKey(source)).endsWith(`_episode_${normalizedIndex}`)
-  }) || sources[normalizedIndex - 1] || null
-}
-
-function resolveInitialPlaybackSourceKey() {
-  if (activePrimarySourceKey.value) {
-    return activePrimarySourceKey.value
-  }
-  return String(primaryPlayback.value?.default_source_key || primarySourceGroups.value[0]?.key || '').trim()
-}
-
-async function playEpisode(episode) {
-  const episodeIndex = Number(episode?.index) || 1
-  if (!playSources.value.length) {
-    await loadPlayUrls({
-      playbackSource: resolveInitialPlaybackSourceKey(),
-      episodeIndex
-    })
-    return
-  }
-
-  const source = findSourceByEpisodeIndex(episodeIndex)
-  if (!source) {
-    await loadPlayUrls({
-      playbackSource: resolveInitialPlaybackSourceKey(),
-      episodeIndex
-    })
-    return
-  }
-
-  showPlayer.value = true
-  await switchSource(source)
-}
-
-async function loadPlayUrls(options = {}) {
-  const playbackSource = String(options.playbackSource || resolveInitialPlaybackSourceKey()).trim()
-  if (!video.value?.code && !hasLocalPlayableSource.value) {
-    showFailToast('视频没有番号信息')
-    return
-  }
-
-  if (!options.silentLoading) {
-    showLoadingToast({
-      message: playbackSource === 'remote' ? '加载远程播放源...' : '加载播放链接...',
-      forbidClick: true
-    })
-  }
-  
-  try {
-    const params = {}
-    if (playbackSource) {
-      params.playback_source = playbackSource
-    }
-    if (playbackSource === 'remote' && options.providerKey) {
-      params.remote_provider = options.providerKey
-    }
-    // 第三方视频传递 platform 参数
-    const platform = route.query.platform
-    if (platform) {
-      params.platform = platform
-    }
-    const response = await videoStore.getPlayUrls(videoId.value, params)
-    if (!options.silentLoading) {
-      closeToast()
-    }
-    
-    if (response.code === 200 && response.data) {
-      const { providerGroups, defaultProviderKey } = resolvePlayProviderGroups(response.data)
-      if (!providerGroups.length) {
-        playSources.value = []
-        playerProviderGroups.value = []
-        activeProviderKey.value = ''
-        showFailToast('暂无可用播放平台')
-        return
-      }
-
-      playerProviderGroups.value = providerGroups
-      loadedPlaybackSourceKey.value = playbackSource || resolveInitialPlaybackSourceKey()
-      activePrimarySourceKey.value = loadedPlaybackSourceKey.value
-      activeProviderKey.value = String(options.providerKey || defaultProviderKey || providerGroups[0]?.key || '').trim()
-
-      showPlayer.value = true
-      const providerGroup = providerGroups.find((group) => group.key === activeProviderKey.value) || providerGroups[0]
-      await switchProviderGroup(providerGroup, {
-        episodeIndex: options.episodeIndex,
-        force: true
-      })
-    } else {
-      showFailToast(response.msg || '加载失败')
-    }
-  } catch (error) {
-    if (!options.silentLoading) {
-      closeToast()
-    }
-    showFailToast('加载播放链接失败')
-    console.error(error)
-    throw error
-  }
-}
-
-async function switchProviderGroup(group, options = {}) {
-  const normalizedGroup = group && typeof group === 'object' ? group : null
-  if (!normalizedGroup) {
-    return
-  }
-
-  const providerSources = Array.isArray(normalizedGroup.available_sources)
-    ? normalizedGroup.available_sources
-    : []
-  if (!providerSources.length) {
-    showFailToast(normalizedGroup.error || '当前平台暂不可用')
-    return
-  }
-
-  activeProviderKey.value = String(normalizedGroup.key || '').trim()
-  playSources.value = providerSources
-
-  const preferredEpisodeIndex = Number(options.episodeIndex) || currentEpisodeIndex.value || 0
-  const selectedSource = normalizedGroup.selection_mode === 'episodes'
-    ? (findSourceByEpisodeIndex(preferredEpisodeIndex, providerSources) || providerSources[0])
-    : providerSources[0]
-
-  if (!selectedSource) {
-    showFailToast('当前平台暂无可播放内容')
-    return
-  }
-
-  if (!showPlayer.value) {
-    showPlayer.value = true
-  }
-  await switchSource(selectedSource)
-}
-
-async function switchSource(source) {
-  currentSource.value = sourceKey(source)
-  currentStreams.value = Array.isArray(source.streams) && source.streams.length
-    ? source.streams
-    : (source.url ? [{ url: source.url, resolution: source.currentResolution || '原始', type: source.type || 'direct' }] : [])
-  
-  if (currentStreams.value.length > 0) {
-    // 默认选择最高画质
-    currentQuality.value = 0
-    // 等待 DOM 更新后再播放
-    await nextTick()
-    await playStream(currentStreams.value[0])
-  }
-}
-
-async function switchPrimarySourceGroup(group) {
-  const sourceKeyValue = String(group?.key || '').trim()
-  if (!sourceKeyValue) {
-    return
-  }
-
-  const preferredEpisodeIndex = currentEpisodeIndex.value || Number(group?.default_episode_index || 1) || 1
-  activePrimarySourceKey.value = sourceKeyValue
-
-  if (!showPlayer.value) {
-    return
-  }
-
-  await loadPlayUrls({
-    playbackSource: sourceKeyValue,
-    episodeIndex: preferredEpisodeIndex
-  })
-}
-
-function sourceKey(source) {
-  return String(source?.key || source?.source || source?.name || source?.url || '')
-}
-
-function normalizePlayableUrl(rawUrl) {
-  let url = String(rawUrl || '').trim()
-  if (!url || url.startsWith('blob:')) {
-    return ''
-  }
-
-  if (url.startsWith('//')) {
-    return `https:${url}`
-  }
-
-  if (/^https?:\/\//i.test(url)) {
-    return url
-  }
-
-  if (url.startsWith('/proxy2?') || url.startsWith('/proxy/')) {
-    return `/api/v1/video${url}`
-  }
-
-  if (url.startsWith('/v1/')) {
-    return `/api${url}`
-  }
-
-  if (url.startsWith('/api/')) {
-    return url
-  }
-
-  if (url.startsWith('/')) {
-    return url
-  }
-
-  if (/^[^\\/:?#]+\.[^\\/:?#]+\/.+/.test(url)) {
-    return `/api/v1/video/proxy2?url=${encodeURIComponent(`https://${url}`)}`
-  }
-
-  return ''
-}
-
-function resolvePlayableStreamUrl(stream) {
-  if (!stream || typeof stream !== 'object') {
-    return ''
-  }
-
-  let url = String(stream.url || '').trim()
-  const proxyUrl = String(stream.proxy_url || '').trim()
-  if (proxyUrl) {
-    url = proxyUrl.startsWith('/proxy2') || proxyUrl.startsWith('/proxy/')
-      ? `/v1/video${proxyUrl}`
-      : proxyUrl
-  }
-  return normalizePlayableUrl(url)
-}
-
-async function changeQuality(index) {
-  const stream = currentStreams.value[index]
-  if (stream) {
-    await playStream(stream)
-  }
-}
-
-function onQualitySelect(action) {
-  showQualityPicker.value = false
-  changeQuality(action.value)
-}
-
-async function playStream(stream) {
-  if (!videoPlayer.value) {
-    console.error('视频元素未找到')
-    return
-  }
-  
-  const url = resolvePlayableStreamUrl(stream)
-  if (!url) {
-    showFailToast('播放地址不可用')
-    console.warn('播放地址不可用', stream)
-    return
-  }
-
-  // Resolve relative URLs to absolute — <video> src isn't routed through axios
-  // and would resolve against Capacitor's WebView origin instead of Flask backend.
-  const absoluteUrl = toBackendUrl(url) || url
-
-  console.log('播放URL:', absoluteUrl)
-  
-  // 销毁之前的 HLS 实例
-  if (hls.value) {
-    hls.value.destroy()
-    hls.value = null
-  }
-  
-  // 清空视频元素的 src
-  videoPlayer.value.src = ''
-  videoPlayer.value.load()
-  
-  // 判断是否是 m3u8
-  if (absoluteUrl.includes('.m3u8') || absoluteUrl.includes('m3u8')) {
-    if (Hls.isSupported()) {
-      hls.value = new Hls({
-        debug: false,
-        enableWorker: true,
-        xhrSetup: (xhr) => {
-          xhr.withCredentials = true
-          const token = window.__ULTIMATE_NORMAL_AUTH_TOKEN
-          if (token) xhr.setRequestHeader('X-Ultimate-Normal-Token', token)
-        },
-        fetchSetup: (context, initParams) => ({
-          ...(initParams || {}),
-          credentials: 'include',
-          headers: {
-            ...((initParams || {}).headers || {}),
-            ...(window.__ULTIMATE_NORMAL_AUTH_TOKEN
-              ? { 'X-Ultimate-Normal-Token': window.__ULTIMATE_NORMAL_AUTH_TOKEN }
-              : {})
-          }
-        })
-      })
-
-      hls.value.loadSource(absoluteUrl)
-      hls.value.attachMedia(videoPlayer.value)
-
-      hls.value.on(Hls.Events.MANIFEST_PARSED, () => {
-        console.log('HLS manifest 解析成功')
-        videoPlayer.value.play().catch(e => console.log('自动播放被阻止:', e))
-      })
-
-      hls.value.on(Hls.Events.ERROR, (event, data) => {
-        console.error('HLS 错误:', event, data)
-        if (data.fatal) {
-          showFailToast('当前平台播放失败，请手动切换播放平台或清晰度')
-        }
-      })
-    } else if (videoPlayer.value.canPlayType('application/vnd.apple.mpegurl')) {
-      videoPlayer.value.src = absoluteUrl
-      videoPlayer.value.play().catch(e => console.warn('播放启动失败:', e))
-    } else {
-      showFailToast('当前浏览器不支持播放此格式')
-    }
-  } else {
-    // 普通视频格式
-    videoPlayer.value.src = absoluteUrl
-    videoPlayer.value.play().catch(e => console.warn('播放启动失败:', e))
-  }
-}
-
-async function handlePlayerElementError(event) {
-  const mediaError = event?.target?.error
-  const mediaErrorCode = mediaError?.code
-  const mediaErrorMessage = mediaError?.message || ''
-
-  const errorLabels = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' }
-  const errorLabel = errorLabels[mediaErrorCode] || `UNKNOWN(${mediaErrorCode})`
-
-  const videoSrc = event?.target?.src || event?.target?.currentSrc || ''
-
-  console.error('主播放器加载失败', {
-    videoId: videoId.value,
-    activeSource: activePrimarySourceKey.value,
-    providerKey: activeProviderKey.value,
-    currentSource: currentSource.value,
-    mediaErrorCode,
-    mediaErrorMessage,
-    errorLabel,
-    videoSrc: videoSrc.substring(0, 120),
-  })
-
-  // Show a more specific error message for debugging
-  const msgParts = ['当前平台播放失败']
-  if (errorLabel) msgParts.push(`[${errorLabel}]`)
-  if (mediaErrorMessage) msgParts.push(mediaErrorMessage)
-  showFailToast(msgParts.join(' '))
-}
-
 onMounted(() => {
   loadVideo()
 })
@@ -2417,980 +1794,10 @@ watch(showTagPopup, async (val) => {
   }
 })
 
-watch(
-  [previewVideoPlayerUrl, loading],
-  ([, isLoading]) => {
-    if (isLoading) {
-      return
-    }
-    mountPreviewVideoSource()
-  },
-  { immediate: true, flush: 'post' }
-)
-
 onUnmounted(() => {
   clearAssetRefreshTimer()
-  // 清理 HLS 实例
-  if (hls.value) {
-    hls.value.destroy()
-    hls.value = null
-  }
-  destroyPreviewHls()
 })
 </script>
 
-<style scoped>
-.video-detail {
-  background: transparent;
-  color: var(--text-primary);
-}
-
-.nav-icon {
-  font-size: 20px;
-  margin-left: 12px;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.nav-icon.active {
-  color: #f5a21e;
-}
-
-.tag-add {
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-.tag-add:hover {
-  opacity: 1;
-}
-
-.tag-add-content {
-  padding: 16px;
-}
-
-.tag-add-content :deep(.van-search) {
-  padding: 0;
-  background: transparent;
-}
-
-.tag-add-content :deep(.van-search__content) {
-  background: var(--surface-1);
-  border: 1px solid var(--border-soft);
-}
-
-.tag-option-list {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.tag-option {
-  appearance: none;
-  border: 1px solid var(--border-soft);
-  border-radius: 12px;
-  background: var(--surface-1);
-  color: var(--text-primary);
-  padding: 10px 12px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.tag-option-name {
-  font-weight: 700;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tag-option-count,
-.tag-option-empty {
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.tag-option-empty {
-  padding: 16px 2px 4px;
-  text-align: center;
-}
-
-.loading-center {
-  display: flex;
-  justify-content: center;
-  padding-top: 92px;
-}
-
-.detail-content {
-  padding-bottom: 24px;
-}
-
-.video-preview {
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow: 0 14px 28px rgba(17, 27, 45, 0.18);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  cursor: pointer;
-  min-height: 220px;
-}
-
-.cover-container {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  position: relative;
-  min-height: inherit;
-}
-
-.source-tag {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 2;
-}
-
-.cover-image {
-  width: 100%;
-  min-height: 220px;
-  max-height: 340px;
-  object-fit: cover;
-}
-
-.cover-placeholder {
-  width: 100%;
-  min-height: 220px;
-  aspect-ratio: 16 / 9;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--text-secondary);
-  background:
-    linear-gradient(135deg, rgba(42, 105, 188, 0.14), rgba(42, 105, 188, 0.03)),
-    var(--surface-2);
-}
-
-.cover-placeholder .van-icon {
-  font-size: 42px;
-  color: rgba(42, 105, 188, 0.82);
-}
-
-.cover-placeholder span {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.play-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(180deg, rgba(8, 15, 30, 0.16) 0%, rgba(6, 13, 24, 0.62) 100%);
-  transition: background var(--motion-base) var(--ease-standard);
-}
-
-.video-preview:hover .play-overlay {
-  background: linear-gradient(180deg, rgba(8, 15, 30, 0.08) 0%, rgba(6, 13, 24, 0.44) 100%);
-}
-
-.play-icon {
-  font-size: 64px;
-  color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 8px 18px rgba(0, 0, 0, 0.4);
-}
-
-.play-text {
-  margin-top: 8px;
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.video-player-section {
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow: 0 14px 28px rgba(17, 27, 45, 0.16);
-}
-
-.video-wrapper {
-  position: relative;
-  aspect-ratio: 16 / 9;
-}
-
-.video-element {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.player-controls {
-  padding: 12px 16px;
-  background: var(--surface-2);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  border-top: 1px solid var(--border-soft);
-}
-
-.source-selector {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.source-label {
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 700;
-  margin-right: 2px;
-}
-
-.episode-button {
-  max-width: min(260px, 100%);
-}
-
-.episode-button :deep(.van-button__text) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.resolution-badge {
-  margin-left: 4px;
-  font-size: 10px;
-  padding: 2px 6px;
-  background: var(--surface-1);
-  border: 1px solid var(--border-soft);
-  color: var(--text-secondary);
-  border-radius: 4px;
-}
-
-.episode-section {
-  margin-top: 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  background: var(--surface-2);
-  overflow: hidden;
-}
-
-.episode-section-header {
-  height: 44px;
-  padding: 0 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--border-soft);
-  color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.episode-section-header span:last-child {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.episode-grid {
-  padding: 12px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
-}
-
-.episode-card {
-  min-width: 0;
-  height: 42px;
-  padding: 0 10px;
-  border: 1px solid var(--border-soft);
-  border-radius: 8px;
-  background: var(--surface-1);
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  transition: border-color var(--motion-base) var(--ease-standard), background var(--motion-base) var(--ease-standard);
-}
-
-.episode-card.is-active {
-  border-color: rgba(42, 105, 188, 0.56);
-  background: rgba(42, 105, 188, 0.12);
-  color: #1f5fb8;
-}
-
-.episode-index {
-  flex: 0 0 auto;
-  min-width: 22px;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.episode-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: left;
-}
-
-.quality-selector {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.quality-label {
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-.video-info {
-  background: var(--surface-2);
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  box-shadow: 0 10px 24px rgba(17, 27, 45, 0.08);
-  padding: 16px;
-  margin-top: 12px;
-  margin-bottom: 12px;
-  position: relative;
-}
-
-.info-edit-btn {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  font-size: 18px;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  padding: 4px;
-  z-index: 1;
-  transition: color var(--motion-fast) var(--ease-standard);
-}
-
-.info-edit-btn:hover {
-  color: var(--text-strong);
-}
-
-.video-title {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-strong);
-  margin-bottom: 14px;
-  padding-right: 34px;
-}
-
-.detail-action-strip {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 0 auto;
-}
-
-.detail-action-strip :deep(.van-button) {
-  min-width: 112px;
-  border: 0;
-  border-radius: 999px;
-  box-shadow: 0 10px 20px rgba(17, 27, 45, 0.12);
-}
-
-.action-section {
-  padding: 16px 12px 20px;
-  text-align: center;
-}
-
-.info-row {
-  display: flex;
-  align-items: flex-start;
-  margin-bottom: 12px;
-}
-
-.info-row .label {
-  width: 70px;
-  font-size: 14px;
-  color: var(--text-secondary);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.info-row .value {
-  font-size: 14px;
-  color: var(--text-strong);
-}
-
-.path-value {
-  flex: 1;
-  min-width: 0;
-  word-break: break-all;
-  line-height: 1.4;
-}
-
-.actor-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.actor-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.actor-tag {
-  cursor: pointer;
-}
-
-.subscribe-button,
-.subscribed-tag {
-  flex-shrink: 0;
-}
-
-.score-row {
-  align-items: flex-start;
-}
-
-.score-controls {
-  display: grid;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-
-.score-controls :deep(.van-rate) {
-  --van-rate-icon-size: 18px;
-  width: max-content;
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  white-space: nowrap;
-}
-
-.score-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 58px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #ffc657 0%, #f78a1d 70%);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  box-shadow: 0 6px 12px rgba(245, 154, 34, 0.34);
-}
-
-.score-chip.is-empty {
-  background: rgba(80, 107, 156, 0.16);
-  color: var(--text-secondary);
-  box-shadow: none;
-}
-
-.tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.tag-item {
-  margin-bottom: 4px;
-}
-
-.action-buttons {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 0 2px;
-}
-
-.action-buttons .van-button {
-  min-width: 80px;
-}
-
-.magnets-section {
-  margin-bottom: 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  overflow: hidden;
-}
-
-.magnet-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.magnet-toggle-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-3);
-}
-
-.magnet-toggle-actions .van-button {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-
-/* 磁力行操作：改用图标而非文字按钮。
-   发送用「下载」含义的 down 图标并沿用原 plain primary 的主色；复制保持次要色。
-   padding 用来把小图标撑到接近原来按钮(24px)的点击面积。 */
-.magnet-action-icon {
-  padding: 3px;
-  font-size: 18px;
-  cursor: pointer;
-  transition: opacity 0.2s ease;
-}
-
-.magnet-action-icon:active {
-  opacity: 0.55;
-}
-
-.magnet-send-icon {
-  color: var(--brand-600);
-}
-
-.magnet-copy-icon {
-  color: var(--text-3);
-}
-
-.magnet-send-loading {
-  display: flex;
-  align-items: center;
-  padding: 3px;
-}
-
-.preview-video-section {
-  margin-bottom: 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  overflow: hidden;
-  background: var(--surface-2);
-}
-
-.preview-video-player-container {
-  padding: 12px;
-}
-
-.preview-video-actions {
-  padding: 12px 12px 0;
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.thumbnail-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.thumbnail-actions .van-button {
-  flex: 1;
-  min-width: 0;
-}
-
-.preview-video-source-selector {
-  padding: 12px 12px 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.preview-video-source-button {
-  min-width: 88px;
-}
-
-.preview-video-player {
-  width: 100%;
-  display: block;
-  border-radius: 10px;
-  background: #000;
-  aspect-ratio: 16 / 9;
-}
-
-.preview-video-empty {
-  border: 1px dashed var(--border-soft);
-  border-radius: 10px;
-  min-height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-  font-size: 13px;
-  padding: 12px;
-  text-align: center;
-}
-
-.thumbnails-section {
-  background: var(--surface-2);
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  overflow: hidden;
-}
-
-.thumbnail-section-heading {
-  min-height: 46px;
-  padding: 0 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-bottom: 1px solid var(--border-soft);
-  color: var(--text-strong);
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.thumbnail-heading-action {
-  flex-shrink: 0;
-}
-
-.thumbnail-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  padding: 12px;
-}
-
-.thumbnail-card {
-  position: relative;
-  cursor: pointer;
-}
-
-.thumbnail-item {
-  aspect-ratio: 16/9;
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.thumbnail-cover-badge {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(14, 28, 51, 0.78);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  backdrop-filter: blur(8px);
-}
-
-.thumbnail-empty {
-  min-height: 92px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.video-detail-desktop .detail-content {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 20px 20px 28px;
-}
-
-.video-detail-desktop .video-preview {
-  border-radius: 16px;
-}
-
-.video-detail-desktop .cover-container {
-  max-width: 760px;
-}
-
-.video-detail-desktop .cover-image {
-  max-height: 460px;
-}
-
-.video-detail-desktop .play-icon {
-  font-size: 82px;
-}
-
-.video-detail-desktop .play-text {
-  font-size: 18px;
-}
-
-.video-detail-desktop .video-wrapper {
-  max-width: 1000px;
-  margin: 0 auto;
-}
-
-.video-detail-desktop .player-controls {
-  max-width: 1000px;
-  margin: 0 auto;
-  border-radius: 0 0 16px 16px;
-}
-
-.video-detail-desktop .video-info {
-  border-radius: 16px;
-  margin-top: 20px;
-  padding: 24px;
-}
-
-.video-detail-desktop .video-title {
-  font-size: 22px;
-}
-
-.video-detail-desktop .info-row .label {
-  font-size: 15px;
-  width: 80px;
-}
-
-.video-detail-desktop .info-row .value {
-  font-size: 15px;
-}
-
-.video-detail-desktop .thumbnail-grid {
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-  padding: 16px;
-}
-
-.video-detail-desktop .thumbnail-item {
-  border-radius: 8px;
-}
-
-.video-detail-desktop .preview-video-player-container {
-  padding: 16px;
-}
-
-.video-detail-desktop .preview-video-player {
-  border-radius: 12px;
-}
-
-.video-detail-desktop .thumbnail-picker-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.edit-popup,
-.tag-popup,
-.list-popup,
-.thumbnail-picker {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.thumbnail-picker-popup {
-  background: linear-gradient(180deg, var(--surface-1) 0%, var(--surface-2) 100%);
-}
-
-.thumbnail-picker-hint {
-  padding: 16px 18px 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.thumbnail-picker-grid {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px 18px 20px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  align-content: start;
-}
-
-.thumbnail-picker-card {
-  position: relative;
-  width: 100%;
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  overflow: hidden;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(244, 248, 255, 0.92) 100%);
-  padding: 0;
-  appearance: none;
-  cursor: pointer;
-  text-align: left;
-  transition: transform var(--motion-base) var(--ease-standard), box-shadow var(--motion-base) var(--ease-standard), border-color var(--motion-base) var(--ease-standard);
-  box-shadow: 0 10px 20px rgba(17, 27, 45, 0.08);
-}
-
-.thumbnail-picker-card.is-selected,
-.thumbnail-picker-card.is-current {
-  border-color: rgba(30, 110, 255, 0.42);
-  box-shadow: 0 14px 26px rgba(30, 110, 255, 0.14);
-}
-
-.thumbnail-picker-card.is-selected {
-  transform: translateY(-2px);
-}
-
-.thumbnail-picker-image {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-}
-
-.thumbnail-picker-badge {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  padding: 5px 8px;
-  border-radius: 999px;
-  background: rgba(14, 28, 51, 0.78);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  backdrop-filter: blur(8px);
-}
-
-.thumbnail-picker-badge.is-pending {
-  background: rgba(24, 96, 220, 0.86);
-}
-
-.thumbnail-picker-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  color: var(--text-secondary);
-  font-size: 14px;
-  text-align: center;
-}
-
-.tag-select-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px 0 16px;
-}
-
-.tag-count,
-.list-count {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  margin-left: 4px;
-}
-
-.list-action {
-  padding: 16px;
-}
-
-@media (max-width: 767px) {
-  .video-detail-mobile .detail-content {
-    padding: 10px 10px 76px;
-  }
-
-  .video-preview,
-  .video-player-section,
-  .episode-section,
-  .video-info,
-  .magnets-section,
-  .preview-video-section,
-  .thumbnails-section {
-    border-radius: 12px;
-  }
-
-  .cover-image {
-    min-height: 180px;
-    max-height: 250px;
-  }
-
-  .cover-placeholder {
-    min-height: 180px;
-  }
-
-  .play-icon {
-    font-size: 54px;
-  }
-
-  .detail-action-strip {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-    gap: 8px;
-  }
-
-  .detail-action-strip :deep(.van-button) {
-    width: 100%;
-    min-width: 0;
-    padding-inline: 6px;
-  }
-
-  .action-buttons {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding: 0 2px;
-    background: transparent;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-  }
-
-  .action-buttons .van-button {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .info-row .label {
-    width: 60px;
-  }
-
-  .score-controls :deep(.van-rate) {
-    --van-rate-icon-size: 16px;
-  }
-
-  .preview-video-actions {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-  }
-
-  .preview-video-source-selector {
-    justify-content: flex-start;
-  }
-
-  .episode-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 10px;
-  }
-
-  .thumbnail-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .thumbnail-picker-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    padding: 10px 12px 18px;
-  }
-
-  .thumbnail-picker-hint {
-    padding: 14px 14px 6px;
-  }
-}
-</style>
+<style scoped src="@/styles/video-detail.css"></style>
 

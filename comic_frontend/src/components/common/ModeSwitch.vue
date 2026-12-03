@@ -1,15 +1,32 @@
 <template>
-  <div class="mode-switch" :class="{ 'is-video': mode === 'video' }" @click="toggle">
+  <div
+    class="mode-switch"
+    :class="{ 'is-video': mode === 'video' }"
+    role="group"
+    aria-label="内容类型"
+  >
     <div class="switch-track">
-      <div class="switch-indicator"></div>
-      <div class="switch-option option-comic" :class="{ active: mode === 'comic' }">
-        <span class="icon">📖</span>
+      <div class="switch-indicator" aria-hidden="true"></div>
+      <button
+        type="button"
+        class="switch-option option-comic"
+        :class="{ active: mode === 'comic' }"
+        :aria-pressed="mode === 'comic'"
+        @click="select('comic')"
+      >
+        <AppIcon name="book" :size="15" />
         <span class="text">漫画</span>
-      </div>
-      <div class="switch-option option-video" :class="{ active: mode === 'video' }">
-        <span class="icon">🎬</span>
+      </button>
+      <button
+        type="button"
+        class="switch-option option-video"
+        :class="{ active: mode === 'video' }"
+        :aria-pressed="mode === 'video'"
+        @click="select('video')"
+      >
+        <AppIcon name="play" :size="13" />
         <span class="text">视频</span>
-      </div>
+      </button>
     </div>
   </div>
 </template>
@@ -17,52 +34,48 @@
 <script setup>
 import { computed } from 'vue'
 import { useModeStore } from '@/stores/mode'
+import AppIcon from '@/components/common/AppIcon.vue'
 
 const modeStore = useModeStore()
 const mode = computed(() => modeStore.currentMode)
 
-function toggle() {
-  modeStore.toggleMode()
-  // 可以在这里触发全局事件或路由跳转，如果需要
+function select(target) {
+  if (mode.value !== target) modeStore.toggleMode()
 }
 </script>
 
 <style scoped>
 .mode-switch {
-  cursor: pointer;
-  user-select: none;
   display: inline-block;
+  user-select: none;
 }
 
 .switch-track {
   position: relative;
-  display: flex;
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
-  border-radius: 20px;
-  padding: 4px;
-  width: 160px;
-  height: 40px;
-  box-shadow: inset 0 2px 4px rgba(2, 8, 18, 0.18);
-  transition: background-color 0.3s ease, border-color 0.3s ease;
-}
-
-.mode-switch.is-video .switch-track {
-  background: var(--surface-2);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  min-width: 148px;
+  height: 36px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--surface-sunken);
 }
 
 .switch-indicator {
   position: absolute;
-  top: 4px;
-  left: 4px;
-  width: calc(50% - 4px);
-  height: calc(100% - 8px);
-  background: var(--surface-1);
-  border: 1px solid var(--border-soft);
-  border-radius: 16px;
-  box-shadow: 0 4px 10px rgba(2, 8, 18, 0.2);
-  transition: transform 0.3s cubic-bezier(0.4, 0.0, 0.2, 1);
-  z-index: 1;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 8px;
+  background: var(--surface-3);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.06);
+  transition: transform 420ms var(--ease-spring);
+}
+
+html[data-theme='dark'] .switch-indicator {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .mode-switch.is-video .switch-indicator {
@@ -70,32 +83,36 @@ function toggle() {
 }
 
 .switch-option {
-  flex: 1;
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  position: relative;
-  z-index: 2;
-  font-size: 14px;
-  font-weight: 600;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-tertiary);
-  transition: color 0.3s;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--motion-base) var(--ease-standard);
+}
+
+.switch-option:hover {
+  color: var(--text-secondary);
 }
 
 .switch-option.active {
   color: var(--text-strong);
 }
 
-.option-comic.active {
-  color: #ff9f00;
+.option-comic.active :deep(.app-icon) {
+  color: #ff8a1f;
 }
 
-.option-video.active {
-  color: #1989fa;
-}
-
-.icon {
-  font-size: 16px;
+.option-video.active :deep(.app-icon) {
+  color: var(--brand-600);
 }
 </style>

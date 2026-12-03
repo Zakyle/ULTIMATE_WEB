@@ -82,11 +82,15 @@ test("random feed supports refresh, infinite loading, and button-only detail nav
 
   const beforeCount = await page.getByTestId("random-feed-card").count();
   const scroller = page.getByTestId("random-feed-scroller");
-  await scroller.evaluate((node) => {
-    node.scrollTop = node.scrollHeight;
-  });
+  // 刷新收尾时会把列表滚回顶部并收起工具栏（滚动容器随之重排），
+  // 只滚一次会与这段收尾竞争；轮询里持续滚到底，验证的是「滑到底会继续加载」本身。
   await expect
-    .poll(async () => await page.getByTestId("random-feed-card").count())
+    .poll(async () => {
+      await scroller.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      return page.getByTestId("random-feed-card").count();
+    })
     .toBeGreaterThan(beforeCount);
 });
 

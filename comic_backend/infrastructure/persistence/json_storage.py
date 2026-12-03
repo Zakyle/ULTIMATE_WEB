@@ -20,10 +20,66 @@ def _get_file_name_from_path(path: str) -> str:
     return os.path.basename(path)
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() not in {"0", "false", "no", "off", ""}
+
+
+def _env_seconds(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def clone_json_value(value: Any) -> Any:
+    """快速深拷贝 JSON 结构（dict / list / 标量），比 copy.deepcopy 快数倍。"""
+    value_type = type(value)
+    if value_type is dict:
+        return {key: clone_json_value(item) for key, item in value.items()}
+    if value_type is list:
+        return [clone_json_value(item) for item in value]
+    return value
+
+
+class _Snapshot:
+    """某个 JSON 文件在特定 (mtime, size, inode) 下解析出的只读快照。"""
+
+    __slots__ = ("signature", "data", "id_indexes")
+
+    def __init__(self, signature: tuple, data: dict):
+        self.signature = signature
+        self.data = data
+        self.id_indexes: Dict[str, Dict[str, dict]] = {}
+
+    def id_index(self, data_key: str) -> Dict[str, dict]:
+        index = self.id_indexes.get(data_key)
+        if index is None:
+            index = {}
+            items = self.data.get(data_key) if isinstance(self.data, dict) else None
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    item_id = str(item.get("id") or "").strip()
+                    if item_id and item_id not in index:
+                        index[item_id] = item
+            self.id_indexes[data_key] = index
+        return index
+
+
 class JsonStorage:
     _instances: Dict[str, "JsonStorage"] = {}
     _locks: Dict[str, threading.RLock] = {}
     _deferred_index_sync = threading.local()
+
+    # 只读快照缓存：key 为实际文件路径。文件签名（mtime_ns / size / inode）变化即失效，
+    # 本进程内的写入会主动失效。快照对象是共享的，调用方绝不能修改它。
+    _snapshots: Dict[str, _Snapshot] = {}
+    # 每个文件最近一次生成 .bkp 备份的时间（monotonic），用于备份节流
+    _last_backup_ts: Dict[str, float] = {}
 
     def __new__(cls, json_file: str = None, space_mode: str = None):
         if json_file is None:
@@ -64,8 +120,8 @@ class JsonStorage:
         actual_path = self._get_json_file()
         lock = self._locks.get(actual_path)
         if lock is None:
-            lock = threading.RLock()
-            self._locks[actual_path] = lock
+            # setdefault 在 CPython 中是原子的，避免并发首次访问时拿到两把不同的锁
+            lock = self._locks.setdefault(actual_path, threading.RLock())
         return lock
 
     @property
@@ -155,23 +211,160 @@ class JsonStorage:
         with open(json_file, "r", encoding="utf-8") as f:
             return json.load(f)
 
-    def _write_unlocked(self, data: dict) -> bool:
+    # ------------------------------------------------------------------
+    # 只读快照
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def snapshot_cache_enabled() -> bool:
+        return _env_flag("ULTIMATE_JSON_SNAPSHOT_CACHE", True)
+
+    @staticmethod
+    def _file_signature(path: str) -> Optional[tuple]:
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return None
+        # inode 能识别外部进程通过"写临时文件 + 替换"产生的新文件，
+        # 即便在 mtime 精度较粗的文件系统上 mtime/size 恰好不变。
+        return (stat.st_mtime_ns, stat.st_size, getattr(stat, "st_ino", 0))
+
+    def _invalidate_snapshot(self, json_file: Optional[str] = None) -> None:
+        self._snapshots.pop(json_file or self._get_json_file(), None)
+
+    @classmethod
+    def clear_snapshot_cache(cls) -> None:
+        cls._snapshots.clear()
+
+    def _get_snapshot(self) -> Optional[_Snapshot]:
+        json_file = self._get_json_file()
+        signature = self._file_signature(json_file)
+        if signature is None:
+            return None
+        cached = self._snapshots.get(json_file)
+        if cached is not None and cached.signature == signature:
+            return cached
+
+        lock = self._get_lock()
+        with lock:
+            # 拿到锁后重新取签名，避免与并发写入交错
+            signature = self._file_signature(json_file)
+            if signature is None:
+                return None
+            cached = self._snapshots.get(json_file)
+            if cached is not None and cached.signature == signature:
+                return cached
+            try:
+                data = self._read_unlocked()
+            except json.JSONDecodeError as e:
+                error_logger.error(f"JSON 文件损坏: path={json_file}, error={e}")
+                data = self.restore_backup()
+                signature = self._file_signature(json_file)
+                if signature is None:
+                    return None
+            snapshot = _Snapshot(signature, data if isinstance(data, dict) else {})
+            if self.snapshot_cache_enabled():
+                self._snapshots[json_file] = snapshot
+            return snapshot
+
+    def read_snapshot(self) -> dict:
+        """返回共享的只读文档快照。
+
+        与 read() 不同，这里不会每次重新解析文件；文件未变化时直接复用内存中的解析结果。
+        返回值在多个调用方之间共享，**严禁修改**。需要修改请用 read() / atomic_update()。
+        """
+        try:
+            snapshot = self._get_snapshot()
+        except Exception as e:
+            error_logger.error(f"读取 JSON 快照失败: {self._get_json_file()}, {e}")
+            return self._create_empty_data()
+        if snapshot is None:
+            return self._create_empty_data()
+        return snapshot.data
+
+    def find_item(self, data_key: str, item_id: Any) -> Optional[dict]:
+        """按 id 查找 data_key 列表中的单条记录，返回可自由修改的独立副本。"""
+        normalized_id = str(item_id or "").strip()
+        if not normalized_id:
+            return None
+        try:
+            snapshot = self._get_snapshot()
+        except Exception as e:
+            error_logger.error(f"读取 JSON 快照失败: {self._get_json_file()}, {e}")
+            return None
+        if snapshot is None:
+            return None
+        item = snapshot.id_index(str(data_key or "")).get(normalized_id)
+        return clone_json_value(item) if item is not None else None
+
+    def find_items(self, data_key: str, item_ids: Iterable[Any]) -> list:
+        """按 id 批量查找记录，保持文档中的原有顺序，返回独立副本。"""
+        wanted = {str(item_id or "").strip() for item_id in (item_ids or [])}
+        wanted.discard("")
+        if not wanted:
+            return []
+        data = self.read_snapshot()
+        items = data.get(str(data_key or "")) if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            return []
+        return [
+            clone_json_value(item)
+            for item in items
+            if isinstance(item, dict) and str(item.get("id") or "").strip() in wanted
+        ]
+
+    # ------------------------------------------------------------------
+    # 写入
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _serialize(data: dict) -> str:
+        if _env_flag("ULTIMATE_JSON_PRETTY", False):
+            return json.dumps(data, ensure_ascii=False, indent=2)
+        # 紧凑格式：体积约小 30%，写入与备份拷贝更快
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+    def _maybe_backup(self, json_file: str) -> None:
+        """节流地生成 .bkp 备份。
+
+        原先每次写入都整文件拷贝一份备份，阅读时每次保存进度都会触发；
+        现在同一文件在间隔内只备份一次（默认 300 秒，可用环境变量调整，0 表示每次都备份）。
+        """
+        if not os.path.exists(json_file):
+            return
+        backup_file = json_file + BACKUP_SUFFIX
+        interval = _env_seconds("ULTIMATE_JSON_BACKUP_INTERVAL_SECONDS", 300.0)
+        now = time.monotonic()
+        last_ts = self._last_backup_ts.get(json_file)
+        if (
+            interval > 0
+            and last_ts is not None
+            and (now - last_ts) < interval
+            and os.path.exists(backup_file)
+        ):
+            return
+        try:
+            shutil.copy2(json_file, backup_file)
+            self._last_backup_ts[json_file] = now
+        except Exception as e:
+            error_logger.warning(f"创建备份失败: {e}")
+
+    def _write_unlocked(self, data: dict, *, make_backup: bool = True) -> bool:
         self._cleanup_stale_temp_files()
         json_file = self._get_json_file()
         dir_path = os.path.dirname(json_file) or "."
         os.makedirs(dir_path, exist_ok=True)
 
-        backup_file = json_file + BACKUP_SUFFIX
-        if os.path.exists(json_file):
-            try:
-                shutil.copy2(json_file, backup_file)
-            except Exception as e:
-                error_logger.warning(f"创建备份失败: {e}")
+        if make_backup:
+            self._maybe_backup(json_file)
 
+        # 先序列化：序列化失败时不会留下半截临时文件，也不会让快照失效
+        serialized = self._serialize(data)
         temp_path = os.path.join(dir_path, f"{self._tmp_prefix}{uuid.uuid4().hex}{self._tmp_suffix}")
+        self._invalidate_snapshot(json_file)
         try:
             with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write(serialized)
             last_error = None
             for attempt in range(3):
                 try:
@@ -183,7 +376,7 @@ class JsonStorage:
                     time.sleep(0.05 * (attempt + 1))
             if last_error is not None:
                 raise last_error
-            app_logger.info(f"JSON 文件写入成功: {json_file}")
+            app_logger.debug(f"JSON 文件写入成功: {json_file}")
             return True
         except Exception:
             if os.path.exists(temp_path):
@@ -200,7 +393,7 @@ class JsonStorage:
         with lock:
             try:
                 data = self._read_unlocked()
-                app_logger.info(f"JSON 文件读取成功: {self._get_json_file()}")
+                app_logger.debug(f"JSON 文件读取成功: {self._get_json_file()}")
                 return data
             except json.JSONDecodeError as e:
                 error_logger.error(f"JSON 文件损坏: path={self._get_json_file()}, error={e}")
@@ -379,7 +572,8 @@ class JsonStorage:
                 with open(backup_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 app_logger.info(f"从备份恢复数据: {backup_file}")
-                self._write_unlocked(data)
+                # 不能再做备份：此时主文件是损坏的，备份会把唯一完好的 .bkp 覆盖掉
+                self._write_unlocked(data, make_backup=False)
                 return data
             except Exception as e:
                 error_logger.error(f"从备份恢复失败: {e}")

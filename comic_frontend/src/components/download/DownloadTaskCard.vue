@@ -95,7 +95,7 @@ const store = useDownloadTaskStore()
 }
 
 .task-card.active {
-  border-color: rgba(47, 116, 255, 0.24);
+  border-color: rgb(var(--brand-rgb) / 0.24);
 }
 
 .task-card.complete {
@@ -142,8 +142,8 @@ const store = useDownloadTaskStore()
   flex-shrink: 0;
   padding: 1px 8px;
   border-radius: 999px;
-  background: rgba(47, 116, 255, 0.12);
-  color: #2f74ff;
+  background: rgb(var(--brand-rgb) / 0.12);
+  color: var(--brand-600);
   font-size: 11px;
   font-weight: 500;
 }

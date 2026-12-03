@@ -27,9 +27,7 @@ class ComicJsonRepository(JsonRepositoryBatchMixin[Comic], ComicRepository):
         data["last_updated"] = get_current_date()
     
     def get_by_id(self, comic_id: str) -> Optional[Comic]:
-        data = self._storage.read()
-        comics = data.get("comics", [])
-        comic_data = next((c for c in comics if c["id"] == comic_id), None)
+        comic_data = self._storage.find_item("comics", comic_id)
         return Comic.from_dict(comic_data) if comic_data else None
     
     def get_all(self) -> List[Comic]:

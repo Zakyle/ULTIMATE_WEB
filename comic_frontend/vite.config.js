@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import Components from 'unplugin-vue-components/vite'
+import { VantResolver } from '@vant/auto-import-resolver'
 import { readFileSync, existsSync } from 'fs'
 import { resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
@@ -97,7 +99,15 @@ console.log(`[vite] Backend target: ${backendTarget}`)
 console.log(`[vite] Auth enabled: ${authEnabled}`)
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    // Vant 组件按需引入（只打包模板里用到的组件）。
+    // 样式仍在 main.js 中整体引入，保证全局覆盖样式（style.css）的层叠顺序与原来一致。
+    Components({
+      dts: false,
+      resolvers: [VantResolver({ importStyle: false })]
+    })
+  ],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src')

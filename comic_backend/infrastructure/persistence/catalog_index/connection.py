@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Dict, Iterator, Tuple
 
 from core.storage_layout import get_meta_dir
 from .schema import ensure_schema
 
 
 INDEX_FILE_NAME = "catalog_index.db"
+
+# 建表 / 迁移只需在每个进程里对同一个数据库文件执行一次。
+# 以 (路径 -> 文件标识) 记录，文件被删除重建后标识变化，会重新执行。
+_schema_ready: Dict[str, Tuple[int, int]] = {}
+_schema_lock = threading.Lock()
 
 
 def get_catalog_index_path() -> str:
@@ -18,10 +24,50 @@ def get_catalog_index_path() -> str:
     return os.path.join(meta_dir, INDEX_FILE_NAME)
 
 
-def open_catalog_index() -> sqlite3.Connection:
-    conn = sqlite3.connect(get_catalog_index_path())
+def _file_identity(path: str) -> Tuple[int, int] | None:
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return (int(getattr(stat, "st_dev", 0) or 0), int(getattr(stat, "st_ino", 0) or 0))
+
+
+def _configure_connection(conn: sqlite3.Connection) -> None:
     conn.row_factory = sqlite3.Row
-    ensure_schema(conn)
+    # synchronous / busy_timeout 是连接级设置，每次都要设；journal_mode=WAL 持久化在文件里。
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+
+
+def _ensure_schema_once(conn: sqlite3.Connection, path: str, existed: bool) -> None:
+    identity = _file_identity(path)
+    if existed and identity is not None and _schema_ready.get(path) == identity:
+        return
+    with _schema_lock:
+        identity = _file_identity(path)
+        if existed and identity is not None and _schema_ready.get(path) == identity:
+            return
+        ensure_schema(conn)
+        refreshed = _file_identity(path)
+        if refreshed is not None:
+            _schema_ready[path] = refreshed
+
+
+def reset_schema_cache() -> None:
+    with _schema_lock:
+        _schema_ready.clear()
+
+
+def open_catalog_index() -> sqlite3.Connection:
+    path = get_catalog_index_path()
+    existed = os.path.exists(path)
+    conn = sqlite3.connect(path)
+    try:
+        _configure_connection(conn)
+        _ensure_schema_once(conn, path, existed)
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 

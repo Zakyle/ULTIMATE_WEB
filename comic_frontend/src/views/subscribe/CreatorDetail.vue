@@ -540,7 +540,7 @@ onMounted(async () => {
 }
 
 .remote-result-card.selected {
-  box-shadow: 0 0 0 2px #1989fa;
+  box-shadow: 0 0 0 2px var(--brand-600);
 }
 
 .card-cover {

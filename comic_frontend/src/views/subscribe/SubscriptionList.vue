@@ -465,7 +465,7 @@ onMounted(() => {
   border: 1px solid var(--border-soft);
   border-radius: 24px;
   background:
-    radial-gradient(circle at 10% 10%, rgba(47, 116, 255, 0.18), transparent 34%),
+    radial-gradient(circle at 10% 10%, rgb(var(--brand-rgb) / 0.18), transparent 34%),
     radial-gradient(circle at 92% 12%, rgba(255, 186, 73, 0.2), transparent 32%),
     linear-gradient(135deg, var(--surface-2), var(--surface-1));
   box-shadow: var(--shadow-sm);
@@ -501,9 +501,9 @@ onMounted(() => {
 .hero-stat {
   min-width: 88px;
   padding: 14px 16px;
-  border: 1px solid rgba(47, 116, 255, 0.16);
+  border: 1px solid rgb(var(--brand-rgb) / 0.16);
   border-radius: 20px;
-  background: rgba(47, 116, 255, 0.08);
+  background: rgb(var(--brand-rgb) / 0.08);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -589,7 +589,7 @@ onMounted(() => {
 
 .subscription-card:hover {
   transform: translateY(-3px);
-  border-color: rgba(47, 116, 255, 0.32);
+  border-color: rgb(var(--brand-rgb) / 0.32);
   box-shadow: var(--shadow-sm);
 }
 
@@ -607,7 +607,7 @@ onMounted(() => {
   aspect-ratio: 3 / 4;
   overflow: hidden;
   background:
-    linear-gradient(145deg, rgba(47, 116, 255, 0.16), rgba(255, 186, 73, 0.12)),
+    linear-gradient(145deg, rgb(var(--brand-rgb) / 0.16), rgba(255, 186, 73, 0.12)),
     var(--surface-3, rgba(148, 163, 184, 0.12));
 }
 
@@ -756,7 +756,7 @@ onMounted(() => {
   gap: 12px;
   border: 1px solid var(--border-soft);
   border-radius: 14px;
-  background: linear-gradient(135deg, rgba(47, 116, 255, 0.08), rgba(255, 255, 255, 0.02));
+  background: linear-gradient(135deg, rgb(var(--brand-rgb) / 0.08), rgba(255, 255, 255, 0.02));
   color: var(--text-strong);
   text-align: left;
   cursor: pointer;

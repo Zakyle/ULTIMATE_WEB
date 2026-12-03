@@ -11,7 +11,7 @@
       </template>
     </van-nav-bar>
 
-    <van-loading v-if="isLoading" type="spinner" color="#1989fa" class="loading-center" />
+    <van-loading v-if="isLoading" type="spinner" color="var(--brand-600)" class="loading-center" />
 
     <div v-else class="content">
       <div class="tag-stats">
@@ -338,7 +338,7 @@ watch(activeTab, () => {
 .stat-value {
   font-size: 24px;
   font-weight: bold;
-  color: #1989fa;
+  color: var(--brand-600);
 }
 
 .stat-label {

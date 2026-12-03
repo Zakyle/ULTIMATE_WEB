@@ -57,6 +57,7 @@ class RecommendationCacheManager:
         self.cache_dir = cache_dir or COMIC_RECOMMENDATION_CACHE_DIR
         self.max_size_bytes = max_size_mb * 1024 * 1024
         self.cache_index_file = cache_index_file or RECOMMENDATION_CACHE_INDEX_FILE
+        self._image_paths_cache: Dict[str, Tuple[int, float, List[str]]] = {}
         
         self._cache_lock = threading.Lock()
         self._cache_index: OrderedDict = OrderedDict()
@@ -82,9 +83,8 @@ class RecommendationCacheManager:
                 "recommendations",
                 "total_recommendations",
             )
-            db_data = storage.read_document()
-            recommendations = db_data.get("recommendations", [])
-            recommendation = next((rec for rec in recommendations if rec.get("id") == comic_id), {}) or {}
+            # 每张预览图请求都会走到这里：按 id 查快照，避免整库解析
+            recommendation = storage.find_item(comic_id) or {}
             stored_relative = str(recommendation.get("storage_path_relative", "")).strip()
             stored_kind = str(recommendation.get("storage_path_kind", "")).strip().lower()
             if stored_relative and stored_kind in {"preview_cache_dir", "local_dir"}:
@@ -305,9 +305,14 @@ class RecommendationCacheManager:
         """更新访问时间（移到队列末尾）"""
         with self._cache_lock:
             if comic_id in self._cache_index:
+                now = time.time()
+                entry = self._cache_index[comic_id]
+                previous = float(entry.get("last_access") or 0)
                 self._cache_index.move_to_end(comic_id)
-                self._cache_index[comic_id]["last_access"] = time.time()
-                self._save_cache_index()
+                entry["last_access"] = now
+                # 阅读时每张图都会调用：同一漫画一分钟内只落盘一次，LRU 精度足够
+                if now - previous >= 60:
+                    self._save_cache_index()
     
     def add_to_cache(self, comic_id: str, page_count: int = 0) -> bool:
         """将漫画添加到缓存索引
@@ -422,13 +427,46 @@ class RecommendationCacheManager:
             图片路径或None
         """
         comic_dir = self._get_comic_cache_dir(comic_id)
-        image_paths = self._get_all_image_paths(comic_dir)
-        
+        image_paths = self._get_all_image_paths_cached(comic_dir)
+        if not (1 <= page_num <= len(image_paths)) or not os.path.isfile(image_paths[page_num - 1]):
+            # 缓存未命中（例如正在下载、页面刚落盘）时重新扫描一次
+            image_paths = self._get_all_image_paths_cached(comic_dir, refresh=True)
+
         if 1 <= page_num <= len(image_paths):
             self.update_access_time(comic_id)
             return image_paths[page_num - 1]
         
         return None
+
+    def get_cached_image_paths(self, comic_id: str) -> List[str]:
+        """返回已缓存的全部页面路径（顺序与 get_cached_page_path 的页码一致）。"""
+        comic_dir = self._get_comic_cache_dir(comic_id)
+        return list(self._get_all_image_paths_cached(comic_dir, refresh=True))
+
+    _IMAGE_PATHS_CACHE_TTL_SECONDS = 30.0
+
+    def _get_all_image_paths_cached(self, comic_dir: str, refresh: bool = False) -> List[str]:
+        """带短期缓存的 _get_all_image_paths：阅读时每页都会调用，避免每次都递归遍历目录。"""
+        cache = self._image_paths_cache
+        try:
+            dir_mtime = os.stat(comic_dir).st_mtime_ns
+        except OSError:
+            cache.pop(comic_dir, None)
+            return []
+        now = time.monotonic()
+        entry = cache.get(comic_dir)
+        if (
+            not refresh
+            and entry is not None
+            and entry[0] == dir_mtime
+            and (now - entry[1]) < self._IMAGE_PATHS_CACHE_TTL_SECONDS
+        ):
+            return entry[2]
+        paths = self._get_all_image_paths(comic_dir)
+        if len(cache) > 256:
+            cache.clear()
+        cache[comic_dir] = (dir_mtime, now, paths)
+        return paths
     
     def get_cached_pages(self, comic_id: str) -> List[int]:
         """获取缓存中漫画的所有页码

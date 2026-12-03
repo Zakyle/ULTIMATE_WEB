@@ -11,7 +11,7 @@
     
     <van-tabs v-model:active="activeTab" sticky>
       <van-tab v-for="tab in tabs" :key="tab.key" :title="tab.title">
-        <van-loading v-if="loading" type="spinner" color="#1989fa" />
+        <van-loading v-if="loading" type="spinner" color="var(--brand-600)" />
         
         <div v-else-if="getTagList(tab.key).length === 0" class="empty">
           <van-empty description="暂无标签" />
@@ -976,7 +976,7 @@ watch([
 
 .tag-icon {
   margin-right: 8px;
-  color: #1989fa;
+  color: var(--brand-600);
 }
 
 .tag-search-bar {
@@ -1013,7 +1013,7 @@ watch([
 
 .tag-cell-desktop:hover {
   transform: translateY(-1px);
-  border-color: rgba(47, 116, 255, 0.26);
+  border-color: rgb(var(--brand-rgb) / 0.26);
   box-shadow: 0 16px 32px rgba(12, 24, 43, 0.12);
 }
 
@@ -1153,7 +1153,7 @@ watch([
 
 .selected-count {
   font-size: 12px;
-  color: #1989fa;
+  color: var(--brand-600);
 }
 
 .section-right {
@@ -1194,8 +1194,8 @@ watch([
 }
 
 .content-select-item.selected {
-  border-color: rgba(89, 160, 255, 0.68);
-  box-shadow: 0 0 0 2px rgba(89, 160, 255, 0.16);
+  border-color: rgb(var(--brand-rgb) / 0.68);
+  box-shadow: 0 0 0 2px rgb(var(--brand-rgb) / 0.16);
 }
 
 .content-thumb {

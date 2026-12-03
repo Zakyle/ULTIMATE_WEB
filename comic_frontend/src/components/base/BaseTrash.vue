@@ -4,7 +4,7 @@
     
     <van-tabs v-model:active="activeTab" sticky>
       <van-tab v-for="tab in tabs" :key="tab.key" :title="tab.title">
-        <van-loading v-if="loading[tab.key]" type="spinner" color="#1989fa" class="loading-center" />
+        <van-loading v-if="loading[tab.key]" type="spinner" color="var(--brand-600)" class="loading-center" />
         
         <EmptyState
           v-else-if="getTrashList(tab.key).length === 0"
@@ -530,8 +530,8 @@ watch(activeTab, () => {
 }
 
 .media-item.selected {
-  border-color: rgba(89, 160, 255, 0.68);
-  box-shadow: 0 0 0 2px rgba(89, 160, 255, 0.16);
+  border-color: rgb(var(--brand-rgb) / 0.68);
+  box-shadow: 0 0 0 2px rgb(var(--brand-rgb) / 0.16);
 }
 
 .media-thumb {

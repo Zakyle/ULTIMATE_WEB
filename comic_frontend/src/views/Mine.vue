@@ -298,7 +298,7 @@ watch(() => modeStore.currentMode, async () => {
 }
 
 .stat-card:hover {
-  border-color: rgba(89, 160, 255, 0.45);
+  border-color: rgb(var(--brand-rgb) / 0.45);
   background: var(--surface-3);
 }
 
@@ -328,7 +328,7 @@ watch(() => modeStore.currentMode, async () => {
   align-items: center;
   justify-content: center;
   border-radius: 11px;
-  background: rgba(89, 160, 255, 0.12);
+  background: rgb(var(--brand-rgb) / 0.12);
   color: var(--brand-600);
   font-size: 17px;
 }
@@ -370,7 +370,7 @@ watch(() => modeStore.currentMode, async () => {
   align-items: center;
   justify-content: center;
   border-radius: 11px;
-  background: rgba(89, 160, 255, 0.12);
+  background: rgb(var(--brand-rgb) / 0.12);
   color: var(--brand-600);
   font-size: 16px;
 }

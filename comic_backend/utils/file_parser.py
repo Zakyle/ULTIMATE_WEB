@@ -40,11 +40,9 @@ class FileParser:
                 (JSON_FILE, "comics"),
                 (RECOMMENDATION_JSON_FILE, "recommendations"),
             ):
-                storage = JsonDocumentRepository(json_file, data_key)
-                db_data = storage.read_document()
-                for item in db_data.get(data_key, []) or []:
-                    if str(item.get("id", "")).strip() == str(comic_id or "").strip():
-                        return item
+                item = JsonDocumentRepository(json_file, data_key).find_item(comic_id)
+                if item is not None:
+                    return item
         except Exception as e:
             error_logger.error(f"查找漫画记录失败: {e}")
         return None

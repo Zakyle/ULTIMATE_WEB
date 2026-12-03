@@ -304,7 +304,7 @@
             @click="setSortType('create_time')"
           >
             <template #right-icon>
-              <van-icon v-if="currentSortType === 'create_time'" name="success" color="#1989fa" />
+              <van-icon v-if="currentSortType === 'create_time'" name="success" color="var(--brand-600)" />
             </template>
           </van-cell>
           <van-cell 
@@ -313,7 +313,7 @@
             @click="setSortType('score')"
           >
             <template #right-icon>
-              <van-icon v-if="currentSortType === 'score'" name="success" color="#1989fa" />
+              <van-icon v-if="currentSortType === 'score'" name="success" color="var(--brand-600)" />
             </template>
           </van-cell>
           <van-cell 
@@ -322,7 +322,7 @@
             @click="setSortType('read_time')"
           >
             <template #right-icon>
-              <van-icon v-if="currentSortType === 'read_time'" name="success" color="#1989fa" />
+              <van-icon v-if="currentSortType === 'read_time'" name="success" color="var(--brand-600)" />
             </template>
           </van-cell>
           <van-cell 
@@ -331,7 +331,7 @@
             @click="setSortType('read_status')"
           >
             <template #right-icon>
-              <van-icon v-if="currentSortType === 'read_status'" name="success" color="#1989fa" />
+              <van-icon v-if="currentSortType === 'read_status'" name="success" color="var(--brand-600)" />
             </template>
           </van-cell>
         </van-cell-group>
@@ -1396,7 +1396,7 @@ onMounted(async () => {
 
 .comic-card.selected,
 .video-card.selected {
-  border-color: #1989fa;
+  border-color: var(--brand-600);
   box-shadow: 0 0 0 1px rgba(25, 137, 250, 0.25);
 }
 

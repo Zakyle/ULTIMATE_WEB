@@ -449,7 +449,7 @@ onMounted(loadOverview)
   width: 360px;
   height: 360px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(89, 160, 255, 0.24), transparent 68%);
+  background: radial-gradient(circle, rgb(var(--brand-rgb) / 0.24), transparent 68%);
   pointer-events: none;
 }
 
@@ -534,7 +534,7 @@ onMounted(loadOverview)
   padding: 16px;
   border-radius: 18px;
   border: 1px solid var(--border-soft);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.24), rgba(89, 160, 255, 0.08));
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.24), rgb(var(--brand-rgb) / 0.08));
 }
 
 .fact span {
@@ -630,7 +630,7 @@ onMounted(loadOverview)
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  box-shadow: 0 0 0 6px rgba(89, 160, 255, 0.08);
+  box-shadow: 0 0 0 6px rgb(var(--brand-rgb) / 0.08);
 }
 
 .module-percent {
@@ -686,8 +686,8 @@ onMounted(loadOverview)
 }
 
 .ranking-tabs button.active {
-  border-color: rgba(89, 160, 255, 0.5);
-  background: linear-gradient(135deg, rgba(89, 160, 255, 0.18), rgba(0, 168, 117, 0.08));
+  border-color: rgb(var(--brand-rgb) / 0.5);
+  background: linear-gradient(135deg, rgb(var(--brand-rgb) / 0.18), rgba(0, 168, 117, 0.08));
   color: var(--text-strong);
 }
 
@@ -736,7 +736,7 @@ onMounted(loadOverview)
 }
 
 .ranking-row:hover {
-  background: rgba(89, 160, 255, 0.08);
+  background: rgb(var(--brand-rgb) / 0.08);
 }
 
 .rank-index {

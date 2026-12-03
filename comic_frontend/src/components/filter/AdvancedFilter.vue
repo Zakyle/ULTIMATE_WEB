@@ -590,7 +590,7 @@ function handleClear() {
 }
 
 .selected-badge.success {
-  background: rgba(89, 160, 255, 0.18);
+  background: rgb(var(--brand-rgb) / 0.18);
   color: #8fc3ff;
 }
 
@@ -709,7 +709,7 @@ function handleClear() {
 }
 
 .tag-item.success {
-  background: rgba(89, 160, 255, 0.18);
+  background: rgb(var(--brand-rgb) / 0.18);
   color: #8fc3ff;
 }
 
@@ -749,7 +749,7 @@ function handleClear() {
 
 .search-input:focus {
   border-color: var(--brand-500);
-  box-shadow: 0 0 0 2px rgba(89, 160, 255, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--brand-rgb) / 0.2);
 }
 
 .filter-hint {

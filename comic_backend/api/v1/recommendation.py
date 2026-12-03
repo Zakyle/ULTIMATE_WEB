@@ -1,12 +1,13 @@
 from flask import Blueprint, Response, request, jsonify, send_file, stream_with_context
 from application.recommendation_app_service import RecommendationAppService
+from application.page_dimension_service import page_dimension_service
 from application.teledrive_app_service import (
     TeleDriveBridgeError,
     get_teledrive_app_service,
 )
 from infrastructure.logger import app_logger, error_logger
 from infrastructure.recommendation_cache_manager import recommendation_cache_manager
-from core.constants import COMIC_RECOMMENDATION_CACHE_DIR
+from core.constants import COMIC_RECOMMENDATION_CACHE_DIR, IMAGE_CACHE_MAX_AGE
 from core.utils import normalize_total_page
 from protocol.platform_meta import (
     build_platform_root_dir,
@@ -580,6 +581,25 @@ def download_to_cache():
         return error_response(500, "服务器内部错误")
 
 
+@recommendation_bp.route('/cache/page_dims', methods=['GET'])
+def get_cached_page_dims():
+    """返回已缓存页面的 [宽, 高]（按页码顺序，下标 = 页码 - 1），供阅读器预留占位。"""
+    try:
+        recommendation_id = request.args.get('recommendation_id')
+        if not recommendation_id:
+            return error_response(400, "缺少参数: recommendation_id")
+
+        if _get_teledrive_recommendation_pages(recommendation_id) is not None:
+            return success_response({"dims": []})
+
+        image_paths = recommendation_cache_manager.get_cached_image_paths(recommendation_id)
+        dims = page_dimension_service.get_dims(f"recommendation:{recommendation_id}", image_paths)
+        return success_response({"dims": dims})
+    except Exception as e:
+        error_logger.error(f"获取缓存页面宽高失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
 @recommendation_bp.route('/cache/image', methods=['GET'])
 def get_cached_image():
     """从缓存获取图片"""
@@ -600,7 +620,11 @@ def get_cached_image():
         image_path = recommendation_cache_manager.get_cached_page_path(recommendation_id, page_num)
         
         if image_path and os.path.exists(image_path):
-            return send_file(image_path, mimetype='image/jpeg')
+            ext = os.path.splitext(image_path)[1].lstrip('.').lower()
+            mimetype = 'image/jpeg' if ext in ('', 'jpg', 'jpeg') else f'image/{ext}'
+            response = send_file(image_path, mimetype=mimetype, conditional=True, etag=True)
+            response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+            return response
         else:
             return error_response(404, "图片不在缓存中")
             

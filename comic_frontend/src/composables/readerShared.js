@@ -112,3 +112,112 @@ export function updateViewportHeightCssVar(varName = '--reader-vh') {
   const height = getViewportHeight()
   documentRef.documentElement.style.setProperty(varName, `${height}px`)
 }
+
+/**
+ * 规范化后端返回的页面宽高：[[w, h] | null, ...] -> [{ w, h } | null, ...]
+ * 长度与 expectedTotal 不一致时视为过期数据，返回空数组。
+ */
+export function normalizePageDims(rawDims, expectedTotal) {
+  if (!Array.isArray(rawDims) || rawDims.length === 0) return []
+  if (Number.isFinite(expectedTotal) && expectedTotal > 0 && rawDims.length !== expectedTotal) return []
+  return rawDims.map((item) => {
+    if (!Array.isArray(item) || item.length < 2) return null
+    const w = Number(item[0])
+    const h = Number(item[1])
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
+    return { w, h }
+  })
+}
+
+/** 页面占位样式：把宽高写成 CSS 变量，由阅读器样式计算出与真实图片一致的尺寸 */
+export function buildPagePlaceholderStyle(dims) {
+  if (!dims) return undefined
+  return { '--page-w': dims.w, '--page-h': dims.h }
+}
+
+/** 给 promise 加超时，超时返回 fallback（原 promise 仍会继续执行） */
+export function withTimeout(promise, ms, fallback) {
+  return new Promise((resolve) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolve(fallback)
+    }, ms)
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      },
+      () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(fallback)
+      }
+    )
+  })
+}
+
+/**
+ * 用 IntersectionObserver 记录当前在可视区内的页面（按 data-display-index），
+ * 让"当前页"计算只需检查可见页附近的少数元素，而不是每帧遍历所有页面。
+ */
+export function createVisiblePageTracker() {
+  let observer = null
+  const visible = new Set()
+
+  const disconnect = () => {
+    if (observer) observer.disconnect()
+    observer = null
+    visible.clear()
+  }
+
+  const observe = (container, elements) => {
+    disconnect()
+    const win = typeof window !== 'undefined' ? window : null
+    if (!container || !win || typeof win.IntersectionObserver !== 'function') return false
+    observer = new win.IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const index = Number(entry.target?.dataset?.displayIndex)
+          if (!Number.isFinite(index)) continue
+          if (entry.isIntersecting) {
+            visible.add(index)
+          } else {
+            visible.delete(index)
+          }
+        }
+      },
+      { root: container, threshold: 0 }
+    )
+    for (const element of elements || []) {
+      observer.observe(element)
+    }
+    return true
+  }
+
+  /**
+   * 返回需要精确测量的页面下标（升序）；观察器未就绪或无可见页时返回 null，调用方应全量扫描。
+   * 每个可见页向前后各扩展 radius 页，以覆盖观察器回调比滚动晚一帧的情况。
+   */
+  const getCandidateIndices = (total, extraIndices = [], radius = 2) => {
+    if (!observer || visible.size === 0 || total <= 0) return null
+    const result = new Set()
+    const addAround = (center) => {
+      for (let offset = -radius; offset <= radius; offset += 1) {
+        const index = center + offset
+        if (index >= 0 && index < total) result.add(index)
+      }
+    }
+    visible.forEach(addAround)
+    for (const index of extraIndices) {
+      if (Number.isFinite(index)) addAround(index)
+    }
+    return Array.from(result).sort((a, b) => a - b)
+  }
+
+  return { observe, disconnect, getCandidateIndices }
+}

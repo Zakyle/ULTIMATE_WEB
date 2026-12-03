@@ -70,7 +70,7 @@
 
     <!-- Content Area -->
     <div class="content-area">
-      <van-loading v-if="isLoading" class="loading-center" />
+      <MediaGridSkeleton v-if="isLoading" />
       
       <EmptyState 
         v-else-if="displayItems.length === 0" 
@@ -148,7 +148,7 @@
           @click="setViewMode(option.value)"
         >
           <template #right-icon>
-            <van-icon v-if="mediaViewMode === option.value" name="success" color="#1989fa" />
+            <van-icon v-if="mediaViewMode === option.value" name="success" color="var(--brand-600)" />
           </template>
         </van-cell>
       </div>
@@ -249,6 +249,7 @@ import AppPagination from '@/components/common/AppPagination.vue'
 import AdvancedFilter from '@/components/filter/AdvancedFilter.vue'
 import ContentOrderEditor from '@/components/common/ContentOrderEditor.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import MediaGridSkeleton from '@/components/common/MediaGridSkeleton.vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { useDevice } from '@/composables/useDevice'
 import { usePersistentPage } from '@/composables/useClientPagination'
@@ -1190,16 +1191,22 @@ onMounted(async () => {
   padding: 0;
   background: transparent;
   --van-search-background: transparent;
-  --van-search-content-background: var(--surface-1);
+  --van-search-content-background: var(--surface-sunken);
   --van-field-input-text-color: var(--text-primary);
 }
 
 .toolbar-search :deep(.van-search__content) {
   height: 40px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: var(--surface-1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.02);
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--surface-sunken);
+  box-shadow: none;
+}
+
+.toolbar-search :deep(.van-search__content:focus-within) {
+  border-color: rgb(var(--brand-rgb) / 0.45);
+  background: var(--surface-3);
+  box-shadow: var(--focus-ring);
 }
 
 .toolbar-search :deep(.van-cell),
@@ -1239,7 +1246,7 @@ onMounted(async () => {
 }
 
 .toolbar-search-clear:hover {
-  background: rgba(89, 160, 255, 0.1);
+  background: rgb(var(--brand-rgb) / 0.1);
   color: var(--text-secondary);
 }
 
@@ -1257,9 +1264,11 @@ onMounted(async () => {
 
 .active-filters :deep(.van-tag) {
   border-radius: 999px;
-  border: 1px solid rgba(47, 116, 255, 0.24);
-  background: rgba(47, 116, 255, 0.08);
-  color: var(--brand-700);
+  border: 0;
+  padding: 3px 6px 3px 10px;
+  background: var(--brand-soft);
+  color: var(--brand-600);
+  font-weight: 600;
 }
 
 .custom-sort-banner {
@@ -1296,17 +1305,18 @@ onMounted(async () => {
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: 62px;
-  background: var(--surface-2);
+  bottom: 18px;
+  background: var(--layout-tabbar-bg);
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  padding: 10px 14px;
+  border-radius: 18px;
+  padding: 10px 12px 10px 18px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 14px;
-  box-shadow: 0 14px 26px rgba(17, 27, 45, 0.14);
-  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: saturate(1.8) blur(24px);
+  -webkit-backdrop-filter: saturate(1.8) blur(24px);
   z-index: 101;
 }
 
@@ -1376,7 +1386,7 @@ onMounted(async () => {
   }
 
   .manage-bar {
-    bottom: 58px;
+    bottom: calc(var(--mobile-tabbar-offset, 0px) + 8px);
     padding: 10px 12px;
     align-items: stretch;
     flex-direction: column;

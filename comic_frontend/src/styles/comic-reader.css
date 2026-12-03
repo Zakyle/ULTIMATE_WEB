@@ -1,0 +1,416 @@
+/* 本地漫画阅读器 / 预览库阅读器共用样式（两个页面以 <style scoped src> 引入） */
+.comic-reader {
+  position: relative;
+  background: #000;
+  overflow: hidden;
+}
+
+.comic-reader.reader-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+}
+
+.loading, .error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  background: #000;
+}
+
+.reader-content {
+  height: var(--reader-vh, 100dvh);
+  overflow: hidden;
+  position: relative;
+}
+
+.reader-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1100;
+}
+
+.mode-switch {
+  color: #fff;
+  font-size: 14px;
+  padding: 4px 12px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mode-switch:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.left-right-mode {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  will-change: scroll-position, transform;
+}
+
+.left-right-mode::-webkit-scrollbar {
+  display: none;
+}
+
+.left-right-mode.single-page-mode {
+  scroll-snap-type: none;
+}
+
+.left-right-mode.single-page-mode .page-track-horizontal {
+  width: 100%;
+  min-width: 100%;
+}
+
+.left-right-mode.single-page-mode .page {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+}
+
+.page-track {
+  will-change: transform;
+}
+
+.page-track-horizontal {
+  display: flex;
+  align-items: center;
+  min-height: 100%;
+  width: max-content;
+}
+
+.page-track-vertical {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  min-height: 100%;
+}
+
+.page {
+  flex: 0 0 auto;
+  width: auto;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.page + .page {
+  margin-left: -1px;
+}
+
+.comic-image {
+  max-width: 100%;
+  max-height: none;
+  width: 100%;
+  height: auto;
+  object-fit: cover;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  cursor: grab;
+  image-rendering: -webkit-optimize-quality;
+  image-rendering: high-quality;
+}
+
+.left-right-mode .comic-image {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.up-down-mode .comic-image {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: var(--reader-vh, 100dvh);
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+.comic-image:active {
+  cursor: grabbing;
+}
+
+/*
+ * 图片未加载时按真实宽高占位（--page-w / --page-h 由后端 page_dims 提供），
+ * 计算规则与上面加载后的 max-width / max-height 约束一致，加载前后尺寸不变、页面不跳动。
+ */
+.comic-image.is-placeholder {
+  aspect-ratio: var(--page-w) / var(--page-h);
+  height: auto;
+  max-height: none;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.up-down-mode .comic-image.is-placeholder,
+.left-right-mode.single-page-mode .comic-image.is-placeholder {
+  width: min(
+    calc(var(--page-w) * 1px),
+    100%,
+    calc(var(--reader-vh, 100dvh) * var(--page-w) / var(--page-h))
+  );
+}
+
+.left-right-mode:not(.single-page-mode) .comic-image.is-placeholder {
+  width: auto;
+  height: min(calc(var(--page-h) * 1px), 100%);
+}
+
+.up-down-mode {
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  will-change: scroll-position, transform;
+}
+
+.up-down-mode::-webkit-scrollbar {
+  display: none;
+}
+
+.up-down-mode.single-page-mode {
+  scroll-snap-type: none;
+}
+
+.up-down-mode.single-page-mode .page-track-vertical {
+  min-height: 100%;
+}
+
+.up-down-mode.single-page-mode .up-down-page {
+  min-height: var(--reader-vh, 100dvh);
+  height: var(--reader-vh, 100dvh);
+  align-items: center;
+  justify-content: center;
+}
+
+.up-down-page {
+  width: 100%;
+  height: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: #000;
+  margin: 0;
+  padding: 0;
+  line-height: 0;
+  font-size: 0;
+  border: none;
+  outline: none;
+}
+
+.up-down-page + .up-down-page {
+  margin-top: -1px;
+}
+
+.left-right-mode.single-page-mode .page + .page,
+.up-down-mode.single-page-mode .up-down-page + .up-down-page {
+  margin: 0;
+}
+
+.left-right-mode.single-page-mode .comic-image,
+.up-down-mode.single-page-mode .comic-image {
+  margin: 0 auto;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+/* 手机端缩放覆盖层 */
+.zoom-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.zoom-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform 0.1s ease;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.zoom-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 40px;
+  height: 40px;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  cursor: pointer;
+  z-index: 101;
+}
+
+.zoom-info {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  padding: 5px 15px;
+  border-radius: 15px;
+  font-size: 14px;
+  z-index: 101;
+}
+
+/* 电脑端缩放提示 */
+.desktop-zoom-info {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  padding: 8px 20px;
+  border-radius: 20px;
+  font-size: 14px;
+  z-index: 100;
+  pointer-events: none;
+}
+
+.control-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(0, 0, 0, 0.9);
+  color: #fff;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 1000;
+}
+
+.progress-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.page-indicator {
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.progress-slider-container {
+  width: 100%;
+  padding: 0 5px;
+}
+
+.progress-slider {
+  width: 100%;
+  height: 24px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.progress-slider::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 2px;
+}
+
+.progress-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  background: var(--brand-600);
+  border-radius: 50%;
+  margin-top: -8px;
+  cursor: pointer;
+}
+
+.progress-slider::-moz-range-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 2px;
+}
+
+.progress-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  background: var(--brand-600);
+  border-radius: 50%;
+  cursor: pointer;
+  border: none;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--brand-600);
+  border-radius: 2px;
+  transition: width 0.1s ease;
+}
+
+.actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.mode-btn {
+  min-width: 60px;
+}
+
+@media (max-width: 768px) {
+  .actions {
+    gap: 6px;
+  }
+  
+  .actions .van-button {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}

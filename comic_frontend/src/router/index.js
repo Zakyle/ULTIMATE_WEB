@@ -248,9 +248,6 @@ const router = createRouter({
 let authChecked = false
 
 router.beforeEach(async (to, from, next) => {
-  if (to.meta.title) {
-    setDocumentTitle(`${to.meta.title} - Ultimate`)
-  }
 
   const authStore = useAuthStore()
 
@@ -312,6 +309,29 @@ router.beforeEach(async (to, from, next) => {
   // 已经登录过（无论成功失败）→ 允许访问
   // 成功 → normal 模式，失败 → private 模式（隐私保护）
   next()
+})
+
+// 标题在导航真正完成后再更新，避免导航失败时标题与页面不一致
+router.afterEach((to, from, failure) => {
+  if (!failure && to.meta.title) {
+    setDocumentTitle(`${to.meta.title} - Ultimate`)
+  }
+})
+
+// 升级后旧页面引用的分块已被删除：动态 import 失败时整页刷新一次到目标地址
+const CHUNK_RELOAD_KEY = 'ULTIMATE_CHUNK_RELOAD_AT'
+const CHUNK_ERROR_PATTERN = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk .* failed/i
+
+router.onError((error, to) => {
+  if (!CHUNK_ERROR_PATTERN.test(String(error?.message || ''))) return
+  try {
+    const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
+    if (Date.now() - lastReload < 10000) return
+    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+  } catch (_) {
+    // sessionStorage 不可用时仍然尝试刷新一次
+  }
+  window.location.assign(to?.fullPath || window.location.href)
 })
 
 export default router

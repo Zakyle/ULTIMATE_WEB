@@ -533,7 +533,7 @@ onUnmounted(() => {
 }
 
 .task-card.active {
-  border-color: rgba(47, 116, 255, 0.24);
+  border-color: rgb(var(--brand-rgb) / 0.24);
 }
 
 .task-card.completed {
@@ -605,7 +605,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   font-size: 13px;
   font-weight: 600;
-  color: #2f74ff;
+  color: var(--brand-600);
 }
 
 .progress-count {

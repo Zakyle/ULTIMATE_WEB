@@ -28,9 +28,7 @@ class RecommendationJsonRepository(JsonRepositoryBatchMixin[Recommendation], Rec
     
     def get_by_id(self, recommendation_id: str) -> Optional[Recommendation]:
         """根据ID获取推荐漫画"""
-        data = self._storage.read()
-        recommendations = data.get("recommendations", [])
-        rec_data = next((r for r in recommendations if r["id"] == recommendation_id), None)
+        rec_data = self._storage.find_item("recommendations", recommendation_id)
         return Recommendation.from_dict(rec_data) if rec_data else None
     
     def get_all(self) -> List[Recommendation]:

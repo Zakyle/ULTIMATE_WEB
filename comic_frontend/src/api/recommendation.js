@@ -331,6 +331,19 @@ export const recommendationApi = {
    * @param {string} recommendationId - 漫画ID
    * @returns {Promise}
    */
+  /**
+   * 获取已缓存页面宽高（下标 = 页码 - 1），用于阅读器预留占位
+   * @param {string} recommendationId - 漫画ID
+   * @returns {Promise}
+   */
+  getCachedPageDims: (recommendationId, options = {}) => {
+    return request.get('/v1/recommendation/cache/page_dims', {
+      params: { recommendation_id: recommendationId },
+      silentToast: true,
+      ...options
+    })
+  },
+
   getCacheStatus: (recommendationId) => {
     return request.get('/v1/recommendation/cache/status', {
       params: { recommendation_id: recommendationId }

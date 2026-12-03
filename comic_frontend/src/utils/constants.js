@@ -20,6 +20,14 @@ export const BACKGROUND = {
   EYE_PROTECTION: 'eye_protection'
 }
 
+// 应用界面主题（与阅读页背景色相互独立）
+export const APP_THEME = {
+  SYSTEM: 'system',
+  LIGHT: 'light',
+  DARK: 'dark',
+  SEPIA: 'sepia'
+}
+
 // 背景色对应的颜色值
 export const BACKGROUND_COLORS = {
   [BACKGROUND.WHITE]: '#ffffff',
@@ -32,6 +40,7 @@ export const BACKGROUND_COLORS = {
 export const DEFAULT_CONFIG = {
   PAGE_MODE: PAGE_MODE.UP_DOWN,
   BACKGROUND: BACKGROUND.WHITE,
+  APP_THEME: APP_THEME.SYSTEM,
   AUTO_HIDE_TOOLBAR: true,
   SHOW_PAGE_NUMBER: true,
   AUTO_DOWNLOAD_PREVIEW_IMPORT_ASSETS: false,

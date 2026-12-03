@@ -344,12 +344,8 @@ class SoftRefComicReader:
         return password or None
 
     def _get_raw_comic_record(self, comic_id: str) -> Optional[Dict[str, Any]]:
-        data = self._db_storage.read_document()
-        comics = data.get("comics", []) if isinstance(data, dict) else []
-        for item in comics:
-            if str((item or {}).get("id", "")) == str(comic_id):
-                return item if isinstance(item, dict) else None
-        return None
+        # 每次读图片都会调用：用快照 + id 索引查找，避免整库解析
+        return self._db_storage.find_item(comic_id)
 
     def is_soft_ref_comic(self, comic_id: str) -> bool:
         item = self._get_raw_comic_record(comic_id)

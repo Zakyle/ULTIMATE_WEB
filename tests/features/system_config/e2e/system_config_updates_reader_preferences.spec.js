@@ -18,7 +18,8 @@ test("system config updates reader preferences including single-page mode", asyn
 
   await page.locator(".select-row", { hasText: "默认背景色" }).click();
   await page.getByText("护眼色背景").click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "sepia");
+  // 界面主题已与阅读背景色解耦（主题由侧边栏主题按钮单独切换），这里只校验背景色本身被保存
+  await expect(page.locator(".select-row", { hasText: "默认背景色" })).toContainText("护眼");
 
   const singlePageSwitch = page
     .locator(".van-cell", { hasText: "单页浏览" })

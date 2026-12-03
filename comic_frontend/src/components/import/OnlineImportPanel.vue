@@ -391,9 +391,9 @@ onMounted(() => {
 }
 
 .option-card.active {
-  border-color: rgba(47, 116, 255, 0.5);
-  background: rgba(89, 160, 255, 0.14);
-  box-shadow: 0 12px 20px rgba(47, 116, 255, 0.12);
+  border-color: rgb(var(--brand-rgb) / 0.5);
+  background: rgb(var(--brand-rgb) / 0.14);
+  box-shadow: 0 12px 20px rgb(var(--brand-rgb) / 0.12);
 }
 
 .option-card-title {

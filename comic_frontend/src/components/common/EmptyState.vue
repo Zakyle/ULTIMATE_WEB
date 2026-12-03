@@ -1,8 +1,14 @@
 <template>
-  <div class="empty-state" :class="{ 'compact': compact }">
-    <div class="empty-icon">{{ icon }}</div>
+  <div class="empty-state" :class="{ compact }">
+    <div class="empty-visual" aria-hidden="true">
+      <div class="empty-glow" />
+      <div class="empty-icon">
+        <span v-if="icon" class="empty-emoji">{{ icon }}</span>
+        <AppIcon v-else name="inbox" :size="compact ? 24 : 30" :stroke-width="1.6" />
+      </div>
+    </div>
     <h3 class="empty-title">{{ title }}</h3>
-    <p class="empty-description">{{ description }}</p>
+    <p v-if="description" class="empty-description">{{ description }}</p>
     <div v-if="$slots.action" class="empty-action">
       <slot name="action"></slot>
     </div>
@@ -10,10 +16,13 @@
 </template>
 
 <script setup>
+import AppIcon from '@/components/common/AppIcon.vue'
+
 defineProps({
+  // 传入 emoji / 文字时直接显示；默认使用线性图标
   icon: {
     type: String,
-    default: '📭'
+    default: ''
   },
   title: {
     type: String,
@@ -36,53 +45,101 @@ defineProps({
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60px 20px;
+  padding: 72px 24px;
   text-align: center;
+  animation: emptyIn 520ms var(--ease-out) both;
 }
 
 .empty-state.compact {
-  padding: 30px 20px;
+  padding: 32px 20px;
+}
+
+.empty-visual {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.empty-glow {
+  position: absolute;
+  inset: -18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--brand-rgb) / 0.16) 0%, transparent 70%);
 }
 
 .empty-icon {
-  font-size: 64px;
-  margin-bottom: 16px;
-  opacity: 0.6;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--border-soft);
+  border-radius: 22px;
+  background: var(--surface-3);
+  color: var(--brand-600);
+  box-shadow: var(--shadow-md);
+  transform: rotate(-4deg);
 }
 
-.empty-state.compact .empty-icon {
-  font-size: 40px;
-  margin-bottom: 12px;
+.compact .empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+}
+
+.empty-emoji {
+  font-size: 30px;
+  line-height: 1;
+}
+
+.compact .empty-emoji {
+  font-size: 22px;
+}
+
+.compact .empty-visual {
+  margin-bottom: 14px;
 }
 
 .empty-title {
-  margin: 0 0 8px;
-  font-size: 18px;
-  font-weight: 600;
+  margin: 0 0 6px;
   color: var(--text-strong);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
-.empty-state.compact .empty-title {
-  font-size: 16px;
+.compact .empty-title {
+  font-size: 15px;
 }
 
 .empty-description {
+  max-width: 320px;
   margin: 0;
-  font-size: 14px;
   color: var(--text-tertiary);
-  max-width: 300px;
+  font-size: 13.5px;
   line-height: 1.6;
 }
 
-.empty-state.compact .empty-description {
-  font-size: 13px;
+.compact .empty-description {
+  font-size: 12.5px;
 }
 
 .empty-action {
   margin-top: 20px;
 }
 
-.empty-state.compact .empty-action {
+.compact .empty-action {
   margin-top: 12px;
+}
+
+@keyframes emptyIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 </style>

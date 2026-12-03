@@ -1,19 +1,22 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import {
+  APP_THEME,
   DEFAULT_CONFIG,
   PAGE_MODE,
   BACKGROUND,
   LIST_PAGE_SIZE_OPTIONS,
   STORAGE_KEYS
 } from '@/utils'
-import { getDocumentElement } from '@/runtime/browser'
+import { getDocumentElement, getWindow } from '@/runtime/browser'
 import { getItem, setItem } from '@/utils/storage'
 import { configApi } from '@/api'
 
 export const useConfigStore = defineStore('config', () => {
   const defaultPageMode = ref(DEFAULT_CONFIG.PAGE_MODE)
   const defaultBackground = ref(DEFAULT_CONFIG.BACKGROUND)
+  // 应用界面主题：只保存在本机（不同设备可以各自选择），不再跟随阅读页背景色
+  const appTheme = ref(DEFAULT_CONFIG.APP_THEME)
   const autoHideToolbar = ref(DEFAULT_CONFIG.AUTO_HIDE_TOOLBAR)
   const showPageNumber = ref(DEFAULT_CONFIG.SHOW_PAGE_NUMBER)
   const autoDownloadPreviewImportAssets = ref(DEFAULT_CONFIG.AUTO_DOWNLOAD_PREVIEW_IMPORT_ASSETS)
@@ -53,23 +56,59 @@ export const useConfigStore = defineStore('config', () => {
     return DEFAULT_CONFIG.LIST_PAGE_SIZE
   }
 
-  const resolveTheme = (background) => {
-    const normalized = normalizeBackground(background)
-    if (normalized === BACKGROUND.DARK) return 'dark'
-    if (normalized === BACKGROUND.SEPIA) return 'sepia'
-    return 'light'
+  const normalizeAppTheme = (theme) => {
+    if (Object.values(APP_THEME).includes(theme)) {
+      return theme
+    }
+    return DEFAULT_CONFIG.APP_THEME
   }
 
-  const applyAppTheme = (background = defaultBackground.value) => {
+  // 旧版本中界面主题由阅读背景色决定；升级时据此推断，保证老用户升级后外观不变
+  const legacyThemeFromBackground = (background) => {
+    const normalized = normalizeBackground(background)
+    if (normalized === BACKGROUND.DARK) return APP_THEME.DARK
+    if (normalized === BACKGROUND.SEPIA) return APP_THEME.SEPIA
+    return APP_THEME.LIGHT
+  }
+
+  let systemDarkQuery = null
+  const getSystemDarkQuery = () => {
+    if (systemDarkQuery) return systemDarkQuery
+    const win = getWindow()
+    if (!win || typeof win.matchMedia !== 'function') return null
+    systemDarkQuery = win.matchMedia('(prefers-color-scheme: dark)')
+    const onSystemThemeChange = () => {
+      if (appTheme.value === APP_THEME.SYSTEM) applyAppTheme()
+    }
+    if (typeof systemDarkQuery.addEventListener === 'function') {
+      systemDarkQuery.addEventListener('change', onSystemThemeChange)
+    } else if (typeof systemDarkQuery.addListener === 'function') {
+      systemDarkQuery.addListener(onSystemThemeChange)
+    }
+    return systemDarkQuery
+  }
+
+  const resolveTheme = () => {
+    const theme = normalizeAppTheme(appTheme.value)
+    if (theme === APP_THEME.SYSTEM) {
+      return getSystemDarkQuery()?.matches ? 'dark' : 'light'
+    }
+    return theme
+  }
+
+  // 参数仅为兼容旧调用方保留，主题只由 appTheme 决定
+  const applyAppTheme = () => {
     const rootElement = getDocumentElement()
     if (!rootElement) return
-    const theme = resolveTheme(background)
+    const theme = resolveTheme()
     rootElement.setAttribute('data-theme', theme)
+    rootElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light'
   }
 
   const config = computed(() => ({
     defaultPageMode: defaultPageMode.value,
     defaultBackground: defaultBackground.value,
+    appTheme: appTheme.value,
     autoHideToolbar: autoHideToolbar.value,
     showPageNumber: showPageNumber.value,
     autoDownloadPreviewImportAssets: autoDownloadPreviewImportAssets.value,
@@ -109,12 +148,15 @@ export const useConfigStore = defineStore('config', () => {
   function loadConfig() {
     const saved = getItem(STORAGE_KEYS.CONFIG, null)
     if (!saved) {
-      applyAppTheme(DEFAULT_CONFIG.BACKGROUND)
+      applyAppTheme()
       return
     }
 
     defaultPageMode.value = normalizePageMode(saved.defaultPageMode ?? DEFAULT_CONFIG.PAGE_MODE)
     defaultBackground.value = normalizeBackground(saved.defaultBackground ?? DEFAULT_CONFIG.BACKGROUND)
+    appTheme.value = saved.appTheme
+      ? normalizeAppTheme(saved.appTheme)
+      : legacyThemeFromBackground(defaultBackground.value)
     autoHideToolbar.value = saved.autoHideToolbar ?? DEFAULT_CONFIG.AUTO_HIDE_TOOLBAR
     showPageNumber.value = saved.showPageNumber ?? DEFAULT_CONFIG.SHOW_PAGE_NUMBER
     autoDownloadPreviewImportAssets.value = (
@@ -136,7 +178,7 @@ export const useConfigStore = defineStore('config', () => {
       saved.left_right_reading_reversed ??
       DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED
     )
-    applyAppTheme(defaultBackground.value)
+    applyAppTheme()
   }
 
   async function loadConfigFromServer() {
@@ -172,7 +214,6 @@ export const useConfigStore = defineStore('config', () => {
       )
       debugMode.value = Boolean(serverConfig.debug_mode ?? DEFAULT_CONFIG.DEBUG_MODE)
       saveConfig()
-      applyAppTheme(defaultBackground.value)
       return true
     } catch (error) {
       console.error('[Config] load config from server failed:', error)
@@ -215,10 +256,16 @@ export const useConfigStore = defineStore('config', () => {
     setPageMode(newMode)
   }
 
+  // 只影响阅读页背景，不再改变整个应用的界面主题（界面主题见 setAppTheme）
   function setBackground(background) {
     defaultBackground.value = normalizeBackground(background)
     saveConfig()
-    applyAppTheme(defaultBackground.value)
+  }
+
+  function setAppTheme(theme) {
+    appTheme.value = normalizeAppTheme(theme)
+    saveConfig()
+    applyAppTheme()
   }
 
   function toggleBackground() {
@@ -266,6 +313,7 @@ export const useConfigStore = defineStore('config', () => {
   async function resetConfig() {
     defaultPageMode.value = DEFAULT_CONFIG.PAGE_MODE
     defaultBackground.value = DEFAULT_CONFIG.BACKGROUND
+    appTheme.value = DEFAULT_CONFIG.APP_THEME
     autoHideToolbar.value = DEFAULT_CONFIG.AUTO_HIDE_TOOLBAR
     showPageNumber.value = DEFAULT_CONFIG.SHOW_PAGE_NUMBER
     autoDownloadPreviewImportAssets.value = DEFAULT_CONFIG.AUTO_DOWNLOAD_PREVIEW_IMPORT_ASSETS
@@ -275,7 +323,7 @@ export const useConfigStore = defineStore('config', () => {
     leftRightReadingReversed.value = DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED
     debugMode.value = DEFAULT_CONFIG.DEBUG_MODE
     saveConfig()
-    applyAppTheme(defaultBackground.value)
+    applyAppTheme()
     await saveConfigToServer()
   }
 
@@ -285,6 +333,9 @@ export const useConfigStore = defineStore('config', () => {
     }
     if (newConfig.defaultBackground !== undefined) {
       setBackground(newConfig.defaultBackground)
+    }
+    if (newConfig.appTheme !== undefined) {
+      setAppTheme(newConfig.appTheme)
     }
     if (newConfig.autoHideToolbar !== undefined) {
       setAutoHideToolbar(newConfig.autoHideToolbar)
@@ -315,6 +366,7 @@ export const useConfigStore = defineStore('config', () => {
   return {
     defaultPageMode,
     defaultBackground,
+    appTheme,
     autoHideToolbar,
     showPageNumber,
     autoDownloadPreviewImportAssets,
@@ -340,6 +392,7 @@ export const useConfigStore = defineStore('config', () => {
     setPageMode,
     togglePageMode,
     setBackground,
+    setAppTheme,
     toggleBackground,
     setAutoHideToolbar,
     setShowPageNumber,

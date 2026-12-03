@@ -11,14 +11,14 @@ import request from './request'
 const SYNC_APPLY_TIMEOUT_MS = 180000
 
 export const librarySyncApi = {
-  listPlugins() {
-    return request.get('/v1/library-sync/plugins')
+  listPlugins(options = {}) {
+    return request.get('/v1/library-sync/plugins', options)
   },
   preview(pluginId) {
     return request.post('/v1/library-sync/preview', { plugin_id: pluginId }, { timeout: SYNC_APPLY_TIMEOUT_MS })
   },
-  apply(pluginId) {
-    return request.post('/v1/library-sync/apply', { plugin_id: pluginId }, { timeout: SYNC_APPLY_TIMEOUT_MS })
+  apply(pluginId, options = {}) {
+    return request.post('/v1/library-sync/apply', { plugin_id: pluginId }, { timeout: SYNC_APPLY_TIMEOUT_MS, ...options })
   }
 }
 

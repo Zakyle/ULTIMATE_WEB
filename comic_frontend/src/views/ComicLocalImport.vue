@@ -1047,7 +1047,7 @@ watch(
 .hero-steps span {
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(89, 160, 255, 0.15);
+  background: rgb(var(--brand-rgb) / 0.15);
   color: var(--brand-700);
   font-size: 12px;
 }
@@ -1101,7 +1101,7 @@ watch(
 }
 
 .mode-btn.active {
-  background: linear-gradient(140deg, rgba(89, 160, 255, 0.2), rgba(63, 132, 234, 0.12));
+  background: linear-gradient(140deg, rgb(var(--brand-rgb) / 0.2), rgb(var(--brand-rgb) / 0.12));
   color: var(--brand-700);
 }
 
@@ -1255,7 +1255,7 @@ watch(
 }
 
 .mark-mode-btn.active {
-  background: linear-gradient(140deg, rgba(89, 160, 255, 0.24), rgba(63, 132, 234, 0.1));
+  background: linear-gradient(140deg, rgb(var(--brand-rgb) / 0.24), rgb(var(--brand-rgb) / 0.1));
   color: var(--brand-700);
 }
 
@@ -1269,11 +1269,11 @@ watch(
 }
 
 .tree-row:hover {
-  background: rgba(89, 160, 255, 0.1);
+  background: rgb(var(--brand-rgb) / 0.1);
 }
 
 .tree-row.selected {
-  background: rgba(89, 160, 255, 0.2);
+  background: rgb(var(--brand-rgb) / 0.2);
   border-right: 2px solid var(--brand-600);
 }
 

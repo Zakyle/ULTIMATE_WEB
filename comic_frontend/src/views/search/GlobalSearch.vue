@@ -614,7 +614,7 @@ onBeforeUnmount(saveScrollTop)
   display: flex;
   gap: 8px;
   padding: 5px 10px;
-  background: rgba(89, 160, 255, 0.16);
+  background: rgb(var(--brand-rgb) / 0.16);
   border-radius: 999px;
 }
 
@@ -693,12 +693,12 @@ onBeforeUnmount(saveScrollTop)
 
 .remote-result-card:hover {
   transform: translateY(-3px);
-  border-color: rgba(47, 116, 255, 0.32);
+  border-color: rgb(var(--brand-rgb) / 0.32);
   box-shadow: 0 18px 34px rgba(22, 44, 84, 0.16);
 }
 
 .remote-result-card.selected {
-  box-shadow: 0 0 0 2px rgba(47, 116, 255, 0.6);
+  box-shadow: 0 0 0 2px rgb(var(--brand-rgb) / 0.6);
 }
 
 .card-cover {

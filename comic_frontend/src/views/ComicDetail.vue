@@ -25,14 +25,23 @@
       </template>
     </van-nav-bar>
     
-    <van-loading v-if="isLoading" type="spinner" color="#1989fa" />
+    <div v-if="isLoading" class="detail-skeleton" aria-busy="true">
+      <div class="ui-skeleton detail-skeleton__cover" />
+      <div class="detail-skeleton__lines">
+        <div class="ui-skeleton detail-skeleton__line" style="width: 62%; height: 26px" />
+        <div class="ui-skeleton detail-skeleton__line" style="width: 30%" />
+        <div class="ui-skeleton detail-skeleton__line" style="width: 46%" />
+        <div class="ui-skeleton detail-skeleton__line" style="width: 180px; height: 44px; border-radius: 12px; margin-top: 24px" />
+      </div>
+    </div>
     
     <div v-else-if="!comic" class="empty">
       <van-empty :description="emptyDescription" />
     </div>
     
     <div v-else class="detail-content">
-      <div class="cover-section">
+      <div class="cover-section" :style="{ '--hero-cover': coverUrl ? `url(&quot;${coverUrl}&quot;)` : 'none' }">
+        <div class="hero-backdrop" aria-hidden="true" />
         <div class="cover-main">
           <div class="cover-wrapper">
             <van-image 
@@ -89,10 +98,16 @@
             </div>
             
             <div v-if="!isThirdPartyMode" class="stats">
-              <span class="stat-item">ID: {{ comic.id }}</span>
-              <span class="stat-item">总页数: {{ comic.total_page }}</span>
-              <span class="stat-item">进度: {{ comic.current_page }}/{{ comic.total_page }}</span>
-              <span class="stat-item">{{ progressPercent }}%</span>
+              <span class="stat-item stat-item--mono">{{ comic.id }}</span>
+              <span class="stat-item">{{ comic.total_page }} 页</span>
+              <span class="stat-item">已读 {{ comic.current_page }}/{{ comic.total_page }}</span>
+            </div>
+
+            <div v-if="!isThirdPartyMode" class="hero-progress" :title="`阅读进度 ${progressPercent}%`">
+              <div class="hero-progress__track">
+                <div class="hero-progress__bar" :style="{ width: `${progressPercent}%` }" />
+              </div>
+              <span class="hero-progress__text">{{ progressPercent }}%</span>
             </div>
 
             <div v-if="!isThirdPartyMode && comicStoragePath" class="storage-path-row" :title="comicStoragePath">
@@ -117,6 +132,52 @@
               @change="handleScoreChange"
               class="score-rate"
             />
+          </div>
+        </div>
+
+        <div class="action-section hero-actions">
+          <template v-if="isThirdPartyMode">
+            <van-button type="primary" size="large" @click="startThirdPartyReading" :disabled="!comic.image_urls || comic.image_urls.length === 0" class="read-button">
+              在线阅读
+            </van-button>
+            <van-button plain size="large" @click="handleThirdPartyImport" :loading="importing">
+              导入到本地
+            </van-button>
+          </template>
+          <van-button v-else type="primary" size="large" @click="startReading" class="read-button">
+            <span class="read-button__inner">
+              <AppIcon name="play" :size="14" />
+              {{ comic.current_page > 1 ? `继续阅读 · 第 ${comic.current_page} 页` : '开始阅读' }}
+            </span>
+          </van-button>
+          <div v-if="!isThirdPartyMode" class="detail-action-strip">
+            <van-button
+              size="small"
+              plain
+              class="favorite-action"
+              :class="{ 'is-active': isFavorited }"
+              :icon="isFavorited ? 'star' : 'star-o'"
+              :loading="favoriteLoading"
+              @click="handleToggleFavorite"
+            >
+              {{ isFavorited ? '已收藏' : '收藏' }}
+            </van-button>
+            <van-button size="small" plain icon="records-o" @click="openListManager">
+              加入清单
+            </van-button>
+            <van-button
+              v-if="visionDraftAvailable"
+              size="small"
+              plain
+              icon="photograph"
+              :loading="visionDrafting"
+              @click="handleVisionDraft"
+            >
+              识图补全
+            </van-button>
+            <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
+              删除
+            </van-button>
           </div>
         </div>
       </div>
@@ -253,46 +314,6 @@
         @change="onPreviewChange"
       />
       
-      <div class="action-section">
-        <template v-if="isThirdPartyMode">
-          <van-button type="primary" size="large" @click="startThirdPartyReading" :disabled="!comic.image_urls || comic.image_urls.length === 0" class="read-button">
-            在线阅读
-          </van-button>
-          <van-button plain size="large" @click="handleThirdPartyImport" :loading="importing">
-            导入到本地
-          </van-button>
-        </template>
-        <van-button v-else type="primary" size="large" @click="startReading" class="read-button">
-          {{ comic.current_page > 1 ? '继续阅读' : '开始阅读' }}
-        </van-button>
-        <div v-if="!isThirdPartyMode" class="detail-action-strip">
-          <van-button
-            size="small"
-            type="warning"
-            :icon="isFavorited ? 'star' : 'star-o'"
-            :loading="favoriteLoading"
-            @click="handleToggleFavorite"
-          >
-            {{ isFavorited ? '已收藏' : '收藏' }}
-          </van-button>
-          <van-button size="small" type="primary" icon="records-o" @click="openListManager">
-            加入清单
-          </van-button>
-          <van-button
-            v-if="visionDraftAvailable"
-            size="small"
-            plain
-            icon="photograph"
-            :loading="visionDrafting"
-            @click="handleVisionDraft"
-          >
-            识图补全
-          </van-button>
-          <van-button size="small" type="danger" icon="delete-o" @click="handleMoveToTrash">
-            删除
-          </van-button>
-        </div>
-      </div>
     </div>
     
     <van-action-sheet 
@@ -445,6 +466,7 @@
 </template>
 
 <script setup>
+import AppIcon from '@/components/common/AppIcon.vue'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useComicStore, useTagStore, useListStore, useRuntimeStore } from '@/stores'
@@ -1428,7 +1450,7 @@ watch(showListPopup, async (val) => {
   flex-direction: column;
   padding: 16px;
   gap: 16px;
-  background: linear-gradient(125deg, #2f74ff 0%, #1c49ad 65%, #12316f 100%);
+  background: linear-gradient(125deg, var(--brand-600) 0%, #1c49ad 65%, #12316f 100%);
   color: #fff;
 }
 
@@ -1745,7 +1767,7 @@ watch(showListPopup, async (val) => {
   bottom: 12px;
   width: 4px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #5f9bff 0%, #2f74ff 100%);
+  background: linear-gradient(180deg, #5f9bff 0%, var(--brand-600) 100%);
 }
 
 .chapter-order {
@@ -1755,9 +1777,9 @@ watch(showListPopup, async (val) => {
   width: 38px;
   height: 38px;
   border-radius: 12px;
-  background: rgba(47, 116, 255, 0.09);
-  border: 1px solid rgba(47, 116, 255, 0.12);
-  color: #2f74ff;
+  background: rgb(var(--brand-rgb) / 0.09);
+  border: 1px solid rgb(var(--brand-rgb) / 0.12);
+  color: var(--brand-600);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -2059,6 +2081,427 @@ watch(showListPopup, async (val) => {
 @media (min-width: 1024px) {
   .detail-content {
     margin: 0 auto;
+  }
+}
+/* ============================== 详情页视觉（重设计） ============================== */
+.comic-detail {
+  padding-bottom: 32px;
+  border-radius: 20px;
+}
+
+.detail-content {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: detailIn 520ms var(--ease-out) both;
+}
+
+@keyframes detailIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.nav-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-left: 4px;
+  border-radius: 10px;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.nav-icon:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.nav-icon.active {
+  color: #ffb020;
+}
+
+/* ---------- 封面区 ---------- */
+.cover-section {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  gap: 22px;
+  padding: 32px 32px 28px;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.hero-backdrop {
+  position: absolute;
+  inset: -60px;
+  z-index: -1;
+  background-image: var(--hero-cover);
+  background-position: center;
+  background-size: cover;
+  filter: blur(48px) saturate(1.5);
+  opacity: 0.38;
+  transform: scale(1.15);
+}
+
+.hero-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 0%, var(--surface-1) 92%);
+}
+
+html[data-theme='dark'] .hero-backdrop {
+  opacity: 0.3;
+}
+
+.cover-main {
+  gap: 28px;
+  align-items: flex-end;
+}
+
+.cover-wrapper {
+  width: 188px;
+}
+
+.cover {
+  width: 188px;
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  transition: transform 420ms var(--ease-out), box-shadow 420ms var(--ease-out);
+}
+
+.cover:hover {
+  transform: translateY(-3px) scale(1.01);
+}
+
+.source-tag {
+  top: 10px;
+  left: 10px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(10, 10, 14, 0.6) !important;
+  color: #fff !important;
+  font-size: 11px;
+  backdrop-filter: blur(8px);
+}
+
+.info {
+  padding-bottom: 4px;
+}
+
+.info-edit-btn {
+  color: var(--text-tertiary);
+  border-radius: 8px;
+}
+
+.info-edit-btn:hover {
+  color: var(--text-strong);
+  background: var(--surface-hover);
+}
+
+.title {
+  margin: 0 0 10px;
+  padding-right: 40px;
+  color: var(--text-strong);
+  font-family: var(--font-display);
+  font-size: clamp(22px, 2.2vw, 30px);
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+.author {
+  opacity: 1;
+  color: var(--text-secondary);
+}
+
+.author-link {
+  color: var(--brand-600);
+  font-weight: 600;
+}
+
+.author-link:hover {
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.author-row {
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.stats {
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.stat-item {
+  padding: 3px 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-item--mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.hero-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
+  margin-bottom: 14px;
+}
+
+.hero-progress__track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-pressed);
+}
+
+.hero-progress__bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--brand-500), var(--brand-600));
+  transition: width 700ms var(--ease-out);
+}
+
+.hero-progress__text {
+  min-width: 36px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-path-row {
+  margin-bottom: 0;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.storage-path-label {
+  font-weight: 600;
+  opacity: 1;
+}
+
+/* ---------- 评分 ---------- */
+.score-section {
+  padding: 10px 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.score-label {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- 操作 ---------- */
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  text-align: left;
+}
+
+.hero-actions .read-button {
+  width: auto;
+  min-width: 200px;
+  height: 46px;
+  padding: 0 26px;
+  border-radius: 14px;
+  font-size: 15px;
+}
+
+.read-button__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.detail-action-strip {
+  margin: 0;
+  gap: 8px;
+}
+
+.detail-action-strip :deep(.van-button) {
+  min-width: 0;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.detail-action-strip :deep(.van-button--plain:not(.van-button--danger)) {
+  border-color: var(--border-soft);
+  background: color-mix(in srgb, var(--surface-3) 80%, transparent);
+  color: var(--text-primary);
+}
+
+.detail-action-strip :deep(.favorite-action.is-active) {
+  border-color: rgba(255, 176, 32, 0.4);
+  background: rgba(255, 176, 32, 0.12);
+  color: #d98a00;
+}
+
+/* ---------- 内容分区 ---------- */
+.tags-section,
+.desc-section,
+.chapter-section,
+.preview-section {
+  padding: 22px 32px;
+  border-bottom: 0;
+}
+
+.section-title {
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.desc {
+  color: var(--text-secondary);
+  line-height: 1.75;
+}
+
+.preview-item {
+  border-radius: 10px;
+  transition: transform 360ms var(--ease-out), box-shadow 360ms var(--ease-out);
+}
+
+.preview-item:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+}
+
+/* ---------- 加载骨架 ---------- */
+.detail-skeleton {
+  display: flex;
+  gap: 28px;
+  padding: 32px;
+}
+
+.detail-skeleton__cover {
+  width: 188px;
+  aspect-ratio: 2 / 3;
+  border-radius: 14px;
+  flex-shrink: 0;
+}
+
+.detail-skeleton__lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.detail-skeleton__line {
+  height: 14px;
+  border-radius: 7px;
+}
+
+@media (max-width: 767px) {
+  .comic-detail {
+    padding-bottom: 40px;
+  }
+
+  .cover-section {
+    padding: 20px 16px 18px;
+    gap: 16px;
+  }
+
+  .cover-main {
+    gap: 16px;
+  }
+
+  .cover-wrapper,
+  .cover {
+    width: 116px;
+  }
+
+  .cover {
+    height: auto;
+  }
+
+  .title {
+    font-size: 19px;
+    padding-right: 30px;
+  }
+
+  .author-row {
+    margin-bottom: 10px;
+  }
+
+  .hero-progress {
+    margin-bottom: 8px;
+  }
+
+  .hero-actions .read-button {
+    width: 100%;
+  }
+
+  .detail-action-strip {
+    display: flex;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .detail-action-strip :deep(.van-button) {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 38px;
+    padding: 0 4px;
+    font-size: 12.5px;
+  }
+
+  .detail-action-strip :deep(.van-button__icon) {
+    margin-right: 3px;
+  }
+
+  .tags-section,
+  .desc-section,
+  .chapter-section,
+  .preview-section {
+    padding: 16px;
+  }
+
+  .detail-skeleton {
+    gap: 16px;
+    padding: 20px 16px;
+  }
+
+  .detail-skeleton__cover {
+    width: 116px;
   }
 }
 </style>

@@ -1,481 +1,298 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { shallowRef, computed } from 'vue'
 import { CACHE_EXPIRY } from '@/utils'
+
+const debugLog = import.meta.env.DEV
+  ? (...args) => console.debug('[Cache]', ...args)
+  : () => {}
+
+/**
+ * 带过期时间与容量上限的 LRU 缓存。
+ *
+ * 缓存的数据（列表、详情）通常很大，存进深层响应式 ref 会在每次写入时递归创建代理，
+ * 这里改为普通 Map 保存原始对象，只用一个版本号通知依赖缓存状态的计算属性。
+ */
+function createTimedLru({ getTtl, maxEntries, onChange }) {
+  const entries = new Map()
+
+  function get(key) {
+    const entry = entries.get(key)
+    if (!entry) return null
+    if (Date.now() - entry.time >= getTtl()) {
+      entries.delete(key)
+      onChange()
+      return null
+    }
+    // 刷新 LRU 顺序
+    entries.delete(key)
+    entries.set(key, entry)
+    return entry.value
+  }
+
+  function set(key, value) {
+    entries.delete(key)
+    entries.set(key, { value, time: Date.now() })
+    while (entries.size > maxEntries) {
+      entries.delete(entries.keys().next().value)
+    }
+    onChange()
+  }
+
+  function remove(key) {
+    if (entries.delete(key)) onChange()
+  }
+
+  function clear() {
+    if (entries.size === 0) return
+    entries.clear()
+    onChange()
+  }
+
+  function pruneExpired() {
+    const now = Date.now()
+    const ttl = getTtl()
+    let changed = false
+    for (const [key, entry] of entries) {
+      if (now - entry.time >= ttl) {
+        entries.delete(key)
+        changed = true
+      }
+    }
+    if (changed) onChange()
+  }
+
+  return {
+    get,
+    set,
+    remove,
+    clear,
+    pruneExpired,
+    size: () => entries.size,
+    snapshot: () => Object.fromEntries(Array.from(entries, ([key, entry]) => [key, entry.value]))
+  }
+}
+
+/** 单值缓存（列表、标签等），同样不做深层响应式。 */
+function createTimedValue({ getTtl }) {
+  const value = shallowRef(null)
+  const time = shallowRef(0)
+
+  const isFresh = () => value.value != null && Date.now() - time.value < getTtl()
+  // 注意：computed 不会随时间重新求值，这里仅供展示；读取缓存时用 isFresh() 实时判断
+  const isValid = computed(isFresh)
+
+  function get() {
+    return isFresh() ? value.value : null
+  }
+
+  function set(data) {
+    value.value = data
+    time.value = Date.now()
+  }
+
+  function clear() {
+    value.value = null
+    time.value = 0
+  }
+
+  function pruneExpired() {
+    if (value.value != null && Date.now() - time.value >= getTtl()) clear()
+  }
+
+  return { value, time, isValid, get, set, clear, pruneExpired }
+}
 
 /**
  * 缓存管理 Store
  * 统一管理应用中的各类缓存数据
  */
 export const useCacheStore = defineStore('cache', () => {
+  // 按 id 存储的缓存变化时递增，供依赖缓存状态的计算属性追踪
+  const keyedVersion = shallowRef(0)
+  const bump = () => { keyedVersion.value += 1 }
+
   // ============ State ============
 
-  // 漫画列表缓存
-  const listCache = ref(null)
-  const listCacheTime = ref(0)
+  const list = createTimedValue({ getTtl: () => CACHE_EXPIRY.COMIC_LIST })
+  const tags = createTimedValue({ getTtl: () => CACHE_EXPIRY.TAGS })
+  const videoTags = createTimedValue({ getTtl: () => CACHE_EXPIRY.TAGS })
+  const recommendationList = createTimedValue({ getTtl: () => CACHE_EXPIRY.COMIC_LIST })
+  const authors = createTimedValue({ getTtl: () => CACHE_EXPIRY.AUTHORS })
 
-  // 漫画详情缓存（按ID存储）
-  const detailCache = ref({})
-  const detailCacheTime = ref({})
+  const details = createTimedLru({ getTtl: () => CACHE_EXPIRY.COMIC_DETAIL, maxEntries: 100, onChange: bump })
+  const images = createTimedLru({ getTtl: () => CACHE_EXPIRY.IMAGES, maxEntries: 50, onChange: bump })
+  const recommendationDetails = createTimedLru({ getTtl: () => CACHE_EXPIRY.COMIC_DETAIL, maxEntries: 100, onChange: bump })
+  const authorWorks = createTimedLru({ getTtl: () => CACHE_EXPIRY.AUTHOR_WORKS, maxEntries: 50, onChange: bump })
 
-  // 图片列表缓存（按漫画ID存储）
-  const imagesCache = ref({})
-  const imagesCacheTime = ref({})
-
-  // 漫画标签列表缓存
-  const tagsCache = ref(null)
-  const tagsCacheTime = ref(0)
-  
-  // 视频标签列表缓存
-  const videoTagsCache = ref(null)
-  const videoTagsCacheTime = ref(0)
-
-  // 推荐漫画列表缓存
-  const recommendationListCache = ref(null)
-  const recommendationListCacheTime = ref(0)
-
-  // 推荐漫画详情缓存（按ID存储）
-  const recommendationDetailCache = ref({})
-  const recommendationDetailCacheTime = ref({})
-
-  // 作者列表缓存
-  const authorsCache = ref(null)
-  const authorsCacheTime = ref(0)
-  
-  // 作者作品缓存（按作者ID存储）
-  const authorWorksCache = ref({})
-  const authorWorksCacheTime = ref({})
-  
   // ============ Getters ============
-  
-  /**
-   * 缓存状态统计
-   */
-  const cacheStats = computed(() => ({
-    list: listCache.value ? 'cached' : 'empty',
-    detailCount: Object.keys(detailCache.value).length,
-    imagesCount: Object.keys(imagesCache.value).length,
-    tags: tagsCache.value ? 'cached' : 'empty'
-  }))
-  
-  /**
-   * 检查列表缓存是否有效
-   */
-  const isListCacheValid = computed(() => {
-    if (!listCache.value) return false
-    return Date.now() - listCacheTime.value < CACHE_EXPIRY.COMIC_LIST
-  })
-  
-  /**
-   * 检查漫画标签缓存是否有效
-   */
-  const isTagsCacheValid = computed(() => {
-    if (!tagsCache.value) return false
-    return Date.now() - tagsCacheTime.value < CACHE_EXPIRY.TAGS
-  })
-  
-  /**
-   * 检查视频标签缓存是否有效
-   */
-  const isVideoTagsCacheValid = computed(() => {
-    if (!videoTagsCache.value) return false
-    return Date.now() - videoTagsCacheTime.value < CACHE_EXPIRY.TAGS
+
+  const cacheStats = computed(() => {
+    keyedVersion.value
+    return {
+      list: list.value.value ? 'cached' : 'empty',
+      detailCount: details.size(),
+      imagesCount: images.size(),
+      tags: tags.value.value ? 'cached' : 'empty'
+    }
   })
 
-  /**
-   * 检查推荐列表缓存是否有效
-   */
-  const isRecommendationListCacheValid = computed(() => {
-    if (!recommendationListCache.value) return false
-    return Date.now() - recommendationListCacheTime.value < CACHE_EXPIRY.COMIC_LIST
+  const keyedSnapshot = (cache) => computed(() => {
+    keyedVersion.value
+    return cache.snapshot()
   })
 
-  /**
-   * 检查作者列表缓存是否有效
-   */
-  const isAuthorsCacheValid = computed(() => {
-    if (!authorsCache.value) return false
-    return Date.now() - authorsCacheTime.value < CACHE_EXPIRY.AUTHORS
-  })
-  
-  // ============ Actions ============
-  
-  /**
-   * 获取列表缓存
-   * @returns {Array|null} 缓存数据或null
-   */
+  // ============ 漫画列表 / 详情 / 图片 ============
+
   function getListCache() {
-    if (isListCacheValid.value) {
-      console.log('[Cache] 使用缓存的漫画列表', { 
-        age: Math.round((Date.now() - listCacheTime.value) / 1000) + 's' 
-      })
-      return listCache.value
-    }
-    return null
+    const data = list.get()
+    if (data) debugLog('使用缓存的漫画列表')
+    return data
   }
-  
-  /**
-   * 设置列表缓存
-   * @param {Array} data - 漫画列表数据
-   */
+
   function setListCache(data) {
-    listCache.value = data
-    listCacheTime.value = Date.now()
-    console.log('[Cache] 缓存漫画列表')
+    list.set(data)
   }
-  
-  /**
-   * 获取详情缓存
-   * @param {string} id - 漫画ID
-   * @returns {Object|null} 缓存数据或null
-   */
+
   function getDetailCache(id) {
-    const cache = detailCache.value[id]
-    const cacheTime = detailCacheTime.value[id]
-    
-    if (cache && cacheTime) {
-      const age = Date.now() - cacheTime
-      if (age < CACHE_EXPIRY.COMIC_DETAIL) {
-        console.log('[Cache] 使用缓存的漫画详情', { 
-          id, 
-          age: Math.round(age / 1000) + 's' 
-        })
-        return cache
-      }
-    }
-    return null
+    return details.get(id)
   }
-  
-  /**
-   * 设置详情缓存
-   * @param {string} id - 漫画ID
-   * @param {Object} data - 漫画详情数据
-   */
+
   function setDetailCache(id, data) {
-    detailCache.value[id] = data
-    detailCacheTime.value[id] = Date.now()
-    console.log('[Cache] 缓存漫画详情', { id })
+    details.set(id, data)
   }
-  
-  /**
-   * 获取图片列表缓存
-   * @param {string} id - 漫画ID
-   * @returns {Array|null} 缓存数据或null
-   */
+
   function getImagesCache(id) {
-    const cache = imagesCache.value[id]
-    const cacheTime = imagesCacheTime.value[id]
-    
-    if (cache && cacheTime) {
-      const age = Date.now() - cacheTime
-      if (age < CACHE_EXPIRY.IMAGES) {
-        console.log('[Cache] 使用缓存的图片列表', { 
-          id, 
-          age: Math.round(age / 1000) + 's' 
-        })
-        return cache
-      }
-    }
-    return null
+    return images.get(id)
   }
-  
-  /**
-   * 设置图片列表缓存
-   * @param {string} id - 漫画ID
-   * @param {Array} data - 图片列表数据
-   */
+
   function setImagesCache(id, data) {
-    imagesCache.value[id] = data
-    imagesCacheTime.value[id] = Date.now()
-    console.log('[Cache] 缓存图片列表', { id })
+    images.set(id, data)
   }
-  
-  /**
-   * 获取标签缓存
-   * @returns {Array|null} 缓存数据或null
-   */
+
+  // ============ 标签 ============
+
   function getTagsCache() {
-    if (isTagsCacheValid.value) {
-      console.log('[Cache] 使用缓存的标签列表', { 
-        age: Math.round((Date.now() - tagsCacheTime.value) / 1000) + 's' 
-      })
-      return tagsCache.value
-    }
-    return null
+    return tags.get()
   }
-  
-  /**
-   * 设置漫画标签缓存
-   * @param {Array} data - 标签列表数据
-   */
+
   function setTagsCache(data) {
-    tagsCache.value = data
-    tagsCacheTime.value = Date.now()
-    console.log('[Cache] 缓存漫画标签列表')
+    tags.set(data)
   }
-  
-  /**
-   * 获取视频标签缓存
-   * @returns {Array|null} 缓存数据或null
-   */
+
   function getVideoTagsCache() {
-    if (isVideoTagsCacheValid.value) {
-      console.log('[Cache] 使用缓存的视频标签列表', { 
-        age: Math.round((Date.now() - videoTagsCacheTime.value) / 1000) + 's' 
-      })
-      return videoTagsCache.value
-    }
-    return null
+    return videoTags.get()
   }
-  
-  /**
-   * 设置视频标签缓存
-   * @param {Array} data - 标签列表数据
-   */
+
   function setVideoTagsCache(data) {
-    videoTagsCache.value = data
-    videoTagsCacheTime.value = Date.now()
-    console.log('[Cache] 缓存视频标签列表')
+    videoTags.set(data)
   }
 
-  // ============ 作者列表缓存操作 ============
+  // ============ 作者 ============
 
-  /**
-   * 获取作者列表缓存
-   * @returns {Array|null} 缓存数据或null
-   */
   function getAuthorsCache() {
-    if (isAuthorsCacheValid.value) {
-      console.log('[Cache] 使用缓存的作者列表', {
-        age: Math.round((Date.now() - authorsCacheTime.value) / 1000) + 's'
-      })
-      return authorsCache.value
-    }
-    return null
+    return authors.get()
   }
 
-  /**
-   * 设置作者列表缓存
-   * @param {Array} data - 作者列表数据
-   */
   function setAuthorsCache(data) {
-    authorsCache.value = data
-    authorsCacheTime.value = Date.now()
-    console.log('[Cache] 缓存作者列表')
+    authors.set(data)
   }
 
-  /**
-   * 清除作者列表缓存
-   */
   function clearAuthorsCache() {
-    authorsCache.value = null
-    authorsCacheTime.value = 0
-    console.log('[Cache] 清除作者列表缓存')
+    authors.clear()
   }
-  
+
   function getAuthorWorksCache(authorId) {
-    const cache = authorWorksCache.value[authorId]
-    const cacheTime = authorWorksCacheTime.value[authorId]
-    
-    if (cache && cacheTime) {
-      const age = Date.now() - cacheTime
-      if (age < CACHE_EXPIRY.AUTHOR_WORKS) {
-        console.log('[Cache] 使用缓存的作者作品', { 
-          authorId, 
-          count: cache.length,
-          age: Math.round(age / 1000) + 's' 
-        })
-        return cache
-      }
-    }
-    return null
+    return authorWorks.get(authorId)
   }
-  
+
   function setAuthorWorksCache(authorId, data) {
-    authorWorksCache.value[authorId] = data
-    authorWorksCacheTime.value[authorId] = Date.now()
-    console.log('[Cache] 缓存作者作品', { authorId, count: data.length })
+    authorWorks.set(authorId, data)
   }
-  
+
   function clearAuthorWorksCache(authorId) {
-    if (authorWorksCache.value[authorId]) {
-      delete authorWorksCache.value[authorId]
-      delete authorWorksCacheTime.value[authorId]
-      console.log('[Cache] 清除作者作品缓存', { authorId })
-    }
+    authorWorks.remove(authorId)
   }
-  
+
   function clearAllAuthorWorksCache() {
-    authorWorksCache.value = {}
-    authorWorksCacheTime.value = {}
-    console.log('[Cache] 清除所有作者作品缓存')
+    authorWorks.clear()
   }
 
-  // ============ 推荐漫画缓存操作 ============
+  // ============ 推荐漫画 ============
 
-  /**
-   * 获取推荐列表缓存
-   * @returns {Array|null} 缓存数据或null
-   */
   function getRecommendationListCache() {
-    if (isRecommendationListCacheValid.value) {
-      console.log('[Cache] 使用缓存的推荐列表', {
-        age: Math.round((Date.now() - recommendationListCacheTime.value) / 1000) + 's'
-      })
-      return recommendationListCache.value
-    }
-    return null
+    return recommendationList.get()
   }
 
-  /**
-   * 设置推荐列表缓存
-   * @param {Array} data - 推荐漫画列表数据
-   */
   function setRecommendationListCache(data) {
-    recommendationListCache.value = data
-    recommendationListCacheTime.value = Date.now()
-    console.log('[Cache] 缓存推荐列表')
+    recommendationList.set(data)
   }
 
-  /**
-   * 获取推荐详情缓存
-   * @param {string} id - 推荐漫画ID
-   * @returns {Object|null} 缓存数据或null
-   */
   function getRecommendationDetailCache(id) {
-    const cache = recommendationDetailCache.value[id]
-    const cacheTime = recommendationDetailCacheTime.value[id]
-
-    if (cache && cacheTime) {
-      const age = Date.now() - cacheTime
-      if (age < CACHE_EXPIRY.COMIC_DETAIL) {
-        console.log('[Cache] 使用缓存的推荐详情', {
-          id,
-          age: Math.round(age / 1000) + 's'
-        })
-        return cache
-      }
-    }
-    return null
+    return recommendationDetails.get(id)
   }
 
-  /**
-   * 设置推荐详情缓存
-   * @param {string} id - 推荐漫画ID
-   * @param {Object} data - 推荐漫画详情数据
-   */
   function setRecommendationDetailCache(id, data) {
-    recommendationDetailCache.value[id] = data
-    recommendationDetailCacheTime.value[id] = Date.now()
-    console.log('[Cache] 缓存推荐详情', { id })
+    recommendationDetails.set(id, data)
   }
 
-  /**
-   * 清除推荐详情缓存
-   * @param {string} id - 推荐漫画ID
-   */
   function clearRecommendationDetailCache(id) {
-    delete recommendationDetailCache.value[id]
-    delete recommendationDetailCacheTime.value[id]
-    console.log('[Cache] 清除推荐详情缓存', { id })
+    recommendationDetails.remove(id)
   }
-  
+
   /**
    * 清除缓存
    * @param {string} type - 缓存类型（all/list/detail/images/tags/video-tags）
    * @param {string} id - 特定ID（用于detail/images）
    */
   function clearCache(type = 'all', id = null) {
-    console.log('[Cache] 清除缓存', { type, id })
-    
-    if (type === 'all' || type === 'list') {
-      listCache.value = null
-      listCacheTime.value = 0
-    }
-    
+    debugLog('清除缓存', { type, id })
+
+    if (type === 'all' || type === 'list') list.clear()
+
     if (type === 'all' || type === 'detail') {
-      if (id) {
-        delete detailCache.value[id]
-        delete detailCacheTime.value[id]
-      } else {
-        detailCache.value = {}
-        detailCacheTime.value = {}
-      }
+      if (id) details.remove(id)
+      else details.clear()
     }
-    
+
     if (type === 'all' || type === 'images') {
-      if (id) {
-        delete imagesCache.value[id]
-        delete imagesCacheTime.value[id]
-      } else {
-        imagesCache.value = {}
-        imagesCacheTime.value = {}
-      }
+      if (id) images.remove(id)
+      else images.clear()
     }
-    
-    if (type === 'all' || type === 'tags') {
-      tagsCache.value = null
-      tagsCacheTime.value = 0
-    }
-    
-    if (type === 'all' || type === 'video-tags') {
-      videoTagsCache.value = null
-      videoTagsCacheTime.value = 0
-    }
+
+    if (type === 'all' || type === 'tags') tags.clear()
+    if (type === 'all' || type === 'video-tags') videoTags.clear()
   }
-  
-  /**
-   * 清除过期缓存
-   */
+
   function clearExpiredCache() {
-    const now = Date.now()
-    
-    // 检查列表缓存
-    if (listCache.value && now - listCacheTime.value >= CACHE_EXPIRY.COMIC_LIST) {
-      listCache.value = null
-      listCacheTime.value = 0
-    }
-    
-    // 检查详情缓存
-    Object.keys(detailCacheTime.value).forEach(id => {
-      if (now - detailCacheTime.value[id] >= CACHE_EXPIRY.COMIC_DETAIL) {
-        delete detailCache.value[id]
-        delete detailCacheTime.value[id]
-      }
-    })
-    
-    // 检查图片缓存
-    Object.keys(imagesCacheTime.value).forEach(id => {
-      if (now - imagesCacheTime.value[id] >= CACHE_EXPIRY.IMAGES) {
-        delete imagesCache.value[id]
-        delete imagesCacheTime.value[id]
-      }
-    })
-    
-    // 检查标签缓存
-    if (tagsCache.value && now - tagsCacheTime.value >= CACHE_EXPIRY.TAGS) {
-      tagsCache.value = null
-      tagsCacheTime.value = 0
-    }
+    list.pruneExpired()
+    tags.pruneExpired()
+    videoTags.pruneExpired()
+    recommendationList.pruneExpired()
+    authors.pruneExpired()
+    details.pruneExpired()
+    images.pruneExpired()
+    recommendationDetails.pruneExpired()
+    authorWorks.pruneExpired()
   }
-  
+
   return {
     // State (只读)
-    listCache: computed(() => listCache.value),
-    detailCache: computed(() => detailCache.value),
-    imagesCache: computed(() => imagesCache.value),
-    tagsCache: computed(() => tagsCache.value),
-    videoTagsCache: computed(() => videoTagsCache.value),
-    recommendationListCache: computed(() => recommendationListCache.value),
-    recommendationDetailCache: computed(() => recommendationDetailCache.value),
-    authorsCache: computed(() => authorsCache.value),
+    listCache: computed(() => list.value.value),
+    detailCache: keyedSnapshot(details),
+    imagesCache: keyedSnapshot(images),
+    tagsCache: computed(() => tags.value.value),
+    videoTagsCache: computed(() => videoTags.value.value),
+    recommendationListCache: computed(() => recommendationList.value.value),
+    recommendationDetailCache: keyedSnapshot(recommendationDetails),
+    authorsCache: computed(() => authors.value.value),
 
     // Getters
     cacheStats,
-    isListCacheValid,
-    isTagsCacheValid,
-    isVideoTagsCacheValid,
-    isRecommendationListCacheValid,
-    isAuthorsCacheValid,
+    isListCacheValid: list.isValid,
+    isTagsCacheValid: tags.isValid,
+    isVideoTagsCacheValid: videoTags.isValid,
+    isRecommendationListCacheValid: recommendationList.isValid,
+    isAuthorsCacheValid: authors.isValid,
 
     // Actions
     getListCache,

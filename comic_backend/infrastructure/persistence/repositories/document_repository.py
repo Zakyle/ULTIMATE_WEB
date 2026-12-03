@@ -58,6 +58,12 @@ class JsonDocumentRepository:
 
         return self._storage.atomic_update(update_doc)
 
+    def find_item(self, item_id: Any) -> Optional[dict]:
+        """按 id 查找单条记录（走只读快照 + id 索引），返回独立副本。"""
+        if self._root_type != "list":
+            raise TypeError("find_item is only available for list repositories")
+        return self._storage.find_item(self._root_key, item_id)
+
     def read_items(self) -> List[dict]:
         if self._root_type != "list":
             raise TypeError("read_items is only available for list repositories")

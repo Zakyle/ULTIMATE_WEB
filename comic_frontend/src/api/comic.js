@@ -77,6 +77,19 @@ export const comicApi = {
     })
   },
 
+  /**
+   * 获取每页图片宽高 [[w, h] | null, ...]，用于阅读器在图片加载前预留占位
+   * @param {string} comicId - 漫画ID
+   * @returns {Promise}
+   */
+  getPageDims: (comicId, options = {}) => {
+    return request.get('/v1/comic/page_dims', {
+      params: { comic_id: comicId },
+      silentToast: true,
+      ...options
+    })
+  },
+
   setSoftRefPassword: (comicId, archiveFingerprint, password) => {
     return request.post('/v1/comic/softref/password', {
       comic_id: comicId,

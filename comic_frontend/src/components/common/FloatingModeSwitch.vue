@@ -45,7 +45,7 @@ function viewportSize() {
 /** 顶栏与底部 tabbar 占用的区域不参与吸附，避免按钮压住导航 */
 function layoutInsets() {
   const header = document.querySelector('.mobile-header')
-  const tabbar = document.querySelector('.van-tabbar')
+  const tabbar = document.querySelector('.app-tabbar')
   let top = 0
   if (header) {
     top = header.getBoundingClientRect().height
@@ -57,7 +57,8 @@ function layoutInsets() {
   }
   return {
     top,
-    bottom: tabbar ? tabbar.getBoundingClientRect().height : 0
+    // 底部导航是悬浮岛，需要避让的是从导航顶边到屏幕底部的整段区域
+    bottom: tabbar ? Math.max(0, window.innerHeight - tabbar.getBoundingClientRect().top) : 0
   }
 }
 
@@ -237,8 +238,10 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 1px solid var(--border-soft);
   border-radius: 50%;
-  background: var(--surface-2);
-  box-shadow: var(--shadow-md);
+  background: var(--layout-tabbar-bg);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: saturate(1.8) blur(20px);
+  -webkit-backdrop-filter: saturate(1.8) blur(20px);
   color: var(--text-strong);
   touch-action: none;
   user-select: none;
@@ -250,14 +253,14 @@ onBeforeUnmount(() => {
 
 .floating-mode-switch.is-dragging {
   cursor: grabbing;
-  box-shadow: 0 18px 38px rgba(20, 42, 81, 0.24);
-  transform: scale(1.04);
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.24);
+  transform: scale(1.08);
 }
 
 .floating-mode-switch.is-snapping {
   transition:
-    left 0.22s var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
-    top 0.22s var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    left 0.42s var(--ease-spring),
+    top 0.42s var(--ease-spring),
     box-shadow 0.18s ease,
     border-color 0.18s ease,
     transform 0.12s ease;
@@ -277,10 +280,10 @@ onBeforeUnmount(() => {
 }
 
 .floating-mode-switch.is-comic .fms-icon {
-  color: #ff9f00;
+  color: #ff8a1f;
 }
 
 .floating-mode-switch.is-video .fms-icon {
-  color: #1989fa;
+  color: var(--brand-600);
 }
 </style>

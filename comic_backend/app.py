@@ -455,10 +455,22 @@ def create_app(space_mode: str = SPACE_MODE_NORMAL, require_auth: bool = False) 
 
     # ========== 路由 ==========
 
+    def _serve_frontend_file(relative_path):
+        """前端静态文件：入口 HTML 每次协商，带内容哈希的 assets 长期缓存。
+
+        入口 HTML 一旦被缓存，升级后会继续引用已被删除的旧分块，切页时动态 import 失败。
+        """
+        response = make_response(send_from_directory(FRONTEND_DIST_DIR, relative_path))
+        if relative_path == "index.html":
+            response.headers["Cache-Control"] = "no-cache"
+        elif relative_path.startswith("assets/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
     @app.route('/')
     def index():
         if FRONTEND_ENABLED:
-            return send_from_directory(FRONTEND_DIST_DIR, "index.html")
+            return _serve_frontend_file("index.html")
         return f"Comic Backend API ({space_mode})"
 
     @app.route('/health')
@@ -472,7 +484,7 @@ def create_app(space_mode: str = SPACE_MODE_NORMAL, require_auth: bool = False) 
 
         normalized = str(path or "").lstrip("/")
         if not normalized:
-            return send_from_directory(FRONTEND_DIST_DIR, "index.html")
+            return _serve_frontend_file("index.html")
 
         reserved_prefixes = ("api/", "static/", "media/")
         if normalized.startswith(reserved_prefixes) or normalized in ("api", "static", "media", "health"):
@@ -487,8 +499,11 @@ def create_app(space_mode: str = SPACE_MODE_NORMAL, require_auth: bool = False) 
             return make_response("Not Found", 404)
 
         if os.path.isfile(candidate):
-            return send_from_directory(FRONTEND_DIST_DIR, normalized)
-        return send_from_directory(FRONTEND_DIST_DIR, "index.html")
+            return _serve_frontend_file(normalized)
+        if normalized.startswith("assets/"):
+            # 缺失的构建产物返回真正的 404，而不是回退成 HTML（否则浏览器报 MIME 错误、难以识别）
+            return make_response("Not Found", 404)
+        return _serve_frontend_file("index.html")
 
     @app.route('/static/cover/<path:filename>')
     def serve_cover(filename):

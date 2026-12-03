@@ -90,7 +90,7 @@ async function handleLogin() {
   overflow: hidden;
   padding: calc(24px + env(safe-area-inset-top, 0px)) 18px calc(24px + env(safe-area-inset-bottom, 0px));
   background:
-    radial-gradient(circle at 18% 18%, rgba(89, 160, 255, 0.26), transparent 30%),
+    radial-gradient(circle at 18% 18%, rgb(var(--brand-rgb) / 0.26), transparent 30%),
     radial-gradient(circle at 82% 72%, rgba(0, 168, 117, 0.18), transparent 32%),
     linear-gradient(155deg, #07101f 0%, #101b31 48%, #081222 100%);
   color: #eef5ff;
@@ -121,7 +121,7 @@ async function handleLogin() {
   height: 260px;
   top: -80px;
   right: -70px;
-  background: rgba(89, 160, 255, 0.18);
+  background: rgb(var(--brand-rgb) / 0.18);
 }
 
 .orb-b {
@@ -159,13 +159,13 @@ async function handleLogin() {
   border: 1px solid rgba(167, 204, 255, 0.28);
   border-radius: 18px;
   background:
-    linear-gradient(135deg, rgba(89, 160, 255, 0.36), rgba(0, 168, 117, 0.16)),
+    linear-gradient(135deg, rgb(var(--brand-rgb) / 0.36), rgba(0, 168, 117, 0.16)),
     rgba(255, 255, 255, 0.06);
   color: #fff;
   font-family: var(--font-display);
   font-size: 28px;
   font-weight: 900;
-  box-shadow: 0 16px 34px rgba(47, 116, 255, 0.22);
+  box-shadow: 0 16px 34px rgb(var(--brand-rgb) / 0.22);
 }
 
 .login-header h1 {
@@ -216,9 +216,9 @@ async function handleLogin() {
 }
 
 .password-input:focus {
-  border-color: rgba(89, 160, 255, 0.72);
+  border-color: rgb(var(--brand-rgb) / 0.72);
   background: rgba(255, 255, 255, 0.12);
-  box-shadow: 0 0 0 4px rgba(89, 160, 255, 0.14);
+  box-shadow: 0 0 0 4px rgb(var(--brand-rgb) / 0.14);
 }
 
 .password-input:disabled {
@@ -236,7 +236,7 @@ async function handleLogin() {
   border: none;
   border-radius: 14px;
   cursor: pointer;
-  box-shadow: 0 16px 32px rgba(47, 116, 255, 0.34);
+  box-shadow: 0 16px 32px rgb(var(--brand-rgb) / 0.34);
   transition:
     opacity var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard),
@@ -245,7 +245,7 @@ async function handleLogin() {
 
 .login-btn:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 20px 38px rgba(47, 116, 255, 0.42);
+  box-shadow: 0 20px 38px rgb(var(--brand-rgb) / 0.42);
 }
 
 .login-btn:active:not(:disabled) {

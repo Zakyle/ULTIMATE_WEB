@@ -42,6 +42,13 @@
         <span class="section-note">显示设置</span>
       </div>
       <van-cell-group inset class="config-group settings-card">
+        <div class="select-row" @click.stop="toggleDropdown('appTheme', $event)">
+          <div class="setting-copy">
+            <span class="select-label">界面主题</span>
+            <span class="setting-description">应用整体外观，可跟随系统深浅色；仅保存在当前设备</span>
+          </div>
+          <span class="select-value">{{ appThemeLabel }} <van-icon name="arrow-down" size="12" /></span>
+        </div>
         <van-cell title="内容模式" label="切换漫画与视频的内容模式">
           <template #right-icon>
             <ModeSwitch class="settings-mode-switch" />
@@ -1004,10 +1011,18 @@ const backgroundColumns = [
   { text: '护眼色背景', value: 'sepia' },
 ]
 
+const appThemeColumns = [
+  { text: '跟随系统', value: 'system' },
+  { text: '浅色', value: 'light' },
+  { text: '深色', value: 'dark' },
+  { text: '护眼色', value: 'sepia' },
+]
+
 const dropdownColumnMap = {
   pageMode: pageModeColumns,
   pageSize: pageSizeColumns,
   background: backgroundColumns,
+  appTheme: appThemeColumns,
 }
 
 const pageModeSelection = computed(() => {
@@ -1019,6 +1034,7 @@ const dropdownValueMap = computed(() => ({
   pageMode: pageModeSelection.value,
   pageSize: pageSizeValue.value,
   background: backgroundValue.value,
+  appTheme: configStore.appTheme,
 }))
 
 const activeDropdownColumns = computed(() => dropdownColumnMap[activeDropdown.value] || [])
@@ -1032,6 +1048,9 @@ const pageModeLabel = computed(() => {
 })
 const pageSizeLabel = computed(() => `每页 ${pageSizeValue.value} 条`)
 const backgroundLabel = computed(() => backgroundMap[backgroundValue.value] || backgroundValue.value)
+const appThemeLabel = computed(() => (
+  appThemeColumns.find(option => option.value === configStore.appTheme)?.text || '跟随系统'
+))
 
 const systemDataDir = ref('')
 const runtimeDataDir = ref('')
@@ -1101,6 +1120,9 @@ async function onDropdownSelect(value) {
     if (backgroundValue.value === value) return
     backgroundValue.value = value
     updateBackground()
+  } else if (name === 'appTheme') {
+    if (configStore.appTheme === value) return
+    configStore.setAppTheme(value)
   }
 }
 
@@ -1720,7 +1742,7 @@ onUnmounted(() => {
 }
 
 .select-row:hover {
-  background: var(--brand-soft, rgba(89, 160, 255, 0.08));
+  background: var(--brand-soft, rgb(var(--brand-rgb) / 0.08));
 }
 
 .setting-copy {
@@ -1776,7 +1798,7 @@ onUnmounted(() => {
 }
 
 .config-disclosure-summary:hover {
-  background: var(--brand-soft, rgba(89, 160, 255, 0.08));
+  background: var(--brand-soft, rgb(var(--brand-rgb) / 0.08));
 }
 
 .disclosure-icon {
@@ -1786,10 +1808,10 @@ onUnmounted(() => {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border: 1px solid rgba(89, 160, 255, 0.24);
+  border: 1px solid rgb(var(--brand-rgb) / 0.24);
   border-radius: 11px;
   color: var(--brand-600);
-  background: var(--brand-soft, rgba(89, 160, 255, 0.1));
+  background: var(--brand-soft, rgb(var(--brand-rgb) / 0.1));
 }
 
 .disclosure-copy {
@@ -1861,8 +1883,8 @@ details[open] .disclosure-chevron {
 }
 
 .path-summary-card.emphasis {
-  border-color: rgba(47, 116, 255, 0.3);
-  background: rgba(89, 160, 255, 0.08);
+  border-color: rgb(var(--brand-rgb) / 0.3);
+  background: rgb(var(--brand-rgb) / 0.08);
 }
 
 .path-summary-label {
@@ -1986,13 +2008,13 @@ details[open] .disclosure-chevron {
 }
 
 .select-dropdown-overlay .select-option:hover {
-  background: rgba(47, 116, 255, 0.08);
+  background: rgb(var(--brand-rgb) / 0.08);
 }
 
 .select-dropdown-overlay .select-option.active {
-  color: var(--brand-600, #1989fa);
+  color: var(--brand-600, var(--brand-600));
   font-weight: 600;
-  background: rgba(89, 160, 255, 0.12);
+  background: rgb(var(--brand-rgb) / 0.12);
 }
 </style>
 

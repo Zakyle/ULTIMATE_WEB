@@ -31,6 +31,9 @@ MAX_SCORE = 12
 SCORE_PRECISION = 0.5
 
 CACHE_MAX_AGE = 300
+# 漫画页图片 URL 按 (漫画 id, 页码) 定位，内容几乎不变；配合 send_file 的 ETag/Last-Modified，
+# 过期后只需一次 304 协商即可继续使用本地缓存。
+IMAGE_CACHE_MAX_AGE = 86400
 
 
 class _DynamicPathProxy(os.PathLike):

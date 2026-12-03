@@ -567,7 +567,7 @@ watch(currentContentType, () => {
   align-items: center;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(89, 160, 255, 0.12);
+  background: rgb(var(--brand-rgb) / 0.12);
   color: var(--brand-700);
   font-size: 12px;
   font-weight: 600;

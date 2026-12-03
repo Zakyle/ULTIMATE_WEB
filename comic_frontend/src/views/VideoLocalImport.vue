@@ -287,7 +287,7 @@ async function runImport() {
 .hero-steps span {
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(89, 160, 255, 0.15);
+  background: rgb(var(--brand-rgb) / 0.15);
   color: var(--brand-700);
   font-size: 12px;
 }

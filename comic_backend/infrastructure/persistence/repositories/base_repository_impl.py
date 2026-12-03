@@ -26,9 +26,8 @@ class JsonRepositoryBatchMixin(Generic[T]):
         data["last_updated"] = get_current_time()
     
     def get_by_id(self, entity_id: str) -> Optional[T]:
-        data = self._storage.read()
-        entities = data.get(self._data_key, [])
-        entity_data = next((e for e in entities if e["id"] == entity_id), None)
+        # 走只读快照 + id 索引，文件未变化时无需重新解析整个 JSON
+        entity_data = self._storage.find_item(self._data_key, entity_id)
         return self._get_entity_class().from_dict(entity_data) if entity_data else None
     
     def get_all(self) -> List[T]:
@@ -40,12 +39,9 @@ class JsonRepositoryBatchMixin(Generic[T]):
         wanted_ids = self._normalize_entity_ids(entity_ids)
         if not wanted_ids:
             return []
-        data = self._storage.read()
-        entities = data.get(self._data_key, [])
         return [
             self._get_entity_class().from_dict(item)
-            for item in entities
-            if str(item.get("id") or "").strip() in wanted_ids
+            for item in self._storage.find_items(self._data_key, wanted_ids)
         ]
 
     def update_many_by_ids(self, entity_ids: List[str], mutator: Callable[[T], Optional[bool]]) -> int:

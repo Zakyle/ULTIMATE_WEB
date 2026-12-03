@@ -36,8 +36,10 @@ def is_debug_mode() -> bool:
 
 formatter = logging.Formatter('[%(asctime)s] [%(levelname)s] [%(module)s] %(message)s')
 
-MAX_LOG_SIZE = 100 * 1024
-BACKUP_COUNT = 20
+# 单个日志 2MB × 5 份备份（每类日志上限约 12MB）。原 100KB × 20 在调试模式下几秒就轮转一次，
+# 每次轮转都要逐个重命名 20 个文件，且有效日志只覆盖很短的时间窗口。
+MAX_LOG_SIZE = 2 * 1024 * 1024
+BACKUP_COUNT = 5
 
 class WindowsSafeRotatingFileHandler(RotatingFileHandler):
     def doRollover(self):
@@ -90,7 +92,7 @@ access_handler.setFormatter(formatter)
 error_handler = WindowsSafeRotatingFileHandler(
     os.path.join(LOGS_DIR, 'error.log'),
     maxBytes=MAX_LOG_SIZE,
-    backupCount=0,
+    backupCount=2,  # backupCount=0 时 RotatingFileHandler 不会轮转，error.log 会无限增长
     encoding='utf-8'
 )
 error_handler.setFormatter(formatter)
