@@ -39,6 +39,13 @@ export function buildBatchTaskActions({
           ? '当前运行时暂不支持批量生成视频缩略图'
           : (eligibleVideoIds.length === 0 ? '当前所选内容里没有 LOCAL 本地导入视频' : ''),
       },
+      {
+        name: '合并为分P',
+        taskType: 'video_merge_parts',
+        eligibleIds: eligibleVideoIds,
+        disabled: eligibleVideoIds.length < 2,
+        reason: eligibleVideoIds.length < 2 ? '至少选择两个本地导入视频' : '',
+      },
     ]
   }
 

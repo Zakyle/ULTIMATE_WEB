@@ -21,6 +21,7 @@ export { uiStateApi } from './uiState'
 export { teledriveApi } from './teledrive'
 export { librarySyncApi } from './librarySync'
 export { semanticApi } from './semantic'
+export { localLibraryApi } from './localLibrary'
 
 import { comicApi } from './comic'
 export default comicApi

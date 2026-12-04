@@ -359,41 +359,6 @@
       </div>
     </van-popup>
     
-    <van-popup 
-      v-model:show="showTagPopup" 
-      position="bottom" 
-      round 
-      :style="{ height: '60%' }"
-    >
-      <div class="tag-popup">
-        <van-nav-bar title="绑定标签">
-          <template #right>
-            <van-button type="primary" size="small" @click="saveTags">保存</van-button>
-          </template>
-        </van-nav-bar>
-        
-        <div class="tag-select-list">
-          <van-checkbox-group v-model="selectedTagIds">
-            <van-cell-group inset>
-              <van-cell 
-                v-for="tag in allTags" 
-                :key="tag.id"
-                clickable
-                @click="toggleTag(tag.id)"
-              >
-                <template #title>
-                  <span>{{ tag.name }}</span>
-                  <span class="tag-count">({{ tag.comic_count || 0 }})</span>
-                </template>
-                <template #right-icon>
-                  <van-checkbox :name="tag.id" />
-                </template>
-              </van-cell>
-            </van-cell-group>
-          </van-checkbox-group>
-        </div>
-      </div>
-    </van-popup>
     
     <van-popup 
       v-model:show="showListPopup" 
@@ -429,43 +394,20 @@
       </div>
     </van-popup>
 
-    <!-- 添加标签弹窗 -->
-    <van-popup v-model:show="showAddTag" round position="bottom" :style="{ height: '50%' }">
-      <div class="edit-popup">
-        <van-nav-bar title="添加标签" left-text="取消" @click-left="showAddTag = false" />
-        <div class="tag-add-content">
-          <van-search
-            v-model="newTagName"
-            shape="round"
-            placeholder="搜索已有标签，或输入新标签"
-            clearable
-            @search="handleAddTag"
-          />
-          <div v-if="filteredAddTagOptions.length > 0" class="tag-option-list">
-            <button
-              v-for="tag in filteredAddTagOptions"
-              :key="tag.id"
-              type="button"
-              class="tag-option"
-              @click="bindExistingTag(tag)"
-            >
-              <span class="tag-option-name">{{ tag.name }}</span>
-              <span class="tag-option-count">{{ tag.comic_count || 0 }} 项</span>
-            </button>
-          </div>
-          <div v-else class="tag-option-empty">
-            {{ newTagName.trim() ? '没有匹配的已有标签，可直接新建。' : '输入关键词后会实时显示可选标签。' }}
-          </div>
-          <van-button type="primary" block :loading="tagAdding" @click="handleAddTag" style="margin-top:12px">
-            添加
-          </van-button>
-        </div>
-      </div>
-    </van-popup>
+    <TagAddPopup
+      v-model:show="showAddTag"
+      :tags="allTags"
+      :current-tags="comic?.tags || []"
+      :current-tag-ids="comic?.tag_ids || []"
+      content-type="comic"
+      :bind="bindTagToCurrent"
+    />
+
   </div>
 </template>
 
 <script setup>
+import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -510,17 +452,13 @@ async function handleVisionDraft() {
 const isLoading = ref(true)
 const showActionSheet = ref(false)
 const showEditPopup = ref(false)
-const showTagPopup = ref(false)
 const showListPopup = ref(false)
 const showAddTag = ref(false)
-const newTagName = ref('')
-const tagAdding = ref(false)
 const showPreview = ref(false)
 const previewIndex = ref(0)
 const previewLimit = ref(0)
 const previewColumns = ref(2)
 const allTags = ref([])
-const selectedTagIds = ref([])
 const selectedListIds = ref([])
 const scoreValue = ref(6)
 const favoriteLoading = ref(false)
@@ -637,34 +575,6 @@ const isFavorited = computed(() => {
 })
 
 const customLists = computed(() => listStore.lists || [])
-const currentTagIdSet = computed(() => {
-  const ids = [
-    ...(comic.value?.tag_ids || []),
-    ...((comic.value?.tags || []).map(tag => tag?.id))
-  ]
-  return new Set(ids.filter(Boolean).map(id => String(id)))
-})
-
-const filteredAddTagOptions = computed(() => {
-  const keyword = newTagName.value.trim().toLowerCase()
-  return allTags.value
-    .filter(tag => tag?.id && !currentTagIdSet.value.has(String(tag.id)))
-    .filter(tag => {
-      if (!keyword) return true
-      return String(tag.name || '').toLowerCase().includes(keyword)
-    })
-    .slice(0, 32)
-})
-
-const exactExistingAddTag = computed(() => {
-  const keyword = newTagName.value.trim().toLowerCase()
-  if (!keyword) return null
-  return allTags.value.find(tag => {
-    return tag?.id &&
-      !currentTagIdSet.value.has(String(tag.id)) &&
-      String(tag.name || '').trim().toLowerCase() === keyword
-  }) || null
-})
 
 const isRead = computed(() => {
   if (!comic.value) return false
@@ -733,7 +643,6 @@ async function fetchComicDetail() {
       comic.value = detail
       recordReadingHistory(detail)
       scoreValue.value = detail.score || 6
-      selectedTagIds.value = detail.tag_ids || []
       editForm.value = {
         title: detail.title,
         author: detail.author || '',
@@ -951,8 +860,6 @@ function onActionSelect(action) {
     handleRepairCover()
   } else if (action.value === 'refresh_local_metadata') {
     refreshLocalMetadata()
-  } else if (action.value === 'tags') {
-    showTagPopup.value = true
   } else if (action.value === 'trash') {
     handleMoveToTrash()
   }
@@ -995,11 +902,26 @@ async function handleRepairCover() {
 }
 
 async function openAddTagPopup() {
-  newTagName.value = ''
   if (allTags.value.length === 0) {
     await fetchAllTags()
   }
   showAddTag.value = true
+}
+
+// 标签变动后详情和列表缓存都过期了，不清掉会读到旧数据
+function invalidateComicCache() {
+  comicStore.clearCache('detail', comic.value.id)
+  comicStore.clearCache('list')
+}
+
+async function bindTagToCurrent(tagId, { created }) {
+  const response = await tagApi.batchAddTags([{ id: comic.value.id, source: comic.value.source || 'local' }], [tagId])
+  if (response?.code !== 200) {
+    throw new Error(response?.msg || '绑定标签失败')
+  }
+  invalidateComicCache()
+  await fetchComicDetail()
+  if (created) await fetchAllTags()
 }
 
 async function refreshLocalMetadata() {
@@ -1016,7 +938,6 @@ async function refreshLocalMetadata() {
     comicStore.clearCache('detail', comic.value.id)
     comicStore.clearCache('list')
     comic.value = response.data
-    selectedTagIds.value = [...(response.data?.tag_ids || [])]
     editForm.value = {
       title: response.data?.title || '',
       author: response.data?.author || '',
@@ -1137,32 +1058,6 @@ async function saveEdit() {
   }
 }
 
-function toggleTag(tagId) {
-  const index = selectedTagIds.value.indexOf(tagId)
-  if (index > -1) {
-    selectedTagIds.value.splice(index, 1)
-  } else {
-    selectedTagIds.value.push(tagId)
-  }
-}
-
-async function saveTags() {
-  try {
-    const response = await comicStore.bindTags(comic.value.id, selectedTagIds.value)
-    if (response.code === 200) {
-      comicStore.clearCache('detail', comic.value.id)
-      await fetchComicDetail()
-      showTagPopup.value = false
-      showSuccessToast('标签绑定成功')
-    } else {
-      showFailToast(response.msg || '标签绑定失败')
-    }
-  } catch (error) {
-    console.error('标签绑定失败:', error)
-    showFailToast('标签绑定失败')
-  }
-}
-
 async function handleToggleFavorite() {
   favoriteLoading.value = true
   try {
@@ -1247,55 +1142,6 @@ async function markAsRead() {
   }
 }
 
-async function handleAddTag() {
-  const name = newTagName.value.trim()
-  if (!name) { showFailToast('请输入标签名称'); return }
-  if ((comic.value?.tags || []).some(tag => String(tag.name || '').trim().toLowerCase() === name.toLowerCase())) {
-    showFailToast('标签已存在')
-    return
-  }
-  const existing = exactExistingAddTag.value
-  if (existing) {
-    await bindExistingTag(existing)
-    return
-  }
-  tagAdding.value = true
-  try {
-    const res = await tagApi.add(name, 'comic')
-    const tagId = res.data?.tag_id || res.data?.id
-    if (res.code === 200 && tagId) {
-      await tagApi.batchAddTags([{ id: comic.value.id, source: comic.value.source || 'local' }], [tagId])
-      await fetchComicDetail()
-      await fetchAllTags()
-      newTagName.value = ''
-      showAddTag.value = false
-      showSuccessToast('标签已添加')
-    } else {
-      showFailToast('添加失败')
-    }
-  } catch (e) {
-    showFailToast('添加失败')
-  } finally {
-    tagAdding.value = false
-  }
-}
-
-async function bindExistingTag(tag) {
-  if (!tag?.id || currentTagIdSet.value.has(String(tag.id))) return
-  tagAdding.value = true
-  try {
-    await tagApi.batchAddTags([{ id: comic.value.id, source: comic.value.source || 'local' }], [tag.id])
-    await fetchComicDetail()
-    newTagName.value = ''
-    showAddTag.value = false
-    showSuccessToast('标签已添加')
-  } catch (e) {
-    showFailToast('添加失败')
-  } finally {
-    tagAdding.value = false
-  }
-}
-
 async function handleRemoveTag(tag) {
   try {
     await showConfirmDialog({ title: '移除标签', message: `确定移除「${tag.name}」吗？` })
@@ -1303,6 +1149,7 @@ async function handleRemoveTag(tag) {
   try {
     const comicData = [{ id: comic.value.id, source: comic.value.source || 'local' }]
     await tagApi.batchRemoveTags(comicData, [tag.id])
+    invalidateComicCache()
     await fetchComicDetail()
     showSuccessToast('标签已移除')
   } catch (e) {
@@ -1379,63 +1226,6 @@ watch(showListPopup, async (val) => {
 
 .tag-add:hover {
   opacity: 1;
-}
-
-.tag-add-content {
-  padding: 16px;
-}
-
-.tag-add-content :deep(.van-search) {
-  padding: 0;
-  background: transparent;
-}
-
-.tag-add-content :deep(.van-search__content) {
-  background: var(--surface-1);
-  border: 1px solid var(--border-soft);
-}
-
-.tag-option-list {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.tag-option {
-  appearance: none;
-  border: 1px solid var(--border-soft);
-  border-radius: 12px;
-  background: var(--surface-1);
-  color: var(--text-primary);
-  padding: 10px 12px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.tag-option-name {
-  font-weight: 700;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tag-option-count,
-.tag-option-empty {
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.tag-option-empty {
-  padding: 16px 2px 4px;
-  text-align: center;
 }
 
 .detail-content {
@@ -1971,19 +1761,12 @@ watch(showListPopup, async (val) => {
 }
 
 .edit-popup,
-.tag-popup,
 .list-popup {
   height: 100%;
   display: flex;
   flex-direction: column;
 }
 
-.tag-select-list {
-  flex: 1;
-  overflow-y: auto;
-}
-
-.tag-count,
 .list-count {
   font-size: 12px;
   color: var(--text-tertiary);

@@ -22,11 +22,13 @@ from .v1 import (
     transfer_bp,
     library_sync_bp,
     semantic_search_bp,
+    local_library_bp,
 )
 
 
 def register_blueprints(app):
     app.register_blueprint(comic_bp, url_prefix='/api/v1/comic')
+    app.register_blueprint(local_library_bp, url_prefix='/api/v1/local-library')
     app.register_blueprint(tag_bp, url_prefix='/api/v1/tag')
     app.register_blueprint(list_bp, url_prefix='/api/v1/list')
     app.register_blueprint(organize_bp, url_prefix='/api/v1/organize')

@@ -22,8 +22,8 @@
     </div>
     
     <van-cell-group class="mine-menu" inset>
-      <!-- 本地导入与按 ID 导入合并为同一个入口，进去用选项卡区分 -->
-      <van-cell title="导入" icon="add-o" to="/import" is-link />
+      <!-- 本地导入、文件夹同步、按 ID 导入合并为同一个入口，进去用选项卡区分 -->
+      <van-cell title="导入" icon="add-o" to="/import" is-link label="本地导入 · 文件夹自动同步 · ID 导入" />
       <van-cell title="任务中心" icon="clock-o" to="/import-tasks" is-link>
         <template #value>
           <van-tag v-if="activeTaskCount > 0" type="primary" round>

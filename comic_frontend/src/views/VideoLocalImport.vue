@@ -15,7 +15,7 @@
       <h2>一步导入</h2>
       <p>
         仅支持输入服务端本机“文件夹路径”。系统会递归扫描常见视频文件并导入到本地库。
-        你可以决定按单个视频导入，还是按叶子目录合并为多集作品。
+        默认会把同一视频的分P（P1 / P2、第1集、上 / 下等）自动合并到一起，也可以改成逐文件或按叶子目录合并。
         你可以选择软连接（保留源文件）或硬链接（移动源文件），系统会自动忽略压缩包与非视频文件。
       </p>
       <div class="hero-steps">
@@ -53,15 +53,23 @@
       </div>
 
       <div class="picker-tip">
-        路径模式会递归扫描常见视频文件；默认每个视频独立导入，也可以切换成按叶子目录合并。
+        路径模式会递归扫描常见视频文件；用软连接导入后可以一键把这个目录设为同步文件夹，之后新放进去的视频会自动入库（也可以在上方「文件夹同步」里管理）。
       </div>
 
       <div class="grouping-mode-switch">
         <div class="section-title inline-title">
           <h3>导入粒度</h3>
-          <span class="hint">默认逐文件导入</span>
+          <span class="hint">默认智能识别分P</span>
         </div>
         <div class="grouping-mode-buttons">
+          <van-button
+            size="small"
+            :type="groupingMode === 'smart' ? 'primary' : 'default'"
+            class="grouping-button"
+            @click="groupingMode = 'smart'"
+          >
+            智能识别分P
+          </van-button>
           <van-button
             size="small"
             :type="groupingMode === 'per_file' ? 'primary' : 'default'"
@@ -80,10 +88,7 @@
           </van-button>
         </div>
         <div class="switch-desc">
-          {{ groupingMode === 'per_file'
-            ? '逐文件导入：每个视频默认是一个独立条目；识别到相同番号时，会并入已有本地视频并作为新分集。'
-            : '叶子目录合并：同一叶子目录中的视频会优先按番号拆组，其余未识别番号的视频会合并为一个多集条目。'
-          }}
+          {{ groupingModeHints[groupingMode] }}
         </div>
       </div>
 
@@ -157,6 +162,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { offerWatchFolder } from '@/utils/watchFolderOffer'
 import { closeToast, showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import { videoApi } from '@/api'
@@ -168,12 +174,19 @@ const videoStore = useVideoStore()
 defineProps({
   embedded: { type: Boolean, default: false }
 })
+// watch-folder：导入后把目录登记成了同步文件夹，由「导入」页切到同步选项卡
+const emit = defineEmits(['watch-folder'])
 
 const sourcePath = ref('')
 const importing = ref(false)
 const result = ref(null)
 const importMode = ref('hardlink_move')
-const groupingMode = ref('per_file')
+const groupingMode = ref('smart')
+const groupingModeHints = {
+  smart: '智能识别分P：同一目录里「xxx P1 / xxx P2」「第1集」「(1)」「上 / 下」这类文件合并成一个视频的多个分P，其余视频各自独立；已导入过的文件会自动跳过，新增的分P会追加到原视频。',
+  per_file: '逐文件导入：每个视频默认是一个独立条目；识别到相同番号时，会并入已有本地视频并作为新分集。',
+  leaf_dir: '叶子目录合并：同一叶子目录中的视频会优先按番号拆组，其余未识别番号的视频会合并为一个多集条目。'
+}
 
 const isSoftlinkMode = computed({
   get: () => importMode.value === 'softlink_ref',
@@ -233,6 +246,12 @@ async function runImport() {
     result.value = response.data || {}
     await videoStore.fetchList()
     showSuccessToast('导入任务执行完成')
+    importing.value = false
+
+    if (importMode.value === 'softlink_ref' && !Number(result.value.failed_count || 0)) {
+      const added = await offerWatchFolder({ contentType: 'video', path, groupingMode: groupingMode.value })
+      if (added) emit('watch-folder')
+    }
   } catch (error) {
     closeToast()
     showFailToast(error?.message || '导入失败')

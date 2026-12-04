@@ -4023,7 +4023,9 @@ def write_pyinstaller_scripts(
     staged_backend = staged_target_dir / "comic_backend"
     server_config_src = staged_target_dir / "server_config.json"
     cmd = [
-        "python",
+        # 用当前解释器：Windows 的 venv python.exe 只是启动器，子进程里裸写 "python"
+        # 会先在基础解释器目录里查找，落到没装 PyInstaller 的全局 Python 上
+        sys.executable or "python",
         "-m",
         "PyInstaller",
         "--noconfirm",
@@ -4301,7 +4303,9 @@ def _write_launcher_pyinstaller_script(
     launcher_icon = ROOT_DIR / "comic_frontend" / "public" / "ultimate_web.ico"
     sep = ";" if target == "windows" else ":"
     cmd = [
-        "python",
+        # 用当前解释器：Windows 的 venv python.exe 只是启动器，子进程里裸写 "python"
+        # 会先在基础解释器目录里查找，落到没装 PyInstaller 的全局 Python 上
+        sys.executable or "python",
         "-m",
         "PyInstaller",
         "--noconfirm",
@@ -4354,7 +4358,9 @@ def _write_frontend_pyinstaller_script(
 
     staged_backend = staged_target_dir / "comic_backend"
     cmd = [
-        "python",
+        # 用当前解释器：Windows 的 venv python.exe 只是启动器，子进程里裸写 "python"
+        # 会先在基础解释器目录里查找，落到没装 PyInstaller 的全局 Python 上
+        sys.executable or "python",
         "-m",
         "PyInstaller",
         "--noconfirm",

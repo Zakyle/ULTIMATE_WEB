@@ -35,14 +35,21 @@
       <!-- 视频播放器 -->
       <div class="video-player-section" v-if="showPlayer">
         <div class="video-wrapper">
-          <video 
-            ref="videoPlayer"
-            controls
+          <VideoPlayer
             class="video-element"
+            :storage-key="playerStorageKey"
+            :quality-options="qualityOptions"
+            :current-quality="currentQuality"
+            :has-prev="adjacentEpisode(-1) !== null"
+            :has-next="adjacentEpisode(1) !== null"
+            @element="videoPlayer = $event"
             @error="handlePlayerElementError"
-          ></video>
+            @change-quality="changeQuality"
+            @prev="playAdjacentEpisode(-1)"
+            @next="playAdjacentEpisode(1)"
+          />
         </div>
-        <div class="player-controls">
+        <div v-if="primarySourceGroups.length > 1 || currentProviderGroups.length > 1" class="player-controls">
           <div v-if="primarySourceGroups.length > 1" class="source-selector">
             <span class="source-label">播放源</span>
             <van-button
@@ -70,12 +77,6 @@
               @click="switchProviderGroup(group)"
             >
               {{ group.label }}
-            </van-button>
-          </div>
-          <div class="quality-selector" v-if="currentStreams.length > 1">
-            <span class="quality-label">画质:</span>
-            <van-button size="small" plain @click="showQualityPicker = true">
-              {{ qualityOptions[currentQuality]?.name || '选择画质' }}
             </van-button>
           </div>
         </div>
@@ -441,43 +442,21 @@
       </div>
     </van-popup>
 
-    <!-- 添加标签弹窗 -->
-    <van-popup v-model:show="showAddTag" round position="bottom" :style="{ height: '50%' }">
-      <div class="edit-popup">
-        <van-nav-bar title="添加标签" left-text="取消" @click-left="showAddTag = false" />
-        <div class="tag-add-content">
-          <van-search
-            v-model="newTagName"
-            shape="round"
-            placeholder="搜索已有标签，或输入新标签"
-            clearable
-            @search="handleAddTag"
-          />
-          <div v-if="filteredAddTagOptions.length > 0" class="tag-option-list">
-            <button
-              v-for="tag in filteredAddTagOptions"
-              :key="tag.id"
-              type="button"
-              class="tag-option"
-              @click="bindExistingTag(tag)"
-            >
-              <span class="tag-option-name">{{ tag.name }}</span>
-              <span class="tag-option-count">{{ tag.video_count || 0 }} 项</span>
-            </button>
-          </div>
-          <div v-else class="tag-option-empty">
-            {{ newTagName.trim() ? '没有匹配的已有标签，可直接新建。' : '输入关键词后会实时显示可选标签。' }}
-          </div>
-          <van-button type="primary" block :loading="tagAdding" @click="handleAddTag" style="margin-top:12px">
-            添加
-          </van-button>
-        </div>
-      </div>
-    </van-popup>
+    <TagAddPopup
+      v-model:show="showAddTag"
+      :tags="allTags"
+      :current-tags="recommendation?.tags || []"
+      :current-tag-ids="recommendation?.tag_ids || []"
+      content-type="video"
+      :bind="bindTagToCurrent"
+    />
+
   </div>
 </template>
 
 <script setup>
+import TagAddPopup from '@/components/tag/TagAddPopup.vue'
+import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview, showLoadingToast, closeToast } from 'vant'
@@ -514,8 +493,6 @@ const showMagnets = ref(false)
 
 const showAddTag = ref(false)
 const showTagRemove = ref(false)
-const newTagName = ref('')
-const tagAdding = ref(false)
 
 const refreshingPreviewVideo = ref(false)
 const assetRefreshTimer = ref(null)
@@ -562,6 +539,7 @@ const {
   detailEpisodeList,
   qualityOptions,
   currentEpisodeIndex,
+  changeQuality,
   syncPrimarySourceSelection,
   playEpisode,
   loadPlayUrls,
@@ -584,6 +562,22 @@ const {
   logContext: () => ({ recommendationId: recommendationId.value })
 })
 
+// 播放器：断点续播的键（视频 + 集数）与上一集 / 下一集
+const playerStorageKey = computed(() => `video-rec:${recommendationId.value}:${currentEpisodeIndex.value || 1}`)
+
+function adjacentEpisode(step) {
+  const list = detailEpisodeList.value
+  if (list.length < 2) return null
+  const index = list.findIndex(episode => episode.index === currentEpisodeIndex.value)
+  if (index < 0) return null
+  return list[index + step] || null
+}
+
+function playAdjacentEpisode(step) {
+  const episode = adjacentEpisode(step)
+  if (episode) playEpisode(episode)
+}
+
 const {
   previewVideoPlayer,
   activePreviewAssetKey,
@@ -600,34 +594,7 @@ const isFavoritedVideo = computed(() => {
 })
 
 const customLists = computed(() => listStore.lists || [])
-const currentTagIdSet = computed(() => {
-  const ids = [
-    ...(recommendation.value?.tag_ids || []),
-    ...((recommendation.value?.tags || []).map(tag => tag?.id))
-  ]
-  return new Set(ids.filter(Boolean).map(id => String(id)))
-})
 
-const filteredAddTagOptions = computed(() => {
-  const keyword = newTagName.value.trim().toLowerCase()
-  return allTags.value
-    .filter(tag => tag?.id && !currentTagIdSet.value.has(String(tag.id)))
-    .filter(tag => {
-      if (!keyword) return true
-      return String(tag.name || '').toLowerCase().includes(keyword)
-    })
-    .slice(0, 32)
-})
-
-const exactExistingAddTag = computed(() => {
-  const keyword = newTagName.value.trim().toLowerCase()
-  if (!keyword) return null
-  return allTags.value.find(tag => {
-    return tag?.id &&
-      !currentTagIdSet.value.has(String(tag.id)) &&
-      String(tag.name || '').trim().toLowerCase() === keyword
-  }) || null
-})
 const preferredCoverPath = computed(() => {
   const localPath = String(recommendation.value?.cover_path_local || '').trim()
   const remotePath = String(recommendation.value?.cover_path || '').trim()
@@ -979,64 +946,23 @@ async function handleAction(action) {
 }
 
 async function openAddTagPopup() {
-  newTagName.value = ''
   if (allTags.value.length === 0) {
     await fetchAllTags()
   }
   showAddTag.value = true
 }
 
+async function bindTagToCurrent(tagId, { created }) {
+  const response = await tagApi.batchAddTagsToVideos([recommendationId.value], [tagId])
+  if (response?.code !== 200) {
+    throw new Error(response?.msg || '绑定标签失败')
+  }
+  await loadVideo()
+  if (created) await fetchAllTags()
+}
+
 function goBack() {
   router.back()
-}
-
-async function handleAddTag() {
-  const name = newTagName.value.trim()
-  if (!name) { showFailToast('请输入标签名称'); return }
-  if ((recommendation.value?.tags || []).some(tag => String(tag.name || '').trim().toLowerCase() === name.toLowerCase())) {
-    showFailToast('标签已存在')
-    return
-  }
-  const existing = exactExistingAddTag.value
-  if (existing) {
-    await bindExistingTag(existing)
-    return
-  }
-  tagAdding.value = true
-  try {
-    const res = await tagApi.add(name, 'video')
-    const tagId = res.data?.tag_id || res.data?.id
-    if (res.code === 200 && tagId) {
-      await tagApi.batchAddTagsToVideos([recommendationId.value], [tagId])
-      await loadVideo()
-      await fetchAllTags()
-      newTagName.value = ''
-      showAddTag.value = false
-      showSuccessToast('标签已添加')
-    } else {
-      showFailToast('添加失败')
-    }
-  } catch (e) {
-    showFailToast('添加失败')
-  } finally {
-    tagAdding.value = false
-  }
-}
-
-async function bindExistingTag(tag) {
-  if (!tag?.id || currentTagIdSet.value.has(String(tag.id))) return
-  tagAdding.value = true
-  try {
-    await tagApi.batchAddTagsToVideos([recommendationId.value], [tag.id])
-    await loadVideo()
-    newTagName.value = ''
-    showAddTag.value = false
-    showSuccessToast('标签已添加')
-  } catch (e) {
-    showFailToast('添加失败')
-  } finally {
-    tagAdding.value = false
-  }
 }
 
 async function handleRemoveTag(tag) {

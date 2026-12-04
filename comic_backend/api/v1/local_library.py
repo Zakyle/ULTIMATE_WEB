@@ -1,0 +1,117 @@
+"""本地库维护接口：监视文件夹（自动导入）与失效文件清理。"""
+
+from flask import Blueprint, jsonify, request
+
+from application.local_library_watch_service import get_local_library_watch_service
+from infrastructure.logger import error_logger
+
+local_library_bp = Blueprint("local_library", __name__)
+
+
+def success_response(data=None, msg="成功"):
+    return jsonify({"code": 200, "msg": msg, "data": data})
+
+
+def error_response(code, msg):
+    return jsonify({"code": code, "msg": msg, "data": None})
+
+
+def _service():
+    return get_local_library_watch_service()
+
+
+def _handle(action, label):
+    try:
+        return success_response(action())
+    except ValueError as exc:
+        return error_response(400, str(exc))
+    except RuntimeError as exc:
+        return error_response(409, str(exc))
+    except Exception as exc:
+        error_logger.error(f"{label}失败: {exc}", exc_info=True)
+        return error_response(500, "服务器内部错误")
+
+
+@local_library_bp.route("/watch", methods=["GET"])
+def get_watch_overview():
+    return _handle(lambda: _service().get_overview(), "读取监视文件夹")
+
+
+@local_library_bp.route("/watch/settings", methods=["PUT"])
+def update_watch_settings():
+    data = request.json or {}
+    auto_sync = data.get("auto_sync")
+    interval = data.get("interval_minutes")
+    return _handle(
+        lambda: _service().update_settings(
+            auto_sync=None if auto_sync is None else bool(auto_sync),
+            interval_minutes=None if interval is None else int(interval),
+        ),
+        "更新自动同步设置",
+    )
+
+
+@local_library_bp.route("/watch/folders", methods=["POST"])
+def add_watch_folder():
+    data = request.json or {}
+    return _handle(
+        lambda: _service().add_folder(
+            data.get("content_type"),
+            data.get("path"),
+            grouping_mode=data.get("grouping_mode") or "",
+        ),
+        "添加监视文件夹",
+    )
+
+
+@local_library_bp.route("/watch/folders/<folder_id>", methods=["PUT"])
+def update_watch_folder(folder_id):
+    data = request.json or {}
+    return _handle(
+        lambda: _service().update_folder(
+            folder_id,
+            enabled=data.get("enabled"),
+            grouping_mode=data.get("grouping_mode"),
+        ),
+        "更新监视文件夹",
+    )
+
+
+@local_library_bp.route("/watch/folders/<folder_id>", methods=["DELETE"])
+def remove_watch_folder(folder_id):
+    def action():
+        _service().remove_folder(folder_id)
+        return {"id": folder_id}
+
+    return _handle(action, "移除监视文件夹")
+
+
+@local_library_bp.route("/watch/folders/<folder_id>/sync", methods=["POST"])
+def sync_watch_folder(folder_id):
+    return _handle(lambda: _service().sync_folder(folder_id), "同步监视文件夹")
+
+
+@local_library_bp.route("/watch/sync", methods=["POST"])
+def sync_all_watch_folders():
+    return _handle(lambda: _service().sync_all(), "同步全部监视文件夹")
+
+
+@local_library_bp.route("/missing", methods=["GET"])
+def list_missing():
+    content_type = request.args.get("content_type", "comic")
+    refresh = str(request.args.get("refresh", "")).strip().lower() in {"1", "true", "yes"}
+    return _handle(lambda: _service().scan_missing(content_type, use_cache=not refresh), "检测失效文件")
+
+
+@local_library_bp.route("/missing/cleanup", methods=["POST"])
+def cleanup_missing():
+    data = request.json or {}
+    ids = data.get("ids")
+    if ids is not None and not isinstance(ids, list):
+        return error_response(400, "参数 ids 格式错误")
+    if ids is None and not data.get("all"):
+        return error_response(400, "请指定要清理的条目，或传 all=true 清理全部")
+    return _handle(
+        lambda: _service().cleanup_missing(data.get("content_type", "comic"), ids=ids),
+        "清理失效内容",
+    )

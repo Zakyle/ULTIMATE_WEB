@@ -350,3 +350,43 @@ def test_tag_get_videos_by_tag_returns_matching(integration_runtime):
     data = payload["data"]
     assert isinstance(data, dict)
     assert "home_videos" in data
+
+
+@pytest.mark.integration
+def test_tag_batch_ops_accept_detail_page_source_aliases(integration_runtime):
+    """
+    用例描述:
+    - 用例目的: 详情页传的来源是 local（本地库）/ preview（预览库），批量加删标签接口要能识别。
+    - 测试步骤:
+      1. 以 source=local 调用 POST /api/v1/tag/batch-add-tags。
+      2. 检查漫画 tag_ids 已包含新标签。
+      3. 以 source=local 调用 POST /api/v1/tag/batch-remove-tags，检查已移除。
+    - 预期结果:
+      1. 两次调用均返回业务 code=200，数据文件同步变化。
+    - 历史变更:
+      - 2026-12-04: 修复详情页「添加标签」因来源名不一致被整批忽略的问题。
+    """
+    base_url = integration_runtime["base_url"]
+    comics_path = integration_runtime["meta_dir"] / "comics_database.json"
+
+    from tests.shared.test_constants import PRIMARY_COMIC_ID
+
+    added = requests.post(
+        f"{base_url}/api/v1/tag/batch-add-tags",
+        json={"comic_data": [{"id": PRIMARY_COMIC_ID, "source": "local"}], "tag_ids": ["tag_story"]},
+        timeout=5,
+    )
+    assert added.status_code == 200
+    assert added.json()["code"] == 200
+    comic = find_by_id(load_json(comics_path).get("comics", []), PRIMARY_COMIC_ID)
+    assert "tag_story" in comic.get("tag_ids", [])
+
+    removed = requests.post(
+        f"{base_url}/api/v1/tag/batch-remove-tags",
+        json={"comic_data": [{"id": PRIMARY_COMIC_ID, "source": "local"}], "tag_ids": ["tag_story"]},
+        timeout=5,
+    )
+    assert removed.status_code == 200
+    assert removed.json()["code"] == 200
+    comic = find_by_id(load_json(comics_path).get("comics", []), PRIMARY_COMIC_ID)
+    assert "tag_story" not in comic.get("tag_ids", [])

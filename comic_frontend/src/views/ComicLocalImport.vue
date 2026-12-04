@@ -289,6 +289,7 @@ import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import { comicApi } from '@/api'
 import { useComicStore, useTagStore } from '@/stores'
+import { offerWatchFolder } from '@/utils/watchFolderOffer'
 
 const STORAGE_KEY = 'comic_local_import_session_v1'
 const ARCHIVE_INTENT_SESSION_KEY = 'ultimate_android_open_archive_path'
@@ -297,6 +298,8 @@ const ARCHIVE_INTENT_SESSION_KEY = 'ultimate_android_open_archive_path'
 defineProps({
   embedded: { type: Boolean, default: false }
 })
+// watch-folder：导入后把目录登记成了同步文件夹，由「导入」页切到同步选项卡
+const emit = defineEmits(['watch-folder'])
 
 const comicStore = useComicStore()
 const tagStore = useTagStore()
@@ -306,6 +309,8 @@ const sourceMode = ref('path')
 const sourcePath = ref('')
 const archiveFiles = ref([])
 const pathImportMode = ref('hardlink_move')
+// 最近一次按路径解析的来源，提交成功后用来询问是否设为同步文件夹
+const lastParsedSource = ref(null)
 const pathArchivePassword = ref('')
 const recoverableSessions = ref([])
 const recoveringSession = ref(false)
@@ -732,6 +737,7 @@ async function startPathParse() {
       ...options
     })
     setImportedPayload(payload)
+    lastParsedSource.value = { path, mode: pathImportMode.value }
     await loadRecoverableSessions()
     showSuccessToast('解析完成')
   } catch (error) {
@@ -951,6 +957,7 @@ async function commitImport() {
       await tagStore.fetchTags('comic', true)
     }
 
+    const parsedSource = lastParsedSource.value
     if (Number(result.failed_count || 0) > 0) {
       showFailToast(`部分失败：成功 ${result.imported_count}，失败 ${result.failed_count}`)
     } else {
@@ -959,6 +966,13 @@ async function commitImport() {
 
     if (result.session_removed) {
       clearRuntimeState()
+      lastParsedSource.value = null
+    }
+
+    committing.value = false
+    if (!Number(result.failed_count || 0) && parsedSource?.mode === 'softlink_ref') {
+      const added = await offerWatchFolder({ contentType: 'comic', path: parsedSource.path })
+      if (added) emit('watch-folder')
     }
   } catch (error) {
     showFailToast(error?.message || '提交导入失败')

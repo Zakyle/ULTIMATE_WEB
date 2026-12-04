@@ -1176,6 +1176,41 @@ def local_import_from_path():
         return error_response(500, "internal server error")
 
 
+@video_bp.route('/local-episodes/merge', methods=['POST'])
+def merge_local_video_episodes():
+    """把多个本地视频合并成一个视频的多个分P（target 在前，其余按顺序追加）。"""
+    try:
+        data = request.json or {}
+        target_id = str(data.get('target_id') or '').strip()
+        source_ids = data.get('source_ids') or []
+        if not target_id or not isinstance(source_ids, list):
+            return error_response(400, "missing parameter: target_id / source_ids")
+        result = video_service.merge_local_videos(target_id, source_ids)
+        if result.success:
+            return success_response(result.data, result.message)
+        return error_response(400, result.message)
+    except Exception as e:
+        error_logger.error(f"merge local video episodes failed: {e}")
+        return error_response(500, "internal server error")
+
+
+@video_bp.route('/local-episodes/remove', methods=['POST'])
+def remove_local_video_episode():
+    try:
+        data = request.json or {}
+        video_id = str(data.get('video_id') or '').strip()
+        episode_index = int(data.get('episode_index') or 0)
+        if not video_id or episode_index <= 0:
+            return error_response(400, "missing parameter: video_id / episode_index")
+        result = video_service.remove_local_video_episode(video_id, episode_index)
+        if result.success:
+            return success_response(result.data, result.message)
+        return error_response(400, result.message)
+    except Exception as e:
+        error_logger.error(f"remove local video episode failed: {e}")
+        return error_response(500, "internal server error")
+
+
 @video_bp.route('/local-stream/<video_id>', methods=['GET', 'HEAD'])
 def stream_local_video(video_id):
     try:

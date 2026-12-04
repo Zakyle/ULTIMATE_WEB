@@ -128,10 +128,13 @@ test("video library sort by score keeps UI order consistent with backend sorting
   await searchInput.clear();
 
   await page.locator(".toolbar .toolbar-action-btn").first().click();
-  const scoreOption = page.locator(".van-picker-column__item", { hasText: "评分最高" });
+  // 桌面端是点选即生效的排序面板，移动端仍是滚轮选择器
+  const scoreOption = page.locator(".sort-option, .van-picker-column__item", { hasText: "评分最高" });
   await expect(scoreOption.first()).toBeVisible();
   await scoreOption.first().click();
-  await page.locator(".van-picker__confirm").first().click();
+  if (await page.locator(".van-picker__confirm").first().isVisible()) {
+    await page.locator(".van-picker__confirm").first().click();
+  }
 
   await expect
     .poll(

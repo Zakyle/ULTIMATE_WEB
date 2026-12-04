@@ -68,6 +68,17 @@
       </van-button>
     </div>
 
+    <div v-if="missingCount > 0 && !missingDismissed" class="missing-banner" role="status">
+      <van-icon name="warning-o" class="missing-banner-icon" />
+      <span class="missing-banner-copy">
+        有 {{ missingCount }} 个{{ isVideoMode ? '视频' : '漫画' }}的本地文件已被移动或删除
+      </span>
+      <van-button size="small" plain type="danger" @click="showMissingDialog = true">查看并清理</van-button>
+      <button type="button" class="missing-banner-dismiss" aria-label="暂时忽略" title="暂时忽略" @click="dismissMissingBanner">
+        <van-icon name="cross" />
+      </button>
+    </div>
+
     <!-- Content Area -->
     <div class="content-area">
       <MediaGridSkeleton v-if="isLoading" />
@@ -128,15 +139,12 @@
     </transition>
 
     <!-- Panels -->
-    <van-popup v-model:show="showSortPanel" position="bottom" round>
-      <van-picker
-        :columns="sortOptions"
-        @confirm="onSortConfirm"
-        @cancel="showSortPanel = false"
-        show-toolbar
-        title="排序方式"
-      />
-    </van-popup>
+    <SortPanel
+      v-model:show="showSortPanel"
+      :options="sortOptions"
+      :model-value="encodeSortSelection(currentSortField, currentSortOrder)"
+      @confirm="onSortConfirm"
+    />
 
     <van-action-sheet v-model:show="showViewModeSheet" title="显示模式">
       <div class="view-mode-sheet">
@@ -231,6 +239,12 @@
       </div>
     </van-popup>
 
+    <MissingFilesDialog
+      v-model:show="showMissingDialog"
+      :content-type="isVideoMode ? 'video' : 'comic'"
+      @cleaned="onMissingCleaned"
+    />
+
     <ContentOrderEditor
       v-model:show="showCustomOrderEditor"
       :items="orderEditorItems"
@@ -240,6 +254,10 @@
 </template>
 
 <script setup>
+import SortPanel from '@/components/common/SortPanel.vue'
+import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
+import { localLibraryApi } from '@/api/localLibrary'
+import { videoApi } from '@/api/video'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useModeStore, useComicStore, useVideoStore, useTagStore, useListStore, useImportTaskStore, useRuntimeStore, useConfigStore } from '@/stores'
@@ -262,6 +280,7 @@ import {
   DEFAULT_CONFIG,
   debounce,
   decodeSortSelection,
+  encodeSortSelection,
   getOrCreateUiStateClientId,
   isAllSelected,
   isDefaultSortState,
@@ -289,6 +308,9 @@ const showFilterPanel = ref(false)
 const showMenu = ref(false)
 const showViewModeSheet = ref(false)
 const showBatchTaskSheet = ref(false)
+const showMissingDialog = ref(false)
+const missingCount = ref(0)
+const missingDismissed = ref(false)
 const showBatchListPopup = ref(false)
 const showCustomOrderEditor = ref(false)
 const isManageMode = ref(false)
@@ -885,6 +907,10 @@ async function handleBatchTaskAction(action) {
     showToast('当前没有可执行的内容')
     return
   }
+  if (action.taskType === 'video_merge_parts') {
+    await mergeSelectedVideosAsParts(eligibleIds)
+    return
+  }
 
   try {
     await showConfirmDialog({
@@ -1098,8 +1124,75 @@ async function initializePage(force = false) {
 watch(() => modeStore.currentMode, async () => {
   clearSelection()
   isManageMode.value = false
+  missingCount.value = 0
   await initializePage(false)
+  void refreshMissingCount()
 })
+
+// ---------- 本地文件失效提醒
+
+const MISSING_DISMISS_KEY = 'ultimate.library.missingDismissed'
+
+function missingDismissKey() {
+  return `${MISSING_DISMISS_KEY}:${isVideoMode.value ? 'video' : 'comic'}`
+}
+
+async function refreshMissingCount({ refresh = false } = {}) {
+  const contentType = isVideoMode.value ? 'video' : 'comic'
+  try {
+    const response = await localLibraryApi.listMissing(contentType, { refresh })
+    if ((isVideoMode.value ? 'video' : 'comic') !== contentType) return
+    missingCount.value = Number(response?.data?.count || 0)
+    // 只在数量没变时保持「暂时忽略」；有新的失效项时重新提醒
+    missingDismissed.value = sessionStorage.getItem(missingDismissKey()) === String(missingCount.value)
+  } catch (error) {
+    console.warn('检查本地失效文件失败:', error)
+  }
+}
+
+function dismissMissingBanner() {
+  missingDismissed.value = true
+  sessionStorage.setItem(missingDismissKey(), String(missingCount.value))
+}
+
+async function onMissingCleaned(result) {
+  missingCount.value = Number(result?.remaining || 0)
+  clearSelection()
+  await loadData(true)
+}
+
+// ---------- 合并分P
+
+async function mergeSelectedVideosAsParts(ids) {
+  const byId = Object.fromEntries(selectedItems.value.map(item => [item.id, item]))
+  const ordered = ids.filter(id => byId[id])
+  if (ordered.length < 2) {
+    showToast('至少选择两个本地视频')
+    return
+  }
+  const [target, ...rest] = ordered
+  const titleOf = id => byId[id]?.title || id
+  try {
+    await showConfirmDialog({
+      title: '合并为分P',
+      message: `以「${titleOf(target)}」为主视频，按选择顺序把另外 ${rest.length} 个视频追加为它的分P：\n\n${ordered.map((id, index) => `P${index + 1}  ${titleOf(id)}`).join('\n')}\n\n被并入的视频条目会合并到主视频里（标签、清单一并带上），文件本身不会移动或删除。`,
+      messageAlign: 'left',
+      confirmButtonText: '合并'
+    })
+  } catch {
+    return
+  }
+  try {
+    const response = await videoApi.mergeLocalEpisodes(target, rest)
+    showToast(response?.msg || '合并完成')
+    showBatchTaskSheet.value = false
+    clearSelection()
+    isManageMode.value = false
+    await loadData(true)
+  } catch (error) {
+    showToast(error?.message || '合并失败')
+  }
+}
 
 watch(() => route.query.author, async (newAuthor) => {
   if (newAuthor) {
@@ -1152,6 +1245,7 @@ watch(searchKeyword, () => {
 
 onMounted(async () => {
   await initializePage(false)
+  void refreshMissingCount()
 })
 </script>
 
@@ -1172,6 +1266,50 @@ onMounted(async () => {
 
 .library-page.is-manage-mode .content-pagination {
   margin-bottom: 92px;
+}
+
+.missing-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 10px 12px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid rgba(238, 10, 36, 0.22);
+  border-radius: 14px;
+  background: rgba(238, 10, 36, 0.06);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.missing-banner-icon {
+  flex-shrink: 0;
+  font-size: 18px;
+  color: #e0383e;
+}
+
+.missing-banner-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.missing-banner-dismiss {
+  appearance: none;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.missing-banner-dismiss:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .toolbar {

@@ -1,0 +1,676 @@
+"""
+本地库维护：监视文件夹自动导入 + 失效文件检测与清理。
+
+监视文件夹
+    用户登记若干本机目录（漫画 / 视频各自一组），后台按间隔重新扫描，把新增的作品 / 视频
+    以「软连接」方式导入（文件留在原处，库里只记引用；已导入的会按来源路径自动跳过）。
+
+失效检测
+    逐条检查本地库里引用本机文件的条目：文件 / 目录不在了就算失效；视频若只是部分分P丢失，
+    记为「部分失效」。清理只删库记录（以及视频里丢失的分P），绝不动磁盘上的任何文件。
+
+状态文件按空间（normal / private）各存一份：<META_DIR>/local_watch_folders.json
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from core.constants import META_DIR
+from core.storage_layout import get_current_space_mode, set_current_space_mode
+from infrastructure.logger import app_logger, error_logger
+
+STATE_FILENAME = "local_watch_folders.json"
+CONTENT_TYPES = ("comic", "video")
+DEFAULT_INTERVAL_MINUTES = 30
+MIN_INTERVAL_MINUTES = 5
+MAX_INTERVAL_MINUTES = 24 * 60
+LOOP_TICK_SECONDS = 60
+STARTUP_DELAY_SECONDS = 45
+MISSING_CACHE_SECONDS = 20
+
+_CHAPTER_BASIC = re.compile(r"^(?:\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})$")
+_CHAPTER_WORD = re.compile(
+    r"^(?:第)?(?:\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})(?:话|章|回|节|卷|集|部)?$"
+)
+_CHAPTER_EN = re.compile(r"^(?:ch|chap|chapter|ep|episode|vol|volume)[\divxlcdm\-_.]{1,8}$")
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _normalize_path(raw: str) -> str:
+    text = str(raw or "").strip().strip('"').strip("'")
+    if not text:
+        return ""
+    try:
+        return os.path.abspath(os.path.expandvars(os.path.expanduser(text)))
+    except Exception:
+        return text
+
+
+# ---------------------------------------------------------------------------
+# 漫画导入：自动判定「作者层 / 作品层」（与前端导入页的默认标记规则一致）
+# ---------------------------------------------------------------------------
+
+def _is_chapter_like_name(name: str) -> bool:
+    compact = re.sub(r"[【】\[\]（）()]", "", str(name or "").strip())
+    compact = re.sub(r"[_\-\s]", "", compact).lower()
+    if not compact:
+        return False
+    return bool(_CHAPTER_BASIC.match(compact) or _CHAPTER_WORD.match(compact) or _CHAPTER_EN.match(compact))
+
+
+def _flatten_tree(tree: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    node_map: Dict[str, Dict[str, Any]] = {}
+
+    def walk(node: Dict[str, Any], parent_id: Optional[str]) -> None:
+        node_id = str(node.get("id") or "")
+        children = [child for child in (node.get("children") or []) if isinstance(child, dict)]
+        node_map[node_id] = {
+            "id": node_id,
+            "real_name": str(node.get("real_name") or node.get("name") or ""),
+            "direct_images": int(node.get("direct_images") or 0),
+            "parent_id": parent_id,
+            "child_ids": [str(child.get("id") or "") for child in children],
+        }
+        for child in children:
+            walk(child, node_id)
+
+    if isinstance(tree, dict):
+        walk(tree, None)
+    return node_map
+
+
+def build_default_comic_assignments(tree: Dict[str, Any]) -> Dict[str, str]:
+    node_map = _flatten_tree(tree)
+    root = node_map.get(".")
+    if not root:
+        return {}
+
+    def depth(node_id: str) -> int:
+        count = 0
+        current = node_map.get(node_id)
+        while current and current.get("parent_id") is not None:
+            count += 1
+            current = node_map.get(current["parent_id"])
+        return count
+
+    def is_ancestor_or_same(ancestor_id: str, node_id: str) -> bool:
+        current = node_id
+        while current is not None:
+            if current == ancestor_id:
+                return True
+            node = node_map.get(current)
+            if not node:
+                return False
+            current = node.get("parent_id")
+        return False
+
+    def layer(parent_id: str) -> List[str]:
+        return list((node_map.get(parent_id) or {}).get("child_ids") or [])
+
+    def has_conflict(a: str, b: str) -> bool:
+        return any(
+            is_ancestor_or_same(x, y) or is_ancestor_or_same(y, x)
+            for x in layer(a)
+            for y in layer(b)
+        )
+
+    def order(existing: str, target: str) -> tuple:
+        above = below = False
+        for x in layer(existing):
+            for y in layer(target):
+                if is_ancestor_or_same(x, y):
+                    above = True
+                if is_ancestor_or_same(y, x):
+                    below = True
+        return above, below
+
+    def should_remove(existing_role: str, new_role: str, existing_id: str, target_id: str) -> bool:
+        if not has_conflict(existing_id, target_id):
+            return False
+        if existing_role == new_role:
+            return True
+        existing_above, target_above = order(existing_id, target_id)
+        if existing_role == "author" and new_role == "work":
+            return not existing_above
+        if existing_role == "work" and new_role == "author":
+            return not target_above
+        return True
+
+    def apply(target_id: str, role: str, base: Dict[str, str]) -> Dict[str, str]:
+        result = dict(base)
+        for existing_id, existing_role in list(result.items()):
+            if existing_id != target_id and should_remove(existing_role, role, existing_id, target_id):
+                del result[existing_id]
+        result[target_id] = role
+        return result
+
+    root_has_images = root["direct_images"] > 0
+    if root_has_images and not root["child_ids"]:
+        return {".": "work"}
+
+    defaults: Dict[str, str] = {".": "author"}
+    image_nodes = sorted(
+        (node for node_id, node in node_map.items() if node_id != "." and node["direct_images"] > 0),
+        key=lambda node: depth(node["id"]),
+        reverse=True,
+    )
+    for node in image_nodes:
+        work = node
+        if _is_chapter_like_name(node["real_name"]) and node.get("parent_id") in node_map:
+            work = node_map[node["parent_id"]]
+        target = work["id"] if work.get("parent_id") is None else work["parent_id"]
+        defaults = apply(target, "work", defaults)
+    if root_has_images:
+        defaults = apply(".", "work", defaults)
+    return defaults
+
+
+# ---------------------------------------------------------------------------
+# 服务
+# ---------------------------------------------------------------------------
+
+class LocalLibraryWatchService:
+    def __init__(self, space_mode: str = "normal"):
+        self._space_mode = str(space_mode or "normal")
+        self._state_lock = threading.RLock()
+        self._sync_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._running_folder_id = ""
+        self._missing_cache: Dict[str, Any] = {}
+
+    # ---------- 状态 ----------
+
+    def _state_path(self) -> str:
+        return os.path.join(str(META_DIR), STATE_FILENAME)
+
+    def _default_state(self) -> Dict[str, Any]:
+        return {
+            "auto_sync": True,
+            "interval_minutes": DEFAULT_INTERVAL_MINUTES,
+            "last_auto_sync_at": "",
+            "folders": [],
+        }
+
+    def _read_state(self) -> Dict[str, Any]:
+        path = self._state_path()
+        state = self._default_state()
+        try:
+            if os.path.isfile(path):
+                with open(path, "r", encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                if isinstance(payload, dict):
+                    state.update({key: payload[key] for key in state if key in payload})
+        except Exception as exc:
+            error_logger.error(f"读取监视文件夹配置失败: {exc}")
+        state["folders"] = [folder for folder in state.get("folders") or [] if isinstance(folder, dict)]
+        return state
+
+    def _write_state(self, state: Dict[str, Any]) -> None:
+        path = self._state_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temp_path = f"{path}.tmp"
+        with open(temp_path, "w", encoding="utf-8") as handle:
+            json.dump(state, handle, ensure_ascii=False, indent=2)
+        os.replace(temp_path, path)
+
+    def _update_folder(self, folder_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        with self._state_lock:
+            state = self._read_state()
+            for folder in state["folders"]:
+                if folder.get("id") == folder_id:
+                    folder.update(patch)
+                    self._write_state(state)
+                    return dict(folder)
+        return None
+
+    def get_overview(self) -> Dict[str, Any]:
+        with self._state_lock:
+            state = self._read_state()
+        return {
+            "auto_sync": bool(state.get("auto_sync")),
+            "interval_minutes": int(state.get("interval_minutes") or DEFAULT_INTERVAL_MINUTES),
+            "last_auto_sync_at": str(state.get("last_auto_sync_at") or ""),
+            "running_folder_id": self._running_folder_id,
+            "folders": [self._present_folder(folder) for folder in state["folders"]],
+        }
+
+    @staticmethod
+    def _present_folder(folder: Dict[str, Any]) -> Dict[str, Any]:
+        result = dict(folder)
+        result["exists"] = os.path.isdir(str(folder.get("path") or ""))
+        return result
+
+    def update_settings(self, auto_sync: Optional[bool] = None, interval_minutes: Optional[int] = None) -> Dict[str, Any]:
+        with self._state_lock:
+            state = self._read_state()
+            if auto_sync is not None:
+                state["auto_sync"] = bool(auto_sync)
+            if interval_minutes is not None:
+                state["interval_minutes"] = max(MIN_INTERVAL_MINUTES, min(MAX_INTERVAL_MINUTES, int(interval_minutes)))
+            self._write_state(state)
+        return self.get_overview()
+
+    def add_folder(self, content_type: str, path: str, grouping_mode: str = "") -> Dict[str, Any]:
+        content_type = str(content_type or "").strip().lower()
+        if content_type not in CONTENT_TYPES:
+            raise ValueError("content_type 必须是 comic 或 video")
+        normalized = _normalize_path(path)
+        if not normalized:
+            raise ValueError("请填写文件夹路径")
+        if not os.path.isdir(normalized):
+            raise ValueError("文件夹不存在，或不是服务端本机可访问的目录")
+        with self._state_lock:
+            state = self._read_state()
+            key = os.path.normcase(normalized)
+            for folder in state["folders"]:
+                if folder.get("content_type") == content_type and os.path.normcase(str(folder.get("path") or "")) == key:
+                    raise ValueError("该文件夹已在监视列表中")
+            folder = {
+                "id": uuid.uuid4().hex[:12],
+                "content_type": content_type,
+                "path": normalized,
+                "enabled": True,
+                "grouping_mode": str(grouping_mode or "smart").strip() or "smart",
+                "created_at": _now(),
+                "last_sync_at": "",
+                "last_status": "",
+                "last_message": "",
+                "last_imported": 0,
+            }
+            state["folders"].append(folder)
+            self._write_state(state)
+        return self._present_folder(folder)
+
+    def update_folder(self, folder_id: str, enabled: Optional[bool] = None, grouping_mode: Optional[str] = None) -> Dict[str, Any]:
+        patch: Dict[str, Any] = {}
+        if enabled is not None:
+            patch["enabled"] = bool(enabled)
+        if grouping_mode is not None:
+            patch["grouping_mode"] = str(grouping_mode or "smart").strip() or "smart"
+        folder = self._update_folder(folder_id, patch)
+        if folder is None:
+            raise ValueError("监视文件夹不存在")
+        return self._present_folder(folder)
+
+    def remove_folder(self, folder_id: str) -> None:
+        with self._state_lock:
+            state = self._read_state()
+            remaining = [folder for folder in state["folders"] if folder.get("id") != folder_id]
+            if len(remaining) == len(state["folders"]):
+                raise ValueError("监视文件夹不存在")
+            state["folders"] = remaining
+            self._write_state(state)
+
+    # ---------- 同步 ----------
+
+    def sync_folder(self, folder_id: str) -> Dict[str, Any]:
+        with self._state_lock:
+            folder = next((dict(item) for item in self._read_state()["folders"] if item.get("id") == folder_id), None)
+        if folder is None:
+            raise ValueError("监视文件夹不存在")
+        if not self._sync_lock.acquire(timeout=1):
+            raise RuntimeError("已有同步任务在进行，请稍后再试")
+        try:
+            return self._sync_folder_locked(folder)
+        finally:
+            self._sync_lock.release()
+
+    def sync_all(self, *, only_enabled: bool = True) -> Dict[str, Any]:
+        if not self._sync_lock.acquire(timeout=1):
+            raise RuntimeError("已有同步任务在进行，请稍后再试")
+        try:
+            with self._state_lock:
+                folders = [dict(item) for item in self._read_state()["folders"]]
+            results = []
+            for folder in folders:
+                if only_enabled and not folder.get("enabled", True):
+                    continue
+                results.append(self._sync_folder_locked(folder))
+            with self._state_lock:
+                state = self._read_state()
+                state["last_auto_sync_at"] = _now()
+                self._write_state(state)
+            self._missing_cache.clear()
+            return {
+                "results": results,
+                "imported": sum(int(item.get("imported") or 0) for item in results),
+                "failed": sum(1 for item in results if item.get("status") == "error"),
+            }
+        finally:
+            self._sync_lock.release()
+
+    def _sync_folder_locked(self, folder: Dict[str, Any]) -> Dict[str, Any]:
+        folder_id = str(folder.get("id") or "")
+        path = str(folder.get("path") or "")
+        content_type = str(folder.get("content_type") or "")
+        self._running_folder_id = folder_id
+        started = time.perf_counter()
+        try:
+            if not os.path.isdir(path):
+                raise FileNotFoundError("文件夹不存在或当前无法访问")
+            if content_type == "video":
+                imported, message = self._sync_video_folder(path, str(folder.get("grouping_mode") or "smart"))
+            else:
+                imported, message = self._sync_comic_folder(path)
+            status = "ok"
+        except Exception as exc:
+            imported, message, status = 0, str(exc) or "同步失败", "error"
+            error_logger.error(f"监视文件夹同步失败: path={path}, error={exc}")
+        finally:
+            self._running_folder_id = ""
+        elapsed = (time.perf_counter() - started) * 1000
+        self._update_folder(
+            folder_id,
+            {
+                "last_sync_at": _now(),
+                "last_status": status,
+                "last_message": message,
+                "last_imported": imported,
+            },
+        )
+        self._missing_cache.clear()
+        app_logger.info(f"监视文件夹同步: type={content_type}, path={path}, status={status}, imported={imported}, elapsed_ms={elapsed:.0f}")
+        return {"folder_id": folder_id, "status": status, "imported": imported, "message": message}
+
+    @staticmethod
+    def _sync_video_folder(path: str, grouping_mode: str) -> tuple:
+        from application.video_app_service import VideoAppService
+
+        result = VideoAppService().import_local_videos_from_path(
+            path,
+            import_mode="softlink_ref",
+            grouping_mode=grouping_mode,
+        )
+        if not result.success:
+            raise RuntimeError(result.message or "视频导入失败")
+        data = result.data or {}
+        imported = int(data.get("imported_count") or 0)
+        appended = int(data.get("appended_episode_count") or 0)
+        attached = int(data.get("attached_source_count") or 0)
+        new_videos = max(0, imported - attached)
+        if not imported:
+            return 0, "没有新视频"
+        parts = [f"新增 {new_videos} 个视频"] if new_videos else []
+        if attached:
+            parts.append(f"{attached} 个视频追加分P")
+        parts.append(f"共 {appended} 个文件")
+        return imported, "，".join(parts)
+
+    @staticmethod
+    def _sync_comic_folder(path: str) -> tuple:
+        from application.local_comic_import_service import local_comic_import_service
+
+        session = local_comic_import_service.create_session_from_path(path, import_mode="softlink_ref")
+        session_id = str(session.get("session_id") or "")
+        try:
+            assignments = build_default_comic_assignments(session.get("tree") or {})
+            if not assignments:
+                return 0, "没有可导入的漫画"
+            result = local_comic_import_service.commit_session_import(session_id, assignments, {})
+        except ValueError as exc:
+            # 例如目录里一张图片都没有
+            return 0, str(exc)
+        finally:
+            try:
+                local_comic_import_service.clear_session(session_id)
+            except Exception:
+                pass
+        imported = int(result.get("imported_count") or 0)
+        failed = int(result.get("failed_count") or 0)
+        message = f"新增 {imported} 部漫画" if imported else "没有新漫画"
+        if failed:
+            message += f"，{failed} 部导入失败"
+        return imported, message
+
+    # ---------- 后台 ----------
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run_loop, name=f"local-watch-{self._space_mode}", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _run_loop(self) -> None:
+        set_current_space_mode(self._space_mode)
+        if self._stop.wait(STARTUP_DELAY_SECONDS):
+            return
+        while not self._stop.is_set():
+            try:
+                self._maybe_auto_sync()
+            except Exception as exc:
+                error_logger.error(f"监视文件夹自动同步异常: {exc}")
+            self._stop.wait(LOOP_TICK_SECONDS)
+
+    def _maybe_auto_sync(self) -> None:
+        with self._state_lock:
+            state = self._read_state()
+        if not state.get("auto_sync") or not any(folder.get("enabled", True) for folder in state["folders"]):
+            return
+        interval = max(MIN_INTERVAL_MINUTES, int(state.get("interval_minutes") or DEFAULT_INTERVAL_MINUTES)) * 60
+        last = str(state.get("last_auto_sync_at") or "")
+        if last:
+            try:
+                if time.time() - datetime.strptime(last, "%Y-%m-%dT%H:%M:%S").timestamp() < interval:
+                    return
+            except ValueError:
+                pass
+        try:
+            self.sync_all()
+        except RuntimeError:
+            # 手动同步正在进行，下一轮再试
+            pass
+
+    # ---------- 失效检测 ----------
+
+    @staticmethod
+    def _decode_softref(locator: str) -> Dict[str, Any]:
+        encoded = locator[len("softref://"):]
+        try:
+            padding = "=" * ((4 - len(encoded) % 4) % 4)
+            payload = json.loads(base64.urlsafe_b64decode((encoded + padding).encode("ascii")).decode("utf-8"))
+            return payload if isinstance(payload, dict) else {}
+        except Exception:
+            return {}
+
+    def _comic_source_state(self, comic) -> Optional[str]:
+        """返回失效原因；文件正常返回空串；不是本地文件的条目返回 None。"""
+        from application.persisted_content_metadata import resolve_data_relative_path
+
+        if str(getattr(comic, "storage_mode", "") or "").strip().lower() == "soft_ref":
+            locator = str(getattr(comic, "soft_ref_locator", "") or getattr(comic, "import_source", "") or "").strip()
+            if not locator:
+                return "缺少源文件位置"
+            if locator.startswith("softref://"):
+                payload = self._decode_softref(locator)
+                archive = str(payload.get("top_archive_path") or payload.get("source_path") or "").strip()
+                return "" if archive and os.path.isfile(archive) else "源压缩包已不存在"
+            return "" if os.path.exists(locator) else "源文件夹已不存在"
+
+        relative = str(getattr(comic, "storage_path_relative", "") or "").strip()
+        if not relative:
+            return None
+        absolute = resolve_data_relative_path(relative)
+        if not absolute:
+            return None
+        return "" if os.path.exists(absolute) else "漫画目录已不存在"
+
+    def _scan_comics(self) -> List[Dict[str, Any]]:
+        from infrastructure.persistence.repositories import ComicJsonRepository
+
+        items = []
+        for comic in ComicJsonRepository().get_all():
+            if getattr(comic, "is_deleted", False):
+                continue
+            reason = self._comic_source_state(comic)
+            if not reason:
+                continue
+            items.append({
+                "id": comic.id,
+                "title": comic.title or comic.id,
+                "cover_path": getattr(comic, "cover_path", "") or "",
+                "status": "missing",
+                "reason": reason,
+                "location": str(getattr(comic, "import_source", "") or getattr(comic, "storage_path_relative", "") or ""),
+            })
+        return items
+
+    @staticmethod
+    def _is_local_video(video) -> bool:
+        display = getattr(video, "display", {}) or {}
+        return bool(
+            str(getattr(video, "source_origin", "") or "") == "local_import"
+            or (isinstance(display, dict) and display.get("local_episodes"))
+            or str(getattr(video, "local_source_path", "") or "").strip()
+            or str(getattr(video, "local_video_path", "") or "").strip()
+        )
+
+    def _scan_videos(self, video_service=None) -> List[Dict[str, Any]]:
+        from application.video_app_service import VideoAppService
+
+        service = video_service or VideoAppService()
+        items = []
+        for video in service._video_repo.get_all():
+            if getattr(video, "is_deleted", False) or not self._is_local_video(video):
+                continue
+            display = getattr(video, "display", {}) or {}
+            stored_episodes = display.get("local_episodes") if isinstance(display, dict) else []
+            missing_indexes: List[int] = []
+            total = 0
+            first_location = ""
+            if isinstance(stored_episodes, list) and stored_episodes:
+                for index, episode in enumerate(stored_episodes, start=1):
+                    if not isinstance(episode, dict):
+                        continue
+                    total += 1
+                    if not first_location:
+                        first_location = str(episode.get("source_path") or episode.get("relative_path") or "")
+                    if not service._extract_local_episode_path(video, episode):
+                        missing_indexes.append(index)
+            else:
+                total = 1
+                first_location = str(getattr(video, "local_source_path", "") or getattr(video, "local_video_path", "") or "")
+                if not service.resolve_local_video_file_path(video.id):
+                    missing_indexes.append(1)
+            if not missing_indexes:
+                continue
+            all_missing = len(missing_indexes) >= total
+            items.append({
+                "id": video.id,
+                "title": video.title or getattr(video, "code", "") or video.id,
+                "cover_path": getattr(video, "cover_path_local", "") or getattr(video, "cover_path", "") or "",
+                "status": "missing" if all_missing else "partial",
+                "reason": "视频文件已不存在" if all_missing else f"{len(missing_indexes)}/{total} 个分P文件已不存在",
+                "missing_episodes": missing_indexes,
+                "episode_count": total,
+                "location": first_location,
+            })
+        return items
+
+    def scan_missing(self, content_type: str, *, use_cache: bool = True) -> Dict[str, Any]:
+        content_type = str(content_type or "").strip().lower()
+        if content_type not in CONTENT_TYPES:
+            raise ValueError("content_type 必须是 comic 或 video")
+        cached = self._missing_cache.get(content_type)
+        if use_cache and cached and time.time() - cached["at"] < MISSING_CACHE_SECONDS:
+            return cached["payload"]
+        items = self._scan_videos() if content_type == "video" else self._scan_comics()
+        payload = {
+            "content_type": content_type,
+            "count": len(items),
+            "items": items,
+            "checked_at": _now(),
+        }
+        self._missing_cache[content_type] = {"at": time.time(), "payload": payload}
+        return payload
+
+    def cleanup_missing(self, content_type: str, ids: Optional[List[str]] = None) -> Dict[str, Any]:
+        """删除失效条目的库记录；部分失效的视频只去掉丢失的分P。磁盘文件一律不动。"""
+        content_type = str(content_type or "").strip().lower()
+        fresh = self.scan_missing(content_type, use_cache=False)
+        wanted = {str(item) for item in ids} if ids else None
+        targets = [item for item in fresh["items"] if wanted is None or item["id"] in wanted]
+
+        removed_ids: List[str] = []
+        pruned_ids: List[str] = []
+        if content_type == "comic":
+            from infrastructure.persistence.repositories import ComicJsonRepository
+
+            removed_ids = [item["id"] for item in targets]
+            if removed_ids:
+                ComicJsonRepository().delete_many_by_ids(removed_ids)
+        else:
+            from application.video_app_service import VideoAppService
+
+            service = VideoAppService()
+            for item in targets:
+                if item["status"] == "missing":
+                    removed_ids.append(item["id"])
+                    continue
+                if self._prune_video_episodes(service, item["id"], set(item.get("missing_episodes") or [])):
+                    pruned_ids.append(item["id"])
+            if removed_ids:
+                service._video_repo.delete_many_by_ids(removed_ids)
+
+        self._missing_cache.clear()
+        app_logger.info(f"清理失效本地内容: type={content_type}, removed={len(removed_ids)}, pruned={len(pruned_ids)}")
+        return {
+            "removed_count": len(removed_ids),
+            "pruned_count": len(pruned_ids),
+            "removed_ids": removed_ids,
+            "pruned_ids": pruned_ids,
+            "remaining": self.scan_missing(content_type, use_cache=False)["count"],
+        }
+
+    @staticmethod
+    def _prune_video_episodes(service, video_id: str, missing_indexes: set) -> bool:
+        video = service._video_repo.get_by_id(video_id)
+        if not video:
+            return False
+        display = dict(getattr(video, "display", {}) or {})
+        episodes = [episode for episode in display.get("local_episodes") or [] if isinstance(episode, dict)]
+        kept = [episode for index, episode in enumerate(episodes, start=1) if index not in missing_indexes]
+        if not kept or len(kept) == len(episodes):
+            return False
+        rebuilt = []
+        for position, episode in enumerate(kept, start=1):
+            path = service._extract_local_episode_path(video, episode)
+            entry = service._build_local_episode_entry(video.id, path, index=position) if path else dict(episode)
+            entry["index"] = position
+            entry["name"] = str(episode.get("name") or entry.get("name") or f"第 {position} 集")
+            rebuilt.append(entry)
+        display["local_episodes"] = rebuilt
+        video.display = display
+        video.total_units = len(rebuilt)
+        video.current_unit = max(1, min(int(getattr(video, "current_unit", 1) or 1), len(rebuilt)))
+        return bool(service._video_repo.save(video))
+
+
+_SERVICES: Dict[str, LocalLibraryWatchService] = {}
+_SERVICES_LOCK = threading.Lock()
+
+
+def get_local_library_watch_service(space_mode: Optional[str] = None) -> LocalLibraryWatchService:
+    mode = str(space_mode or get_current_space_mode() or "normal")
+    with _SERVICES_LOCK:
+        service = _SERVICES.get(mode)
+        if service is None:
+            service = LocalLibraryWatchService(space_mode=mode)
+            _SERVICES[mode] = service
+        return service

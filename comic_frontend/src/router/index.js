@@ -158,6 +158,13 @@ const routes = [
         meta: { title: '本地视频导入' }
       },
       {
+        path: 'local-sync',
+        name: 'LocalLibrarySync',
+        // 文件夹同步已并入「导入」页的选项卡，旧入口/深链统一跳过去
+        redirect: { name: 'ImportCenter', query: { tab: 'sync' } },
+        meta: { title: '导入' }
+      },
+      {
         path: 'storage',
         name: 'StorageManage',
         component: () => import('@/views/StorageManage.vue'),

@@ -119,3 +119,28 @@ def test_data_migration_skips_symlinks_and_rejects_nested_targets(tmp_path):
 
     with pytest.raises(ValueError):
         launcher._copy_tree_without_symlinks(source, source / "nested")
+
+
+def test_theme_mode_resolves_light_dark_and_system(monkeypatch):
+    launcher = _load_launcher()
+
+    assert launcher._resolve_theme("light", system_dark=True) == "light"
+    assert launcher._resolve_theme("dark", system_dark=False) == "dark"
+    assert launcher._resolve_theme("system", system_dark=True) == "dark"
+    assert launcher._resolve_theme("system", system_dark=False) == "light"
+    # 未知或缺省值回落到「跟随系统」
+    assert launcher._normalize_theme_mode("unknown") == "system"
+    assert launcher._normalize_theme_mode(None) == "system"
+    monkeypatch.setattr(launcher, "_system_prefers_dark", lambda: True)
+    assert launcher._resolve_theme("system") == "dark"
+    assert set(launcher.THEMES["light"]) == set(launcher.THEMES["dark"])
+
+
+def test_launcher_theme_setting_persists_next_to_server_config(tmp_path):
+    launcher = _load_launcher()
+    settings_path = launcher._launcher_settings_path(tmp_path / "cfg" / "server_config.json")
+
+    assert settings_path == tmp_path / "cfg" / "launcher_settings.json"
+    assert launcher._read_launcher_settings(settings_path) == {}
+    launcher._write_launcher_settings(settings_path, {"theme": "dark"})
+    assert launcher._read_launcher_settings(settings_path) == {"theme": "dark"}

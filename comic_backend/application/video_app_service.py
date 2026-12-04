@@ -65,6 +65,7 @@ from core.constants import (
 from core.enums import ContentType
 from application.tag_content_type_guard import validate_tag_ids_for_content_type
 from application.base.content_app_service import BaseContentAppService
+from domain.base.entity import BaseContent
 from application.local_video_thumbnail_service import (
     DEFAULT_LOCAL_VIDEO_THUMBNAIL_COUNT,
     DEFAULT_LOCAL_VIDEO_THUMBNAIL_WIDTH,
@@ -174,6 +175,8 @@ class VideoAppService(BaseContentAppService):
     LOCAL_IMPORT_MODE_SOFTLINK_REF = "softlink_ref"
     LOCAL_IMPORT_GROUPING_PER_FILE = "per_file"
     LOCAL_IMPORT_GROUPING_LEAF_DIR = "leaf_dir"
+    # 逐文件导入，但同一目录里「xxx P1 / xxx P2」「第1集」「(1)」「上/下」这类分P文件合并成一个视频
+    LOCAL_IMPORT_GROUPING_SMART = "smart"
     SOURCE_ORIGIN_LOCAL_IMPORT = "local_import"
     SOURCE_ORIGIN_MAGNET_DOWNLOAD = "magnet_download"
     LOCAL_THUMBNAIL_TARGET_COUNT = DEFAULT_LOCAL_VIDEO_THUMBNAIL_COUNT
@@ -1301,7 +1304,115 @@ class VideoAppService(BaseContentAppService):
         mode = str(raw_mode or "").strip().lower()
         if mode in {"leaf_dir", "leaf", "dir", "directory", "folder"}:
             return cls.LOCAL_IMPORT_GROUPING_LEAF_DIR
+        if mode in {"smart", "auto", "parts"}:
+            return cls.LOCAL_IMPORT_GROUPING_SMART
         return cls.LOCAL_IMPORT_GROUPING_PER_FILE
+
+    # ---------- 分P识别 ----------
+
+    _PART_CN_NUMBERS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+    _PART_POSITION_WORDS = {"上": 1, "中": 2, "下": 3, "前": 1, "后": 2, "後": 2}
+    _PART_PATTERNS = (
+        # xxx P1 / xxx_part2 / xxx-CD1 / xxx [EP03]
+        re.compile(
+            r"^(?P<base>.+?)[\s._\-]*[\(\[（【]?\s*(?:p|part|pt|cd|disc|disk|ep|episode)[\s._\-]*(?P<n>\d{1,3})\s*[\)\]）】]?$",
+            re.IGNORECASE,
+        ),
+        # xxx 第1集 / 第二部 / 第3话
+        re.compile(r"^(?P<base>.+?)[\s._\-]*第\s*(?P<n>\d{1,3}|[一二三四五六七八九十]{1,3})\s*[集话話部节節回篇p]$", re.IGNORECASE),
+        # xxx (1) / xxx【2】
+        re.compile(r"^(?P<base>.+?)\s*[\(\[（【]\s*(?P<n>\d{1,3})\s*[\)\]）】]$"),
+        # xxx 上 / xxx（下）/ xxx-上集
+        re.compile(r"^(?P<base>.+?)(?:[\s._\-]+|[\(\[（【])(?P<n>[上中下前后後])(?:[集部篇])?[\)\]）】]?$"),
+    )
+    _PART_TRAILING_NUMBER = re.compile(r"^(?P<base>.+?)[\s._\-]+(?P<n>\d{1,2})$")
+
+    @classmethod
+    def _parse_part_number(cls, raw: str) -> int:
+        token = str(raw or "").strip()
+        if token.isdigit():
+            return int(token)
+        if token in cls._PART_POSITION_WORDS:
+            return cls._PART_POSITION_WORDS[token]
+        total = 0
+        if token.startswith("十"):
+            total = 10 + cls._PART_CN_NUMBERS.get(token[1:], 0) if len(token) > 1 else 10
+            return total
+        if "十" in token:
+            tens, _, ones = token.partition("十")
+            return cls._PART_CN_NUMBERS.get(tens, 1) * 10 + cls._PART_CN_NUMBERS.get(ones, 0)
+        return cls._PART_CN_NUMBERS.get(token, 0)
+
+    @staticmethod
+    def _normalize_part_base(base: str) -> str:
+        cleaned = re.sub(r"[\s._\-\(\)\[\]（）【】]+$", "", str(base or "")).strip()
+        return re.sub(r"[\s._\-]+", " ", cleaned).lower()
+
+    @classmethod
+    def split_part_suffix(cls, stem: str) -> Optional[tuple]:
+        """把文件名拆成（分P前的公共名, 第几P）。识别不出分P时返回 None。"""
+        raw = str(stem or "").strip()
+        if not raw:
+            return None
+        for pattern in cls._PART_PATTERNS:
+            matched = pattern.match(raw)
+            if not matched:
+                continue
+            base = str(matched.group("base") or "").strip()
+            number = cls._parse_part_number(matched.group("n"))
+            if len(cls._normalize_part_base(base)) >= 2 and number > 0:
+                return base, number
+        # 「xxx-1」这类纯数字结尾只在没有番号时才当分P（避免把 ABC-123 拆开）
+        if not cls.extract_code_from_filename(raw):
+            matched = cls._PART_TRAILING_NUMBER.match(raw)
+            if matched:
+                base = str(matched.group("base") or "").strip()
+                number = int(matched.group("n"))
+                if len(cls._normalize_part_base(base)) >= 2 and number > 0 and not base[-1:].isdigit():
+                    return base, number
+        return None
+
+    @classmethod
+    def group_part_files(cls, filenames: List[str]) -> List[Dict[str, Any]]:
+        """同一目录下按分P规则分组；返回 [{filenames, title_hint}]，单文件组也会返回。"""
+        buckets: Dict[str, Dict[str, Any]] = {}
+        order: List[str] = []
+        plain: Dict[str, str] = {}
+        for filename in filenames:
+            stem = os.path.splitext(filename)[0].strip()
+            parsed = cls.split_part_suffix(stem)
+            if parsed:
+                base, number = parsed
+                key = cls._normalize_part_base(base)
+                bucket = buckets.get(key)
+                if bucket is None:
+                    bucket = {"title_hint": base.strip(), "parts": []}
+                    buckets[key] = bucket
+                    order.append(key)
+                bucket["parts"].append((number, filename))
+            else:
+                plain[filename] = cls._normalize_part_base(stem)
+
+        groups: List[Dict[str, Any]] = []
+        consumed = set()
+        for key in order:
+            bucket = buckets[key]
+            parts = bucket["parts"]
+            # 没写编号的同名文件（xxx.mp4 + xxx P2.mp4）当作第 1P
+            for filename, plain_key in plain.items():
+                if plain_key == key and filename not in consumed:
+                    parts.append((0, filename))
+                    consumed.add(filename)
+            if len(parts) < 2:
+                groups.extend({"filenames": [name], "title_hint": os.path.splitext(name)[0].strip(), "ordered": False} for _n, name in parts)
+                continue
+            parts.sort(key=lambda item: (item[0], cls._natural_filename_key(item[1])))
+            groups.append({"filenames": [name for _n, name in parts], "title_hint": bucket["title_hint"], "ordered": True})
+
+        for filename in filenames:
+            if filename in plain and filename not in consumed:
+                groups.append({"filenames": [filename], "title_hint": os.path.splitext(filename)[0].strip(), "ordered": False})
+        return groups
 
     @staticmethod
     def _normalize_local_path_key(path: str) -> str:
@@ -1611,6 +1722,21 @@ class VideoAppService(BaseContentAppService):
                 )
                 continue
 
+            if grouping_mode == self.LOCAL_IMPORT_GROUPING_SMART:
+                for group in self.group_part_files(video_files):
+                    group_files = list(group.get("filenames") or [])
+                    title_hint = str(group.get("title_hint") or "").strip() or group_files[0]
+                    units.append(
+                        {
+                            "root": root_abs,
+                            "filenames": group_files,
+                            "title_hint": title_hint,
+                            "code_hint": self.extract_code_from_filename(title_hint),
+                            "ordered": bool(group.get("ordered")),
+                        }
+                    )
+                continue
+
             for filename in video_files:
                 stem, _ext = os.path.splitext(filename)
                 units.append(
@@ -1846,11 +1972,10 @@ class VideoAppService(BaseContentAppService):
         title_hint: str = "",
         code_hint: str = "",
         local_video_cache: Optional[Dict[str, Dict[str, Video]]] = None,
+        preserve_order: bool = False,
     ) -> Dict[str, Any]:
-        sorted_filenames = sorted(
-            [str(filename or "").strip() for filename in (filenames or []) if str(filename or "").strip()],
-            key=self._natural_filename_key,
-        )
+        cleaned_filenames = [str(filename or "").strip() for filename in (filenames or []) if str(filename or "").strip()]
+        sorted_filenames = cleaned_filenames if preserve_order else sorted(cleaned_filenames, key=self._natural_filename_key)
         if not sorted_filenames:
             return {"status": "skipped", "reason": "empty_group", "duplicate_files": []}
 
@@ -1861,6 +1986,14 @@ class VideoAppService(BaseContentAppService):
         bind_existing_video = None
         if not str(code or "").startswith(self.ABNORMAL_CODE_PREFIX):
             bind_existing_video = self._find_local_video_duplicate_entity("", code, local_video_cache=local_video_cache)
+        if bind_existing_video is None and local_video_cache is not None:
+            by_path = local_video_cache.get("by_path", {})
+            for filename in sorted_filenames:
+                path_key = self._normalize_local_path_key(os.path.join(normalized_root, filename))
+                if path_key and path_key in by_path:
+                    bind_existing_video = by_path[path_key]
+                    code = str(getattr(bind_existing_video, "code", "") or code)
+                    break
 
         video_id = str(getattr(bind_existing_video, "id", "") or "").strip() or self._generate_local_video_id()
         existing_entries = self._get_local_episode_entries(bind_existing_video)
@@ -2071,6 +2204,7 @@ class VideoAppService(BaseContentAppService):
                             title_hint=str(unit.get("title_hint") or "").strip(),
                             code_hint=str(unit.get("code_hint") or "").strip(),
                             local_video_cache=local_video_cache,
+                            preserve_order=bool(unit.get("ordered")),
                         )
                         if group_result.get("status") == "imported":
                             imported_count += 1
@@ -2141,7 +2275,10 @@ class VideoAppService(BaseContentAppService):
             )
 
             mode_label = "软连接（保留源文件）" if normalized_mode == self.LOCAL_IMPORT_MODE_SOFTLINK_REF else "硬链接（移动源文件）"
-            grouping_label = "逐文件导入" if normalized_grouping_mode == self.LOCAL_IMPORT_GROUPING_PER_FILE else "叶子目录合并"
+            grouping_label = {
+                self.LOCAL_IMPORT_GROUPING_PER_FILE: "逐文件导入",
+                self.LOCAL_IMPORT_GROUPING_SMART: "智能识别分P",
+            }.get(normalized_grouping_mode, "叶子目录合并")
             summary = (
                 f"本地视频导入完成（{mode_label}，{grouping_label}）："
                 f"扫描 {scanned_video_files} 个视频，"
@@ -2171,6 +2308,139 @@ class VideoAppService(BaseContentAppService):
         except Exception as e:
             error_logger.error(f"import local videos from path failed: {e}")
             return ServiceResult.error("import local videos failed")
+
+    def merge_local_videos(self, target_id: str, source_ids: List[str]) -> ServiceResult:
+        """把若干本地视频并入目标视频，作为它的后续分P。
+
+        只合并库记录：源视频的文件原地保留并由目标视频引用，源视频的记录随后删除（不动磁盘文件）。
+        标签、清单取并集。
+        """
+        try:
+            target_id = str(target_id or "").strip()
+            ordered_source_ids: List[str] = []
+            for raw_id in source_ids or []:
+                normalized = str(raw_id or "").strip()
+                if normalized and normalized != target_id and normalized not in ordered_source_ids:
+                    ordered_source_ids.append(normalized)
+            if not target_id or not ordered_source_ids:
+                return ServiceResult.error("请至少选择两个视频")
+
+            target = self._video_repo.get_by_id(target_id)
+            if not target:
+                return ServiceResult.error("目标视频不存在")
+            sources = [self._video_repo.get_by_id(video_id) for video_id in ordered_source_ids]
+            missing = [video_id for video_id, video in zip(ordered_source_ids, sources) if not video]
+            if missing:
+                return ServiceResult.error(f"视频不存在: {', '.join(missing)}")
+
+            def collect_paths(video: Video) -> List[tuple]:
+                collected = []
+                for episode in self._get_local_episode_entries(video):
+                    path = self._get_episode_entry_path(video, episode)
+                    if path and os.path.isfile(path):
+                        collected.append((path, str(episode.get("name") or "").strip()))
+                if not collected:
+                    fallback = self.resolve_local_video_file_path(video.id)
+                    if fallback and os.path.isfile(fallback):
+                        collected.append((fallback, os.path.basename(fallback)))
+                return collected
+
+            target_paths = collect_paths(target)
+            if not target_paths:
+                return ServiceResult.error("目标视频没有可用的本地文件")
+
+            merged: List[tuple] = list(target_paths)
+            seen = {os.path.normcase(path) for path, _name in merged}
+            skipped: List[str] = []
+            for video in sources:
+                paths = collect_paths(video)
+                if not paths:
+                    skipped.append(video.id)
+                    continue
+                for path, name in paths:
+                    key = os.path.normcase(path)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    merged.append((path, name or os.path.basename(path)))
+            merged_source_ids = [video.id for video in sources if video.id not in skipped]
+            if not merged_source_ids:
+                return ServiceResult.error("所选视频都没有可用的本地文件，无法合并")
+
+            episodes = []
+            for index, (path, name) in enumerate(merged, start=1):
+                entry = self._build_local_episode_entry(target.id, path, index=index)
+                if name:
+                    entry["name"] = name
+                episodes.append(entry)
+
+            display_payload = dict(getattr(target, "display", {}) or {})
+            display_payload["local_episodes"] = episodes
+            target.display = display_payload
+            target.total_units = len(episodes)
+            target.current_unit = max(1, min(int(getattr(target, "current_unit", 1) or 1), len(episodes)))
+            if not str(getattr(target, "source_origin", "") or "").strip():
+                target.source_origin = self.SOURCE_ORIGIN_LOCAL_IMPORT
+            target.source_updated_time = get_current_time()
+            for video in sources:
+                if video.id not in merged_source_ids:
+                    continue
+                target.tag_ids = BaseContent._normalize_unique_values([*(target.tag_ids or []), *(video.tag_ids or [])])
+                target.list_ids = BaseContent._normalize_unique_values([*(target.list_ids or []), *(video.list_ids or [])])
+
+            if not self._video_repo.save(target):
+                return ServiceResult.error("保存合并结果失败")
+            removed = self._video_repo.delete_many_by_ids(merged_source_ids)
+            app_logger.info(
+                f"本地视频合并为分P: target={target.id}, sources={merged_source_ids}, episodes={len(episodes)}, removed={removed}"
+            )
+            return ServiceResult.ok(
+                {
+                    "video_id": target.id,
+                    "episode_count": len(episodes),
+                    "merged_ids": merged_source_ids,
+                    "skipped_ids": skipped,
+                },
+                f"已合并为 {len(episodes)} 个分P",
+            )
+        except Exception as e:
+            error_logger.error(f"合并本地视频分P失败: {e}", exc_info=True)
+            return ServiceResult.error("合并失败")
+
+    def remove_local_video_episode(self, video_id: str, episode_index: int) -> ServiceResult:
+        """从视频里移除一个分P（只改库记录，不删文件）。"""
+        try:
+            video = self._video_repo.get_by_id(str(video_id or "").strip())
+            if not video:
+                return ServiceResult.error("视频不存在")
+            entries = self._get_local_episode_entries(video)
+            index = int(episode_index or 0)
+            if len(entries) < 2:
+                return ServiceResult.error("只剩一个分P，不能再移除")
+            if index < 1 or index > len(entries):
+                return ServiceResult.error("分P不存在")
+            remaining = [entry for position, entry in enumerate(entries, start=1) if position != index]
+            episodes = []
+            for position, entry in enumerate(remaining, start=1):
+                path = self._get_episode_entry_path(video, entry)
+                if path:
+                    rebuilt = self._build_local_episode_entry(video.id, path, index=position)
+                    rebuilt["name"] = str(entry.get("name") or rebuilt["name"]).strip() or rebuilt["name"]
+                else:
+                    rebuilt = dict(entry)
+                    rebuilt["index"] = position
+                episodes.append(rebuilt)
+            display_payload = dict(getattr(video, "display", {}) or {})
+            display_payload["local_episodes"] = episodes
+            video.display = display_payload
+            video.total_units = len(episodes)
+            video.current_unit = max(1, min(int(getattr(video, "current_unit", 1) or 1), len(episodes)))
+            if not self._video_repo.save(video):
+                return ServiceResult.error("保存失败")
+            return ServiceResult.ok({"video_id": video.id, "episode_count": len(episodes)}, "已移除分P")
+        except Exception as e:
+            error_logger.error(f"移除视频分P失败: {e}", exc_info=True)
+            return ServiceResult.error("移除失败")
 
     def resolve_local_video_file_path(self, video_id: str, episode_index: int = 0) -> Optional[str]:
         video = self._video_repo.get_by_id(str(video_id or "").strip())
@@ -2478,6 +2748,17 @@ class VideoAppService(BaseContentAppService):
         normalized_code = self._normalize_code_for_compare(getattr(video, "code", ""))
         if normalized_code:
             local_video_cache.setdefault("by_code", {})[normalized_code] = video
+
+        # 按源文件路径索引：重复扫描同一目录时，已导入的文件能认出来；新增的分P能追加到原视频
+        by_path = local_video_cache.setdefault("by_path", {})
+        display = getattr(video, "display", {}) or {}
+        has_local_files = bool(
+            (isinstance(display, dict) and display.get("local_episodes"))
+            or str(getattr(video, "local_source_path", "") or "").strip()
+        )
+        if has_local_files:
+            for path_key in self._collect_existing_local_episode_path_keys(video):
+                by_path[path_key] = video
 
     def _find_local_video_duplicate_entity(
         self,

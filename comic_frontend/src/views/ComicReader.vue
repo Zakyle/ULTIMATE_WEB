@@ -361,9 +361,17 @@ const processLoadQueue = () => {
     const imageUrl = buildImageUrl(comicId.value, pageNum)
 
     img.onload = () => {
-      loadedPages.value.add(pageNum)
-      loadingPages.value.delete(pageNum)
-      queueProcessNextTick()
+      const markLoaded = () => {
+        loadedPages.value.add(pageNum)
+        loadingPages.value.delete(pageNum)
+        queueProcessNextTick()
+      }
+      // 预加载时顺便解码，翻到这一页时就不用在主线程上临时解码大图（翻页卡顿的来源之一）
+      if (typeof img.decode === 'function') {
+        img.decode().then(markLoaded, markLoaded)
+      } else {
+        markLoaded()
+      }
     }
 
     img.onerror = () => {

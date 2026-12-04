@@ -1,0 +1,616 @@
+<template>
+  <div class="local-sync-page" :class="{ 'desktop-page-shell': !embedded, embedded }">
+    <van-nav-bar v-if="!embedded" title="本地文件夹同步" left-arrow @click-left="$router.back()">
+      <template #right>
+        <van-button
+          size="small"
+          type="primary"
+          :loading="syncingAll"
+          :disabled="!enabledFolderCount || Boolean(syncingId)"
+          @click="syncAll"
+        >
+          全部同步
+        </van-button>
+      </template>
+    </van-nav-bar>
+
+    <main class="sync-shell">
+      <section class="sync-card settings-card">
+        <div class="settings-copy">
+          <h2>自动导入</h2>
+          <p>
+            把常放漫画 / 视频的文件夹加进来，新放进去的内容会按间隔自动导入本地库。
+            导入方式为软连接：文件留在原处，库里只记引用；已导入过的会自动跳过，
+            视频新增的分P会追加到原视频。
+          </p>
+        </div>
+        <div class="settings-controls">
+          <label class="settings-row">
+            <span>定时自动同步</span>
+            <van-switch :model-value="overview.auto_sync" size="20px" @update:model-value="setAutoSync" />
+          </label>
+          <label class="settings-row">
+            <span>同步间隔</span>
+            <select
+              class="settings-select"
+              :value="overview.interval_minutes"
+              :disabled="!overview.auto_sync"
+              @change="setSyncInterval(Number($event.target.value))"
+            >
+              <option v-for="option in INTERVAL_OPTIONS" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
+          </label>
+          <van-button
+            v-if="embedded"
+            size="small"
+            type="primary"
+            plain
+            :loading="syncingAll"
+            :disabled="!enabledFolderCount || Boolean(syncingId)"
+            @click="syncAll"
+          >
+            立即全部同步
+          </van-button>
+          <span class="settings-hint">
+            {{ overview.last_auto_sync_at ? `上次全部同步：${formatTime(overview.last_auto_sync_at)}` : '还没有执行过全部同步' }}
+          </span>
+        </div>
+      </section>
+
+      <section v-for="section in visibleSections" :key="section.type" class="sync-card">
+        <header class="section-header">
+          <div>
+            <h3>{{ section.title }}</h3>
+            <p>{{ section.hint }}</p>
+          </div>
+          <van-button size="small" plain :loading="checking === section.type" @click="openMissing(section.type)">
+            检查失效文件
+            <span v-if="missingCounts[section.type] > 0" class="missing-count">{{ missingCounts[section.type] }}</span>
+          </van-button>
+        </header>
+
+        <div class="add-row">
+          <van-field
+            v-model="drafts[section.type]"
+            class="add-field"
+            :placeholder="section.placeholder"
+            clearable
+            @keyup.enter="addFolder(section.type)"
+          >
+            <template #right-icon>
+              <DirectoryPicker v-model="drafts[section.type]" />
+            </template>
+          </van-field>
+          <van-button type="primary" size="small" :loading="adding === section.type" @click="addFolder(section.type)">
+            添加文件夹
+          </van-button>
+        </div>
+
+        <div v-if="!foldersOf(section.type).length" class="empty-folders">
+          还没有监视的{{ section.label }}文件夹
+        </div>
+
+        <ul v-else class="folder-list">
+          <li v-for="folder in foldersOf(section.type)" :key="folder.id" class="folder-item" :class="{ disabled: !folder.enabled }">
+            <div class="folder-main">
+              <div class="folder-path" :title="folder.path">
+                <van-icon name="folder-o" />
+                <span>{{ folder.path }}</span>
+                <span v-if="!folder.exists" class="folder-badge danger">目录不可访问</span>
+              </div>
+              <div class="folder-status">
+                <template v-if="syncingId === folder.id || overview.running_folder_id === folder.id">
+                  <van-loading size="12" /> 正在同步…
+                </template>
+                <template v-else-if="folder.last_sync_at">
+                  <span :class="folder.last_status === 'error' ? 'status-error' : 'status-ok'">
+                    {{ folder.last_status === 'error' ? '同步失败' : '已同步' }}
+                  </span>
+                  · {{ formatTime(folder.last_sync_at) }} · {{ folder.last_message }}
+                </template>
+                <template v-else>尚未同步</template>
+              </div>
+            </div>
+
+            <div class="folder-actions">
+              <select
+                v-if="section.type === 'video'"
+                class="settings-select compact"
+                :value="folder.grouping_mode || 'smart'"
+                title="导入粒度"
+                @change="updateFolder(folder, { groupingMode: $event.target.value })"
+              >
+                <option value="smart">智能识别分P</option>
+                <option value="per_file">每个视频单独</option>
+                <option value="leaf_dir">按目录合并</option>
+              </select>
+              <van-switch
+                :model-value="folder.enabled"
+                size="18px"
+                title="参与自动同步"
+                @update:model-value="updateFolder(folder, { enabled: $event })"
+              />
+              <van-button
+                size="small"
+                plain
+                type="primary"
+                :loading="syncingId === folder.id"
+                :disabled="(Boolean(syncingId) && syncingId !== folder.id) || syncingAll"
+                @click="syncFolder(folder)"
+              >
+                立即同步
+              </van-button>
+              <button type="button" class="icon-btn" title="移除监视（不会删除已导入的内容）" @click="removeFolder(folder)">
+                <van-icon name="delete-o" />
+              </button>
+            </div>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <MissingFilesDialog
+      v-model:show="showMissing"
+      :content-type="missingType"
+      :show-sync-link="false"
+      @cleaned="refreshMissingCounts"
+    />
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
+import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
+import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
+import { localLibraryApi } from '@/api/localLibrary'
+import { useComicStore, useVideoStore } from '@/stores'
+
+const props = defineProps({
+  // 嵌入「导入」页的选项卡时不显示导航栏，只显示当前模式（漫画 / 视频）的文件夹
+  embedded: { type: Boolean, default: false },
+  contentType: { type: String, default: '' }
+})
+
+const SECTIONS = [
+  {
+    type: 'comic',
+    label: '漫画',
+    title: '漫画文件夹',
+    hint: '自动识别作者 / 作品 / 章节层级；子文件夹（如「第1话」）会作为章节。',
+    placeholder: '例如 D:\\Comics'
+  },
+  {
+    type: 'video',
+    label: '视频',
+    title: '视频文件夹',
+    hint: '默认把「xxx P1 / P2」「第1集」「上 / 下」等文件合并为同一视频的分P。',
+    placeholder: '例如 D:\\Videos'
+  }
+]
+
+const INTERVAL_OPTIONS = [
+  { value: 10, label: '每 10 分钟' },
+  { value: 30, label: '每 30 分钟' },
+  { value: 60, label: '每小时' },
+  { value: 180, label: '每 3 小时' },
+  { value: 720, label: '每 12 小时' },
+  { value: 1440, label: '每天' }
+]
+
+const comicStore = useComicStore()
+const videoStore = useVideoStore()
+
+const overview = ref({ auto_sync: true, interval_minutes: 30, last_auto_sync_at: '', running_folder_id: '', folders: [] })
+const drafts = reactive({ comic: '', video: '' })
+const adding = ref('')
+const syncingId = ref('')
+const syncingAll = ref(false)
+const checking = ref('')
+const missingCounts = reactive({ comic: 0, video: 0 })
+const showMissing = ref(false)
+const missingType = ref('comic')
+
+const visibleSections = computed(() => (
+  props.contentType ? SECTIONS.filter(section => section.type === props.contentType) : SECTIONS
+))
+
+const enabledFolderCount = computed(() => overview.value.folders.filter(folder => folder.enabled).length)
+
+function foldersOf(type) {
+  return overview.value.folders.filter(folder => folder.content_type === type)
+}
+
+function formatTime(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = number => String(number).padStart(2, '0')
+  return `${date.getMonth() + 1}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+async function load() {
+  try {
+    const response = await localLibraryApi.getWatchOverview()
+    overview.value = response.data
+  } catch (error) {
+    showFailToast(error?.message || '读取失败')
+  }
+}
+
+async function refreshMissingCounts() {
+  await Promise.all(SECTIONS.map(async ({ type }) => {
+    try {
+      const response = await localLibraryApi.listMissing(type)
+      missingCounts[type] = Number(response?.data?.count || 0)
+    } catch {
+      // 忽略，按钮上不显示数量即可
+    }
+  }))
+}
+
+async function setAutoSync(value) {
+  try {
+    overview.value = (await localLibraryApi.updateWatchSettings({ autoSync: value })).data
+  } catch (error) {
+    showFailToast(error?.message || '保存失败')
+  }
+}
+
+async function setSyncInterval(value) {
+  try {
+    overview.value = (await localLibraryApi.updateWatchSettings({ intervalMinutes: value })).data
+    showToast('已保存')
+  } catch (error) {
+    showFailToast(error?.message || '保存失败')
+  }
+}
+
+async function addFolder(type) {
+  const path = String(drafts[type] || '').trim()
+  if (!path) {
+    showFailToast('请填写文件夹路径')
+    return
+  }
+  adding.value = type
+  try {
+    const response = await localLibraryApi.addWatchFolder({ contentType: type, path })
+    drafts[type] = ''
+    await load()
+    showSuccessToast('已添加，开始首次同步')
+    await syncFolder(response.data)
+  } catch (error) {
+    showFailToast(error?.message || '添加失败')
+  } finally {
+    adding.value = ''
+  }
+}
+
+async function updateFolder(folder, patch) {
+  try {
+    await localLibraryApi.updateWatchFolder(folder.id, patch)
+    await load()
+  } catch (error) {
+    showFailToast(error?.message || '保存失败')
+  }
+}
+
+async function removeFolder(folder) {
+  try {
+    await showConfirmDialog({
+      title: '移除监视文件夹',
+      message: `不再自动同步「${folder.path}」？已经导入的内容会保留。`,
+      confirmButtonText: '移除'
+    })
+  } catch {
+    return
+  }
+  try {
+    await localLibraryApi.removeWatchFolder(folder.id)
+    await load()
+  } catch (error) {
+    showFailToast(error?.message || '移除失败')
+  }
+}
+
+async function afterImport(types) {
+  await refreshMissingCounts()
+  if (types.has('comic')) void comicStore.fetchList?.()
+  if (types.has('video')) void videoStore.fetchList?.()
+}
+
+async function syncFolder(folder) {
+  syncingId.value = folder.id
+  try {
+    const result = (await localLibraryApi.syncWatchFolder(folder.id)).data
+    if (result.status === 'error') {
+      showFailToast(result.message || '同步失败')
+    } else {
+      showSuccessToast(result.message || '同步完成')
+    }
+    await load()
+    await afterImport(new Set([folder.content_type]))
+  } catch (error) {
+    showFailToast(error?.message || '同步失败')
+  } finally {
+    syncingId.value = ''
+  }
+}
+
+async function syncAll() {
+  syncingAll.value = true
+  try {
+    const result = (await localLibraryApi.syncAllWatchFolders()).data
+    const message = result.imported ? `新增 ${result.imported} 项` : '没有新内容'
+    if (result.failed) {
+      showFailToast(`${message}，${result.failed} 个文件夹同步失败`)
+    } else {
+      showSuccessToast(message)
+    }
+    await load()
+    await afterImport(new Set(['comic', 'video']))
+  } catch (error) {
+    showFailToast(error?.message || '同步失败')
+  } finally {
+    syncingAll.value = false
+  }
+}
+
+async function openMissing(type) {
+  missingType.value = type
+  showMissing.value = true
+}
+
+onMounted(async () => {
+  await load()
+  await refreshMissingCounts()
+})
+</script>
+
+<style scoped>
+.local-sync-page.embedded .sync-shell {
+  padding: 16px 0 0;
+}
+
+.sync-shell {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.sync-card {
+  padding: 18px 20px;
+  border: 1px solid var(--border-soft);
+  border-radius: 18px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow-sm, none);
+}
+
+.settings-card {
+  display: flex;
+  gap: 24px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.settings-copy {
+  flex: 1 1 340px;
+}
+
+.settings-copy h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  color: var(--text-strong);
+}
+
+.settings-copy p,
+.section-header p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.settings-controls {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-width: 240px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.settings-select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-2, var(--surface-1));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.settings-select.compact {
+  height: 30px;
+}
+
+.settings-select:disabled {
+  opacity: 0.5;
+}
+
+.settings-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.section-header h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  color: var(--text-strong);
+}
+
+.missing-count {
+  margin-left: 6px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ee0a24;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  display: inline-block;
+}
+
+.add-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.add-field {
+  flex: 1;
+  padding: 6px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--surface-2, var(--surface-1));
+}
+
+.empty-folders {
+  padding: 18px 4px 4px;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.folder-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.folder-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: var(--surface-2, var(--surface-1));
+}
+
+.folder-item.disabled {
+  opacity: 0.6;
+}
+
+.folder-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.folder-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.folder-path span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.folder-badge.danger {
+  background: rgba(238, 10, 36, 0.1);
+  color: #e0383e;
+}
+
+.folder-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.status-ok {
+  color: var(--success, #07c160);
+}
+
+.status-error {
+  color: #e0383e;
+}
+
+.folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+
+.icon-btn:hover {
+  background: rgba(238, 10, 36, 0.08);
+  color: #e0383e;
+}
+
+@media (max-width: 720px) {
+  .folder-item,
+  .add-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .folder-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+</style>

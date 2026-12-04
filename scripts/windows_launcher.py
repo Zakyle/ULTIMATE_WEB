@@ -23,6 +23,7 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, Optional
@@ -33,24 +34,138 @@ MAX_LOG_LINES = 4000
 STARTUP_TIMEOUT_SECONDS = 45
 HEALTH_CHECK_INTERVAL_SECONDS = 3
 
-COLORS = {
-    "page": "#eef2f8",
-    "surface": "#ffffff",
-    "surface_soft": "#f7faff",
-    "surface_tint": "#edf4ff",
-    "text": "#111b2d",
-    "text_muted": "#5e6d85",
-    "text_faint": "#8b98ad",
-    "brand": "#3f84ea",
-    "brand_hover": "#2b6fd5",
-    "brand_soft": "#eaf2ff",
-    "border": "#dce5f3",
-    "border_strong": "#b9cce9",
-    "log": "#0a1220",
-    "log_text": "#bcd0e6",
-    "success": "#00a875",
-    "warning": "#f59a22",
-    "danger": "#de5b6d",
+THEMES = {
+    "dark": {
+        "page": "#0f1116",
+        "surface": "#171a21",
+        "surface_2": "#1e222b",
+        "surface_hover": "#252a35",
+        "text": "#e9ecf2",
+        "text_muted": "#9aa3b5",
+        "text_faint": "#646d80",
+        "brand": "#6b8afd",
+        "brand_hover": "#7f9bff",
+        "brand_pressed": "#5674e8",
+        "brand_soft": "#1f2741",
+        "brand_text": "#a9bbff",
+        "border": "#262b36",
+        "border_strong": "#353c4b",
+        "log": "#0b0d12",
+        "log_text": "#b9c2d3",
+        "success": "#3ddc97",
+        "success_soft": "#163027",
+        "success_halo": "#1b3b30",
+        "warning": "#f5b544",
+        "warning_halo": "#3d3220",
+        "danger": "#ff6b7a",
+        "danger_soft": "#2c1a20",
+        "danger_hover": "#3a1f27",
+        "danger_pressed": "#24151a",
+        "danger_border": "#4a2630",
+        "danger_halo": "#3e2128",
+        "teal": "#4fd1c5",
+        "teal_soft": "#123331",
+    },
+    "light": {
+        "page": "#f3f5f9",
+        "surface": "#ffffff",
+        "surface_2": "#f4f6fa",
+        "surface_hover": "#e9edf4",
+        "text": "#141922",
+        "text_muted": "#5b6475",
+        "text_faint": "#9aa2b1",
+        "brand": "#4f6ef7",
+        "brand_hover": "#6380ff",
+        "brand_pressed": "#3f5be0",
+        "brand_soft": "#e8edff",
+        "brand_text": "#3d5bd9",
+        "border": "#e3e7ee",
+        "border_strong": "#cfd6e2",
+        "log": "#f8f9fc",
+        "log_text": "#353d4c",
+        "success": "#12a26a",
+        "success_soft": "#e4f6ee",
+        "success_halo": "#cdeedd",
+        "warning": "#d48806",
+        "warning_halo": "#fbe8c4",
+        "danger": "#e5484d",
+        "danger_soft": "#fdeeef",
+        "danger_hover": "#fbe0e2",
+        "danger_pressed": "#f8d2d5",
+        "danger_border": "#f5c8cc",
+        "danger_halo": "#f9d6d8",
+        "teal": "#0f9f94",
+        "teal_soft": "#dff4f2",
+    },
+}
+
+THEME_MODES = (("light", "浅色"), ("dark", "深色"), ("system", "跟随系统"))
+DEFAULT_THEME_MODE = "system"
+SYSTEM_THEME_POLL_MS = 2000
+
+# 当前生效的调色板；切换主题时原地更新，所有控件重建时重新读取
+COLORS = dict(THEMES["dark"])
+
+
+def _system_prefers_dark() -> bool:
+    """读取 Windows「应用模式」设置；读不到时按浅色处理。"""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return int(value) == 0
+    except (ImportError, OSError, ValueError):
+        return False
+
+
+def _normalize_theme_mode(mode: object) -> str:
+    value = str(mode or "").strip().lower()
+    return value if value in {key for key, _ in THEME_MODES} else DEFAULT_THEME_MODE
+
+
+def _resolve_theme(mode: object, system_dark=None) -> str:
+    """把用户选择（light / dark / system）解析成实际调色板名。"""
+    mode = _normalize_theme_mode(mode)
+    if mode == "system":
+        prefers_dark = _system_prefers_dark() if system_dark is None else bool(system_dark)
+        return "dark" if prefers_dark else "light"
+    return mode
+
+
+def _launcher_settings_path(config_path: Path) -> Path:
+    return config_path.parent / "launcher_settings.json"
+
+
+def _read_launcher_settings(path: Path) -> dict:
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            data = json.load(stream)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_launcher_settings(path: Path, settings: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(settings, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+
+
+UI_FONT = "Microsoft YaHei UI"
+MONO_FONT_CANDIDATES = ("Cascadia Mono", "Cascadia Code", "Consolas")
+
+# 状态 → 指示灯颜色
+STATUS_TONES = {
+    "运行中": "success",
+    "启动中": "warning",
+    "启动失败": "danger",
+    "已退出": "danger",
 }
 
 
@@ -402,10 +517,385 @@ def build_service_specs(root: Path, mode: str, backend_exe: str = "", frontend_e
     ]
 
 
+def _enable_windows_dpi_awareness() -> None:
+    """声明 DPI 感知，必须在创建第一个 Tk 窗口之前调用。
+
+    不声明时 Windows 会把按 96 DPI 绘制的窗口整体位图拉伸到 125%/150%，
+    文字和边框都会发虚。这里用「系统 DPI 感知」：Tk 不处理 WM_DPICHANGED，
+    按显示器感知反而会在跨屏拖动时尺寸错乱。
+    """
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            return
+        except (AttributeError, OSError):
+            pass
+        ctypes.windll.user32.SetProcessDPIAware()
+    except (AttributeError, OSError):
+        pass
+
+
+def _apply_windows_dark_titlebar(window, dark: bool = True) -> None:
+    """让原生标题栏跟随界面明暗（Win10 20H1+ / Win11）。"""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        value = ctypes.c_int(1 if dark else 0)
+        for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE（新/旧编号）
+            result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)
+            )
+            if result == 0:
+                break
+    except (AttributeError, OSError):
+        pass
+
+
+class _ShapeFactory:
+    """用 PIL 超采样绘制抗锯齿的圆角块、圆点和开关；缺少 PIL 时返回 None，由调用方退回纯色。"""
+
+    SUPERSAMPLE = 4
+
+    def __init__(self, master):
+        self.master = master
+        self.cache: dict = {}
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+
+            self.Image, self.ImageDraw, self.ImageTk = Image, ImageDraw, ImageTk
+        except ImportError:
+            self.Image = None
+
+    @property
+    def available(self) -> bool:
+        return self.Image is not None
+
+    def _remember(self, key, factory):
+        image = self.cache.get(key)
+        if image is None:
+            if len(self.cache) > 600:
+                # 正在显示的图片由控件自身持有引用，清缓存不会让它们消失
+                self.cache.clear()
+            image = factory()
+            self.cache[key] = image
+        return image
+
+    def _finish(self, canvas, width: int, height: int):
+        resampling = getattr(self.Image, "Resampling", self.Image)
+        return self.ImageTk.PhotoImage(canvas.resize((width, height), resampling.LANCZOS), master=self.master)
+
+    def rounded(self, width, height, radius, fill, background, outline=None, border=0):
+        if not self.available:
+            return None
+        width, height = max(int(width), 1), max(int(height), 1)
+        key = ("rounded", width, height, int(radius), fill, background, outline, int(border))
+
+        def build():
+            k = self.SUPERSAMPLE
+            canvas = self.Image.new("RGB", (width * k, height * k), background)
+            draw = self.ImageDraw.Draw(canvas)
+            r = max(0, min(int(radius), width // 2, height // 2)) * k
+            box = (0, 0, width * k - 1, height * k - 1)
+            if outline and border:
+                draw.rounded_rectangle(box, radius=r, fill=outline)
+                inset = int(border) * k
+                draw.rounded_rectangle(
+                    (inset, inset, width * k - 1 - inset, height * k - 1 - inset),
+                    radius=max(r - inset, 0),
+                    fill=fill,
+                )
+            else:
+                draw.rounded_rectangle(box, radius=r, fill=fill)
+            return self._finish(canvas, width, height)
+
+        return self._remember(key, build)
+
+    def dot(self, diameter, color, background, halo=None):
+        if not self.available:
+            return None
+        diameter = max(int(diameter), 2)
+        key = ("dot", diameter, color, background, halo)
+
+        def build():
+            k = self.SUPERSAMPLE
+            size = diameter * k
+            canvas = self.Image.new("RGB", (size, size), background)
+            draw = self.ImageDraw.Draw(canvas)
+            if halo:
+                draw.ellipse((0, 0, size - 1, size - 1), fill=halo)
+                inset = size // 4
+                draw.ellipse((inset, inset, size - 1 - inset, size - 1 - inset), fill=color)
+            else:
+                draw.ellipse((0, 0, size - 1, size - 1), fill=color)
+            return self._finish(canvas, diameter, diameter)
+
+        return self._remember(key, build)
+
+    def switch(self, width, height, on, track_on, track_off, knob, background):
+        if not self.available:
+            return None
+        width, height = int(width), int(height)
+        key = ("switch", width, height, bool(on), track_on, track_off, knob, background)
+
+        def build():
+            k = self.SUPERSAMPLE
+            canvas = self.Image.new("RGB", (width * k, height * k), background)
+            draw = self.ImageDraw.Draw(canvas)
+            draw.rounded_rectangle(
+                (0, 0, width * k - 1, height * k - 1),
+                radius=height * k // 2,
+                fill=track_on if on else track_off,
+            )
+            pad = max(2, height // 7) * k
+            knob_size = height * k - pad * 2
+            left = width * k - pad - knob_size if on else pad
+            draw.ellipse((left, pad, left + knob_size, pad + knob_size), fill=knob)
+            return self._finish(canvas, width, height)
+
+        return self._remember(key, build)
+
+    def rounded_photo(self, path: Path, size: int, radius: int, background):
+        if not self.available:
+            return None
+        try:
+            k = self.SUPERSAMPLE
+            source = self.Image.open(path).convert("RGB")
+            resampling = getattr(self.Image, "Resampling", self.Image)
+            side = min(source.size)
+            left = (source.width - side) // 2
+            top = (source.height - side) // 2
+            source = source.crop((left, top, left + side, top + side)).resize((size * k, size * k), resampling.LANCZOS)
+            mask = self.Image.new("L", (size * k, size * k), 0)
+            self.ImageDraw.Draw(mask).rounded_rectangle((0, 0, size * k - 1, size * k - 1), radius=radius * k, fill=255)
+            canvas = self.Image.new("RGB", (size * k, size * k), background)
+            canvas.paste(source, (0, 0), mask)
+            return self._finish(canvas, size, size)
+        except (OSError, ValueError):
+            return None
+
+
+class RoundedPanel:
+    """圆角卡片：底层是一张按实际尺寸重绘的圆角图，内容放在 body 里，尺寸随内容自动撑开。"""
+
+    def __init__(self, app, master, *, bg, fill, radius, border=None, border_width=1, padding=(16, 14)):
+        tk = app.tk
+        self.app = app
+        self.bg = bg
+        self.fill = fill
+        self.radius = radius
+        self.border = border
+        self.border_width = border_width
+        self.frame = tk.Frame(master, bg=bg, bd=0, highlightthickness=0)
+        self._backdrop = tk.Label(self.frame, bd=0, bg=bg, highlightthickness=0)
+        self._backdrop.place(x=0, y=0, relwidth=1, relheight=1)
+        pad_x, pad_y = padding
+        self.body = tk.Frame(self.frame, bg=fill, bd=0, highlightthickness=0)
+        self.body.pack(fill="both", expand=True, padx=pad_x, pady=pad_y)
+        self._backdrop.lower()
+        self._size = (0, 0)
+        self.frame.bind("<Configure>", self._redraw, add="+")
+        if not app.shapes.available:
+            # 无 PIL：退回直角卡片，用 highlight 画边框
+            self.frame.configure(bg=fill, highlightthickness=border_width if border else 0, highlightbackground=border or fill)
+
+    def _redraw(self, event=None) -> None:
+        width, height = self.frame.winfo_width(), self.frame.winfo_height()
+        if width < 4 or height < 4:
+            return
+        self._size = (width, height)
+        image = self.app.shapes.rounded(
+            width,
+            height,
+            self.radius,
+            self.fill,
+            self.bg,
+            outline=self.border,
+            border=self.border_width if self.border else 0,
+        )
+        if image is not None:
+            self._backdrop.configure(image=image)
+            self._backdrop.image = image
+
+    def set_border(self, color) -> None:
+        if color == self.border:
+            return
+        self.border = color
+        if self.app.shapes.available:
+            self._redraw()
+        else:
+            self.frame.configure(highlightbackground=color or self.fill)
+
+
+class PillButton:
+    """圆角按钮：Label + 抗锯齿背景图，支持悬停、按下和禁用。"""
+
+    SIZES = {
+        "sm": {"font": 9, "pad": (12, 6), "radius": 8},
+        "md": {"font": 10, "pad": (16, 8), "radius": 9},
+        "lg": {"font": 11, "pad": (22, 10), "radius": 11},
+    }
+
+    def __init__(self, app, master, text, command, *, variant="secondary", bg, size="md", min_width=0, bold=None):
+        tk = app.tk
+        from tkinter import font as tkfont
+
+        self.app = app
+        self.command = command
+        self.variant = variant
+        self.bg = bg
+        self.enabled = True
+        self.hover = False
+        self.pressed = False
+        spec = self.SIZES[size]
+        weight = "bold" if (bold if bold is not None else variant == "primary") else "normal"
+        self.font = tkfont.Font(root=app.window, family=UI_FONT, size=spec["font"], weight=weight)
+        self.pad_x, self.pad_y = (app.s(value) for value in spec["pad"])
+        self.radius = app.s(spec["radius"])
+        self.min_width = app.s(min_width)
+        self.widget = tk.Label(
+            master,
+            text=text,
+            compound="center",
+            bd=0,
+            highlightthickness=0,
+            bg=bg,
+            font=self.font,
+            cursor="hand2",
+            padx=0,
+            pady=0,
+        )
+        self.widget.bind("<Enter>", self._on_enter)
+        self.widget.bind("<Leave>", self._on_leave)
+        self.widget.bind("<ButtonPress-1>", self._on_press)
+        self.widget.bind("<ButtonRelease-1>", self._on_release)
+        self.set_text(text)
+
+    # pack / grid 直接转发给底层 Label
+    def pack(self, **kwargs):
+        self.widget.pack(**kwargs)
+        return self
+
+    def grid(self, **kwargs):
+        self.widget.grid(**kwargs)
+        return self
+
+    def _palette(self):
+        P = COLORS
+        variants = {
+            # (底色, 悬停, 按下, 文字, 边框)
+            "primary": (P["brand"], P["brand_hover"], P["brand_pressed"], "#ffffff", None),
+            "secondary": (P["surface_2"], P["surface_hover"], P["surface"], P["text"], P["border_strong"]),
+            "ghost": (self.bg, P["surface_hover"], P["surface_2"], P["text_muted"], None),
+            "selected": (P["brand_soft"], P["brand_soft"], P["brand_soft"], P["brand_text"], None),
+            "danger": (P["danger_soft"], P["danger_hover"], P["danger_pressed"], P["danger"], P["danger_border"]),
+        }
+        return variants[self.variant]
+
+    def _render(self) -> None:
+        base, hover, pressed, text_color, border = self._palette()
+        fill = base
+        if self.enabled and self.pressed:
+            fill = pressed
+        elif self.enabled and self.hover:
+            fill = hover
+        if not self.enabled:
+            text_color = COLORS["text_faint"]
+            fill = COLORS["surface_2"] if self.variant != "ghost" else self.bg
+            border = COLORS["border"] if self.variant != "ghost" else None
+        text = self.widget.cget("text")
+        width = max(self.font.measure(text) + self.pad_x * 2, self.min_width)
+        height = self.font.metrics("linespace") + self.pad_y * 2
+        image = self.app.shapes.rounded(width, height, self.radius, fill, self.bg, outline=border, border=1 if border else 0)
+        if image is not None:
+            self.widget.configure(image=image, fg=text_color, activeforeground=text_color)
+            self.widget.image = image
+        else:
+            self.widget.configure(bg=fill, fg=text_color, padx=self.pad_x, pady=self.pad_y)
+        self.widget.configure(cursor="hand2" if self.enabled else "arrow")
+
+    def set_text(self, text: str) -> None:
+        self.widget.configure(text=text)
+        self._render()
+
+    def set_variant(self, variant: str) -> None:
+        if variant != self.variant:
+            self.variant = variant
+            self._render()
+
+    def set_enabled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled != self.enabled:
+            self.enabled = enabled
+            self.pressed = False
+            self._render()
+
+    def _on_enter(self, event=None):
+        self.hover = True
+        self._render()
+
+    def _on_leave(self, event=None):
+        self.hover = False
+        self.pressed = False
+        self._render()
+
+    def _on_press(self, event=None):
+        if self.enabled:
+            self.pressed = True
+            self._render()
+
+    def _on_release(self, event=None):
+        was_pressed = self.pressed
+        self.pressed = False
+        self._render()
+        if was_pressed and self.enabled and self.hover and self.command:
+            self.command()
+
+
+class ToggleSwitch:
+    """开关：绑定 BooleanVar，点击开关或文字都能切换。"""
+
+    def __init__(self, app, master, variable, *, bg):
+        self.app = app
+        self.variable = variable
+        self.bg = bg
+        self.width, self.height = app.s(38), app.s(22)
+        self.widget = app.tk.Label(master, bd=0, highlightthickness=0, bg=bg, cursor="hand2")
+        self.widget.bind("<Button-1>", self.toggle)
+        variable.trace_add("write", lambda *_: self._render())
+        self._render()
+
+    def toggle(self, event=None):
+        self.variable.set(not bool(self.variable.get()))
+
+    def _render(self):
+        on = bool(self.variable.get())
+        image = self.app.shapes.switch(
+            self.width, self.height, on, COLORS["brand"], COLORS["border_strong"], "#ffffff", self.bg
+        )
+        if image is not None:
+            self.widget.configure(image=image)
+            self.widget.image = image
+        else:
+            self.widget.configure(
+                text="开" if on else "关",
+                fg="#ffffff",
+                bg=COLORS["brand"] if on else COLORS["border_strong"],
+                width=3,
+            )
+
+
 class LauncherApp:
     def __init__(self, root: Path, mode: str, *, open_browser: bool, backend_exe: str = "", frontend_exe: str = ""):
         import tkinter as tk
-        from tkinter import scrolledtext, ttk
+        from tkinter import ttk
 
         self.tk = tk
         self.root = root.resolve()
@@ -430,214 +920,53 @@ class LauncherApp:
         self.health_polling = True
         self.action_buttons = {}
         self.suppressed_exit_keys = set()
+        self.space_state: Dict[str, tuple] = {}
+        # 日志按条保存，切换主题重建界面时可以原样重放
+        self.log_entries: deque = deque(maxlen=MAX_LOG_LINES)
+        self.settings_path = _launcher_settings_path(self.config_path)
+        self.settings = _read_launcher_settings(self.settings_path)
+        self.theme_mode = _normalize_theme_mode(self.settings.get("theme"))
+        self.theme = _resolve_theme(self.theme_mode)
+        COLORS.clear()
+        COLORS.update(THEMES[self.theme])
 
         self.window_icon_path = _launcher_icon_path(self.root)
         _configure_windows_app_identity()
+        _enable_windows_dpi_awareness()
         self.window = tk.Tk()
+        self.window.withdraw()
+        # Tk 已按真实 DPI 设置了字体缩放；像素尺寸（间距、圆角、窗口大小）统一经 s() 换算
+        self.scale = max(1.0, float(self.window.winfo_fpixels("1i")) / 96.0)
+        self.shapes = _ShapeFactory(self.window)
+        self._init_fonts()
         self.window.title(APP_TITLE)
-        _fit_window(self.window, 940, 660, 760, 520)
-        self.window.configure(bg=COLORS["page"])
+        _fit_window(self.window, self.s(1040), self.s(740), self.s(860), self.s(600))
         self.window.protocol("WM_DELETE_WINDOW", self.close)
-        self.backdrop = tk.Canvas(
-            self.window,
-            background=COLORS["page"],
-            highlightthickness=0,
-            bd=0,
-        )
-        self.backdrop.place(x=0, y=0, relwidth=1, relheight=1)
-        self.backdrop.bind("<Configure>", self._draw_backdrop)
         self.status_vars = {spec.key: tk.StringVar(self.window, value="未启动") for spec in self.specs}
         self.status_labels = {}
         self.service_meta_vars = {}
+        self.pid_vars = {spec.key: tk.StringVar(self.window, value="") for spec in self.specs}
+        self.frontend_health_var = tk.StringVar(self.window, value="未检测")
 
         image_path = _brand_image_path(self.root)
+        self.brand_image_path = image_path
         if image_path:
             try:
                 from PIL import Image, ImageTk
 
                 image = Image.open(image_path).convert("RGB")
                 resampling = getattr(Image, "Resampling", Image)
-                image.thumbnail((52, 52), resampling.LANCZOS)
-                self.brand_image = ImageTk.PhotoImage(image, master=self.window)
-                self.window.iconphoto(True, self.brand_image)
+                image.thumbnail((64, 64), resampling.LANCZOS)
+                self.window_photo = ImageTk.PhotoImage(image, master=self.window)
+                self.window.iconphoto(True, self.window_photo)
             except (ImportError, OSError, AttributeError):
                 # The launcher remains usable if an optional image dependency is absent.
-                self.brand_image = None
+                self.window_photo = None
         _apply_windows_window_icon(self.window, self.window_icon_path)
 
-        style = ttk.Style(self.window)
-        style.theme_use("clam")
-        style.configure("Launcher.TFrame", background=COLORS["page"])
-        style.configure("Header.TFrame", background=COLORS["surface"], borderwidth=0, relief="flat")
-        style.configure("HeaderInner.TFrame", background=COLORS["surface"], borderwidth=0, relief="flat")
-        style.configure("Panel.TFrame", background=COLORS["surface"], borderwidth=1, relief="solid", bordercolor=COLORS["border"])
-        style.configure("ServiceCard.TFrame", background=COLORS["surface"], borderwidth=0, relief="flat")
-        style.configure("ServiceInner.TFrame", background=COLORS["surface"], borderwidth=0, relief="flat")
-        style.configure("LogPanel.TFrame", background=COLORS["log"], borderwidth=0)
-        style.configure("LogHeader.TFrame", background=COLORS["log"])
-        style.configure("Header.TLabel", background=COLORS["surface"])
-        style.configure("DialogHeader.TFrame", background=COLORS["surface"], borderwidth=0, relief="flat")
-        style.configure("DialogCard.TFrame", background=COLORS["surface"], borderwidth=1, relief="solid", bordercolor=COLORS["border"])
-        style.configure("DialogFooter.TFrame", background=COLORS["surface"], borderwidth=1, relief="solid", bordercolor=COLORS["border"])
-        style.configure("DialogTitle.TLabel", background=COLORS["surface"], foreground=COLORS["text"], font=("Microsoft YaHei UI", 18, "bold"))
-        style.configure("DialogKicker.TLabel", background=COLORS["surface"], foreground=COLORS["brand"], font=("Segoe UI", 8, "bold"))
-        style.configure("DialogSection.TLabel", background=COLORS["surface"], foreground=COLORS["text"], font=("Microsoft YaHei UI", 10, "bold"))
-        style.configure("DialogMeta.TLabel", background=COLORS["surface"], foreground=COLORS["text_faint"], font=("Cascadia Mono", 8))
-        style.configure("DialogBadge.TLabel", background=COLORS["brand_soft"], foreground=COLORS["brand"], font=("Segoe UI", 8, "bold"), padding=(7, 3))
-        style.configure("DialogField.TLabel", background=COLORS["surface"], foreground=COLORS["text_muted"], font=("Microsoft YaHei UI", 9))
-        style.configure("DialogHint.TLabel", background=COLORS["surface"], foreground=COLORS["text_faint"], font=("Microsoft YaHei UI", 8))
-        style.configure("Dialog.TEntry", fieldbackground=COLORS["surface_soft"], foreground=COLORS["text"], bordercolor=COLORS["border"], lightcolor=COLORS["border_strong"], darkcolor=COLORS["border"], padding=(9, 7), font=("Microsoft YaHei UI", 9))
-        style.map("Dialog.TEntry", fieldbackground=[("focus", "#ffffff")], bordercolor=[("focus", COLORS["brand"])], lightcolor=[("focus", COLORS["brand"])])
-        style.configure("Dialog.TCheckbutton", background=COLORS["surface"], foreground=COLORS["text_muted"], font=("Microsoft YaHei UI", 9), padding=(0, 2))
-        style.map("Dialog.TCheckbutton", foreground=[("active", COLORS["brand"])], background=[("active", COLORS["surface"])])
-        style.configure("Title.TLabel", background=COLORS["surface"], foreground=COLORS["text"], font=("Microsoft YaHei UI", 20, "bold"))
-        style.configure("SubTitle.TLabel", background=COLORS["surface"], foreground=COLORS["text_muted"], font=("Microsoft YaHei UI", 9))
-        style.configure("Brand.TLabel", background=COLORS["surface"], foreground=COLORS["brand"], font=("Segoe UI", 9, "bold"))
-        style.configure("Kicker.TLabel", background=COLORS["surface"], foreground=COLORS["brand"], font=("Segoe UI", 8, "bold"))
-        style.configure("SectionTitle.TLabel", background=COLORS["page"], foreground=COLORS["text"], font=("Microsoft YaHei UI", 10, "bold"))
-        style.configure("SectionMeta.TLabel", background=COLORS["page"], foreground=COLORS["text_faint"], font=("Microsoft YaHei UI", 8))
-        style.configure("PanelTitle.TLabel", background=COLORS["surface"], foreground=COLORS["text"], font=("Microsoft YaHei UI", 11, "bold"))
-        style.configure("CardKicker.TLabel", background=COLORS["surface"], foreground=COLORS["text_faint"], font=("Segoe UI", 8, "bold"))
-        style.configure("Status.TLabel", background=COLORS["surface"], foreground=COLORS["text_muted"], font=("Microsoft YaHei UI", 9))
-        style.configure("Address.TLabel", background=COLORS["log"], foreground="#aec5e8", font=("Cascadia Mono", 8))
-        style.configure("Meta.TLabel", background=COLORS["surface"], foreground=COLORS["text_faint"], font=("Cascadia Mono", 8))
-        style.configure("Space.TLabel", background=COLORS["surface"], foreground=COLORS["text_muted"], font=("Microsoft YaHei UI", 8))
-        style.configure("LogTitle.TLabel", background=COLORS["log"], foreground="#f0f6ff", font=("Microsoft YaHei UI", 10, "bold"))
-        style.configure("LogMeta.TLabel", background=COLORS["log"], foreground="#8da4c5", font=("Microsoft YaHei UI", 8))
-        style.configure("LogAction.TButton", background="#293752", foreground="#c8daf5", padding=(7, 3), borderwidth=0, font=("Microsoft YaHei UI", 8))
-        style.map("LogAction.TButton", background=[("active", "#35486b")], foreground=[("active", "#ffffff")])
-        style.configure("Accent.TButton", background=COLORS["brand"], foreground="#ffffff", padding=(16, 9), borderwidth=0, font=("Microsoft YaHei UI", 9, "bold"))
-        style.map("Accent.TButton", background=[("active", COLORS["brand_hover"]), ("disabled", "#b8c9e6")])
-        style.configure("Small.TButton", background=COLORS["surface"], foreground=COLORS["brand"], padding=(9, 6), borderwidth=1, relief="solid", bordercolor=COLORS["border"], font=("Microsoft YaHei UI", 8))
-        style.map("Small.TButton", background=[("active", COLORS["brand_soft"])], bordercolor=[("active", COLORS["border_strong"])])
-        style.configure("Danger.TButton", background=COLORS["surface"], foreground=COLORS["danger"], padding=(9, 6), borderwidth=1, relief="solid", bordercolor="#f0c7cf", font=("Microsoft YaHei UI", 8))
-        style.map("Danger.TButton", background=[("active", "#fff1f3")])
-        style.configure("Ghost.TButton", background=COLORS["surface"], foreground=COLORS["text_muted"], padding=(13, 9), borderwidth=1, relief="solid", bordercolor=COLORS["border"], font=("Microsoft YaHei UI", 9))
-        style.map("Ghost.TButton", background=[("active", COLORS["brand_soft"])], foreground=[("active", COLORS["brand"])])
-        style.configure("ServiceStart.TButton", background=COLORS["brand"], foreground="#ffffff", padding=(8, 7), borderwidth=0, font=("Microsoft YaHei UI", 8, "bold"))
-        style.map("ServiceStart.TButton", background=[("active", COLORS["brand_hover"]), ("disabled", "#b8c9e6")])
-        style.configure("ServiceRestart.TButton", background=COLORS["surface_tint"], foreground=COLORS["brand"], padding=(8, 7), borderwidth=0, font=("Microsoft YaHei UI", 8))
-        style.map("ServiceRestart.TButton", background=[("active", COLORS["brand_soft"])])
-        style.configure("ServiceStop.TButton", background="#fff7f8", foreground=COLORS["danger"], padding=(8, 7), borderwidth=0, font=("Microsoft YaHei UI", 8))
-        style.map("ServiceStop.TButton", background=[("active", "#ffebef")])
-
-        outer = ttk.Frame(self.window, style="Launcher.TFrame", padding=(24, 22))
-        outer.pack(fill="both", expand=True)
-        header = ttk.Frame(outer, style="Header.TFrame", padding=(20, 16, 20, 14))
-        header.pack(fill="x", pady=(0, 14))
-        brand_row = ttk.Frame(header, style="HeaderInner.TFrame")
-        brand_row.pack(fill="x")
-        if self.brand_image is not None:
-            ttk.Label(brand_row, image=self.brand_image, style="Header.TLabel").pack(side="left", padx=(0, 14))
-        title_box = ttk.Frame(brand_row, style="HeaderInner.TFrame")
-        title_box.pack(side="left", fill="x", expand=True)
-        ttk.Label(title_box, text="ULTIMATE WEB  /  DESKTOP", style="Kicker.TLabel").pack(anchor="w")
-        ttk.Label(title_box, text="Ultimate Web", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(title_box, text="本地服务控制中心  ·  关闭窗口将同时停止服务", style="SubTitle.TLabel").pack(anchor="w", pady=(4, 0))
-        ttk.Label(brand_row, text="LOCAL · SECURE", style="Brand.TLabel").pack(side="right", anchor="n", pady=5)
-        self.config_button = ttk.Button(brand_row, text="服务配置", style="Small.TButton", command=self.open_config_dialog)
-        self.config_button.pack(side="right", anchor="n", padx=(0, 12), pady=1)
-        accent = tk.Canvas(header, height=3, background=COLORS["surface"], highlightthickness=0, bd=0)
-        accent.pack(fill="x", pady=(15, 0))
-
-        def draw_brand_accent(event=None):
-            width = max(accent.winfo_width(), 1)
-            accent.delete("all")
-            accent.create_rectangle(0, 0, width * 0.22, 3, fill="#ff9d2b", outline="")
-            accent.create_rectangle(width * 0.22, 0, width, 3, fill=COLORS["brand"], outline="")
-
-        accent.bind("<Configure>", draw_brand_accent)
-
-        services_header = ttk.Frame(outer, style="Launcher.TFrame")
-        services_header.pack(fill="x", pady=(0, 8))
-        ttk.Label(services_header, text="服务状态", style="SectionTitle.TLabel").pack(side="left")
-        ttk.Label(services_header, text="每 3 秒刷新 · 后端仅本机访问", style="SectionMeta.TLabel").pack(side="right")
-
-        cards = ttk.Frame(outer, style="Launcher.TFrame")
-        cards.pack(fill="x", pady=(0, 14))
-        cards.columnconfigure(0, weight=1, uniform="service")
-        cards.columnconfigure(1, weight=1, uniform="service")
-        for index, spec in enumerate(self.specs):
-            card = ttk.Frame(cards, style="ServiceCard.TFrame", padding=(16, 14))
-            card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 7, 7 if index == 0 else 0))
-            card_header = ttk.Frame(card, style="ServiceInner.TFrame")
-            card_header.pack(fill="x")
-            indicator = tk.Canvas(card_header, width=11, height=11, background=COLORS["surface"], highlightthickness=0, bd=0)
-            indicator.pack(side="left", padx=(0, 7), pady=2)
-            indicator.create_oval(2, 2, 9, 9, fill=COLORS["text_faint"], outline="")
-            self.status_indicators[spec.key] = indicator
-            ttk.Label(card_header, text=spec.title, style="PanelTitle.TLabel").pack(side="left")
-            kind = "WEB GATEWAY" if spec.key == "frontend" else "LOCAL API"
-            ttk.Label(card_header, text=kind, style="CardKicker.TLabel").pack(side="right")
-            status_label = ttk.Label(card, textvariable=self.status_vars[spec.key], style="Status.TLabel")
-            status_label.pack(anchor="w", pady=(8, 0))
-            self.status_labels[spec.key] = status_label
-            meta_var = tk.StringVar(self.window, value=self._service_meta(spec.key))
-            ttk.Label(card, textvariable=meta_var, style="Meta.TLabel").pack(anchor="w", pady=(2, 0))
-            self.service_meta_vars = getattr(self, "service_meta_vars", {})
-            self.service_meta_vars[spec.key] = meta_var
-
-            details = ttk.Frame(card, style="ServiceInner.TFrame", height=64)
-            details.pack(fill="x", pady=(10, 0))
-            details.pack_propagate(False)
-
-            if spec.key == "backend":
-                spaces = ttk.Frame(details, style="ServiceInner.TFrame")
-                spaces.pack(fill="x")
-                for space_key, title in (("private", "隐私空间"), ("normal", "正常空间")):
-                    row = ttk.Frame(spaces, style="ServiceInner.TFrame")
-                    row.pack(fill="x", pady=(0, 5))
-                    indicator = tk.Canvas(row, width=9, height=9, background=COLORS["surface"], highlightthickness=0, bd=0)
-                    indicator.pack(side="left", padx=(0, 6), pady=2)
-                    indicator.create_oval(2, 2, 7, 7, fill=COLORS["text_faint"], outline="")
-                    self.space_indicators[space_key] = indicator
-                    value = tk.StringVar(self.window, value="未检测")
-                    self.space_status_vars[space_key] = value
-                    ttk.Label(row, text=title, style="Space.TLabel").pack(side="left")
-                    ttk.Label(row, textvariable=value, style="Space.TLabel").pack(side="right")
-
-            if spec.key == "frontend":
-                entry_header = ttk.Frame(details, style="ServiceInner.TFrame")
-                entry_header.pack(fill="x")
-                ttk.Label(entry_header, text="浏览器入口", style="Space.TLabel").pack(side="left")
-                self.open_button = ttk.Button(entry_header, text="打开网页", style="Accent.TButton", command=self.open_browser_page)
-                self.open_button.pack(side="right")
-                ttk.Label(details, text=self.url, style="Meta.TLabel").pack(anchor="w", pady=(4, 0))
-
-            action_row = ttk.Frame(card, style="ServiceInner.TFrame")
-            action_row.pack(fill="x", pady=(12, 0))
-            for column in range(3):
-                action_row.columnconfigure(column, weight=1, uniform="service-action")
-            for action, label, callback, style_name in (
-                ("start", "启动", lambda key=spec.key: self.start_service(key), "ServiceStart.TButton"),
-                ("restart", "重启", lambda key=spec.key: self.restart_service(key), "ServiceRestart.TButton"),
-                ("stop", "停止", lambda key=spec.key: self.stop_service(key), "ServiceStop.TButton"),
-            ):
-                button = ttk.Button(action_row, text=label, style=style_name, command=callback)
-                button.grid(row=0, column=("start", "restart", "stop").index(action), sticky="ew", padx=(0 if action == "start" else 4, 0))
-                self.action_buttons[(spec.key, action)] = button
-
-        log_panel = ttk.Frame(outer, style="LogPanel.TFrame", padding=(14, 12))
-        log_panel.pack(fill="both", expand=True)
-        log_header = ttk.Frame(log_panel, style="LogHeader.TFrame")
-        log_header.pack(fill="x", pady=(0, 8))
-        ttk.Label(log_header, text="运行日志", style="LogTitle.TLabel").pack(side="left")
-        ttk.Label(log_header, text="控制中心输出", style="LogMeta.TLabel").pack(side="left", padx=(9, 0))
-        ttk.Button(log_header, text="清空", style="LogAction.TButton", command=self.clear_log).pack(side="right")
-        self.address_label = ttk.Label(log_header, text=self.url, style="Address.TLabel")
-        self.address_label.pack(side="right", padx=(0, 10))
-        self.log = scrolledtext.ScrolledText(
-            log_panel,
-            background=COLORS["log"],
-            foreground=COLORS["log_text"],
-            insertbackground="#ffffff",
-            relief="flat",
-            borderwidth=0,
-            font=("Cascadia Mono", 9),
-            wrap="word",
-        )
-        self.log.pack(fill="both", expand=True)
-        self.log.configure(state="disabled")
+        self._build_ui()
+        self.window.deiconify()
+        self.window.after(SYSTEM_THEME_POLL_MS, self._watch_system_theme)
 
         self.log_line("控制中心已启动")
         self.log_line(f"访问地址: {self.url}")
@@ -645,19 +974,427 @@ class LauncherApp:
         self.window.after(300, self.start_services)
         self.window.after(1200, self.poll_health)
 
-    def _draw_backdrop(self, event=None) -> None:
-        canvas = self.backdrop
-        width = max(canvas.winfo_width(), 1)
-        height = max(canvas.winfo_height(), 1)
-        canvas.delete("all")
-        canvas.create_rectangle(0, 0, width, height, fill=COLORS["page"], outline="")
-        canvas.create_oval(-width * 0.22, -height * 0.28, width * 0.42, height * 0.48, fill="#dceaff", outline="")
-        canvas.create_oval(width * 0.58, -height * 0.18, width * 1.18, height * 0.48, fill="#deefe9", outline="")
-        canvas.create_oval(width * 0.48, height * 0.58, width * 1.2, height * 1.22, fill="#f2e7db", outline="")
-        for offset in range(-height, width + height, 34):
-            canvas.create_line(offset, height, offset + height, 0, fill="#e4ebf6", width=1)
-        # Canvas redraws raise this widget; explicitly keep the ambient layer behind all controls.
-        canvas.tk.call("lower", canvas._w)
+    # ------------------------------------------------------------------ 主题
+    def _build_ui(self) -> None:
+        """按当前 COLORS 构建整个主窗口；切换主题时先清空再重建，运行状态从变量里恢复。"""
+        from tkinter import ttk
+
+        for child in self.window.winfo_children():
+            if child.winfo_class() != "Toplevel":
+                child.destroy()
+        self.status_indicators = {}
+        self.status_labels = {}
+        self.space_indicators = {}
+        self.action_buttons = {}
+        self.theme_buttons = {}
+        self.shapes.cache.clear()
+        self.window.configure(bg=COLORS["page"])
+        self.brand_image = None
+        if self.brand_image_path:
+            self.brand_image = self.shapes.rounded_photo(self.brand_image_path, self.s(44), self.s(12), COLORS["page"])
+        self._init_ttk_styles(ttk)
+        self._build_main_layout(self.tk, ttk)
+
+        for spec in self.specs:
+            self.set_status(spec.key, self.status_vars[spec.key].get())
+        for key, (ok, text) in self.space_state.items():
+            self._set_space_status(key, ok, text)
+        self.log.configure(state="normal")
+        for entry in self.log_entries:
+            self._insert_log_entry(entry)
+        self.log.see("end")
+        self.log.configure(state="disabled")
+        self.log_count_label.configure(text=f"{self.log_lines} 行" if self.log_lines else "")
+        _apply_windows_dark_titlebar(self.window, self.theme == "dark")
+
+    def set_theme_mode(self, mode: str) -> None:
+        mode = _normalize_theme_mode(mode)
+        if mode != self.theme_mode:
+            self.theme_mode = mode
+            self.settings["theme"] = mode
+            try:
+                _write_launcher_settings(self.settings_path, self.settings)
+            except OSError as exc:
+                self.log_line(f"主题设置保存失败: {exc}")
+        self._apply_theme()
+        self._refresh_theme_switch()
+
+    def _apply_theme(self) -> None:
+        theme = _resolve_theme(self.theme_mode)
+        if theme == self.theme:
+            return
+        self.theme = theme
+        COLORS.clear()
+        COLORS.update(THEMES[theme])
+        self._build_ui()
+        self._refresh_native_frame()
+
+    def _refresh_native_frame(self) -> None:
+        """DWM 改了标题栏颜色后不一定立刻重绘，轻推一下窗口尺寸让它刷新。"""
+        try:
+            self.window.update_idletasks()
+            width, height = self.window.winfo_width(), self.window.winfo_height()
+            self.window.geometry(f"{width + 1}x{height}")
+            self.window.update_idletasks()
+            self.window.geometry(f"{width}x{height}")
+        except Exception:
+            pass
+
+    def _watch_system_theme(self) -> None:
+        if self.closing:
+            return
+        if self.theme_mode == "system":
+            self._apply_theme()
+        self.window.after(SYSTEM_THEME_POLL_MS, self._watch_system_theme)
+
+    def _build_theme_switch(self, master) -> None:
+        P = COLORS
+        group = self._panel(master, bg="page", fill="surface", border="border", radius=11, padding=(4, 4))
+        group.frame.pack(side="right", padx=(0, self.s(12)))
+        for mode, title in THEME_MODES:
+            button = PillButton(
+                self,
+                group.body,
+                title,
+                lambda value=mode: self.set_theme_mode(value),
+                variant="ghost",
+                bg=P["surface"],
+                size="sm",
+            )
+            button.pack(side="left", padx=(0 if mode == THEME_MODES[0][0] else self.s(2), 0))
+            self.theme_buttons[mode] = button
+        self._refresh_theme_switch()
+
+    def _refresh_theme_switch(self) -> None:
+        for mode, button in getattr(self, "theme_buttons", {}).items():
+            button.set_variant("selected" if mode == self.theme_mode else "ghost")
+
+    # ------------------------------------------------------------------ 外观
+    def s(self, value: float) -> int:
+        """把 96 DPI 下的设计尺寸换算成当前屏幕的像素。"""
+        return int(round(value * self.scale))
+
+    def _init_fonts(self) -> None:
+        from tkinter import font as tkfont
+
+        families = set(tkfont.families(self.window))
+        mono = next((name for name in MONO_FONT_CANDIDATES if name in families), "Courier New")
+        ui = UI_FONT if UI_FONT in families else "Segoe UI"
+        self.fonts = {
+            "title": (ui, 16, "bold"),
+            "subtitle": (ui, 9),
+            "section": (ui, 11, "bold"),
+            "body": (ui, 10),
+            "body_bold": (ui, 10, "bold"),
+            "small": (ui, 9),
+            "tiny": (ui, 8),
+            "tiny_bold": (ui, 8, "bold"),
+            "status": (ui, 14, "bold"),
+            "url": (mono, 15),
+            "mono": (mono, 9),
+            "mono_small": (mono, 8),
+        }
+
+    def _init_ttk_styles(self, ttk) -> None:
+        style = ttk.Style(self.window)
+        style.theme_use("clam")
+        layout = [(
+            "Vertical.Scrollbar.trough",
+            {"children": [("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})], "sticky": "ns"},
+        )]
+        for name, trough in (("Log.Vertical.TScrollbar", COLORS["log"]), ("Page.Vertical.TScrollbar", COLORS["page"])):
+            style.layout(name, layout)
+            style.configure(
+                name,
+                troughcolor=trough,
+                background=COLORS["border_strong"],
+                bordercolor=trough,
+                lightcolor=COLORS["border_strong"],
+                darkcolor=COLORS["border_strong"],
+                arrowsize=self.s(8),
+                gripcount=0,
+                relief="flat",
+                borderwidth=0,
+            )
+            style.map(name, background=[("active", COLORS["text_faint"]), ("pressed", COLORS["text_muted"])])
+
+    def _label(self, master, text="", *, font="body", fg="text", bg="surface", **kwargs):
+        return self.tk.Label(
+            master,
+            text=text,
+            font=self.fonts[font],
+            fg=COLORS.get(fg, fg),
+            bg=COLORS.get(bg, bg),
+            bd=0,
+            highlightthickness=0,
+            **kwargs,
+        )
+
+    def _set_dot(self, label, color: str, background: str, size: int = 10, halo: Optional[str] = None) -> None:
+        if label is None:
+            return
+        image = self.shapes.dot(self.s(size), color, background, halo=halo)
+        if image is not None:
+            label.configure(image=image)
+            label.image = image
+        else:
+            label.configure(text="●", fg=color, font=self.fonts["tiny"])
+
+    def _tag(self, master, text: str, *, fg: str, fill: str, bg: str):
+        """小胶囊标签（LOCAL API / WEB 之类）。"""
+        from tkinter import font as tkfont
+
+        font = tkfont.Font(root=self.window, font=self.fonts["tiny_bold"])
+        width = font.measure(text) + self.s(16)
+        height = font.metrics("linespace") + self.s(6)
+        label = self.tk.Label(master, text=text, compound="center", font=font, fg=fg, bg=bg, bd=0, highlightthickness=0)
+        image = self.shapes.rounded(width, height, height // 2, fill, bg)
+        if image is not None:
+            label.configure(image=image)
+            label.image = image
+        else:
+            label.configure(bg=fill, padx=self.s(8))
+        return label
+
+    def _panel(self, master, *, bg="page", fill="surface", border="border", radius=14, padding=(18, 16)):
+        return RoundedPanel(
+            self,
+            master,
+            bg=COLORS.get(bg, bg),
+            fill=COLORS.get(fill, fill),
+            radius=self.s(radius),
+            border=COLORS.get(border, border) if border else None,
+            padding=(self.s(padding[0]), self.s(padding[1])),
+        )
+
+    def _build_main_layout(self, tk, ttk) -> None:
+        s = self.s
+        P = COLORS
+        outer = tk.Frame(self.window, bg=P["page"])
+        outer.pack(fill="both", expand=True, padx=s(26), pady=(s(22), s(24)))
+
+        # ── 顶栏：品牌 + 总体状态 + 配置
+        header = tk.Frame(outer, bg=P["page"])
+        header.pack(fill="x")
+        if self.brand_image is not None:
+            logo = tk.Label(header, image=self.brand_image, bg=P["page"], bd=0)
+            logo.pack(side="left", padx=(0, s(14)))
+        titles = tk.Frame(header, bg=P["page"])
+        titles.pack(side="left", fill="y")
+        self._label(titles, "Ultimate Web", font="title", bg="page").pack(anchor="w")
+        self._label(
+            titles, "本地服务控制中心  ·  关闭窗口即停止服务", font="small", fg="text_muted", bg="page"
+        ).pack(anchor="w", pady=(s(2), 0))
+
+        self.config_button = PillButton(self, header, "服务配置", self.open_config_dialog, variant="secondary", bg=P["page"])
+        self.config_button.pack(side="right")
+        self._build_theme_switch(header)
+
+        overall = self._panel(header, bg="page", fill="surface", border="border", radius=16, padding=(14, 7))
+        overall.frame.pack(side="right", padx=(0, s(14)))
+        self.overall_dot = tk.Label(overall.body, bg=P["surface"], bd=0)
+        self.overall_dot.pack(side="left", padx=(0, s(8)))
+        self.overall_label = self._label(overall.body, "服务未运行", font="small", fg="text_muted")
+        self.overall_label.pack(side="left")
+
+        # ── 访问入口
+        hero = self._panel(outer, radius=16, padding=(24, 20))
+        hero.frame.pack(fill="x", pady=(s(20), s(16)))
+        hero_left = tk.Frame(hero.body, bg=P["surface"])
+        hero_left.pack(side="left", fill="x", expand=True)
+        self._label(hero_left, "访问地址", font="tiny_bold", fg="text_faint").pack(anchor="w")
+        self.hero_url_label = self._label(hero_left, self.url, font="url", fg="text", cursor="hand2")
+        self.hero_url_label.pack(anchor="w", pady=(s(4), s(4)))
+        self.hero_url_label.bind("<Button-1>", lambda event: self.open_browser_page())
+        self.hero_hint_label = self._label(hero_left, self._access_hint(), font="small", fg="text_muted")
+        self.hero_hint_label.pack(anchor="w")
+        hero_actions = tk.Frame(hero.body, bg=P["surface"])
+        hero_actions.pack(side="right")
+        self.open_button = PillButton(self, hero_actions, "打开网页  ↗", self.open_browser_page, variant="primary", bg=P["surface"], size="lg")
+        self.open_button.pack(side="right")
+        self.copy_button = PillButton(self, hero_actions, "复制地址", self.copy_url, variant="secondary", bg=P["surface"], size="lg", min_width=104)
+        self.copy_button.pack(side="right", padx=(0, s(10)))
+
+        # ── 服务卡片
+        section = tk.Frame(outer, bg=P["page"])
+        section.pack(fill="x", pady=(0, s(10)))
+        self._label(section, "服务", font="section", bg="page").pack(side="left")
+        self._label(
+            section, f"每 {HEALTH_CHECK_INTERVAL_SECONDS} 秒检测一次  ·  后端仅监听本机", font="tiny", fg="text_faint", bg="page"
+        ).pack(side="left", padx=(s(12), 0), pady=(s(3), 0))
+        self.restart_all_button = PillButton(self, section, "全部重启", self.restart, variant="ghost", bg=P["page"], size="sm")
+        self.restart_all_button.pack(side="right")
+
+        cards = tk.Frame(outer, bg=P["page"])
+        cards.pack(fill="x", pady=(0, s(16)))
+        cards.columnconfigure(0, weight=1, uniform="service")
+        cards.columnconfigure(1, weight=1, uniform="service")
+        for index, spec in enumerate(self.specs):
+            card = self._panel(cards, radius=14, padding=(20, 18))
+            card.frame.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else s(8), s(8) if index == 0 else 0))
+            self._build_service_card(card.body, spec)
+
+        # ── 日志
+        log_card = self._panel(outer, fill="log", border="border", radius=14, padding=(18, 14))
+        log_card.frame.pack(fill="both", expand=True)
+        log_header = tk.Frame(log_card.body, bg=P["log"])
+        log_header.pack(fill="x", pady=(0, s(10)))
+        self._label(log_header, "运行日志", font="section", bg="log").pack(side="left")
+        self.log_count_label = self._label(log_header, "", font="tiny", fg="text_faint", bg="log")
+        self.log_count_label.pack(side="left", padx=(s(10), 0), pady=(s(3), 0))
+        PillButton(self, log_header, "清空", self.clear_log, variant="ghost", bg=P["log"], size="sm").pack(side="right")
+        self.address_label = self._label(log_header, self.url, font="mono_small", fg="text_faint", bg="log")
+        self.address_label.pack(side="right", padx=(0, s(12)))
+
+        log_body = tk.Frame(log_card.body, bg=P["log"])
+        log_body.pack(fill="both", expand=True)
+        self.log = tk.Text(
+            log_body,
+            background=P["log"],
+            foreground=P["log_text"],
+            insertbackground=P["text"],
+            selectbackground=P["brand_soft"],
+            selectforeground=P["text"],
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            font=self.fonts["mono"],
+            wrap="word",
+            padx=0,
+            pady=0,
+            spacing1=s(2),
+            spacing3=s(2),
+            height=8,
+            cursor="arrow",
+        )
+        scrollbar = ttk.Scrollbar(log_body, orient="vertical", command=self.log.yview, style="Log.Vertical.TScrollbar")
+        self.log.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y", padx=(s(8), 0))
+        self.log.pack(side="left", fill="both", expand=True)
+        self.log.tag_configure("ts", foreground=P["text_faint"])
+        self.log.tag_configure("app", foreground=P["brand_text"])
+        self.log.tag_configure("backend", foreground=P["brand"])
+        self.log.tag_configure("frontend", foreground=P["teal"])
+        self.log.tag_configure("msg", foreground=P["log_text"])
+        self.log.tag_configure("warn", foreground=P["warning"])
+        self.log.tag_configure("error", foreground=P["danger"])
+        self.log.configure(state="disabled")
+
+    def _build_service_card(self, body, spec: ServiceSpec) -> None:
+        tk = self.tk
+        s = self.s
+        P = COLORS
+        surface = P["surface"]
+
+        head = tk.Frame(body, bg=surface)
+        head.pack(fill="x")
+        self._label(head, spec.title, font="section").pack(side="left")
+        is_frontend = spec.key == "frontend"
+        self._tag(
+            head,
+            "WEB 入口" if is_frontend else "LOCAL API",
+            fg=P["teal"] if is_frontend else P["brand_text"],
+            fill=P["teal_soft"] if is_frontend else P["brand_soft"],
+            bg=surface,
+        ).pack(side="right")
+
+        status_row = tk.Frame(body, bg=surface)
+        status_row.pack(fill="x", pady=(s(14), 0))
+        indicator = tk.Label(status_row, bg=surface, bd=0)
+        indicator.pack(side="left", padx=(0, s(10)))
+        self.status_indicators[spec.key] = indicator
+        status_label = self._label(status_row, textvariable=self.status_vars[spec.key], font="status", fg="text_faint")
+        status_label.pack(side="left")
+        self.status_labels[spec.key] = status_label
+        self._label(status_row, textvariable=self.pid_vars[spec.key], font="mono_small", fg="text_faint").pack(
+            side="right", pady=(s(4), 0)
+        )
+
+        meta_var = tk.StringVar(self.window, value=self._service_meta(spec.key))
+        self.service_meta_vars[spec.key] = meta_var
+        self._label(body, textvariable=meta_var, font="mono_small", fg="text_muted").pack(anchor="w", pady=(s(6), 0))
+
+        tk.Frame(body, bg=P["border"], height=1).pack(fill="x", pady=(s(14), s(12)))
+
+        details = tk.Frame(body, bg=surface)
+        details.pack(fill="x")
+
+        def detail_row(title: str, value_var, with_dot: bool, dot_key: Optional[str] = None):
+            row = tk.Frame(details, bg=surface)
+            row.pack(fill="x", pady=(0, s(7)))
+            if with_dot:
+                dot = tk.Label(row, bg=surface, bd=0)
+                dot.pack(side="left", padx=(0, s(8)))
+                self._set_dot(dot, P["text_faint"], surface, size=8)
+                if dot_key:
+                    self.space_indicators[dot_key] = dot
+            self._label(row, title, font="small", fg="text_muted").pack(side="left")
+            self._label(row, textvariable=value_var, font="small", fg="text").pack(side="right")
+
+        if spec.key == "backend":
+            for space_key, title in (("private", "隐私空间"), ("normal", "正常空间")):
+                value = tk.StringVar(self.window, value="未检测")
+                self.space_status_vars[space_key] = value
+                detail_row(title, value, True, space_key)
+        else:
+            frontend = self.config.get("frontend") or {}
+            protocol = tk.StringVar(self.window, value="HTTPS" if _config_protocol(frontend) == "https" else "HTTP")
+            detail_row("访问协议", protocol, False)
+            detail_row("健康检查", self.frontend_health_var, False)
+
+        actions = tk.Frame(body, bg=surface)
+        actions.pack(fill="x", pady=(s(10), 0))
+        for action, label, callback, variant in (
+            ("start", "启动", lambda key=spec.key: self.start_service(key), "primary"),
+            ("restart", "重启", lambda key=spec.key: self.restart_service(key), "secondary"),
+            ("stop", "停止", lambda key=spec.key: self.stop_service(key), "danger"),
+        ):
+            button = PillButton(self, actions, label, callback, variant=variant, bg=surface, size="sm", min_width=68)
+            button.pack(side="left", padx=(0, s(8)))
+            self.action_buttons[(spec.key, action)] = button
+
+    def _access_hint(self) -> str:
+        host = str((self.config.get("frontend") or {}).get("host", "0.0.0.0")).strip()
+        if host in {"0.0.0.0", "::", "[::]"}:
+            return "局域网内的其他设备可通过「本机 IP + 端口」访问  ·  点击地址直接打开"
+        return "当前仅本机可访问  ·  点击地址直接打开"
+
+    def _refresh_url(self) -> None:
+        self.address_label.configure(text=self.url)
+        self.hero_url_label.configure(text=self.url)
+
+    def copy_url(self) -> None:
+        self.window.clipboard_clear()
+        self.window.clipboard_append(self.url)
+        button = self.copy_button
+        button.set_text("已复制 ✓")
+
+        def restore():
+            # 期间若切换过主题，旧按钮已被销毁
+            if button.widget.winfo_exists():
+                button.set_text("复制地址")
+
+        self.window.after(1400, restore)
+
+    def _is_running(self, key: str) -> bool:
+        process = self.processes.get(key)
+        return process is not None and process.poll() is None
+
+    def _refresh_overall_status(self) -> None:
+        values = [self.status_vars[spec.key].get() for spec in self.specs]
+        if values and all(value == "运行中" for value in values):
+            text, tone = "全部服务运行中", "success"
+        elif any(value in {"启动失败", "已退出"} for value in values):
+            text, tone = "有服务异常", "danger"
+        elif any(value == "启动中" for value in values):
+            text, tone = "正在启动…", "warning"
+        elif any(value == "运行中" for value in values):
+            text, tone = "部分服务运行中", "warning"
+        else:
+            text, tone = "服务未运行", "text_faint"
+        color = COLORS[tone]
+        self.overall_label.configure(text=text, fg=color if tone != "text_faint" else COLORS["text_muted"])
+        self._set_dot(self.overall_dot, color, COLORS["surface"], size=8)
 
     def _service_meta(self, key: str) -> str:
         if key == "frontend":
@@ -671,36 +1408,68 @@ class LauncherApp:
 
     def log_line(self, message: str) -> None:
         timestamp = time.strftime("%H:%M:%S")
+        source, source_tag = "控制", "app"
+        for key, title in (("backend", "后端"), ("frontend", "前端")):
+            prefix = f"{key}: "
+            if message.startswith(prefix):
+                source, source_tag = title, key
+                message = message[len(prefix):]
+                break
+        lowered = message.lower()
+        if any(word in lowered for word in ("error", "traceback", "exception", "failed", "失败")):
+            tone = "error"
+        elif any(word in lowered for word in ("warn", "超时", "已退出")):
+            tone = "warn"
+        else:
+            tone = "msg"
+        entry = (timestamp, source, source_tag, message, tone)
+        self.log_entries.append(entry)
         self.log.configure(state="normal")
-        self.log.insert("end", f"[{timestamp}] {message}\n")
+        self._insert_log_entry(entry)
         self.log_lines += 1
         if self.log_lines > MAX_LOG_LINES:
             self.log.delete("1.0", "2.0")
             self.log_lines -= 1
         self.log.see("end")
         self.log.configure(state="disabled")
+        self.log_count_label.configure(text=f"{self.log_lines} 行")
+
+    def _insert_log_entry(self, entry: tuple) -> None:
+        timestamp, source, source_tag, message, tone = entry
+        self.log.insert("end", f"{timestamp}  ", ("ts",))
+        self.log.insert("end", f"{source}  ", (source_tag,))
+        self.log.insert("end", message + "\n", (tone,))
 
     def clear_log(self) -> None:
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
         self.log_lines = 0
+        self.log_entries.clear()
+        self.log_count_label.configure(text="")
 
     def set_status(self, key: str, value: str) -> None:
         self.status_vars[key].set(value)
-        indicator = self.status_indicators.get(key)
-        color = COLORS["text_faint"]
-        if value == "运行中":
-            color = COLORS["success"]
-        elif value == "启动中":
-            color = COLORS["warning"]
-        elif value in {"启动失败", "已退出"}:
-            color = COLORS["danger"]
-        if indicator is not None:
-            indicator.itemconfigure(1, fill=color)
+        tone = STATUS_TONES.get(value, "text_faint")
+        color = COLORS[tone]
+        halo = COLORS.get(f"{tone}_halo") if tone in {"success", "warning", "danger"} else None
+        self._set_dot(self.status_indicators.get(key), color, COLORS["surface"], size=14 if halo else 10, halo=halo)
         label = self.status_labels.get(key)
         if label is not None:
-            label.configure(foreground=color)
+            label.configure(fg=color if tone != "text_faint" else COLORS["text_muted"])
+        running = self._is_running(key)
+        process = self.processes.get(key)
+        if key in self.pid_vars:
+            self.pid_vars[key].set(f"PID {process.pid}" if running and process is not None else "")
+        buttons = {action: self.action_buttons.get((key, action)) for action in ("start", "restart", "stop")}
+        if buttons["start"] is not None:
+            buttons["start"].set_enabled(not running)
+        if buttons["restart"] is not None:
+            buttons["restart"].set_enabled(running)
+        if buttons["stop"] is not None:
+            buttons["stop"].set_enabled(running)
+        if hasattr(self, "overall_label"):
+            self._refresh_overall_status()
 
     def start_service(self, key: str) -> None:
         if self.stopping or self.closing:
@@ -827,15 +1596,14 @@ class LauncherApp:
             return False, "未连接"
 
     def _set_space_status(self, key: str, ok: bool, text: str) -> None:
+        self.space_state[key] = (ok, text)
         value = self.space_status_vars.get(key)
         if value is not None:
             value.set(text)
-        indicator = self.space_indicators.get(key)
-        if indicator is not None:
-            color = COLORS["success"] if ok else COLORS["danger"]
-            if text == "未启用":
-                color = COLORS["text_faint"]
-            indicator.itemconfigure(1, fill=color)
+        color = COLORS["success"] if ok else COLORS["danger"]
+        if text == "未启用":
+            color = COLORS["text_faint"]
+        self._set_dot(self.space_indicators.get(key), color, COLORS["surface"], size=8)
 
     def poll_health(self) -> None:
         if self.closing:
@@ -883,16 +1651,17 @@ class LauncherApp:
                         self.open_browser_page()
                 elif kind == "url":
                     self.url = event[1]
-                    self.address_label.configure(text=self.url)
+                    self._refresh_url()
                     self.log_line(f"前端实际地址: {self.url}")
                 elif kind == "timeout":
                     self.log_line("等待前端服务超时，请查看上方日志")
                 elif kind == "health":
                     key, ok, text = event[1], event[2], event[3]
                     if key == "frontend":
-                        if ok:
+                        self.frontend_health_var.set(text)
+                        if ok and self.status_vars["frontend"].get() != "运行中":
                             self.set_status("frontend", "运行中")
-                        self.address_label.configure(text=self.url)
+                        self._refresh_url()
                     else:
                         self._set_space_status(key, ok, text)
                 elif kind == "config_progress":
@@ -954,7 +1723,8 @@ class LauncherApp:
             return
         self.config = config
         self.url = _frontend_url(self.root, self.runtime_env)
-        self.address_label.configure(text=self.url)
+        self._refresh_url()
+        self.hero_hint_label.configure(text=self._access_hint())
         for key, variable in self.service_meta_vars.items():
             variable.set(self._service_meta(key))
         self.log_line(f"配置已保存: {self.config_path}")
@@ -1035,14 +1805,27 @@ class LauncherApp:
             self.stop_services()
             progress = self.tk.Toplevel(self.window)
             progress.title("正在迁移数据")
-            _fit_window(progress, 520, 150, 400, 120)
+            _fit_window(progress, self.s(560), self.s(170), self.s(440), self.s(150))
             progress.resizable(False, False)
             progress.configure(bg=COLORS["page"])
+            progress.transient(self.window)
+            _apply_windows_dark_titlebar(progress, self.theme == "dark")
             self.config_progress_window = progress
-            label = self.tk.Label(progress, text="正在迁移数据，请不要关闭控制中心。", bg=COLORS["page"], fg=COLORS["text"], font=("Microsoft YaHei UI", 10))
-            label.pack(anchor="w", padx=24, pady=(24, 8))
+            self._label(progress, "正在迁移数据", font="section", bg="page").pack(anchor="w", padx=self.s(24), pady=(self.s(22), self.s(6)))
+            label = self._label(
+                progress,
+                "请不要关闭控制中心。",
+                font="small",
+                fg="text_muted",
+                bg="page",
+                wraplength=self.s(500),
+                justify="left",
+            )
+            label.pack(anchor="w", padx=self.s(24))
             self.config_progress_label = label
-            self.tk.Label(progress, text="源目录会保留，软链接不会被复制。", bg=COLORS["page"], fg=COLORS["text_muted"], font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=24)
+            self._label(progress, "源目录会保留，软链接不会被复制。", font="tiny", fg="text_faint", bg="page").pack(
+                anchor="w", padx=self.s(24), pady=(self.s(8), 0)
+            )
             threading.Thread(target=self._migrate_config_data, args=(config, migrations, restart_now), daemon=True).start()
             return
         if restart_now:
@@ -1052,12 +1835,15 @@ class LauncherApp:
     def open_config_dialog(self) -> None:
         from tkinter import filedialog, ttk
 
-        dialog = self.tk.Toplevel(self.window)
+        tk = self.tk
+        s = self.s
+        P = COLORS
+        dialog = tk.Toplevel(self.window)
+        dialog.withdraw()
         dialog.title("服务配置")
-        _fit_window(dialog, 760, 700, 620, 420)
-        dialog.configure(bg=COLORS["page"])
+        _fit_window(dialog, s(760), s(760), s(620), s(480))
+        dialog.configure(bg=P["page"])
         dialog.transient(self.window)
-        dialog.grab_set()
         dialog.resizable(True, True)
 
         config = self.config
@@ -1067,37 +1853,37 @@ class LauncherApp:
         storage = config.get("storage") or {}
         fields = {}
 
-        body = ttk.Frame(dialog, style="Launcher.TFrame", padding=(18, 18, 18, 14))
-        body.pack(fill="both", expand=True)
+        body = tk.Frame(dialog, bg=P["page"])
+        body.pack(fill="both", expand=True, padx=s(24), pady=(s(20), s(18)))
         body.columnconfigure(0, weight=1)
         body.rowconfigure(1, weight=1)
-        header = ttk.Frame(body, style="DialogHeader.TFrame", padding=(18, 15, 18, 14))
-        header.grid(row=0, column=0, sticky="ew")
-        ttk.Label(header, text="ULTIMATE WEB  /  SETTINGS", style="DialogKicker.TLabel").pack(anchor="w")
-        ttk.Label(header, text="服务配置", style="DialogTitle.TLabel").pack(anchor="w")
-        ttk.Label(header, text="调整服务入口、端口与数据空间。保存后可按需重启服务。", style="DialogHint.TLabel").pack(anchor="w", pady=(4, 3))
-        ttk.Label(header, text=f"当前生效配置：{self.config_path}", style="DialogMeta.TLabel").pack(anchor="w")
-        accent = self.tk.Canvas(header, height=3, background=COLORS["surface"], highlightthickness=0, bd=0)
-        accent.pack(fill="x", pady=(13, 0))
 
-        def draw_dialog_accent(event=None):
-            width = max(accent.winfo_width(), 1)
-            accent.delete("all")
-            accent.create_rectangle(0, 0, width * 0.22, 3, fill="#ff9d2b", outline="")
-            accent.create_rectangle(width * 0.22, 0, width, 3, fill=COLORS["brand"], outline="")
+        header = tk.Frame(body, bg=P["page"])
+        header.grid(row=0, column=0, sticky="ew", pady=(0, s(14)))
+        self._label(header, "服务配置", font="title", bg="page").pack(anchor="w")
+        self._label(header, "调整访问入口、端口与数据目录，保存后可按需重启服务。", font="small", fg="text_muted", bg="page").pack(
+            anchor="w", pady=(s(3), s(6))
+        )
+        self._label(
+            header,
+            f"当前配置文件：{self.config_path}",
+            font="mono_small",
+            fg="text_faint",
+            bg="page",
+            wraplength=s(680),
+            justify="left",
+        ).pack(anchor="w")
 
-        accent.bind("<Configure>", draw_dialog_accent)
-
-        content = ttk.Frame(body, style="Launcher.TFrame")
+        content = tk.Frame(body, bg=P["page"])
         content.grid(row=1, column=0, sticky="nsew")
         content.columnconfigure(0, weight=1)
         content.rowconfigure(0, weight=1)
-        canvas = self.tk.Canvas(content, background=COLORS["page"], highlightthickness=0, bd=0)
-        scrollbar = ttk.Scrollbar(content, orient="vertical", command=canvas.yview)
+        canvas = tk.Canvas(content, background=P["page"], highlightthickness=0, bd=0)
+        scrollbar = ttk.Scrollbar(content, orient="vertical", command=canvas.yview, style="Page.Vertical.TScrollbar")
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas.grid(row=0, column=0, sticky="nsew")
-        scrollbar.grid(row=0, column=1, sticky="ns", padx=(8, 0))
-        form = ttk.Frame(canvas, style="Launcher.TFrame", padding=(0, 12, 8, 0))
+        scrollbar.grid(row=0, column=1, sticky="ns", padx=(s(8), 0))
+        form = tk.Frame(canvas, bg=P["page"])
         form_window = canvas.create_window((0, 0), window=form, anchor="nw")
 
         def update_scroll_region(event=None):
@@ -1108,77 +1894,129 @@ class LauncherApp:
 
         form.bind("<Configure>", update_scroll_region)
         canvas.bind("<Configure>", resize_form)
-        canvas.bind("<Enter>", lambda event: canvas.bind_all("<MouseWheel>", lambda wheel: canvas.yview_scroll(int(-wheel.delta / 120), "units")))
-        canvas.bind("<Leave>", lambda event: canvas.unbind_all("<MouseWheel>"))
+        dialog.bind("<MouseWheel>", lambda wheel: canvas.yview_scroll(int(-wheel.delta / 120), "units"))
 
+        surface = P["surface"]
         section_number = 0
 
         def section(title: str, subtitle: str):
             nonlocal section_number
             section_number += 1
-            card = ttk.Frame(form, style="DialogCard.TFrame", padding=(16, 14))
-            card.pack(fill="x", pady=(0, 10))
-            section_header = ttk.Frame(card, style="DialogCard.TFrame")
-            section_header.pack(fill="x", pady=(0, 10))
-            ttk.Label(section_header, text=f"{section_number:02d}", style="DialogBadge.TLabel").pack(side="left")
-            section_text = ttk.Frame(section_header, style="DialogCard.TFrame")
-            section_text.pack(side="left", padx=(10, 0))
-            ttk.Label(section_text, text=title, style="DialogSection.TLabel").pack(anchor="w")
-            ttk.Label(section_text, text=subtitle, style="DialogHint.TLabel").pack(anchor="w", pady=(2, 0))
-            return card
+            card = self._panel(form, radius=14, padding=(20, 16))
+            card.frame.pack(fill="x", pady=(0, s(12)))
+            head = tk.Frame(card.body, bg=surface)
+            head.pack(fill="x", pady=(0, s(12)))
+            self._tag(head, f"{section_number:02d}", fg=P["brand_text"], fill=P["brand_soft"], bg=surface).pack(
+                side="left", anchor="n", pady=(s(2), 0)
+            )
+            text = tk.Frame(head, bg=surface)
+            text.pack(side="left", padx=(s(10), 0))
+            self._label(text, title, font="body_bold").pack(anchor="w")
+            self._label(text, subtitle, font="tiny", fg="text_faint").pack(anchor="w", pady=(s(2), 0))
+            grid = tk.Frame(card.body, bg=surface)
+            grid.pack(fill="x")
+            grid.columnconfigure(1, weight=1)
+            grid.next_row = 0
+            return grid
 
         def row(parent, label: str, key: str, value: str, browse: bool = False, hint: str = ""):
-            line = ttk.Frame(parent, style="DialogCard.TFrame")
-            line.pack(fill="x", pady=4)
-            line.columnconfigure(1, weight=1)
-            ttk.Label(line, text=label, width=15, style="DialogField.TLabel").grid(row=0, column=0, sticky="nw", padx=(0, 12), pady=7)
-            variable = self.tk.StringVar(dialog, value=value)
+            index = parent.next_row
+            parent.next_row += 2
+            self._label(parent, label, font="small", fg="text_muted").grid(
+                row=index, column=0, sticky="w", padx=(0, s(16)), pady=(s(5), 0)
+            )
+            parent.columnconfigure(0, minsize=s(104))
+            line = tk.Frame(parent, bg=surface)
+            line.grid(row=index, column=1, sticky="ew", pady=(s(5), 0))
+            line.columnconfigure(0, weight=1)
+            field = self._panel(line, bg="surface", fill="surface_2", border="border_strong", radius=8, padding=(11, 7))
+            field.frame.grid(row=0, column=0, sticky="ew")
+            variable = tk.StringVar(dialog, value=value)
             fields[key] = variable
-            ttk.Entry(line, textvariable=variable, style="Dialog.TEntry").grid(row=0, column=1, sticky="ew")
+            entry = tk.Entry(
+                field.body,
+                textvariable=variable,
+                bg=P["surface_2"],
+                fg=P["text"],
+                insertbackground=P["text"],
+                selectbackground=P["brand"],
+                selectforeground="#ffffff",
+                disabledbackground=P["surface_2"],
+                relief="flat",
+                bd=0,
+                highlightthickness=0,
+                font=self.fonts["body"],
+            )
+            entry.pack(fill="x")
+            entry.bind("<FocusIn>", lambda event, panel=field: panel.set_border(P["brand"]))
+            entry.bind("<FocusOut>", lambda event, panel=field: panel.set_border(P["border_strong"]))
             if browse:
-                ttk.Button(line, text="选择目录", style="Small.TButton", command=lambda var=variable: var.set(filedialog.askdirectory() or var.get())).grid(row=0, column=2, padx=(8, 0))
+                PillButton(
+                    self,
+                    line,
+                    "浏览…",
+                    lambda var=variable: var.set(filedialog.askdirectory(parent=dialog) or var.get()),
+                    variant="secondary",
+                    bg=surface,
+                    size="sm",
+                ).grid(row=0, column=1, padx=(s(8), 0))
             if hint:
-                ttk.Label(line, text=hint, style="DialogHint.TLabel").grid(row=1, column=1, columnspan=2, sticky="w", pady=(3, 0))
+                self._label(parent, hint, font="tiny", fg="text_faint").grid(
+                    row=index + 1, column=1, sticky="w", pady=(s(4), s(4))
+                )
+            else:
+                tk.Frame(parent, bg=surface, height=s(6)).grid(row=index + 1, column=1)
 
         def check(parent, variable, text: str, hint: str = ""):
-            option = ttk.Frame(parent, style="DialogCard.TFrame")
-            option.pack(fill="x", pady=(4, 5))
-            ttk.Checkbutton(option, text=text, variable=variable, style="Dialog.TCheckbutton").pack(anchor="w")
+            index = parent.next_row
+            parent.next_row += 1
+            option = tk.Frame(parent, bg=surface)
+            option.grid(row=index, column=0, columnspan=2, sticky="ew", pady=(s(8), s(6)))
+            toggle = ToggleSwitch(self, option, variable, bg=surface)
+            toggle.widget.pack(side="left", anchor="n", pady=(s(1), 0))
+            text_box = tk.Frame(option, bg=surface)
+            text_box.pack(side="left", padx=(s(12), 0))
+            title = self._label(text_box, text, font="body", cursor="hand2")
+            title.pack(anchor="w")
+            title.bind("<Button-1>", toggle.toggle)
             if hint:
-                ttk.Label(option, text=hint, style="DialogHint.TLabel").pack(anchor="w", padx=(24, 0), pady=(1, 0))
+                self._label(text_box, hint, font="tiny", fg="text_faint").pack(anchor="w", pady=(s(2), 0))
 
-        frontend_card = section("前端代理", "局域网访问入口与 HTTPS 设置")
+        frontend_card = section("访问入口", "浏览器访问的地址与 HTTPS 设置")
         row(frontend_card, "监听地址", "frontend_host", str(frontend.get("host", "0.0.0.0")), hint="0.0.0.0 表示允许局域网设备访问")
         row(frontend_card, "端口", "frontend_port", str(_port(frontend.get("port"), 5173)))
-        fields["frontend_ssl"] = self.tk.BooleanVar(dialog, value=_config_bool(frontend.get("ssl_enabled"), True))
-        check(frontend_card, fields["frontend_ssl"], "启用 HTTPS", "开启后，浏览器入口将使用 HTTPS；证书为空时由程序自动生成")
-        row(frontend_card, "证书路径", "frontend_cert", str(frontend.get("ssl_cert_path", "")), True, "可留空，使用程序自动生成的自签名证书")
+        fields["frontend_ssl"] = tk.BooleanVar(dialog, value=_config_bool(frontend.get("ssl_enabled"), True))
+        check(frontend_card, fields["frontend_ssl"], "启用 HTTPS", "开启后浏览器入口使用 HTTPS；证书留空时由程序自动生成")
+        row(frontend_card, "证书路径", "frontend_cert", str(frontend.get("ssl_cert_path", "")), True, "可留空，使用自动生成的自签名证书")
         row(frontend_card, "私钥路径", "frontend_key", str(frontend.get("ssl_key_path", "")), True)
 
-        backend_card = section("后端服务", "数据服务仅监听本机，由前端代理统一转发")
-        ttk.Label(
-            backend_card,
-            text="无需配置 IP 或证书；下面仅调整本机服务端口。",
-            style="DialogHint.TLabel",
-        ).pack(anchor="w", pady=(0, 7))
+        backend_card = section("后端服务", "只监听本机，由访问入口统一转发，无需配置 IP 或证书")
         row(backend_card, "单空间端口", "backend_port", str(_port(backend.get("port"), 5000)))
         row(backend_card, "隐私空间端口", "private_port", str(_port(auth.get("private_port"), 5000)))
         row(backend_card, "正常空间端口", "normal_port", str(_port(auth.get("normal_port"), 5001)))
 
-        storage_card = section("数据目录", "正常空间与隐私空间使用相互独立的文件目录")
+        storage_card = section("数据目录", "正常空间与隐私空间使用相互独立的目录")
         row(storage_card, "正常空间目录", "data_dir", str(storage.get("data_dir", "./../UltimateData")), True)
         row(storage_card, "隐私空间目录", "private_data_dir", str(auth.get("private_data_dir", "UltimateData_private")), True)
-        fields["migrate_data"] = self.tk.BooleanVar(dialog, value=False)
-        check(storage_card, fields["migrate_data"], "迁移现有数据到新目录", "源目录保留，软链接跳过；迁移完成后需要重启服务")
+        fields["migrate_data"] = tk.BooleanVar(dialog, value=False)
+        check(storage_card, fields["migrate_data"], "把现有数据迁移到新目录", "源目录会保留，软链接跳过；迁移前后需要重启服务")
 
-        footer = ttk.Frame(body, style="DialogFooter.TFrame", padding=(14, 10))
-        footer.grid(row=2, column=0, sticky="ew", pady=(12, 0))
-        ttk.Label(footer, text="修改端口或目录后，建议使用保存并重启。", style="DialogHint.TLabel").pack(side="left")
-        actions = ttk.Frame(footer, style="DialogFooter.TFrame")
-        actions.pack(side="right")
-        ttk.Button(actions, text="取消", style="Ghost.TButton", command=dialog.destroy).pack(side="left")
-        ttk.Button(actions, text="仅保存", style="Ghost.TButton", command=lambda: self._save_config_from_dialog(dialog, fields, False)).pack(side="left", padx=(8, 0))
-        ttk.Button(actions, text="保存并重启", style="Accent.TButton", command=lambda: self._save_config_from_dialog(dialog, fields, True)).pack(side="left", padx=(8, 0))
+        tk.Frame(body, bg=P["border"], height=1).grid(row=2, column=0, sticky="ew", pady=(s(12), s(14)))
+        footer = tk.Frame(body, bg=P["page"])
+        footer.grid(row=3, column=0, sticky="ew")
+        self._label(footer, "修改端口或目录后，建议「保存并重启」。", font="tiny", fg="text_faint", bg="page").pack(side="left")
+        PillButton(
+            self, footer, "保存并重启", lambda: self._save_config_from_dialog(dialog, fields, True), variant="primary", bg=P["page"]
+        ).pack(side="right")
+        PillButton(
+            self, footer, "仅保存", lambda: self._save_config_from_dialog(dialog, fields, False), variant="secondary", bg=P["page"]
+        ).pack(side="right", padx=(0, s(8)))
+        PillButton(self, footer, "取消", dialog.destroy, variant="ghost", bg=P["page"]).pack(side="right", padx=(0, s(8)))
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+
+        _apply_windows_dark_titlebar(dialog, self.theme == "dark")
+        dialog.deiconify()
+        dialog.grab_set()
 
     def close(self) -> None:
         if self.stopping or self.closing:

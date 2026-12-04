@@ -252,13 +252,23 @@ export function useReaderEngine(hooks) {
 
   const SINGLE_PAGE_SWITCH_THRESHOLD = 0.38
 
-  const SINGLE_PAGE_ANIMATION_DURATION_MS = 120
+  // 120ms 太短，换页像是「跳」过去的；220ms + 缓出曲线更接近原生翻页手感
+  const SINGLE_PAGE_ANIMATION_DURATION_MS = 220
 
   const SINGLE_PAGE_SETTLE_DELAY_MS = 100
 
   const SINGLE_PAGE_PROGRAMMATIC_GUARD_MS = SINGLE_PAGE_ANIMATION_DURATION_MS + 90
 
   const DOUBLE_TAP_INTERVAL_MS = 280
+
+  // 单页模式下的滚轮翻页：鼠标滚轮一格翻一页；触控板的一次滑动（含惯性）只翻一页
+  const SINGLE_PAGE_WHEEL_NOTCH_PX = 50
+  const SINGLE_PAGE_WHEEL_TRACKPAD_THRESHOLD_PX = 36
+  const SINGLE_PAGE_WHEEL_GESTURE_IDLE_MS = 180
+  let singlePageWheelAccum = 0
+  let singlePageWheelGestureConsumed = false
+  let singlePageWheelLockedUntil = 0
+  let singlePageWheelIdleTimer = null
 
   const DOUBLE_TAP_MAX_DISTANCE_PX = 36
 
@@ -675,7 +685,8 @@ export function useReaderEngine(hooks) {
             ? performance.now()
             : Date.now()
       const progress = Math.min(1, (now - startedAt) / duration)
-      const easedProgress = 1 - Math.pow(1 - progress, 3)
+      const easedProgress =
+        progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2
       const nextPosition = startPosition + distance * easedProgress
 
       if (pageMode.value === 'left_right') {
@@ -1287,6 +1298,44 @@ export function useReaderEngine(hooks) {
     inertiaRafId = requestNextFrame(step)
   }
 
+  const handleSinglePageWheel = (event) => {
+    const rawDelta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+    const delta = event.deltaMode === 1 ? rawDelta * 16 : event.deltaMode === 2 ? rawDelta * 400 : rawDelta
+    if (!delta) return
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (singlePageWheelIdleTimer) clearTimeout(singlePageWheelIdleTimer)
+    singlePageWheelIdleTimer = setTimeout(() => {
+      singlePageWheelIdleTimer = null
+      singlePageWheelAccum = 0
+      singlePageWheelGestureConsumed = false
+    }, SINGLE_PAGE_WHEEL_GESTURE_IDLE_MS)
+
+    const turn = (forward) => {
+      singlePageWheelAccum = 0
+      singlePageWheelLockedUntil = now + SINGLE_PAGE_ANIMATION_DURATION_MS * 0.6
+      if (forward) {
+        nextPage()
+      } else {
+        prevPage()
+      }
+    }
+
+    // 鼠标滚轮：每一格都是一次明确的大位移，翻页动画过半就允许下一格
+    if (Math.abs(delta) >= SINGLE_PAGE_WHEEL_NOTCH_PX) {
+      if (now >= singlePageWheelLockedUntil) turn(delta > 0)
+      return
+    }
+
+    // 触控板：小位移连续触发且带惯性，一次手势只翻一页，停顿后才能再翻
+    if (singlePageWheelGestureConsumed) return
+    singlePageWheelAccum += delta
+    if (Math.abs(singlePageWheelAccum) >= SINGLE_PAGE_WHEEL_TRACKPAD_THRESHOLD_PX) {
+      singlePageWheelGestureConsumed = true
+      turn(singlePageWheelAccum > 0)
+    }
+  }
+
   const handleWheel = (event) => {
     if (isZoomMode.value) return
 
@@ -1311,6 +1360,13 @@ export function useReaderEngine(hooks) {
     }
 
     if (isMobile.value) return
+
+    if (isSinglePageBrowsing.value) {
+      // 单页模式不让滚轮自由滚动：自由滚动停下后还要「吸附」到整页，看起来就是一顿一顿的
+      event.preventDefault()
+      handleSinglePageWheel(event)
+      return
+    }
 
     if (pageMode.value === 'left_right' && leftRightContainer.value) {
       if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
@@ -1863,6 +1919,10 @@ export function useReaderEngine(hooks) {
       clearTimeout(programmaticScrollTimer)
     }
     clearProgrammaticScrollAnimation()
+    if (singlePageWheelIdleTimer) {
+      clearTimeout(singlePageWheelIdleTimer)
+      singlePageWheelIdleTimer = null
+    }
     if (resizeAlignTimer) {
       clearTimeout(resizeAlignTimer)
     }

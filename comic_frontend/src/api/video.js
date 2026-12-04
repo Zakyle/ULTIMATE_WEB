@@ -81,6 +81,21 @@ export const videoApi = {
     })
   },
   
+  /** 把 sourceIds 依次追加为 targetId 的分P（只合并库记录，文件不动） */
+  mergeLocalEpisodes(targetId, sourceIds) {
+    return request.post('/v1/video/local-episodes/merge', {
+      target_id: targetId,
+      source_ids: sourceIds
+    })
+  },
+
+  removeLocalEpisode(videoId, episodeIndex) {
+    return request.post('/v1/video/local-episodes/remove', {
+      video_id: videoId,
+      episode_index: episodeIndex
+    })
+  },
+
   getByTag(tagId) {
     return request.get(`/v1/video/tag/${tagId}`)
   },

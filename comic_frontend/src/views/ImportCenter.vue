@@ -4,8 +4,11 @@
 
     <van-tabs ref="tabsRef" v-model:active="activeTab" class="import-tabs">
       <van-tab title="本地导入" name="local">
-        <ComicLocalImport v-if="!isVideoMode" embedded />
-        <VideoLocalImport v-else embedded />
+        <ComicLocalImport v-if="!isVideoMode" embedded @watch-folder="openSyncTab" />
+        <VideoLocalImport v-else embedded @watch-folder="openSyncTab" />
+      </van-tab>
+      <van-tab title="文件夹同步" name="sync">
+        <LocalLibrarySync :key="syncKey" embedded :content-type="isVideoMode ? 'video' : 'comic'" />
       </van-tab>
       <van-tab title="ID 导入" name="id">
         <OnlineImportPanel />
@@ -23,13 +26,22 @@ import { useTabsResize } from '@/composables/useTabsResize'
 import ComicLocalImport from '@/views/ComicLocalImport.vue'
 import VideoLocalImport from '@/views/VideoLocalImport.vue'
 import OnlineImportPanel from '@/components/import/OnlineImportPanel.vue'
+import LocalLibrarySync from '@/views/LocalLibrarySync.vue'
 
 const route = useRoute()
 const router = useRouter()
 const modeStore = useModeStore()
 
 const isVideoMode = computed(() => modeStore.isVideoMode)
-const activeTab = ref(String(route.query.tab || '') === 'id' ? 'id' : 'local')
+const TAB_NAMES = ['local', 'sync', 'id']
+const activeTab = ref(TAB_NAMES.includes(String(route.query.tab || '')) ? String(route.query.tab) : 'local')
+
+// 手动导入完成后可以把同一目录登记为同步文件夹，登记成功后切到「文件夹同步」看结果
+const syncKey = ref(0)
+function openSyncTab() {
+  syncKey.value += 1
+  activeTab.value = 'sync'
+}
 
 const tabsRef = ref(null)
 // 侧边导航栏收起/展开会改变内容区宽度，让选项卡下划线跟着重算
@@ -53,7 +65,7 @@ function goBack() {
   background: transparent;
 }
 
-/* 两个标签平分内容区宽度，侧边栏伸缩时一起自适应 */
+/* 标签平分内容区宽度，侧边栏伸缩时一起自适应 */
 .import-tabs :deep(.van-tab) {
   flex: 1;
   font-size: 14px;

@@ -681,6 +681,16 @@ def init_download_auto_import_for_mode(mode: str):
         app_logger.error(f"Failed to initialize download auto-import for {mode} mode: {e}")
 
 
+def init_local_library_watch_for_mode(mode: str):
+    """启动监视文件夹自动导入（按空间各一个后台线程）"""
+    try:
+        from application.local_library_watch_service import get_local_library_watch_service
+
+        get_local_library_watch_service(space_mode=mode).start()
+    except Exception as e:
+        app_logger.error(f"Failed to initialize local library watch for {mode} mode: {e}")
+
+
 def init_tag_schema_for_mode(mode: str):
     try:
         set_current_space_mode(mode)
@@ -720,6 +730,7 @@ def run_space_init(mode: str):
     init_default_data_for_mode(mode)
     init_backup_for_mode(mode)
     init_download_auto_import_for_mode(mode)
+    init_local_library_watch_for_mode(mode)
 
 
 # ========== 启动函数 ==========

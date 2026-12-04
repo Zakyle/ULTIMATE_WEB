@@ -132,15 +132,12 @@
     </transition>
 
     <!-- Sort Panel -->
-    <van-popup v-model:show="showSortPanel" position="bottom" round>
-      <van-picker
-        :columns="sortOptions"
-        @confirm="onSortConfirm"
-        @cancel="showSortPanel = false"
-        show-toolbar
-        title="排序方式"
-      />
-    </van-popup>
+    <SortPanel
+      v-model:show="showSortPanel"
+      :options="sortOptions"
+      :model-value="encodeSortSelection(currentSortField, currentSortOrder)"
+      @confirm="onSortConfirm"
+    />
 
     <van-action-sheet v-model:show="showViewModeSheet" title="显示模式">
       <div class="view-mode-sheet">
@@ -237,6 +234,7 @@
 </template>
 
 <script setup>
+import SortPanel from '@/components/common/SortPanel.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useModeStore, useRecommendationStore, useVideoRecommendationStore, useListStore, useTagStore, useImportTaskStore, useConfigStore } from '@/stores'
@@ -258,6 +256,7 @@ import {
   DEFAULT_CONFIG,
   debounce,
   decodeSortSelection,
+  encodeSortSelection,
   getOrCreateUiStateClientId,
   isAllSelected,
   isDefaultSortState,
