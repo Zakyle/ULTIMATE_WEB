@@ -135,7 +135,11 @@
             size="medium"
             type="primary"
             plain
-            class="tag"
+            class="tag tag-filter-link"
+            tabindex="0"
+            role="link"
+            :title="`点击筛选「${tag.name}」`"
+            @keydown.enter="filterByTag(tag.id)"
             :closeable="showTagRemove"
             @click="filterByTag(tag.id)"
             @close="handleRemoveTag(tag)"

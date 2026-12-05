@@ -420,11 +420,11 @@ def migrate_recommendations_to_local():
         data = request.json or {}
         recommendation_ids = data.get('recommendation_ids', [])
         if not isinstance(recommendation_ids, list) or len(recommendation_ids) == 0:
-            return error_response(400, "missing parameter: recommendation_ids")
+            return error_response(400, "缺少参数: recommendation_ids")
 
         normalized_ids = [str(item or "").strip() for item in recommendation_ids if str(item or "").strip()]
         if len(normalized_ids) == 0:
-            return error_response(400, "missing parameter: recommendation_ids")
+            return error_response(400, "缺少参数: recommendation_ids")
 
         from infrastructure.task_manager import task_manager
         task_id = task_manager.create_task(
@@ -452,7 +452,7 @@ def migrate_recommendations_to_local():
         )
     except Exception as e:
         error_logger.error(f"migrate recommendations to local failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @recommendation_bp.route('/cache/download', methods=['POST'])

@@ -1508,3 +1508,35 @@ html .comic-reader .control-bar .actions .van-button:active {
     padding: 6px 0;
   }
 }
+
+/* 详情页里可点击跳转筛选的标签：悬停/键盘聚焦时高亮，提示可点击 */
+.van-tag.tag-filter-link {
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.van-tag.tag-filter-link:focus-visible {
+  background-color: var(--brand-500, #3b6cf6);
+  color: #fff;
+  box-shadow: 0 4px 12px rgb(59 108 246 / 0.28);
+  outline: none;
+}
+
+@media (hover: hover) {
+  .van-tag.tag-filter-link:hover {
+    background-color: var(--brand-500, #3b6cf6);
+    color: #fff;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgb(59 108 246 / 0.28);
+  }
+}
+
+.van-tag.tag-filter-link:active {
+  transform: translateY(0);
+  box-shadow: none;
+}

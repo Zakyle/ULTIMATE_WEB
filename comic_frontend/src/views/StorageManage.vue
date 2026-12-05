@@ -18,7 +18,8 @@
           <p class="eyebrow">DATA STORAGE</p>
           <h1>{{ total.size_label || '0 B' }}</h1>
           <p class="overview-desc">
-            当前 data 目录共 {{ total.file_count || 0 }} 个文件。软连接和外部真实文件不会计入，也不会被存储管理删除。
+            共 {{ total.file_count || 0 }} 个文件：data 目录 {{ total.data_size_label || total.size_label || '0 B' }}，
+            软连接原文件 {{ total.soft_ref_size_label || '0 B' }}。软连接的原文件只统计，不会被存储管理删除。
           </p>
         </div>
 
@@ -75,6 +76,27 @@
             <h3>{{ module.label }}</h3>
             <strong>{{ module.size_label }}</strong>
             <p>{{ module.description }}</p>
+            <div v-if="Array.isArray(module.breakdown) && module.breakdown.length" class="module-breakdown">
+              <div class="breakdown-bar" aria-hidden="true">
+                <span
+                  v-for="part in module.breakdown"
+                  :key="part.key"
+                  :class="`breakdown-bar__${part.key}`"
+                  :style="{ width: breakdownPercent(module, part) }"
+                />
+              </div>
+              <div
+                v-for="part in module.breakdown"
+                :key="part.key"
+                class="breakdown-row"
+                :title="part.hint"
+              >
+                <span class="breakdown-dot" :class="`breakdown-dot__${part.key}`" />
+                <span class="breakdown-label">{{ part.label }}</span>
+                <span class="breakdown-hint">{{ part.file_count || 0 }} 文件</span>
+                <strong class="breakdown-size">{{ part.size_label }}</strong>
+              </div>
+            </div>
             <div class="module-footer">
               <span>{{ module.file_count || 0 }} 文件</span>
               <van-button
@@ -157,7 +179,7 @@
                     {{ item.file_count || 0 }} 文件
                   </template>
                   <template v-if="item.path_kind"> · {{ item.path_kind }}</template>
-                  <template v-if="item.is_soft_ref"> · 软连接</template>
+                  <template v-if="item.is_soft_ref"> · 含软连接原文件</template>
                 </small>
               </span>
               <span class="rank-size">{{ item.size_label }}</span>
@@ -264,6 +286,13 @@ function formatBytes(bytes) {
   return `${size >= 10 ? size.toFixed(1) : size.toFixed(2)} ${units[index]}`
 }
 
+function breakdownPercent(module, part) {
+  const totalSize = Number(module?.size_bytes || 0)
+  const size = Number(part?.size_bytes || 0)
+  if (totalSize <= 0 || size <= 0) return '0%'
+  return `${Math.max(2, (size / totalSize) * 100)}%`
+}
+
 function modulePercent(module) {
   const totalSize = Number(total.value.size_bytes || 0)
   const size = Number(module?.size_bytes || 0)
@@ -278,6 +307,7 @@ function moduleRoute(module) {
     local_comics: { name: 'Library', mode: 'comic' },
     local_videos: { name: 'Library', mode: 'video' },
     comic_preview_cache: { name: 'Preview', mode: 'comic' },
+    local_video_previews: { name: 'Library', mode: 'video' },
     video_preview_page_cache: { name: 'Preview', mode: 'video' },
   }
   return routes[module?.key] || null
@@ -353,15 +383,20 @@ async function loadActiveRanking() {
   }
 }
 
+const CLEAR_CONFIRM_MESSAGES = {
+  local_video_preview: '将删除本地库视频已下载的预览片段（只删 hls 目录和 preview.* 文件，不动视频源文件、封面和截图），之后可在视频详情页点“更新预览视频”重新下载。确定继续吗？',
+  video_preview_page_cache: '将清理预览库视频的本地封面、截图和预览视频缓存，并重置对应本地缓存字段。确定继续吗？',
+  comic_preview_cache: '将清理预览库已缓存的漫画页面，下次打开时会重新缓存。确定继续吗？',
+  cache: '将清理订阅封面、缩略图等临时缓存；进行中的本地导入会话和 1 小时内的同步包会保留。确定继续吗？',
+}
+
 function confirmClearModule(module) {
   if (!module?.cache_type) {
     return
   }
   showConfirmDialog({
     title: `清理${module.label}`,
-    message: module.cache_type === 'video_preview_page_cache'
-      ? '将清理预览库视频的本地预览资源，并重置对应本地缓存字段。确定继续吗？'
-      : '只会清理缓存目录，不会删除本地库真实内容。确定继续吗？',
+    message: CLEAR_CONFIRM_MESSAGES[module.cache_type] || '只会清理缓存目录，不会删除本地库真实内容。确定继续吗？',
   }).then(() => clearModule(module)).catch(() => {})
 }
 
@@ -398,6 +433,67 @@ onMounted(loadOverview)
 </script>
 
 <style scoped>
+.module-breakdown {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+
+.breakdown-bar {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-sunken, rgba(127, 127, 127, 0.16));
+}
+
+.breakdown-bar span {
+  height: 100%;
+}
+
+.breakdown-bar__hard_link,
+.breakdown-dot__hard_link {
+  background: var(--brand-500, #3b6cf6);
+}
+
+.breakdown-bar__soft_link,
+.breakdown-dot__soft_link {
+  background: #f59a22;
+}
+
+.breakdown-row {
+  display: grid;
+  grid-template-columns: 8px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.breakdown-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.breakdown-label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.breakdown-hint {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.breakdown-size {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .storage-page {
   min-height: 95vh;
   min-height: 95dvh;
@@ -645,7 +741,7 @@ onMounted(loadOverview)
   font-size: 17px;
 }
 
-.module-card strong {
+.module-card > strong {
   color: var(--text-strong);
   font-size: 26px;
   letter-spacing: -0.03em;

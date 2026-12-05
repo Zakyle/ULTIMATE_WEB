@@ -30,6 +30,8 @@ class Video(BaseContent):
     source_origin: str = ""
     source_updated_time: str = ""
     local_metadata_enriched: bool = False
+    # 远端来源页（如 JavDB 详情页），拿到过平台详情时记下，详情页据此给出跳转
+    source_page_url: str = ""
     actor_refs: List[Dict[str, Any]] = field(default_factory=list)
     
     @property
@@ -89,6 +91,7 @@ class Video(BaseContent):
             source_origin=data.get("source_origin", ""),
             source_updated_time=data.get("source_updated_time", ""),
             local_metadata_enriched=bool(data.get("local_metadata_enriched", False)),
+            source_page_url=str(data.get("source_page_url", "") or ""),
             actor_refs=[
                 dict(item or {})
                 for item in (data.get("actor_refs") or [])
@@ -128,6 +131,7 @@ class Video(BaseContent):
             "source_origin": self.source_origin,
             "source_updated_time": self.source_updated_time,
             "local_metadata_enriched": bool(self.local_metadata_enriched),
+            "source_page_url": self.source_page_url,
             "actor_refs": [
                 dict(item or {})
                 for item in (self.actor_refs or [])

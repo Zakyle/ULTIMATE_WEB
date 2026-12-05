@@ -83,7 +83,7 @@
       </div>
       
       <!-- 封面预览 -->
-      <div v-else class="video-preview" @click="loadPlayUrls">
+      <div v-else class="video-preview" :class="{ 'is-unavailable': !canPlayPrimary }" @click="handleCoverPlayClick">
         <div class="cover-container">
           <van-image 
             v-if="preferredCoverUrl"
@@ -96,11 +96,15 @@
             <span>暂无封面</span>
           </div>
         </div>
-        <div class="play-overlay">
+        <div v-if="canPlayPrimary" class="play-overlay">
           <span class="play-orb">
             <AppIcon name="play" :size="26" :stroke-width="2" />
           </span>
           <span class="play-text">点击播放</span>
+        </div>
+        <div v-else class="play-overlay play-overlay--unavailable">
+          <span class="play-text">暂无可播放的正片</span>
+          <span class="play-subtext">{{ unavailablePlayHint }}</span>
         </div>
       </div>
       </div>
@@ -160,6 +164,17 @@
           <h1 class="video-title">{{ video.title }}</h1>
           <div class="meta-chips">
             <span class="meta-chip meta-chip--mono" :title="'番号 ' + (video.code || '-')">{{ video.code || '-' }}</span>
+            <a
+              v-if="video.source_page?.url"
+              class="meta-chip meta-chip--link"
+              :href="video.source_page.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`在 ${video.source_page.label} 打开：${video.source_page.url}`"
+            >
+              在 {{ video.source_page.label }} 打开
+              <van-icon name="share-o" />
+            </a>
             <span v-if="video.series" class="meta-chip">系列 · {{ video.series }}</span>
           </div>
           <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
@@ -241,7 +256,11 @@
                 v-for="tag in video.tags"
                 :key="tag.id"
                 plain
-                class="tag-item"
+                class="tag-item tag-filter-link"
+                tabindex="0"
+                role="link"
+                :title="`点击筛选「${tag.name}」`"
+                @keydown.enter="filterByTag(tag.id)"
                 :closeable="showTagRemove"
                 @click="filterByTag(tag.id)"
                 @close="handleRemoveTag(tag)"
@@ -352,16 +371,6 @@
       <div v-if="video" class="preview-video-section">
         <van-cell-group title="预览视频">
           <div class="preview-video-actions">
-            <van-button
-              v-if="isLocalVideo"
-              size="small"
-              plain
-              type="success"
-              :loading="refreshingLocalMetadata"
-              @click="refreshLocalMetadata"
-            >
-              更新详情信息
-            </van-button>
             <van-button
               size="small"
               plain
@@ -566,8 +575,9 @@
             :loading="refreshingLocalMetadata"
             @click="refreshLocalMetadata"
           >
-            更新详情信息
+            按番号从远端更新详情信息
           </van-button>
+          <p class="metadata-refresh-hint">会用远端数据覆盖标题、演员、标签，并重新下载封面、截图和预览视频。</p>
         </div>
       </div>
     </van-popup>
@@ -716,7 +726,7 @@ const {
   handlePlayerElementError
 } = useVideoPlayback({
   media: video,
-  canLoad: () => Boolean(video.value?.code) || hasLocalPlayableSource.value,
+  canLoad: () => canPlayPrimary.value,
   fetchPlayUrls: (params) => {
     // 第三方视频传递 platform 参数
     if (route.query.platform) {
@@ -818,6 +828,27 @@ const hasLocalPlayableSource = computed(() => {
     String(video.value?.local_source_path || video.value?.storage_path || '').trim()
   )
 })
+// 有本地文件或真实可用的在线播放源时才给「点击播放」；只有番号（如 JavDB 导入）不算
+const canPlayPrimary = computed(() => hasLocalPlayableSource.value)
+const unavailablePlayHint = computed(() => (
+  Array.isArray(video.value?.magnets) && video.value.magnets.length
+    ? '可用下方磁力下载，再通过本地导入把文件导进来，会自动挂到这条记录上'
+    : '把视频文件通过本地导入导进来（文件名带番号），会自动挂到这条记录上'
+))
+
+function handleCoverPlayClick() {
+  if (canPlayPrimary.value) {
+    loadPlayUrls()
+    return
+  }
+  const magnets = document.querySelector('.magnets-section')
+  if (magnets) {
+    magnets.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  } else {
+    showToast(unavailablePlayHint.value)
+  }
+}
+
 const videoStoragePath = computed(() => {
   const path = String(video.value?.storage_path || video.value?.local_source_path || '').trim()
   return path
@@ -1235,7 +1266,12 @@ async function loadVideo() {
   }
 
   if (route.query.autoplay === '1') {
-    loadPlayUrls()
+    // 没有可播放的正片时停在详情页，封面上会说明怎么拿到正片
+    if (canPlayPrimary.value) {
+      loadPlayUrls()
+    } else {
+      showToast('这部视频还没有可播放的正片')
+    }
   }
 }
 

@@ -105,7 +105,7 @@ class ProviderManager:
         entrypoint = manifest.entrypoint
         module_ref, _, class_name = entrypoint.partition(":")
         if not module_ref or not class_name:
-            raise ValueError(f"invalid entrypoint: {entrypoint}")
+            raise ValueError(f"插件入口无效: {entrypoint}")
 
         is_file_entrypoint = (
             module_ref.startswith(".")

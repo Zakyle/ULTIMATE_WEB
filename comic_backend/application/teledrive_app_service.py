@@ -223,7 +223,7 @@ class TeleDriveProtocolProvider(ProtocolProvider):
         }
 
     def execute(self, capability: str, params: Dict[str, Any], context: Dict[str, Any], config: Dict[str, Any]):
-        raise RuntimeError(f"TeleDrive provider does not implement protocol capability: {capability}")
+        raise RuntimeError(f"TeleDrive 插件未实现能力: {capability}")
 
 
 class TeleDriveAppService:

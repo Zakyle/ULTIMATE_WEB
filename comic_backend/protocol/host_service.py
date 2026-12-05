@@ -326,13 +326,13 @@ class ProtocolHostService:
     def get_comic_adapter_client(self, adapter_name: Optional[str] = None):
         manifest = self.resolve_comic_adapter_manifest(adapter_name)
         if manifest is None:
-            raise ValueError(f"unsupported adapter: {self.resolve_adapter_name(adapter_name)}")
+            raise ValueError(f"不支持的插件: {self.resolve_adapter_name(adapter_name)}")
         return self._gateway.get_client(manifest.plugin_id)
 
     def execute_comic_adapter(self, capability: str, params: Dict[str, Any], adapter_name: Optional[str] = None):
         manifest = self.resolve_comic_adapter_manifest(adapter_name, capability=capability)
         if manifest is None:
-            raise ValueError(f"unsupported adapter: {self.resolve_adapter_name(adapter_name)}")
+            raise ValueError(f"不支持的插件: {self.resolve_adapter_name(adapter_name)}")
         return self._gateway.execute_plugin(manifest.plugin_id, capability, params=dict(params or {}))
 
     def get_comic_platform_client(self, platform: Any):
@@ -381,7 +381,7 @@ class ProtocolHostService:
     def get_video_client(self, platform_name: str = "", *args, capability: str = "catalog.search", **kwargs) -> ProtocolVideoClient:
         if not is_third_party_enabled():
             raise RuntimeError(
-                f"third-party integration is disabled in current runtime profile: {get_runtime_profile()}"
+                f"当前运行模式未启用第三方集成: {get_runtime_profile()}"
             )
         normalized_platform, manifest = self.resolve_video_manifest(platform_name, capability=capability)
         default_params: Dict[str, Any] = {}

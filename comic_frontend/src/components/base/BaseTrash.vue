@@ -157,13 +157,13 @@ const coverFit = computed(() => isVideo.value ? 'cover' : 'contain')
 const tabs = computed(() => {
   if (isVideo.value) {
     return [
-      { key: 'video', title: '主页回收站', label: '视频' },
-      { key: 'videoRecommendation', title: '推荐页回收站', label: '视频' }
+      { key: 'video', title: '本地库回收站', label: '视频' },
+      { key: 'videoRecommendation', title: '预览库回收站', label: '视频' }
     ]
   }
   return [
-    { key: 'home', title: '主页回收站', label: '漫画' },
-    { key: 'recommendation', title: '推荐页回收站', label: '漫画' }
+    { key: 'home', title: '本地库回收站', label: '漫画' },
+    { key: 'recommendation', title: '预览库回收站', label: '漫画' }
   ]
 })
 

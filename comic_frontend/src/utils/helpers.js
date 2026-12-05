@@ -399,14 +399,14 @@ export async function applyListMembershipChanges({
 }
 
 export function buildListChangeMessage(addCount, removeCount) {
-  let message = ''
+  const parts = []
   if (addCount > 0) {
-    message += `Added to ${addCount} list(s)`
+    parts.push(`已加入 ${addCount} 个清单`)
   }
   if (removeCount > 0) {
-    message += `Removed from ${removeCount} list(s)`
+    parts.push(`已移出 ${removeCount} 个清单`)
   }
-  return message.trim() || 'No list changes'
+  return parts.join('，') || '清单没有变化'
 }
 
 

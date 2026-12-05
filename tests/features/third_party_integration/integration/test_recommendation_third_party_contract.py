@@ -37,7 +37,7 @@ def test_recommendation_cache_download_returns_503_when_third_party_unavailable(
     monkeypatch.setattr(
         recommendation_api.recommendation_service,
         "_get_platform_service",
-        lambda: (_ for _ in ()).throw(RuntimeError("third-party integration is disabled in current runtime profile: full")),
+        lambda: (_ for _ in ()).throw(RuntimeError("当前运行模式未启用第三方集成: full")),
     )
 
     response = client.post(
@@ -48,7 +48,7 @@ def test_recommendation_cache_download_returns_503_when_third_party_unavailable(
 
     assert response.status_code == 200
     assert payload["code"] == 503
-    assert "third-party integration is disabled" in str(payload["msg"]).lower()
+    assert "未启用第三方集成" in str(payload["msg"])
 
 
 @pytest.mark.integration

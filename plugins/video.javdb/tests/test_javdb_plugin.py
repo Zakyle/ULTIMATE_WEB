@@ -179,6 +179,19 @@ class _OfflineProvider(JavdbProvider):
                 return {"html": html, "url": BASE + path, "base_url": BASE}
         raise LookupError(path)
 
+    def _javtrailers_get(self, config, url):
+        self.requested.append(url)
+        return ""
+
+
+@pytest.fixture(autouse=True)
+def _clear_javtrailers_cache():
+    import javdb_ultimate_provider as module
+
+    module._JAVTRAILERS_CACHE.clear()
+    yield
+    module._JAVTRAILERS_CACHE.clear()
+
 
 def test_by_code_picks_exact_code_not_first_result():
     provider = _OfflineProvider({"/search": SEARCH_HTML, "/v/BBB2": DETAIL_HTML})
@@ -201,7 +214,7 @@ def test_by_code_without_match_returns_empty():
 
 def test_detail_strips_host_prefix():
     provider = _OfflineProvider({"/v/BBB2": DETAIL_HTML})
-    detail = provider.execute("catalog.detail", {"video_id": "JAVDBBBB2"}, {}, {})
+    detail = provider.execute("catalog.detail", {"video_id": "JAVDBBBB2"}, {}, {"javtrailers_preview": False})
     assert provider.requested == ["/v/BBB2"]
     assert detail["host_id"] == "JAVDBBBB2"
 
@@ -220,3 +233,285 @@ def test_disabled_plugin_refuses_queries():
     provider = _OfflineProvider({})
     with pytest.raises(RuntimeError):
         provider.execute("catalog.search", {"keyword": "x"}, {}, {"enabled": False})
+
+
+# ---------- 资源请求 / 代理（预览视频） ----------
+
+import base64  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from urllib.parse import parse_qs, urlsplit  # noqa: E402
+
+import javdb_ultimate_provider as provider_module  # noqa: E402
+
+
+def _decode_proxy(url):
+    query = parse_qs(urlsplit(url).query)
+    assert query["plugin"] == ["video.javdb"]
+    return base64.b64decode(query["url"][0]).decode("utf-8")
+
+
+def test_rewrite_m3u8_routes_segments_keys_and_variants_through_proxy():
+    playlist = "\n".join([
+        "#EXTM3U",
+        '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"',
+        "#EXTINF:4.0,",
+        "seg-0.ts?sign=abc",
+        "#EXTINF:4.0,",
+        "https://cdn.example.com/abs/seg-1.ts",
+        "#EXT-X-ENDLIST",
+    ])
+    out = JavdbProvider.rewrite_m3u8(playlist, "https://javdb.com/movies/ttm3u8/preview/1/0/720p.m3u8?sign=x")
+    lines = out.strip().splitlines()
+    assert lines[0] == "#EXTM3U"
+    key_url = lines[1].split('URI="')[1].rstrip('"')
+    assert _decode_proxy(key_url) == "https://javdb.com/movies/ttm3u8/preview/1/0/key.bin"
+    assert _decode_proxy(lines[3]) == "https://javdb.com/movies/ttm3u8/preview/1/0/seg-0.ts?sign=abc"
+    assert _decode_proxy(lines[5]) == "https://cdn.example.com/abs/seg-1.ts"
+    assert lines[-1] == "#EXT-X-ENDLIST"
+    assert all(line.startswith("/api/v1/video/proxy2?url=") for line in (lines[3], lines[5]))
+
+
+def _capture_requests(monkeypatch, response):
+    calls = []
+
+    def fake_request(method, url, **kwargs):
+        calls.append({"method": method, "url": url, **kwargs})
+        return response
+
+    monkeypatch.setattr(provider_module, "_curl_requests", None)
+    monkeypatch.setattr(provider_module._requests, "request", fake_request)
+    return calls
+
+
+def test_http_request_adds_referer_and_cookie_only_for_javdb_hosts(monkeypatch):
+    calls = _capture_requests(monkeypatch, SimpleNamespace(status_code=200, headers={}, content=b"ok"))
+    provider = JavdbProvider({}, "")
+    config = {"cookies": "_jdb_session=abc", "proxy": "http://127.0.0.1:7890"}
+
+    provider.execute("transport.http.request", {"url": "https://javdb.com/x.m3u8", "stream": True}, {}, config)
+    provider.execute("transport.http.request", {"url": "https://other.example.com/a.mp4"}, {}, config)
+
+    javdb_call, other_call = calls
+    assert javdb_call["headers"]["Referer"] == "https://javdb.com/"
+    assert javdb_call["cookies"]["_jdb_session"] == "abc"
+    assert javdb_call["stream"] is True
+    assert javdb_call["proxies"] == {"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"}
+    assert "Referer" not in other_call["headers"]
+    assert not other_call["cookies"]
+
+
+def test_proxy_url_rewrites_m3u8_and_streams_other_resources(monkeypatch):
+    playlist = SimpleNamespace(
+        status_code=200,
+        headers={"Content-Type": "application/vnd.apple.mpegurl"},
+        content=b"#EXTM3U\n#EXTINF:4,\nseg.ts\n",
+        url="https://javdb.com/p/720p.m3u8",
+    )
+    calls = _capture_requests(monkeypatch, playlist)
+    provider = JavdbProvider({}, "")
+    encoded = base64.b64encode(b"https://javdb.com/p/720p.m3u8").decode()
+
+    result = provider.execute("playback.proxy.url", {"query_string": f"url={encoded}"}, {}, {})
+    assert result.headers["Content-Type"] == "application/vnd.apple.mpegurl"
+    body = result.content.decode()
+    seg_line = [line for line in body.splitlines() if line and not line.startswith("#")][0]
+    assert _decode_proxy(seg_line) == "https://javdb.com/p/seg.ts"
+    assert calls[0]["stream"] is False
+
+    segment = SimpleNamespace(status_code=206, headers={"Content-Type": "video/mp2t"}, iter_content=lambda **_: iter([b"x"]))
+    calls = _capture_requests(monkeypatch, segment)
+    result = provider.execute(
+        "playback.proxy.url",
+        {"query_string": "url=" + base64.b64encode(b"https://javdb.com/p/seg.ts").decode(), "incoming_headers": {"Range": "bytes=0-"}},
+        {},
+        {},
+    )
+    assert result is segment
+    assert calls[0]["stream"] is True and calls[0]["headers"]["Range"] == "bytes=0-"
+
+
+def test_proxy_url_accepts_plain_url_param_and_reports_upstream_errors(monkeypatch):
+    _capture_requests(monkeypatch, SimpleNamespace(status_code=403, headers={}, content=b"", url=""))
+    provider = JavdbProvider({}, "")
+    result = provider.execute(
+        "playback.proxy.url", {"query_string": "url=https%3A%2F%2Fjavdb.com%2Fexpired.m3u8"}, {}, {}
+    )
+    assert result.status_code == 403
+
+
+def test_detail_flags_login_gated_preview_video():
+    gated = DETAIL_HTML.replace(
+        "</body>",
+        '<a class="preview-video-container" data-auth-open="signin" href="/login"><img src="x.jpg"></a></body>',
+    )
+    detail = parser.parse_detail(gated, BASE, video_id="BBB2", final_url=f"{BASE}/v/BBB2")
+    if detail["preview_video"]:
+        pytest.skip("fixture already has a preview video")
+    assert detail["preview_video_requires_login"] is True
+
+    plain = parser.parse_detail(DETAIL_HTML, BASE, video_id="BBB2", final_url=f"{BASE}/v/BBB2")
+    assert plain["preview_video_requires_login"] is False
+
+
+def test_detail_resolves_lazy_preview_endpoint(monkeypatch):
+    lazy = DETAIL_HTML.replace(
+        "</body>",
+        '<a class="preview-video-container" data-action="click->movie-detail#loadPreview" href="#preview-video-box"></a>'
+        '<video data-movie-detail-target="previewVideo" data-url="/v/BBB2/preview_url"></video></body>',
+    )
+    parsed = parser.parse_detail(lazy, BASE, video_id="BBB2", final_url=f"{BASE}/v/BBB2")
+    if parsed["preview_video"]:
+        pytest.skip("fixture already has a preview video")
+    assert parsed["preview_video_endpoint"] == f"{BASE}/v/BBB2/preview_url"
+    assert parsed["preview_video_requires_login"] is False
+
+    provider = JavdbProvider({}, "")
+    monkeypatch.setattr(provider, "_fetch", lambda config, path: {"html": lazy, "url": f"{BASE}/v/BBB2", "base_url": BASE})
+    calls = []
+
+    def fake_request(config, url, **kwargs):
+        calls.append((url, kwargs.get("headers", {})))
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"url": "/movies/ttm3u8/preview/xyz/0/720p.m3u8?sign=s&t=1"},
+        )
+
+    monkeypatch.setattr(provider, "_resource_request", fake_request)
+    detail = provider._detail({"javtrailers_preview": False}, {"video_id": "BBB2"})
+    assert detail["preview_video"] == f"{BASE}/movies/ttm3u8/preview/xyz/0/720p.m3u8?sign=s&t=1"
+    assert detail["preview_video_source"] == "javdb"
+    assert calls[0][0] == f"{BASE}/v/BBB2/preview_url"
+    assert calls[0][1]["X-Requested-With"] == "XMLHttpRequest"
+
+
+# ---------- javtrailers 预览源 ----------
+
+import javtrailers_source as jt  # noqa: E402
+
+JT_VIDEO_HTML = """<html><head>
+<script type="application/ld+json">{"@context":"http://schema.org/","@type":"WebSite","name":"JavTrailers"}</script>
+<script once type="application/ld+json">{"@context":"http://schema.org/","@type":"VideoObject","name":"ABC-123 Jav"}</script>
+</head><body><script type="application/json" id="__NUXT_DATA__">[
+"https://cc3001.dmm.co.jp/hlsvideo/freepv/a/abc/abc00123/playlist.m3u8",
+"https://media.javtrailers.com/litevideo/freepv/a/abc/abc00999/abc00999_dmb_w.mp4",
+"https://media.javtrailers.com/hlsvideo/freepv/a/abc/abc00123/playlist.m3u8"
+]</script></body></html>"""
+
+JT_SEARCH_HTML = """<div class="row">
+<div class="card-container"><a href="/video/118abc01230" class="video-link"><div class="card"><img data-src="x.webp" alt="ABC-1230 jav"></div></a></div>
+<div class="card-container"><a href="/video/118abc00123" class="video-link"><div class="card"><img data-src="y.webp" alt="ABC-123 jav"></div></a></div>
+</div>"""
+
+JT_URL = "https://media.javtrailers.com/hlsvideo/freepv/a/abc/abc00123/playlist.m3u8"
+
+
+def test_javtrailers_slug_and_code_helpers():
+    assert jt.guess_slug("SNOS-166") == "snos00166"
+    assert jt.guess_slug("ipx867") == "ipx00867"
+    assert jt.guess_slug("FC2-PPV-123") == ""
+    assert jt.normalize_code("snos00166") == jt.normalize_code("SNOS-166") == "SNOS166"
+
+
+def test_javtrailers_page_prefers_own_mirror_and_matching_hls():
+    assert jt.page_code(JT_VIDEO_HTML) == "ABC-123"
+    # DMM 源站国内 403，只取 javtrailers 镜像；同 slug 的 m3u8 优先于相关推荐里的 mp4
+    assert jt.parse_video_page(JT_VIDEO_HTML, "ABC-123", "abc00123") == JT_URL
+    # 番号对不上（猜错 slug）就不认
+    assert jt.parse_video_page(JT_VIDEO_HTML, "ABC-124", "abc00124") == ""
+
+
+def test_javtrailers_search_picks_exact_code():
+    assert jt.find_slug_in_search(JT_SEARCH_HTML, "ABC-123") == "118abc00123"
+    assert jt.find_slug_in_search(JT_SEARCH_HTML, "ABC-999") is None
+
+
+class _JavtrailersProvider(_OfflineProvider):
+    def __init__(self, pages, jt_pages):
+        super().__init__(pages)
+        self.jt_pages = jt_pages
+        self.resource_calls = []
+
+    def _javtrailers_get(self, config, url):
+        self.requested.append(url)
+        return self.jt_pages.get(url, "")
+
+    def _resource_request(self, config, url, **kwargs):
+        self.resource_calls.append(url)
+        return SimpleNamespace(status_code=200, json=lambda: {"url": "/movies/preview.m3u8?sign=1"})
+
+
+LAZY_DETAIL_HTML = DETAIL_HTML.replace(
+    "</body>",
+    '<video data-movie-detail-target="previewVideo" data-url="/v/BBB2/preview_url"></video></body>',
+)
+
+
+def test_detail_prefers_javtrailers_preview_over_javdb():
+    provider = _JavtrailersProvider(
+        {"/v/BBB2": LAZY_DETAIL_HTML},
+        {jt.video_page_url("abc00123"): JT_VIDEO_HTML},
+    )
+    detail = provider.execute("catalog.detail", {"video_id": "BBB2"}, {}, {})
+    assert detail["preview_video"] == JT_URL
+    assert detail["preview_video_source"] == "javtrailers"
+    assert provider.resource_calls == []  # 不再去请求 JavDB 带签名的预览
+
+
+def test_detail_falls_back_to_javdb_preview_when_javtrailers_missing():
+    provider = _JavtrailersProvider({"/v/BBB2": LAZY_DETAIL_HTML}, {})
+    detail = provider.execute("catalog.detail", {"video_id": "BBB2"}, {}, {})
+    if not detail.get("code"):
+        pytest.skip("fixture has no code")
+    assert detail["preview_video"] == f"{BASE}/movies/preview.m3u8?sign=1"
+    assert detail["preview_video_source"] == "javdb"
+    # 先猜 slug，再站内搜索
+    assert jt.video_page_url("abc00123") in provider.requested
+    assert jt.search_page_url("ABC-123") in provider.requested
+
+
+def test_javtrailers_found_via_search_and_cached():
+    provider = _JavtrailersProvider(
+        {},
+        {
+            jt.search_page_url("ABC-123"): JT_SEARCH_HTML,
+            jt.video_page_url("118abc00123"): JT_VIDEO_HTML,
+        },
+    )
+    config = provider.normalize_config({})
+    assert provider._javtrailers_preview(config, "ABC-123") == JT_URL
+    requested = list(provider.requested)
+    assert provider._javtrailers_preview(config, "abc123") == JT_URL
+    assert provider.requested == requested  # 第二次命中缓存，不再请求
+
+
+def test_javtrailers_can_be_disabled():
+    provider = _JavtrailersProvider(
+        {"/v/BBB2": LAZY_DETAIL_HTML},
+        {jt.video_page_url("abc00123"): JT_VIDEO_HTML},
+    )
+    detail = provider.execute("catalog.detail", {"video_id": "BBB2"}, {}, {"javtrailers_preview": False})
+    assert detail["preview_video_source"] == "javdb"
+    assert not any("javtrailers" in url for url in provider.requested)
+
+
+def test_by_code_login_gated_detail_still_gets_javtrailers_preview():
+    provider = _JavtrailersProvider(
+        {"/search": SEARCH_HTML, "/v/BBB2": LOGIN_HTML},
+        {jt.video_page_url("abc00123"): JT_VIDEO_HTML},
+    )
+    detail = provider.execute("catalog.by_code", {"code": "ABC-123"}, {}, {})
+    assert detail["preview_video"] == JT_URL
+
+
+def test_javtrailers_requests_carry_javtrailers_referer(monkeypatch):
+    captured = {}
+
+    def fake_request(method, url, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(status_code=200, text="")
+
+    monkeypatch.setattr(provider_module, "_curl_requests", None)
+    monkeypatch.setattr(provider_module._requests, "request", fake_request)
+    JavdbProvider({}, "")._resource_request({"cookies": {"_jdb_session": "s"}}, JT_URL)
+    assert captured["headers"]["Referer"] == "https://javtrailers.com/"
+    assert not captured["cookies"]  # 不把 JavDB Cookie 发给别的站

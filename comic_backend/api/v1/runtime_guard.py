@@ -6,7 +6,7 @@ from core.storage_layout import SPACE_MODE_NORMAL
 from core.runtime_profile import get_runtime_profile, is_third_party_enabled
 
 
-THIRD_PARTY_DISABLED_MESSAGE = "third-party integration is disabled in current runtime profile"
+THIRD_PARTY_DISABLED_MESSAGE = "当前运行模式未启用第三方集成"
 
 
 def third_party_disabled_message() -> str:

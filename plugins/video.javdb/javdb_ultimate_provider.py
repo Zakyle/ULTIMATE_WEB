@@ -3,9 +3,12 @@
 能力
   catalog.search    关键词 / 番号搜索            /search?q=..&f=all
   catalog.detail    影片详情（标题、封面、演员、标签、预览图、磁链）  /v/{id}
+                    预览视频优先取 javtrailers.com 的镜像（javtrailers_source.py），取不到再用 JavDB 自己的
   catalog.by_code   按番号精确匹配并返回详情（本地视频补全主要用它）
   person.search     演员搜索                      /search?q=..&f=actor
   person.works      演员作品分页                  /actors/{id}?page=N
+  transport.http.request  宿主下载预览视频/图片时借用本插件的请求栈（代理、Cookie、浏览器指纹）
+  playback.proxy.url      /api/v1/video/proxy2 播放 JavDB 资源；m3u8 会把分片地址改写回代理
   health.query.status
 
 登录
@@ -19,13 +22,16 @@
 from __future__ import annotations
 
 import ast
+import base64
 import json
+import re
 import os
 import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote, urlsplit
+from types import SimpleNamespace
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if _PLUGIN_DIR not in sys.path:
@@ -42,6 +48,7 @@ from javdb_page_parser import (  # noqa: E402
     parse_detail,
     parse_movie_list,
 )
+import javtrailers_source  # noqa: E402
 
 try:  # noqa: E402
     from protocol.base import ProtocolProvider
@@ -70,8 +77,19 @@ DEFAULT_SLEEP = 0.8
 SESSION_COOKIE = "_jdb_session"
 LOGIN_HINT = "JavDB 需要登录才能查看该内容：请在插件配置里填入浏览器登录后的 Cookie（至少包含 _jdb_session）。"
 
+PLUGIN_ID = "video.javdb"
+# 这些站点的资源需要带 JavDB 的 Referer/Cookie 才能拿到（预览视频、封面、预览图）
+JAVDB_RESOURCE_HOSTS = ("javdb", "jdbstatic.com")
+JAVTRAILERS_HOSTS = ("javtrailers.com",)
+JAVTRAILERS_CACHE_TTL = 6 * 3600
+JAVTRAILERS_MISS_TTL = 30 * 60
+M3U8_CONTENT_TYPES = ("mpegurl", "x-mpegurl")
+
 _THROTTLE_LOCK = threading.Lock()
 _LAST_REQUEST_AT = [0.0]
+# 番号 -> (过期时间, 预览地址)；空地址表示 javtrailers 没有，短时间内不再重复查
+_JAVTRAILERS_CACHE: Dict[str, tuple] = {}
+_JAVTRAILERS_CACHE_LOCK = threading.Lock()
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -155,6 +173,7 @@ class JavdbProvider(ProtocolProvider):
             domain_index = 0
         return {
             "enabled": _as_bool(raw.get("enabled"), True),
+            "javtrailers_preview": _as_bool(raw.get("javtrailers_preview"), True),
             "domain": domain,
             "domain_index": domain_index,
             "cookies": cookies,
@@ -263,6 +282,163 @@ class JavdbProvider(ProtocolProvider):
 
         raise RuntimeError(f"JavDB 请求失败：{last_error or '未知错误'}")
 
+    # ---------- 资源请求 / 代理 ----------
+
+    def _is_javdb_resource(self, config: Dict[str, Any], url: str) -> bool:
+        host = urlsplit(str(url or "")).netloc.lower()
+        if not host:
+            return False
+        configured = urlsplit(str(config.get("domain") or "")).netloc.lower()
+        return any(marker in host for marker in JAVDB_RESOURCE_HOSTS) or (configured and configured in host)
+
+    def _resource_request(
+        self,
+        config: Dict[str, Any],
+        url: str,
+        *,
+        method: str = "GET",
+        headers: Optional[Dict[str, Any]] = None,
+        stream: bool = False,
+        timeout: Optional[int] = None,
+        allow_redirects: bool = True,
+    ):
+        """用插件自己的请求栈（代理 + 浏览器指纹）取资源；JavDB 自己的资源额外带 Referer 和 Cookie。"""
+        request_headers = {
+            str(key): str(value)
+            for key, value in dict(headers or {}).items()
+            if str(key).strip() and value not in (None, "")
+        }
+        request_headers.setdefault("User-Agent", str(config.get("user_agent") or DEFAULT_USER_AGENT))
+        cookies: Dict[str, str] = {}
+        host = urlsplit(str(url or "")).netloc.lower()
+        if any(marker in host for marker in JAVTRAILERS_HOSTS):
+            request_headers.setdefault("Referer", f"{javtrailers_source.BASE_URL}/")
+        elif self._is_javdb_resource(config, url):
+            domain = str(config.get("domain") or f"https://{DOMAINS[0]}").rstrip("/")
+            request_headers.setdefault("Referer", f"{domain}/")
+            cookies = dict(config.get("cookies") or {})
+        proxy = str(config.get("proxy") or "").strip()
+        proxies = {"http": proxy, "https": proxy} if proxy else None
+        request_timeout = int(timeout or config.get("timeout") or DEFAULT_TIMEOUT)
+        kwargs = dict(
+            headers=request_headers,
+            cookies=cookies or None,
+            proxies=proxies,
+            timeout=request_timeout,
+            allow_redirects=allow_redirects,
+            stream=stream,
+        )
+        http_method = str(method or "GET").upper()
+        if _curl_requests is not None:
+            return _curl_requests.request(http_method, url, impersonate="chrome", **kwargs)
+        return _requests.request(http_method, url, **kwargs)
+
+    @staticmethod
+    def _decode_proxy_target(params: Dict[str, Any]) -> str:
+        target = str(params.get("body_url") or "").strip()
+        query_string = str(params.get("query_string") or "").strip()
+        if not target and query_string:
+            values = parse_qs(query_string).get("url", [])
+            if values:
+                encoded = values[0]
+                try:
+                    decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+                    target = decoded if decoded.startswith(("http://", "https://")) else encoded
+                except Exception:
+                    target = encoded
+        return target.strip()
+
+    @staticmethod
+    def _looks_like_m3u8(url: str, content_type: str = "") -> bool:
+        lowered = str(content_type or "").lower()
+        if any(marker in lowered for marker in M3U8_CONTENT_TYPES):
+            return True
+        return urlsplit(str(url or "")).path.lower().endswith(".m3u8")
+
+    @staticmethod
+    def build_proxy_url(target_url: str, proxy_base_path: str = "/api/v1/video") -> str:
+        encoded = base64.b64encode(str(target_url).encode("utf-8")).decode("ascii")
+        base = str(proxy_base_path or "/api/v1/video").rstrip("/")
+        return f"{base}/proxy2?url={quote(encoded, safe='')}&plugin={PLUGIN_ID}"
+
+    @classmethod
+    def rewrite_m3u8(cls, text: str, playlist_url: str, proxy_base_path: str = "/api/v1/video") -> str:
+        """把播放列表里的分片 / 子列表 / 密钥地址改成走代理（相对地址按列表地址补全）。"""
+
+        def proxied(uri: str) -> str:
+            uri = uri.strip()
+            if not uri or uri.startswith("data:"):
+                return uri
+            return cls.build_proxy_url(urljoin(playlist_url, uri), proxy_base_path)
+
+        lines = []
+        for raw_line in str(text or "").splitlines():
+            line = raw_line.strip()
+            if not line:
+                lines.append(raw_line)
+            elif line.startswith("#"):
+                lines.append(re.sub(r'URI="([^"]+)"', lambda m: f'URI="{proxied(m.group(1))}"', raw_line))
+            else:
+                lines.append(proxied(line))
+        return "\n".join(lines) + "\n"
+
+    def _http_request(self, config: Dict[str, Any], params: Dict[str, Any]):
+        url = str(params.get("url") or "").strip()
+        if not url:
+            raise ValueError("transport.http.request 缺少 url")
+        return self._resource_request(
+            config,
+            url,
+            method=str(params.get("method") or "GET"),
+            headers=dict(params.get("headers") or {}),
+            stream=bool(params.get("stream")),
+            timeout=params.get("timeout"),
+            allow_redirects=params.get("allow_redirects") is not False,
+        )
+
+    def _proxy_url(self, config: Dict[str, Any], params: Dict[str, Any]):
+        target_url = self._decode_proxy_target(params)
+        if not target_url.startswith(("http://", "https://")):
+            raise ValueError("proxy.url: 缺少有效的目标地址")
+        incoming = dict(params.get("incoming_headers") or {})
+        headers = {}
+        if incoming.get("Range"):
+            headers["Range"] = incoming["Range"]
+        method = str(params.get("method") or "GET").upper()
+        proxy_base_path = str(params.get("proxy_base_path") or "/api/v1/video")
+
+        if self._looks_like_m3u8(target_url):
+            response = self._resource_request(config, target_url, method=method, headers=headers)
+            return self._maybe_rewrite_playlist(response, target_url, proxy_base_path)
+
+        response = self._resource_request(config, target_url, method=method, headers=headers, stream=True)
+        content_type = str(getattr(response, "headers", {}).get("Content-Type", "") or "")
+        if self._looks_like_m3u8("", content_type):
+            # 地址不带 .m3u8 但返回的是播放列表：读完后同样改写
+            return self._maybe_rewrite_playlist(response, target_url, proxy_base_path)
+        return response
+
+    def _maybe_rewrite_playlist(self, response, target_url: str, proxy_base_path: str):
+        status = int(getattr(response, "status_code", 0) or 0)
+        content = getattr(response, "content", b"") or b""
+        if status >= 400 or not content:
+            return SimpleNamespace(
+                status_code=status or 502,
+                headers={"Content-Type": "text/plain; charset=utf-8"},
+                content=content or f"upstream HTTP {status}".encode("utf-8"),
+            )
+        text = content.decode("utf-8", errors="replace")
+        final_url = str(getattr(response, "url", "") or target_url)
+        rewritten = self.rewrite_m3u8(text, final_url, proxy_base_path)
+        return SimpleNamespace(
+            status_code=status,
+            headers={
+                "Content-Type": "application/vnd.apple.mpegurl",
+                "Cache-Control": "no-cache",
+            },
+            content=rewritten.encode("utf-8"),
+        )
+
     # ---------- 能力 ----------
 
     def execute(self, capability: str, params: Dict[str, Any], context: Dict[str, Any], config: Dict[str, Any]) -> Any:
@@ -283,6 +459,10 @@ class JavdbProvider(ProtocolProvider):
             return self._person_search(normalized, params)
         if capability == "person.works":
             return self._person_works(normalized, params)
+        if capability == "transport.http.request":
+            return self._http_request(normalized, params)
+        if capability == "playback.proxy.url":
+            return self._proxy_url(normalized, params)
         raise ValueError(f"不支持的能力: {capability}")
 
     @staticmethod
@@ -334,7 +514,99 @@ class JavdbProvider(ProtocolProvider):
         if not video_id:
             raise ValueError("catalog.detail 缺少 video_id")
         fetched = self._fetch(config, f"/v/{quote(video_id)}")
-        return parse_detail(fetched["html"], fetched["base_url"], video_id=video_id, final_url=fetched["url"])
+        detail = parse_detail(fetched["html"], fetched["base_url"], video_id=video_id, final_url=fetched["url"])
+        if self._apply_javtrailers_preview(config, detail):
+            return detail
+        if not detail.get("preview_video") and detail.get("preview_video_endpoint"):
+            detail["preview_video"] = self._resolve_preview_endpoint(
+                config, detail["preview_video_endpoint"], referer=fetched["url"]
+            )
+        if detail.get("preview_video"):
+            detail["preview_video_source"] = "javdb"
+        return detail
+
+    def _apply_javtrailers_preview(self, config: Dict[str, Any], detail: Dict[str, Any]) -> bool:
+        """javtrailers 有预览就用它（不过期、清晰度高），返回 True；否则保持 JavDB 的预览不动。"""
+        if not config.get("javtrailers_preview", True):
+            return False
+        url = self._javtrailers_preview(config, str(detail.get("code") or ""))
+        if not url:
+            return False
+        detail["preview_video"] = url
+        detail["preview_video_source"] = javtrailers_source.SOURCE_LABEL
+        detail.pop("preview_video_endpoint", None)
+        detail.pop("preview_video_requires_login", None)
+        return True
+
+    def _javtrailers_get(self, config: Dict[str, Any], url: str) -> str:
+        response = self._resource_request(config, url, headers={"Accept": "text/html"}, timeout=15)
+        if int(getattr(response, "status_code", 0) or 0) != 200:
+            return ""
+        return str(getattr(response, "text", "") or "")
+
+    def _javtrailers_preview(self, config: Dict[str, Any], code: str) -> str:
+        """按番号找 javtrailers 预览：先猜 content id，不中再站内搜索。任何失败都返回空串，交给 JavDB 兜底。"""
+        key = javtrailers_source.normalize_code(code)
+        if not key:
+            return ""
+        now = time.time()
+        with _JAVTRAILERS_CACHE_LOCK:
+            cached = _JAVTRAILERS_CACHE.get(key)
+            if cached and cached[0] > now:
+                return cached[1]
+
+        url = ""
+        try:
+            tried = set()
+            slug = javtrailers_source.guess_slug(code)
+            if slug:
+                tried.add(slug)
+                html = self._javtrailers_get(config, javtrailers_source.video_page_url(slug))
+                url = javtrailers_source.parse_video_page(html, code, slug) if html else ""
+            if not url:
+                search_html = self._javtrailers_get(config, javtrailers_source.search_page_url(code))
+                found = javtrailers_source.find_slug_in_search(search_html, code) if search_html else None
+                if found and found not in tried:
+                    html = self._javtrailers_get(config, javtrailers_source.video_page_url(found))
+                    url = javtrailers_source.parse_video_page(html, code, found) if html else ""
+        except Exception:
+            # 网络错误不缓存，下次还会再试
+            return ""
+
+        ttl = JAVTRAILERS_CACHE_TTL if url else JAVTRAILERS_MISS_TTL
+        with _JAVTRAILERS_CACHE_LOCK:
+            _JAVTRAILERS_CACHE[key] = (now + ttl, url)
+        return url
+
+    def _resolve_preview_endpoint(self, config: Dict[str, Any], endpoint: str, referer: str = "") -> str:
+        """新版详情页的预览视频要再请求 /v/{id}/preview_url，返回 {"url": 带签名的 m3u8}。
+
+        签名带时间戳，存下来的旧链接过一段时间就会 403，所以每次刷新都要重新取。
+        """
+        try:
+            response = self._resource_request(
+                config,
+                endpoint,
+                method="GET",
+                headers={
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Referer": referer or endpoint,
+                },
+                stream=False,
+                timeout=None,
+                allow_redirects=False,
+            )
+        except Exception:
+            return ""
+        if int(getattr(response, "status_code", 0) or 0) != 200:
+            return ""
+        try:
+            payload = response.json()
+        except Exception:
+            return ""
+        url = str((payload or {}).get("url") or "").strip() if isinstance(payload, dict) else ""
+        return urljoin(endpoint, url) if url else ""
 
     def _by_code(self, config: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
         code = str(params.get("code") or "").strip()
@@ -348,8 +620,10 @@ class JavdbProvider(ProtocolProvider):
         try:
             return self._detail(config, {"video_id": match["video_id"]})
         except JavdbLoginRequired:
-            # 搜得到但详情要登录：至少返回列表里的标题 / 封面 / 日期
-            return dict(match)
+            # 搜得到但详情要登录：至少返回列表里的标题 / 封面 / 日期；预览视频 javtrailers 不用登录
+            partial = dict(match)
+            self._apply_javtrailers_preview(config, partial)
+            return partial
 
     def _person_search(self, config: Dict[str, Any], params: Dict[str, Any]) -> List[Dict[str, Any]]:
         name = str(params.get("actor_name") or params.get("keyword") or "").strip()

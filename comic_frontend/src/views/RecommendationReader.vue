@@ -449,7 +449,7 @@ const startCacheDownloadToCompletion = () => {
   void downloadPromise
     .then(async (result) => {
       if (result.code !== 200) {
-        throw new Error(result.msg || 'download to cache failed')
+        throw new Error(result.msg || '下载到缓存失败')
       }
       const fallbackTotal = normalizePageCount(result.data?.total_pages || declaredTotalPage.value)
       declaredTotalPage.value = Math.max(declaredTotalPage.value, fallbackTotal)

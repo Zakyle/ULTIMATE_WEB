@@ -61,7 +61,7 @@ request.interceptors.response.use(
     if (res.code === 200) {
       return res
     }
-    return Promise.reject(new Error(res.msg || 'Request failed'))
+    return Promise.reject(new Error(res.msg || '请求失败'))
   },
   error => {
     const status = error.response?.status

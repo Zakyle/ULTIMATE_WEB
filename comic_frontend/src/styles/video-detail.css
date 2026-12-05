@@ -1622,3 +1622,54 @@ html[data-theme='dark'] .video-stage .hero-backdrop {
 .episode-section.is-editing .episode-card {
   outline: 1px dashed rgb(var(--brand-rgb) / 0.35);
 }
+
+.metadata-refresh-hint {
+  margin: 8px 2px 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 没有可播放正片：不显示播放按钮，给出获取方式 */
+.video-preview.is-unavailable {
+  cursor: default;
+}
+
+.play-overlay--unavailable,
+.video-preview.is-unavailable:hover .play-overlay--unavailable {
+  gap: 6px;
+  padding: 0 24px;
+  background: linear-gradient(180deg, rgba(8, 15, 30, 0.34) 0%, rgba(6, 13, 24, 0.78) 100%);
+  text-align: center;
+}
+
+.play-overlay--unavailable .play-text {
+  margin-top: 0;
+}
+
+.play-subtext {
+  max-width: 340px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* 来源页跳转（如「在 JavDB 打开」）：看起来像可点的链接 */
+.meta-chip--link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: color-mix(in srgb, var(--brand-500, #3b6cf6) 35%, transparent);
+  background: color-mix(in srgb, var(--brand-500, #3b6cf6) 10%, transparent);
+  color: var(--brand-600, #2f5be0);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--motion-fast, 0.15s) ease, border-color var(--motion-fast, 0.15s) ease;
+}
+
+.meta-chip--link:hover,
+.meta-chip--link:focus-visible {
+  border-color: var(--brand-500, #3b6cf6);
+  background: color-mix(in srgb, var(--brand-500, #3b6cf6) 18%, transparent);
+  outline: none;
+}

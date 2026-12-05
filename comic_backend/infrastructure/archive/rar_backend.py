@@ -186,7 +186,7 @@ def ensure_rar_backend_configured(logger=None, force: bool = False) -> Dict[str,
             "selected_mode": "disabled",
             "active_backend": "",
             "tools": {},
-            "error": "rarfile not installed",
+            "error": "rarfile 未安装，无法处理 .rar",
         }
         return dict(_LAST_STATUS)
 

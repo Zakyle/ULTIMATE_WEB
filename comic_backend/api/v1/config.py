@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request, send_from_directory
 
 from application.config_app_service import ConfigAppService
 from application.storage_usage_service import (
+    clear_local_video_previews,
     build_storage_ranking,
     build_storage_overview,
     invalidate_storage_usage_cache,
@@ -164,6 +165,94 @@ def _clear_directory_keep_root(dir_path):
         "file_count": file_count,
         "size_bytes": size_bytes,
     }
+
+
+_RECOVERABLE_IMPORT_PHASES = {"preparing", "ready_for_mark", "committing", "failed"}
+_SYNC_TEMP_DIRS = {"sync_exports", "sync_assets"}
+_SYNC_TEMP_MIN_AGE_SECONDS = 3600
+
+
+def _remove_entry(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _is_recoverable_import_session(session_dir):
+    meta_path = os.path.join(session_dir, "meta.json")
+    try:
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            meta = json.load(fh) or {}
+    except Exception:
+        return False
+    phase = str(meta.get("phase", "") if isinstance(meta, dict) else "").strip().lower()
+    return phase in _RECOVERABLE_IMPORT_PHASES
+
+
+def _clear_cache_root():
+    """清理临时数据缓存，但保留仍在用的东西：
+
+    - comic_local_import_workspace 里可恢复的导入会话（准备中 / 待标记 / 提交中 / 失败可重试）
+    - sync_exports / sync_assets 里 1 小时内生成的同步包（可能正在传输）
+    """
+    root = str(CACHE_ROOT_DIR)
+    file_count = 0
+    size_bytes = 0
+    if not os.path.isdir(root):
+        os.makedirs(root, exist_ok=True)
+        return {"existed": False, "file_count": 0, "size_bytes": 0, "kept": 0}
+
+    def drop(path):
+        nonlocal file_count, size_bytes
+        if os.path.isdir(path) and not os.path.islink(path):
+            count, size = _get_directory_file_count_and_size(path)
+        else:
+            count, size = 1, (os.path.getsize(path) if os.path.isfile(path) else 0)
+        _remove_entry(path)
+        file_count += count
+        size_bytes += size
+
+    kept = 0
+    now = time.time()
+    for entry in list(os.scandir(root)):
+        name = entry.name
+        if name == "comic_local_import_workspace" and entry.is_dir(follow_symlinks=False):
+            for session in list(os.scandir(entry.path)):
+                if session.is_dir(follow_symlinks=False) and _is_recoverable_import_session(session.path):
+                    kept += 1
+                    continue
+                drop(session.path)
+            continue
+        if name in _SYNC_TEMP_DIRS and entry.is_dir(follow_symlinks=False):
+            for child in list(os.scandir(entry.path)):
+                try:
+                    age = now - child.stat(follow_symlinks=False).st_mtime
+                except OSError:
+                    age = _SYNC_TEMP_MIN_AGE_SECONDS
+                if age < _SYNC_TEMP_MIN_AGE_SECONDS:
+                    kept += 1
+                    continue
+                drop(child.path)
+            continue
+        drop(entry.path)
+
+    return {"existed": True, "file_count": file_count, "size_bytes": size_bytes, "kept": kept}
+
+
+def _reset_comic_preview_cache_index():
+    """目录被整体删掉后，同步清空漫画预览缓存管理器的内存索引，避免继续认为“已缓存”。"""
+    manager = recommendation_cache_manager
+    try:
+        with manager._cache_lock:
+            manager._cache_index.clear()
+            manager._image_paths_cache.clear()
+            manager._save_cache_index()
+    except Exception as e:
+        error_logger.error(f"重置漫画预览缓存索引失败: {e}")
 
 
 def _clear_preview_video_local_fields():
@@ -760,6 +849,7 @@ def clear_specific_cache():
             'cache',
             'comic_preview_cache',
             'video_preview_page_cache',
+            'local_video_preview',
         }
         if cache_type not in supported_types:
             return error_response(400, f"不支持的缓存类型: {cache_type}")
@@ -776,10 +866,21 @@ def clear_specific_cache():
             freed_size_bytes += result["size_bytes"]
 
         if cache_type in ('all', 'cache'):
-            clear_directory(CACHE_ROOT_DIR)
+            result = _clear_cache_root()
+            deleted_count += 1
+            deleted_file_count += result["file_count"]
+            freed_size_bytes += result["size_bytes"]
 
         if cache_type in ('all', 'comic_preview_cache'):
             clear_directory(COMIC_RECOMMENDATION_CACHE_DIR)
+            _reset_comic_preview_cache_index()
+
+        local_preview_result = None
+        if cache_type == 'local_video_preview':
+            local_preview_result = clear_local_video_previews()
+            deleted_count += int(local_preview_result.get("removed_asset_count") or 0)
+            deleted_file_count += int(local_preview_result.get("deleted_file_count") or 0)
+            freed_size_bytes += int(local_preview_result.get("freed_size_bytes") or 0)
 
         local_field_reset = {
             "updated_count": 0,
@@ -803,6 +904,7 @@ def clear_specific_cache():
             "freed_size_bytes": freed_size_bytes,
             "freed_size_mb": round(freed_mb, 2),
             "preview_local_fields": local_field_reset,
+            "local_video_preview": local_preview_result,
         }, "缓存清除成功")
     except Exception as e:
         error_logger.error(f"清除特定缓存失败: {e}")

@@ -306,6 +306,7 @@ class ActorAppService(BaseCreatorAppService):
 
                     works.append({
                         "id": work_id,
+                        "code": str(video.get("code", "") or "").strip(),
                         "title": video.get("title", ""),
                         "actor": creator_name,
                         "cover_url": cover_url,
@@ -349,6 +350,43 @@ class ActorAppService(BaseCreatorAppService):
             max_pages=max_pages,
         )
     
+    @staticmethod
+    def _normalize_work_code(value: Any) -> str:
+        return "".join(str(value or "").upper().split())
+
+    def _library_presence_repos(self):
+        return [
+            (self._video_repo, "local"),
+            (self._video_recommendation_repo, "preview"),
+        ]
+
+    def _entity_presence_keys(self, entity) -> List[str]:
+        keys = super()._entity_presence_keys(entity)
+        code = self._normalize_work_code(getattr(entity, "code", ""))
+        if code:
+            keys.append(f"code:{code}")
+        return keys
+
+    def _work_presence_keys(self, work: Dict[str, Any]) -> List[str]:
+        keys = []
+        work_id = str((work or {}).get("id", "") or "").strip()
+        platform = str((work or {}).get("platform", "") or "").strip()
+        if work_id and platform:
+            try:
+                from application.video_runtime_support import build_video_host_id
+
+                host_id = str(build_video_host_id(platform, work_id) or "").strip()
+                if host_id:
+                    keys.append(f"id:{host_id}")
+            except Exception:
+                pass
+        keys.extend(super()._work_presence_keys(work))
+        # 本地导入的视频（LOCALV_*）只能靠番号对上
+        code = self._normalize_work_code((work or {}).get("code", ""))
+        if code:
+            keys.append(f"code:{code}")
+        return keys
+
     def _get_existing_content_ids(self) -> Set[str]:
         """获取已存在的视频ID集合"""
         return self._collect_existing_content_ids(
@@ -542,31 +580,29 @@ class ActorAppService(BaseCreatorAppService):
                     latest_work_id = latest_work.get("id", "")
                     latest_work_title = latest_work.get("title", "")
                     
-                    cached_latest_id = None
-                    if cached_works:
-                        first_cached = cached_works[0] if isinstance(cached_works, list) and cached_works else None
-                        if first_cached:
-                            cached_latest_id = first_cached.get("id", "")
-                    
-                    has_update = cached_latest_id is None or cached_latest_id != latest_work_id
-                    new_count = 0
-                    
-                    if has_update:
-                        new_count = 1
-                        works_for_cache = works[:20]
-                        self._cache_manager.set_persistent(cache_key, works_for_cache, self._get_cache_key_prefix())
-                    
+                    baseline_id = ""
+                    if isinstance(cached_works, list) and cached_works and isinstance(cached_works[0], dict):
+                        baseline_id = str(cached_works[0].get("id", "") or "")
+                    if not baseline_id:
+                        baseline_id = str(actor.last_work_id or "")
+                    fresh_works = self._collect_new_works(works, baseline_id)
+                    new_count = len(fresh_works)
+                    has_update = new_count > 0
+                    if has_update or not cached_works:
+                        self._reset_works_cache(cache_key, works)
+
+                    # 未读数累加：上次检查出的新作品还没看时，再次检查不能把它清零
                     actor.update_check_info(
                         latest_work_id,
                         latest_work_title,
-                        new_count
+                        int(actor.new_work_count or 0) + new_count,
                     )
                     actors_to_save.append(actor)
                     
                     if has_update:
                         updated_actors.append({
                             "actor": actor.to_dict(),
-                            "new_works": [latest_work]
+                            "new_works": fresh_works[:20]
                         })
                         total_new_works += new_count
                         

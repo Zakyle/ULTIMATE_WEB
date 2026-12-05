@@ -124,11 +124,11 @@ class PluginRegistry:
     def _validate_manifest(self, payload: dict, path: str) -> PluginManifest:
         manifest = PluginManifest(raw=dict(payload or {}), path=os.path.abspath(path))
         if manifest.protocol_version not in {"1.0", "1.1", "2.0"}:
-            raise ValueError(f"unsupported protocol version: {manifest.protocol_version}")
+            raise ValueError(f"不支持的协议版本: {manifest.protocol_version}")
         if not manifest.plugin_id:
-            raise ValueError("missing plugin.id")
+            raise ValueError("插件清单缺少 plugin.id")
         if not manifest.entrypoint:
-            raise ValueError("missing plugin.entrypoint")
+            raise ValueError("插件清单缺少 plugin.entrypoint")
         return manifest
 
     @staticmethod
@@ -198,7 +198,7 @@ class PluginRegistry:
                         payload = json.load(f)
                     plugin_key = self._normalize_plugin_key(payload)
                     if not plugin_key:
-                        raise ValueError("missing plugin.id")
+                        raise ValueError("插件清单缺少 plugin.id")
                     payloads.setdefault(
                         plugin_key,
                         {

@@ -782,7 +782,7 @@ class TaskManager:
     def _execute_video_import_impl(self, task: ImportTask) -> Dict:
         """执行视频导入操作"""
         try:
-            from application.video_app_service import VideoAppService
+            from application.video_app_service import VideoAppService, sanitize_source_page_url
             from application.video_runtime_support import (
                 build_video_host_id,
                 get_video_adapter,
@@ -944,6 +944,7 @@ class TaskManager:
                         "creator": video_maker_from_detail(detail),
                         "actors": detail.get("actors", []),
                         "magnets": detail.get("magnets", []),
+                        "source_page_url": sanitize_source_page_url(detail.get("source_url")),
                         "thumbnail_images": detail.get("thumbnail_images", []),
                         "preview_video": sanitize_preview_video_value(detail.get("preview_video", "")),
                         "cover_path": cover_path_fallback,

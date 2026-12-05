@@ -803,7 +803,7 @@ def test_sync_api_guards_return_expected_codes(single_sync_runtime):
     assert finish_resp.status_code == 200
     finish_payload = finish_resp.json()
     assert finish_payload.get("code") == 400
-    assert "session_id is required" in str(finish_payload.get("msg", ""))
+    assert "缺少参数: session_id" in str(finish_payload.get("msg", ""))
 
     pull_resp = requests.post(
         f"{base_url}/api/v1/sync/directional/pull",
@@ -813,7 +813,7 @@ def test_sync_api_guards_return_expected_codes(single_sync_runtime):
     assert pull_resp.status_code == 200
     pull_payload = pull_resp.json()
     assert pull_payload.get("code") == 400
-    assert "peer_id is required" in str(pull_payload.get("msg", ""))
+    assert "缺少参数: peer_id" in str(pull_payload.get("msg", ""))
 
     inv_resp = requests.get(
         f"{base_url}/api/v1/sync/directional/inventory",
@@ -822,7 +822,7 @@ def test_sync_api_guards_return_expected_codes(single_sync_runtime):
     assert inv_resp.status_code == 200
     inv_payload = inv_resp.json()
     assert inv_payload.get("code") == 401
-    assert "invalid sync token" in str(inv_payload.get("msg", ""))
+    assert "同步令牌无效" in str(inv_payload.get("msg", ""))
 
     assets_inv_resp = requests.get(
         f"{base_url}/api/v1/sync/directional/assets/inventory",
@@ -832,7 +832,7 @@ def test_sync_api_guards_return_expected_codes(single_sync_runtime):
     assert assets_inv_resp.status_code == 200
     assets_inv_payload = assets_inv_resp.json()
     assert assets_inv_payload.get("code") == 401
-    assert "invalid sync token" in str(assets_inv_payload.get("msg", ""))
+    assert "同步令牌无效" in str(assets_inv_payload.get("msg", ""))
 
     connect_resp = requests.post(
         f"{base_url}/api/v1/sync/pairing/connect",
@@ -842,7 +842,7 @@ def test_sync_api_guards_return_expected_codes(single_sync_runtime):
     assert connect_resp.status_code == 200
     connect_payload = connect_resp.json()
     assert connect_payload.get("code") == 400
-    assert "pairing_code is required" in str(connect_payload.get("msg", ""))
+    assert "缺少参数: pairing_code" in str(connect_payload.get("msg", ""))
 
 
 @pytest.mark.integration

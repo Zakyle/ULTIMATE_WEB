@@ -86,7 +86,20 @@
               <h2>{{ item.name }}</h2>
               <van-icon name="arrow" class="creator-arrow" />
             </div>
-            <p class="latest-label">最新作品</p>
+            <p class="latest-label">
+              最新作品
+              <button
+                v-for="presence in latestPresenceList(item)"
+                :key="presence.source"
+                type="button"
+                class="latest-presence"
+                :class="`latest-presence--${presence.source}`"
+                :title="`已在${latestPresenceLabel(presence)}，点击查看`"
+                @click.stop="openLatestPresence(presence)"
+              >
+                已在{{ latestPresenceLabel(presence) }}
+              </button>
+            </p>
             <p class="latest-title">{{ getLatestTitle(item) }}</p>
             <div class="subscription-meta">
               <span>{{ formatCheckTime(item.last_check_time) }}</span>
@@ -367,6 +380,27 @@ async function goToDetail(item) {
   router.push(`/creator/${encodeURIComponent(item.name)}`)
 }
 
+function latestPresenceList(item) {
+  const work = item?.latest_work
+  const list = Array.isArray(work?.library_presences) ? work.library_presences : []
+  if (list.length) return list.filter((presence) => presence && presence.id)
+  return work?.library_presence?.id ? [work.library_presence] : []
+}
+
+function latestPresenceLabel(presence) {
+  return presence?.source === 'preview' ? '预览库' : '本地库'
+}
+
+function openLatestPresence(presence) {
+  const id = String(presence?.id || '').trim()
+  if (!id) return
+  const isPreview = presence.source === 'preview'
+  const name = isVideoMode.value
+    ? (isPreview ? 'VideoRecommendationDetail' : 'VideoDetail')
+    : (isPreview ? 'RecommendationDetail' : 'ComicDetail')
+  router.push({ name, params: { id } })
+}
+
 async function addSubscription() {
   const subscriptionName = String(newSubscriptionName.value || '').trim()
   if (!subscriptionName) {
@@ -451,6 +485,33 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.latest-presence {
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  vertical-align: 1px;
+  cursor: pointer;
+}
+
+.latest-presence--local {
+  background: #16a34a;
+}
+
+.latest-presence--preview {
+  background: #2563eb;
+}
+
+.latest-presence:hover,
+.latest-presence:focus-visible {
+  filter: brightness(1.1);
+  outline: none;
+}
+
 .subscription-list-page {
   padding: 12px 12px 80px;
 }

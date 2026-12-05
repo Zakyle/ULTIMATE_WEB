@@ -147,6 +147,8 @@ def test_storage_overview_does_not_count_recommendation_cache_parent_twice(tmp_p
     for name, root in roots.items():
         monkeypatch.setattr(storage_usage_service, name, str(root))
     monkeypatch.setattr(storage_usage_service, "_load_storage_overview_items", lambda: ([], [], [], []))
+    monkeypatch.setattr(storage_usage_service, "_load_local_video_items", lambda: [])
+    monkeypatch.setattr(storage_usage_service, "_load_local_comic_items", lambda: [])
     storage_usage_service.invalidate_storage_usage_cache()
 
     overview = storage_usage_service.build_storage_overview()
@@ -154,3 +156,185 @@ def test_storage_overview_does_not_count_recommendation_cache_parent_twice(tmp_p
     assert overview["total"]["size_bytes"] == sum(files.values())
     other = next(item for item in overview["modules"] if item["key"] == "other")
     assert other["size_bytes"] == 90
+
+
+class _FakeVideo:
+    def __init__(self, video_id, **fields):
+        self.id = video_id
+        self.is_deleted = False
+        self.preview_video_local = fields.pop("preview_video_local", "")
+        self.fields = fields
+
+    def to_dict(self):
+        return {"id": self.id, "preview_video_local": self.preview_video_local, **self.fields}
+
+
+class _FakeRepo:
+    def __init__(self, videos):
+        self.videos = videos
+        self.saved = []
+
+    def get_all(self):
+        return list(self.videos)
+
+    def save(self, video):
+        self.saved.append(video.id)
+        return True
+
+
+def _patch_video_roots(monkeypatch, tmp_path):
+    data_dir = tmp_path / "data"
+    video_dir = data_dir / "video"
+    video_dir.mkdir(parents=True)
+    monkeypatch.setattr(storage_usage_service, "DATA_DIR", str(data_dir))
+    monkeypatch.setattr(storage_usage_service, "VIDEO_DIR", str(video_dir))
+    monkeypatch.setattr(storage_usage_service, "STATIC_DIR", str(data_dir / "static"))
+    storage_usage_service.invalidate_storage_usage_cache()
+    return data_dir, video_dir
+
+
+def test_local_video_previews_are_collected_and_cleared_without_touching_other_assets(tmp_path, monkeypatch):
+    data_dir, video_dir = _patch_video_roots(monkeypatch, tmp_path)
+
+    referenced = video_dir / "LOCAL" / "LOCALV_a"
+    (referenced / "hls").mkdir(parents=True)
+    (referenced / "hls" / "index.m3u8").write_bytes(b"x" * 10)
+    (referenced / "hls" / "seg-1.ts").write_bytes(b"x" * 100)
+    (referenced / "cover.jpg").write_bytes(b"c" * 7)
+    (referenced / "thumbs").mkdir()
+    (referenced / "thumbs" / "1.jpg").write_bytes(b"t" * 5)
+
+    orphan = video_dir / "JAVDB" / "abc"
+    orphan.mkdir(parents=True)
+    (orphan / "preview.mp4").write_bytes(b"p" * 50)
+    (orphan / "cover.jpg").write_bytes(b"c" * 3)
+
+    # 用户自己的视频文件刚好叫 preview.mp4 时不能当成预览片段
+    protected = video_dir / "LOCAL" / "LOCALV_b"
+    protected.mkdir(parents=True)
+    (protected / "preview.mp4").write_bytes(b"v" * 40)
+
+    videos = [
+        _FakeVideo("LOCALV_a", preview_video_local="/media/video/LOCAL/LOCALV_a/hls/index.m3u8"),
+        _FakeVideo("LOCALV_b", local_video_path="/media/video/LOCAL/LOCALV_b/preview.mp4"),
+    ]
+
+    assets = storage_usage_service.collect_local_video_preview_assets(videos)
+    assert sorted(Path(p).name for p in assets) == ["hls", "preview.mp4"]
+    assert all("LOCALV_b" not in p for p in assets)
+
+    repo = _FakeRepo(videos)
+    monkeypatch.setattr(storage_usage_service, "_video_repo_factory", lambda: repo)
+    result = storage_usage_service.clear_local_video_previews()
+
+    assert result["freed_size_bytes"] == 160
+    assert result["reset_video_count"] == 1
+    assert repo.saved == ["LOCALV_a"]
+    assert videos[0].preview_video_local == ""
+    assert not (referenced / "hls").exists()
+    assert not (orphan / "preview.mp4").exists()
+    assert (referenced / "cover.jpg").exists()
+    assert (referenced / "thumbs" / "1.jpg").exists()
+    assert (orphan / "cover.jpg").exists()
+    assert (protected / "preview.mp4").exists()
+
+
+def test_preview_asset_path_from_url_stays_inside_root(tmp_path, monkeypatch):
+    data_dir, video_dir = _patch_video_roots(monkeypatch, tmp_path)
+    asset = video_dir / "LOCAL" / "x" / "hls"
+    asset.mkdir(parents=True)
+    (asset / "index.m3u8").write_text("#EXTM3U")
+
+    resolve = storage_usage_service.preview_asset_path_from_url
+    assert Path(resolve("/media/video/LOCAL/x/hls/index.m3u8", allowed_root=str(video_dir))) == asset
+    assert resolve("/media/video/LOCAL/x/cover.jpg", allowed_root=str(video_dir)) == ""
+    assert resolve("/media/../../etc/passwd", allowed_root=str(video_dir)) == ""
+    assert resolve("https://example.com/preview.mp4", allowed_root=str(video_dir)) == ""
+
+
+def test_source_path_usage_counts_files_outside_data_dir(tmp_path, monkeypatch):
+    data_dir, _ = _patch_video_roots(monkeypatch, tmp_path)
+    source = tmp_path / "outside" / "comic"
+    source.mkdir(parents=True)
+    (source / "001.jpg").write_bytes(b"x" * 30)
+    (source / "002.jpg").write_bytes(b"x" * 12)
+
+    assert storage_usage_service.get_path_usage(str(source))["size_bytes"] == 0
+    usage = storage_usage_service.get_source_path_usage(str(source))
+    assert usage["size_bytes"] == 42
+    assert usage["file_count"] == 2
+
+
+def test_overview_splits_local_content_into_hard_and_soft_links(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    roots = {
+        "COMIC_DIR": data_dir / "comic",
+        "VIDEO_DIR": data_dir / "video",
+        "RECOMMENDATION_CACHE_DIR": data_dir / "recommendation_cache",
+        "COMIC_RECOMMENDATION_CACHE_DIR": data_dir / "recommendation_cache" / "comic",
+        "VIDEO_RECOMMENDATION_CACHE_DIR": data_dir / "recommendation_cache" / "video",
+        "CACHE_ROOT_DIR": data_dir / "cache",
+        "META_DIR": data_dir / "meta_data",
+        "STATIC_DIR": data_dir / "static",
+        "LOGS_DIR": data_dir / "logs",
+    }
+    for root in roots.values():
+        root.mkdir(parents=True, exist_ok=True)
+    (roots["COMIC_DIR"] / "moved").mkdir()
+    (roots["COMIC_DIR"] / "moved" / "1.jpg").write_bytes(b"x" * 100)
+    (roots["VIDEO_DIR"] / "LOCAL" / "v1").mkdir(parents=True)
+    (roots["VIDEO_DIR"] / "LOCAL" / "v1" / "movie.mp4").write_bytes(b"x" * 300)
+
+    outside = tmp_path / "outside"
+    comic_src = outside / "comicA"
+    comic_src.mkdir(parents=True)
+    (comic_src / "001.jpg").write_bytes(b"x" * 40)
+    (comic_src / "002.jpg").write_bytes(b"x" * 60)
+    archive = outside / "pack.zip"
+    archive.write_bytes(b"x" * 500)
+    video_src = outside / "movie.mkv"
+    video_src.write_bytes(b"x" * 700)
+
+    import base64 as _b64
+    import json as _json
+    locator = "softref://" + _b64.urlsafe_b64encode(
+        _json.dumps({"kind": "archive_dir", "top_archive_path": str(archive)}).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    comics = [
+        {"id": "LOCALA", "storage_mode": "soft_ref", "import_source": str(comic_src)},
+        # 两本漫画来自同一个压缩包，只算一次
+        {"id": "LOCALB", "storage_mode": "soft_ref", "soft_ref_locator": locator, "import_source": locator},
+        {"id": "LOCALC", "storage_mode": "soft_ref", "soft_ref_locator": locator, "import_source": locator},
+        {"id": "LOCALD", "storage_mode": ""},
+    ]
+    videos = [
+        {"id": "LOCALV_1", "local_source_path": str(video_src),
+         "display": {"local_episodes": [{"source_path": str(video_src)}]}},
+        {"id": "LOCALV_2", "local_source_path": str(roots["VIDEO_DIR"] / "LOCAL" / "v1" / "movie.mp4")},
+    ]
+
+    monkeypatch.setattr(storage_usage_service, "DATA_DIR", str(data_dir))
+    for name, root in roots.items():
+        monkeypatch.setattr(storage_usage_service, name, str(root))
+    monkeypatch.setattr(storage_usage_service, "_load_local_comic_items", lambda: comics)
+    monkeypatch.setattr(storage_usage_service, "_load_local_video_items", lambda: videos)
+    storage_usage_service.invalidate_storage_usage_cache()
+
+    overview = storage_usage_service.build_storage_overview()
+    modules = {item["key"]: item for item in overview["modules"]}
+
+    comic = modules["local_comics"]
+    comic_parts = {part["key"]: part for part in comic["breakdown"]}
+    assert comic_parts["hard_link"]["size_bytes"] == 100
+    assert comic_parts["soft_link"]["size_bytes"] == 100 + 500
+    assert comic["size_bytes"] == 700
+
+    video = modules["local_videos"]
+    video_parts = {part["key"]: part for part in video["breakdown"]}
+    assert video_parts["hard_link"]["size_bytes"] == 300
+    assert video_parts["soft_link"]["size_bytes"] == 700
+    assert video["size_bytes"] == 1000
+
+    assert overview["total"]["soft_ref_size_bytes"] == 1300
+    assert overview["total"]["data_size_bytes"] == 400
+    assert overview["total"]["size_bytes"] == 1700

@@ -39,9 +39,9 @@ class SoftRefReaderRegistry:
     def register(self, content_type: str, reader: SoftRefReaderProtocol) -> None:
         normalized = self._normalize_content_type(content_type)
         if not normalized:
-            raise ValueError("content_type is required")
+            raise ValueError("缺少参数: content_type")
         if reader is None:
-            raise ValueError("reader is required")
+            raise ValueError("缺少参数: reader")
         self._readers[normalized] = reader
 
     def get(self, content_type: str) -> Optional[SoftRefReaderProtocol]:
@@ -53,7 +53,7 @@ class SoftRefReaderRegistry:
     def require(self, content_type: str) -> SoftRefReaderProtocol:
         reader = self.get(content_type)
         if reader is None:
-            raise RuntimeError(f"soft-ref reader is not registered for content_type={content_type}")
+            raise RuntimeError(f"没有为 content_type={content_type} 注册软引用读取器")
         return reader
 
     def list_content_types(self) -> List[str]:

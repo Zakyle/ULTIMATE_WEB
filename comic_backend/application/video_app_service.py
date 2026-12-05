@@ -163,6 +163,20 @@ class _ProtocolVideoMetadataAdapter:
         return False
 
 
+def sanitize_source_page_url(value: Any) -> str:
+    """来源页地址只接受 http(s) 绝对地址，挡掉 javascript: 之类在前端当链接用会出事的值。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return raw
+
+
 class VideoAppService(BaseContentAppService):
     _entity_name = "视频"
     _cache_manager = CacheManager()
@@ -1069,15 +1083,15 @@ class VideoAppService(BaseContentAppService):
             except Exception as e:
                 error_logger.error(f"删除视频目录失败: {e}")
 
-        self._remove_preview_video_file(getattr(video, "cover_path", ""))
-        self._remove_preview_video_file(getattr(video, "preview_video", ""))
+        self._remove_video_asset_file(getattr(video, "cover_path", ""))
+        self._remove_video_asset_file(getattr(video, "preview_video", ""))
         for thumb_url in getattr(video, "thumbnail_images", []) or []:
-            self._remove_preview_video_file(thumb_url)
-        self._remove_preview_video_file(getattr(video, "cover_path_local", ""))
-        self._remove_preview_video_file(getattr(video, "preview_video_local", ""))
-        self._remove_preview_video_file(getattr(video, "local_video_path", ""))
+            self._remove_video_asset_file(thumb_url)
+        self._remove_video_asset_file(getattr(video, "cover_path_local", ""))
+        self._remove_video_asset_file(getattr(video, "preview_video_local", ""))
+        self._remove_video_asset_file(getattr(video, "local_video_path", ""))
         for thumb_url in getattr(video, "thumbnail_images_local", []) or []:
-            self._remove_preview_video_file(thumb_url)
+            self._remove_video_asset_file(thumb_url)
     
     def delete_recommendation_assets(
         self,
@@ -1098,17 +1112,17 @@ class VideoAppService(BaseContentAppService):
                 error_logger.error(f"删除推荐视频目录失败: {e}")
 
         if preview_video:
-            self._remove_preview_video_file(preview_video)
+            self._remove_video_asset_file(preview_video)
         if preview_video_local:
-            self._remove_preview_video_file(preview_video_local)
+            self._remove_video_asset_file(preview_video_local)
         if cover_path:
-            self._remove_preview_video_file(cover_path)
+            self._remove_video_asset_file(cover_path)
         if cover_path_local:
-            self._remove_preview_video_file(cover_path_local)
+            self._remove_video_asset_file(cover_path_local)
         for thumb_url in thumbnail_images or []:
-            self._remove_preview_video_file(thumb_url)
+            self._remove_video_asset_file(thumb_url)
         for thumb_url in thumbnail_images_local or []:
-            self._remove_preview_video_file(thumb_url)
+            self._remove_video_asset_file(thumb_url)
     
     @staticmethod
     def _is_local_video_id(video_id: str) -> bool:
@@ -1165,7 +1179,7 @@ class VideoAppService(BaseContentAppService):
             next_candidate = os.path.join(parent, f"{name}__{index}")
             if not os.path.exists(next_candidate):
                 return next_candidate
-        raise RuntimeError(f"failed to allocate storage dir: {candidate}")
+        raise RuntimeError(f"无法分配存储目录: {candidate}")
 
     @staticmethod
     def _media_url_to_abs_path(media_url: str) -> str:
@@ -1972,7 +1986,7 @@ class VideoAppService(BaseContentAppService):
             next_candidate = f"{stem}__{index}{ext}"
             if not os.path.exists(next_candidate):
                 return next_candidate
-        raise RuntimeError(f"failed to allocate local video file path: {candidate}")
+        raise RuntimeError(f"无法分配本地视频文件路径: {candidate}")
 
     def _import_local_video_group(
         self,
@@ -2102,7 +2116,7 @@ class VideoAppService(BaseContentAppService):
                 existing_video.display = display_payload
 
                 if not self._video_repo.save(existing_video):
-                    raise RuntimeError("save appended local video episodes failed")
+                    raise RuntimeError("保存追加的本地视频分集失败")
                 self._remember_local_video_in_cache(local_video_cache, existing_video)
 
                 return {
@@ -2179,11 +2193,11 @@ class VideoAppService(BaseContentAppService):
         try:
             source_dir = os.path.abspath(os.path.expandvars(os.path.expanduser(str(source_path or "").strip())))
             if not source_dir:
-                return ServiceResult.error("source_path is required")
+                return ServiceResult.error("缺少参数: source_path")
             if not os.path.exists(source_dir):
-                return ServiceResult.error("source_path does not exist")
+                return ServiceResult.error("source_path 不存在")
             if not os.path.isdir(source_dir):
-                return ServiceResult.error("source_path must be a directory")
+                return ServiceResult.error("source_path 必须是目录")
             normalized_mode = self.normalize_local_import_mode(import_mode)
             normalized_grouping_mode = self.normalize_local_import_grouping_mode(grouping_mode)
 
@@ -2320,7 +2334,7 @@ class VideoAppService(BaseContentAppService):
             )
         except Exception as e:
             error_logger.error(f"import local videos from path failed: {e}")
-            return ServiceResult.error("import local videos failed")
+            return ServiceResult.error("导入本地视频失败")
 
     @staticmethod
     def _queue_post_import_processing(video_ids: List[str]) -> int:
@@ -3036,9 +3050,9 @@ class VideoAppService(BaseContentAppService):
             recommendation_stats = self._deduplicate_video_collection(recommendation_records)
 
             if not self._video_document_repo.write_items(home_records):
-                return ServiceResult.error("failed to write local video database")
+                return ServiceResult.error("写入本地视频数据库失败")
             if not self._video_recommendation_document_repo.write_items(recommendation_records):
-                return ServiceResult.error("failed to write recommendation video database")
+                return ServiceResult.error("写入预览库视频数据库失败")
 
             summary = (
                 f"视频去重完成：本地库 {home_stats.get('moved_to_trash', 0)} 条，"
@@ -3054,7 +3068,7 @@ class VideoAppService(BaseContentAppService):
             )
         except Exception as e:
             error_logger.error(f"organize deduplicate by code failed: {e}")
-            return ServiceResult.error("video deduplicate failed")
+            return ServiceResult.error("视频去重失败")
 
     @staticmethod
     def _normalize_video_remote_tags(raw_tags: Any) -> List[str]:
@@ -3264,6 +3278,10 @@ class VideoAppService(BaseContentAppService):
                 return normalized
         return ""
 
+    @staticmethod
+    def sanitize_source_page_url(value: Any) -> str:
+        return sanitize_source_page_url(value)
+
     def _apply_remote_detail_to_video(
         self,
         video: Video,
@@ -3335,6 +3353,11 @@ class VideoAppService(BaseContentAppService):
         remote_magnets = list(detail.get("magnets") or [])
         if remote_magnets and remote_magnets != list(video.magnets or []):
             video.magnets = remote_magnets
+            updated_fields += 1
+
+        remote_page = self.sanitize_source_page_url(detail.get("source_url"))
+        if remote_page and remote_page != str(getattr(video, "source_page_url", "") or ""):
+            video.source_page_url = remote_page
             updated_fields += 1
 
         created_tags, bound_tags = self._ensure_video_tags_for_record(video, detail.get("tags"), tag_name_to_id)
@@ -3438,7 +3461,7 @@ class VideoAppService(BaseContentAppService):
                 stats["summary"] = (
                     f"LOCAL 补全已跳过：当前运行配置关闭第三方能力，跳过 {stats['skipped_third_party_disabled']} 条"
                 )
-                return ServiceResult.ok(stats, "local video metadata enrich skipped")
+                return ServiceResult.ok(stats, "本地视频详情补全已跳过")
 
             adapters = self._build_video_metadata_adapters()
             platform_order = list(adapters.keys())
@@ -3538,10 +3561,10 @@ class VideoAppService(BaseContentAppService):
                 f"{platform_summary}"
                 f"无匹配 {stats['skipped_no_match']}"
             )
-            return ServiceResult.ok(stats, "local video metadata enrich completed")
+            return ServiceResult.ok(stats, "本地视频详情补全完成")
         except Exception as e:
             error_logger.error(f"organize enrich local video metadata failed: {e}")
-            return ServiceResult.error("local video metadata enrich failed")
+            return ServiceResult.error("本地视频详情补全失败")
 
     def organize_refresh_persisted_metadata(self) -> ServiceResult:
         try:
@@ -3605,7 +3628,7 @@ class VideoAppService(BaseContentAppService):
             )
         except Exception as e:
             error_logger.error(f"refresh video persisted metadata failed: {e}")
-            return ServiceResult.error("refresh video persisted metadata failed")
+            return ServiceResult.error("刷新视频存储信息失败")
 
     def refresh_local_video_metadata(self, video_id: str) -> ServiceResult:
         try:
@@ -3613,22 +3636,22 @@ class VideoAppService(BaseContentAppService):
 
             target_video_id = str(video_id or "").strip()
             if not target_video_id:
-                return ServiceResult.error("missing parameter: video_id")
+                return ServiceResult.error("缺少参数: video_id")
 
             video = self._video_repo.get_by_id(target_video_id)
             if not video:
-                return ServiceResult.error("video not found")
+                return ServiceResult.error("视频不存在")
             if bool(video.is_deleted):
-                return ServiceResult.error("video is deleted")
+                return ServiceResult.error("视频已被删除")
             if not self._is_local_video_id(video.id):
-                return ServiceResult.error("only LOCAL videos support metadata refresh")
+                return ServiceResult.error("只有本地导入的视频支持更新详情")
 
             if not is_third_party_enabled():
-                return ServiceResult.error("third-party integration is disabled in current runtime profile")
+                return ServiceResult.error("当前运行模式未启用第三方集成")
 
             code = str(video.code or "").strip()
             if not code:
-                return ServiceResult.error("video code is empty")
+                return ServiceResult.error("视频番号为空")
 
             adapters = self._build_video_metadata_adapters()
             platform_order = list(adapters.keys())
@@ -3649,7 +3672,7 @@ class VideoAppService(BaseContentAppService):
                     )
 
             if not detail:
-                return ServiceResult.error("no remote match found for current video code")
+                return ServiceResult.error("没有在远端找到与当前番号匹配的视频")
 
             video_tags = self._tag_repo.get_all(ContentType.VIDEO)
             tag_name_to_id = {
@@ -3662,7 +3685,7 @@ class VideoAppService(BaseContentAppService):
                 update_stats["updated_fields"] = int(update_stats.get("updated_fields", 0)) + 1
 
             if not self._video_repo.save(video):
-                return ServiceResult.error("save video metadata failed")
+                return ServiceResult.error("保存视频详情失败")
 
             if str(video.cover_path or "").strip():
                 self.cache_cover_to_static_async(video.id, video.cover_path, source="local")
@@ -3681,10 +3704,10 @@ class VideoAppService(BaseContentAppService):
                     "created_tags": int(update_stats.get("created_tags", 0)),
                     "bound_tags": int(update_stats.get("bound_tags", 0)),
                 }
-            return ServiceResult.ok(detail_payload, "local video metadata refreshed")
+            return ServiceResult.ok(detail_payload, "本地视频详情已更新")
         except Exception as e:
             error_logger.error(f"refresh local video metadata failed: {e}")
-            return ServiceResult.error("refresh local video metadata failed")
+            return ServiceResult.error("更新本地视频详情失败")
 
     def _build_preview_asset_prefixes(self, video_id: str) -> tuple:
         preview_dir, preview_relative_dir = self._build_preview_asset_dir(video_id, "preview")
@@ -3832,7 +3855,7 @@ class VideoAppService(BaseContentAppService):
             next_candidate = os.path.abspath(os.path.join(base_dir, f"{dir_name}__{index}"))
             if not os.path.exists(next_candidate):
                 return next_candidate
-        raise RuntimeError(f"failed to allocate TeleDrive video directory: {candidate}")
+        raise RuntimeError(f"无法分配 TeleDrive 视频目录: {candidate}")
 
     @staticmethod
     def _build_local_teledrive_video_display(display: Dict[str, Any], local_episodes: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -3874,7 +3897,7 @@ class VideoAppService(BaseContentAppService):
     ) -> Dict[str, Any]:
         file_id = str(item.get("file_id") or "").strip()
         if not file_id:
-            raise RuntimeError(f"TeleDrive video item has no file id: index={index}")
+            raise RuntimeError(f"TeleDrive 视频条目缺少文件 ID: index={index}")
 
         item_name = str(item.get("name") or "").strip() or fallback_name
         relative = self._safe_teledrive_asset_relative_path(
@@ -3885,9 +3908,9 @@ class VideoAppService(BaseContentAppService):
         tmp_root = os.path.abspath(tmp_dir)
         try:
             if os.path.commonpath([tmp_root, target_path]) != tmp_root:
-                raise RuntimeError("invalid TeleDrive video path")
+                raise RuntimeError("TeleDrive 视频路径无效")
         except Exception as exc:
-            raise RuntimeError("invalid TeleDrive video path") from exc
+            raise RuntimeError("TeleDrive 视频路径无效") from exc
 
         if os.path.exists(target_path):
             stem, ext = os.path.splitext(target_path)
@@ -4123,7 +4146,7 @@ class VideoAppService(BaseContentAppService):
     ) -> ServiceResult:
         try:
             if not video_ids:
-                return ServiceResult.error("video_ids is required")
+                return ServiceResult.error("缺少参数: video_ids")
 
             total_items = max(1, len(video_ids))
             imported_count = 0
@@ -4375,7 +4398,7 @@ class VideoAppService(BaseContentAppService):
         try:
             video = self._video_repo.get_by_id(video_id)
             if not video:
-                return ServiceResult.error("video not found")
+                return ServiceResult.error("视频不存在")
 
             target_code = meta.get("code")
             if target_code is not None:
@@ -4383,7 +4406,7 @@ class VideoAppService(BaseContentAppService):
                 if target_code:
                     existing = self._video_repo.get_by_code(target_code)
                     if existing and existing.id != video_id:
-                        return ServiceResult.error("code already exists")
+                        return ServiceResult.error("番号已存在")
                 video.code = target_code
 
             if "title" in meta and meta.get("title") is not None:
@@ -4424,13 +4447,13 @@ class VideoAppService(BaseContentAppService):
             # 没传片商就保持原值，不再用第一位演员顶替
 
             if not self._video_repo.save(video):
-                return ServiceResult.error("failed to save video")
+                return ServiceResult.error("保存视频失败")
 
             app_logger.info(f"update video meta success: {video_id}")
             return ServiceResult.ok(self._annotate_video_record(video.to_dict()), "updated")
         except Exception as e:
             error_logger.error(f"update video meta failed: {e}")
-            return ServiceResult.error("update failed")
+            return ServiceResult.error("更新失败")
 
     def filter_by_tags(self, include_tags: List[str], exclude_tags: List[str]) -> ServiceResult:
         try:
@@ -5081,11 +5104,13 @@ class VideoAppService(BaseContentAppService):
         except Exception as e:
             app_logger.warning(f"preview request fallback to requests: url={url}, error={e}")
 
+        # requests 不接受 0 / 负数超时（会直接抛 "connect timeout to 0"），兜底给个正常值
+        fallback_timeout = timeout if isinstance(timeout, (int, float)) and timeout > 0 else 30
         return requests.get(
             url,
             headers=headers,
             stream=stream,
-            timeout=timeout,
+            timeout=fallback_timeout,
             allow_redirects=allow_redirects,
         )
 
@@ -5769,6 +5794,36 @@ class VideoAppService(BaseContentAppService):
         thread.start()
 
     def _remove_preview_video_file(self, preview_video_url: str):
+        """删除旧的本地预览资源：HLS 目录（.../hls/）或单个 preview.* 文件。
+
+        以前会把整个素材目录 rmtree 掉，连封面、截图（本地视频甚至可能是源文件）一起删，
+        现在只动预览资源本身。
+        """
+        url = str(preview_video_url or "").strip()
+        if not url.startswith("/media/"):
+            return
+
+        from application.storage_usage_service import preview_asset_path_from_url
+
+        target = ""
+        for root in (VIDEO_RECOMMENDATION_CACHE_DIR, VIDEO_DIR):
+            target = preview_asset_path_from_url(url, allowed_root=str(root))
+            if target:
+                break
+        if not target or not os.path.exists(target):
+            return
+
+        try:
+            if os.path.isdir(target) and not os.path.islink(target):
+                shutil.rmtree(target, ignore_errors=True)
+            elif os.path.isfile(target):
+                os.remove(target)
+            app_logger.info(f"已删除预览资源: {target}")
+        except Exception as e:
+            error_logger.error(f"删除预览资源失败: {target}, error={e}")
+
+    def _remove_video_asset_file(self, preview_video_url: str):
+        """删除整条视频记录时用：删资源文件，并连带清掉它所在的素材目录。"""
         url = str(preview_video_url or "").strip()
         if not url:
             return

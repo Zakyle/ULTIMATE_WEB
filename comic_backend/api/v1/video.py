@@ -126,10 +126,56 @@ def _build_local_video_detail_payload(video_id: str):
     return ServiceResult.ok(detail, result.message or "成功")
 
 
+def _attach_source_page(video_data: dict) -> dict:
+    """给详情附上 source_page={url, label}，前端据此显示「在 JavDB 打开」。
+
+    优先用拿平台详情时记下的 source_page_url；老记录没记过时，平台前缀 ID
+    （如 JAVDBz4mMVy）按插件清单 presentation.source_page.url_template 拼出来。
+    本地导入且从没拿到过平台详情的视频没有可靠地址，不给。
+    """
+    if not isinstance(video_data, dict):
+        return video_data
+    video_id = str(video_data.get("id") or "").strip()
+    stored = video_service.sanitize_source_page_url(video_data.get("source_page_url"))
+
+    manifest = None
+    lookup_id = ""
+    try:
+        _platform, lookup_id, manifest = _resolve_video_lookup_context(
+            video_id=video_id,
+            code=str(video_data.get("code") or "").strip(),
+            platform_name=str(video_data.get("platform") or "").strip().lower(),
+        )
+    except Exception:
+        manifest = None
+    page_policy = dict(((getattr(manifest, "presentation", None) or {}).get("source_page")) or {}) if manifest else {}
+    label = str(page_policy.get("label") or getattr(manifest, "name", "") or "").strip() or "来源"
+
+    url = stored
+    if not url and page_policy.get("url_template") and video_id and not video_id.upper().startswith("LOCAL"):
+        original_id = str(lookup_id or "").strip()
+        if original_id and original_id != video_id:
+            try:
+                url = video_service.sanitize_source_page_url(
+                    str(page_policy["url_template"]).format(id=quote(original_id, safe=""))
+                )
+            except Exception:
+                url = ""
+
+    if url:
+        if stored and manifest is None:
+            label = urlparse(url).netloc or label
+        video_data["source_page"] = {"url": url, "label": label}
+    else:
+        video_data.pop("source_page", None)
+    return video_data
+
+
 def _decorate_local_video_payload_dict(video_data: dict) -> dict:
     detail = dict(video_data or {})
     detail = _ensure_preview_video_detail(detail, source="local")
     detail = _attach_video_playback_projection(detail, source="local")
+    detail = _attach_source_page(detail)
     _schedule_local_cover_thumbnail_cache(detail, source="local")
     _schedule_preview_video_local_cache(detail, source="local")
     return detail
@@ -139,7 +185,7 @@ def _get_video_proxy_client():
     """Load a protocol-declared playback proxy client lazily."""
     if not is_third_party_enabled():
         raise RuntimeError(
-            f"third-party integration is disabled in current runtime profile: {get_runtime_profile()}"
+            f"当前运行模式未启用第三方集成: {get_runtime_profile()}"
         )
     return runtime_get_playback_proxy_client(proxy_base_path='/api/v1/video')
 
@@ -153,7 +199,7 @@ def _build_play_sources(code: str):
     """
     if not is_third_party_enabled():
         raise RuntimeError(
-            f"third-party integration is disabled in current runtime profile: {get_runtime_profile()}"
+            f"当前运行模式未启用第三方集成: {get_runtime_profile()}"
         )
 
     all_sources = []
@@ -574,6 +620,8 @@ def _resolve_remote_video_sources(video_id: str, video: dict, *, remote_provider
                 return ServiceResult.error("在线播放源加载失败")
 
     if not provider_groups:
+        if not _has_remote_play_provider():
+            return ServiceResult.error("这部视频还没有可播放的正片：没有本地文件，也没有装在线播放源插件")
         return ServiceResult.error("远程播放源不可用")
 
     if requested_provider:
@@ -621,7 +669,7 @@ def _resolve_third_party_play_urls(
         if not is_third_party_enabled():
             return error_response(
                 503,
-                f"third-party integration is disabled in current runtime profile: {get_runtime_profile()}",
+                f"当前运行模式未启用第三方集成: {get_runtime_profile()}",
             )
 
         provider_groups = []
@@ -775,11 +823,11 @@ def refresh_local_video_metadata():
         result = video_service.refresh_local_video_metadata(video_id)
         if result.success:
             payload = _decorate_local_video_payload_dict(result.data or {}) if isinstance(result.data, dict) else result.data
-            return success_response(payload, result.message or "LOCAL 视频详情已更新")
+            return success_response(payload, result.message or "本地视频详情已更新")
         return error_response(400, result.message or "LOCAL 视频详情更新失败")
     except Exception as e:
         error_logger.error(f"refresh local video metadata api failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-metadata/refresh/batch', methods=['POST'])
@@ -793,7 +841,7 @@ def refresh_local_video_metadata_batch():
             if str(item or "").strip()
         ]
         if not video_ids:
-            return error_response(400, "missing parameter: video_ids")
+            return error_response(400, "缺少参数: video_ids")
 
         from infrastructure.task_manager import task_manager
 
@@ -812,7 +860,7 @@ def refresh_local_video_metadata_batch():
         return error_response(400, str(e))
     except Exception as e:
         error_logger.error(f"create batch local video metadata task failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-thumbnails/generate', methods=['POST'])
@@ -830,7 +878,7 @@ def generate_local_video_thumbnails():
         return error_response(400, result.message or "生成缩略图失败")
     except Exception as e:
         error_logger.error(f"generate local video thumbnails api failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-thumbnails/generate/batch', methods=['POST'])
@@ -843,7 +891,7 @@ def generate_local_video_thumbnails_batch():
             if str(item or "").strip()
         ]
         if not video_ids:
-            return error_response(400, "missing parameter: video_ids")
+            return error_response(400, "缺少参数: video_ids")
 
         from infrastructure.task_manager import task_manager
 
@@ -862,7 +910,7 @@ def generate_local_video_thumbnails_batch():
         return error_response(400, str(e))
     except Exception as e:
         error_logger.error(f"create batch local video thumbnail task failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-thumbnails/cover', methods=['PUT'])
@@ -885,7 +933,7 @@ def select_local_thumbnail_cover():
         return error_response(400, result.message or "设置封面失败")
     except Exception as e:
         error_logger.error(f"select local thumbnail cover api failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/search', methods=['GET'])
@@ -1166,7 +1214,7 @@ def local_import_from_path():
         import_mode = str(data.get('import_mode') or '').strip()
         grouping_mode = str(data.get('grouping_mode') or '').strip()
         if not source_path:
-            return error_response(400, "missing parameter: source_path")
+            return error_response(400, "缺少参数: source_path")
 
         result = video_service.import_local_videos_from_path(
             source_path,
@@ -1178,7 +1226,7 @@ def local_import_from_path():
         return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"local video import from path failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-episodes/merge', methods=['POST'])
@@ -1189,14 +1237,14 @@ def merge_local_video_episodes():
         target_id = str(data.get('target_id') or '').strip()
         source_ids = data.get('source_ids') or []
         if not target_id or not isinstance(source_ids, list):
-            return error_response(400, "missing parameter: target_id / source_ids")
+            return error_response(400, "缺少参数: target_id / source_ids")
         result = video_service.merge_local_videos(target_id, source_ids)
         if result.success:
             return success_response(result.data, result.message)
         return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"merge local video episodes failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-episodes/remove', methods=['POST'])
@@ -1206,14 +1254,14 @@ def remove_local_video_episode():
         video_id = str(data.get('video_id') or '').strip()
         episode_index = int(data.get('episode_index') or 0)
         if not video_id or episode_index <= 0:
-            return error_response(400, "missing parameter: video_id / episode_index")
+            return error_response(400, "缺少参数: video_id / episode_index")
         result = video_service.remove_local_video_episode(video_id, episode_index)
         if result.success:
             return success_response(result.data, result.message)
         return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"remove local video episode failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-stream/<video_id>', methods=['GET', 'HEAD'])
@@ -1346,7 +1394,7 @@ def edit_video():
     try:
         data = request.json
         if not data or 'video_id' not in data:
-            return error_response(400, "missing parameter: video_id")
+            return error_response(400, "缺少参数: video_id")
 
         video_id = data['video_id']
         meta = {
@@ -1370,7 +1418,7 @@ def edit_video():
             return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"edit video failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/filter', methods=['GET'])
@@ -1700,6 +1748,24 @@ def _build_primary_teledrive_episodes(video_data: dict) -> list[dict]:
     return [item for item in normalized if str(item.get("url") or "").strip()]
 
 
+def _has_remote_play_provider() -> bool:
+    """是否装了能提供在线播放源的插件（playback.proxy.stream / playback.sources.build）。
+
+    JavDB 这类只提供信息、预览和磁力的插件不算；没有这类插件时不再给出「远程」播放入口，
+    免得点了只得到「远程播放源不可用」。
+    """
+    try:
+        if not is_third_party_enabled():
+            return False
+        gateway = get_protocol_gateway()
+        for capability in ("playback.proxy.stream", "playback.sources.build"):
+            if list(gateway.list_manifests(media_type="video", capability=capability)):
+                return True
+    except Exception as e:
+        error_logger.error(f"check remote play provider failed: {e}")
+    return False
+
+
 def _build_remote_playback_group(video_data: dict) -> dict:
     teledrive_episodes = _build_primary_teledrive_episodes(video_data)
     code = str(video_data.get("code") or "").strip()
@@ -1715,7 +1781,7 @@ def _build_remote_playback_group(video_data: dict) -> dict:
             "episodes": teledrive_episodes,
         }
 
-    if code:
+    if code and _has_remote_play_provider():
         return {
             "key": "remote",
             "label": "远程",
@@ -1756,7 +1822,7 @@ def _build_primary_source_groups(video_data: dict) -> list[dict]:
 def _build_primary_playback_summary(video_data: dict, *, source: str = "local") -> dict:
     source_groups = _build_primary_source_groups(video_data)
     default_group = source_groups[0] if source_groups else {}
-    online_available = bool(str(video_data.get("code") or "").strip())
+    online_available = bool(str(video_data.get("code") or "").strip()) and _has_remote_play_provider()
 
     if source_groups:
         return {
@@ -1919,6 +1985,50 @@ def _should_refresh_preview_video_url(url: str) -> bool:
     return False
 
 
+def _fetch_remote_preview_detail(adapter, *, video_id: str, lookup: str, code: str) -> dict:
+    """取远端详情用于刷新预览视频。
+
+    本地导入的视频（LOCAL 前缀）没有平台自己的 ID，直接拿本地 ID 或番号去请求详情页
+    只会 404；这类视频和"更新详情信息"一样按番号搜索，再用搜到的平台 ID 拉详情。
+    平台视频先按平台 ID 取详情，失败或为空时同样退回按番号搜索。
+    """
+    is_local = str(video_id or "").strip().upper().startswith("LOCAL")
+    detail: dict = {}
+    direct_error = None
+    if not is_local and lookup:
+        try:
+            detail = adapter.get_video_detail(lookup) or {}
+        except Exception as e:
+            direct_error = e
+            detail = {}
+    if detail or not code:
+        if not detail and direct_error is not None:
+            raise direct_error
+        return detail
+
+    matched = video_service._search_first_video_detail(adapter, code)
+    detail = (matched or {}).get("detail") if isinstance(matched, dict) else {}
+    if detail:
+        return dict(detail)
+    if direct_error is not None:
+        raise direct_error
+    raise LookupError(f"没有在远端找到番号 {code} 对应的视频")
+
+
+def _remember_source_page(repo, entity, detail) -> None:
+    """拿到平台详情时顺手记下来源页地址（如 JavDB 详情页），详情页据此给出跳转。"""
+    if entity is None or not hasattr(entity, "source_page_url"):
+        return
+    url = video_service.sanitize_source_page_url((detail or {}).get("source_url"))
+    if not url or url == str(entity.source_page_url or ""):
+        return
+    entity.source_page_url = url
+    try:
+        repo.save(entity)
+    except Exception as e:
+        error_logger.error(f"保存来源页地址失败: id={getattr(entity, 'id', '')}, error={e}")
+
+
 def _schedule_preview_video_refresh(video_data: dict, source: str = "local"):
     if not isinstance(video_data, dict):
         return
@@ -1951,14 +2061,19 @@ def _schedule_preview_video_refresh(video_data: dict, source: str = "local"):
 
         try:
             adapter = get_video_adapter(resolved_platform)
-            detail = adapter.get_video_detail(lookup)
-            if not detail and code and hasattr(adapter, "get_video_by_code"):
-                detail = adapter.get_video_by_code(code)
+            detail = _fetch_remote_preview_detail(adapter, video_id=video_id, lookup=lookup, code=code)
 
             recovered_preview = _sanitize_preview_video_value((detail or {}).get("preview_video", ""))
             if not recovered_preview or not video_id:
                 return
 
+            try:
+                worker_repo = video_service._get_repo_by_source(
+                    "preview" if str(source or "").strip().lower() == "preview" else "local"
+                )
+                _remember_source_page(worker_repo, worker_repo.get_by_id(video_id), detail)
+            except Exception as remember_error:
+                app_logger.warning(f"remember source page failed: id={video_id}, error={remember_error}")
             video_service.update_preview_video(video_id, recovered_preview, source=source)
             if _should_auto_download_preview_assets(source):
                 video_service.cache_preview_video_async(video_id, recovered_preview, source=source)
@@ -1993,15 +2108,17 @@ def _refresh_preview_video_now(video_id: str, source: str = "local", force_downl
 
     try:
         adapter = get_video_adapter(platform_name)
-        detail = adapter.get_video_detail(lookup)
-        if not detail and code and hasattr(adapter, "get_video_by_code"):
-            detail = adapter.get_video_by_code(code)
+        detail = _fetch_remote_preview_detail(adapter, video_id=video_id, lookup=lookup, code=code)
     except Exception as e:
         return {"success": False, "message": f"获取平台预览视频失败: {e}"}
 
     refreshed_preview = _sanitize_preview_video_value((detail or {}).get("preview_video", ""))
     if not refreshed_preview:
-        return {"success": False, "message": "未获取到可用预览视频链接"}
+        if (detail or {}).get("preview_video_requires_login"):
+            return {"success": False, "message": "该站点需要登录才能获取预览视频，请在插件配置里填写有效的登录 Cookie"}
+        return {"success": False, "message": "远端没有这部视频的预览片段"}
+
+    _remember_source_page(repo, current_video, detail)
 
     if not video_service.update_preview_video(video_id, refreshed_preview, source=source_key):
         return {"success": False, "message": "回写预览视频链接失败"}
@@ -2046,6 +2163,7 @@ def _refresh_preview_video_now(video_id: str, source: str = "local", force_downl
     latest_data = latest_video.to_dict() if latest_video and hasattr(latest_video, "to_dict") else {}
     latest_data = _ensure_preview_video_detail(latest_data, source=source_key)
     latest_data = _attach_video_playback_projection(latest_data, source=source_key)
+    latest_data = _attach_source_page(latest_data)
     return {
         "success": True,
         "message": "预览视频链接已刷新，后台开始重新下载",
@@ -2141,6 +2259,7 @@ def _decorate_video_recommendation_item(
 
     decorated = _attach_video_playback_projection(decorated, source="preview")
     if include_preview_detail:
+        decorated = _attach_source_page(decorated)
         _schedule_preview_video_local_cache(decorated, source="preview")
     return decorated
 
@@ -2442,7 +2561,7 @@ def _video_platform_health_status_response(platform_name: str):
         return success_response(_get_video_platform_health_status(platform_name))
     except Exception as e:
         error_logger.error(f"检查视频平台配置状态失败 platform={platform_name}: {e}")
-        return error_response(500, "server error")
+        return error_response(500, "服务器内部错误")
 
 
 def _video_taxonomy_tags_response(platform_name: str):
@@ -2460,7 +2579,7 @@ def _video_taxonomy_tags_response(platform_name: str):
         return success_response(dict(payload or {}))
     except Exception as e:
         error_logger.error(f"获取视频平台标签失败 platform={platform_name}: {e}")
-        return error_response(500, "server error")
+        return error_response(500, "服务器内部错误")
 
 
 def _video_tag_search_response(platform_name: str):
@@ -2532,7 +2651,7 @@ def _video_tag_search_response(platform_name: str):
         return error_response(400, str(e))
     except Exception as e:
         error_logger.error(f"视频平台标签搜索失败 platform={platform_name}: {e}")
-        return error_response(500, "server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/third-party/search', methods=['GET'])
@@ -3289,11 +3408,11 @@ def migrate_video_recommendations_to_local():
         data = request.json or {}
         video_ids = data.get('video_ids', [])
         if not isinstance(video_ids, list) or len(video_ids) == 0:
-            return error_response(400, "missing parameter: video_ids")
+            return error_response(400, "缺少参数: video_ids")
 
         normalized_ids = [str(item or "").strip() for item in video_ids if str(item or "").strip()]
         if len(normalized_ids) == 0:
-            return error_response(400, "missing parameter: video_ids")
+            return error_response(400, "缺少参数: video_ids")
 
         from infrastructure.task_manager import task_manager
         task_platform = ""
@@ -3330,7 +3449,7 @@ def migrate_video_recommendations_to_local():
         )
     except Exception as e:
         error_logger.error(f"migrate recommendation videos to local failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/recommendation/edit', methods=['PUT'])
@@ -3951,7 +4070,7 @@ def get_video_play_urls(video_id):
         if not is_third_party_enabled():
             return error_response(
                 503,
-                f"third-party integration is disabled in current runtime profile: {get_runtime_profile()}"
+                f"当前运行模式未启用第三方集成: {get_runtime_profile()}"
             )
 
         remote_result = _resolve_remote_video_sources(video_id, video, remote_provider="")
@@ -4003,13 +4122,29 @@ def _extract_target_url(body_url: str, query_string: str) -> str:
     return target_url
 
 
-def _find_proxy_client_for_url(target_url: str) -> Any:
+def _find_proxy_client_for_url(target_url: str, plugin_hint: str = "") -> Any:
     """Find the matching playback proxy client by URL pattern.
+
+    plugin_hint: 插件改写 m3u8 时会在分片地址上带 ``plugin=<id>``，分片常放在与列表不同的
+    CDN 域名上，按域名匹配不到时由它指定处理插件。
 
     Iterates over all video plugins with playback.proxy.url capability
     and selects the one whose resource_policy match_hosts matches the target URL.
     Falls back to the first available proxy client.
     """
+    hint = str(plugin_hint or "").strip()
+    if hint:
+        try:
+            gateway = get_protocol_gateway()
+            hinted = [
+                m for m in gateway.list_manifests(media_type="video", capability="playback.proxy.url")
+                if str(getattr(m, "plugin_id", "") or "").strip() == hint
+            ]
+            if hinted:
+                return gateway.get_client(hint, proxy_base_path="/api/v1/video")
+        except Exception as e:
+            error_logger.warning(f"[proxy_route] plugin hint {hint} unavailable: {e}")
+
     if not target_url:
         app_logger.info(f"[proxy_route] target_url is empty, using fallback")
         return _get_video_proxy_client()
@@ -4096,7 +4231,7 @@ def proxy_video_request2():
 
         query_string = request.query_string.decode()
         target_url = _extract_target_url(body_url, query_string)
-        proxy_client = _find_proxy_client_for_url(target_url)
+        proxy_client = _find_proxy_client_for_url(target_url, request.args.get('plugin', ''))
 
         proxy_result = proxy_client.proxy_url(
             method=request.method,

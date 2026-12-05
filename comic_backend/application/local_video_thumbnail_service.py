@@ -123,7 +123,7 @@ class FFmpegLocalVideoThumbnailService:
     def __init__(self, ffmpeg_path: str = ""):
         self.ffmpeg_path = str(ffmpeg_path or "").strip() or resolve_ffmpeg_path()
         if not self.ffmpeg_path:
-            raise RuntimeError("ffmpeg executable is not available")
+            raise RuntimeError("找不到 ffmpeg 可执行文件")
 
     def _run(self, args: List[str], allow_non_zero: bool = False) -> subprocess.CompletedProcess:
         completed = subprocess.run(
@@ -156,14 +156,14 @@ class FFmpegLocalVideoThumbnailService:
         )
         match = self.DURATION_PATTERN.search(text)
         if not match:
-            raise RuntimeError("unable to parse video duration from ffmpeg output")
+            raise RuntimeError("无法从 ffmpeg 输出解析视频时长")
 
         hours = int(match.group(1))
         minutes = int(match.group(2))
         seconds = float(match.group(3))
         duration = (hours * 3600) + (minutes * 60) + seconds
         if duration <= 0:
-            raise RuntimeError("video duration must be positive")
+            raise RuntimeError("视频时长必须大于 0")
         return duration
 
     @staticmethod
@@ -202,7 +202,7 @@ class FFmpegLocalVideoThumbnailService:
         ]
         self._run(args)
         if not os.path.isfile(output_path) or os.path.getsize(output_path) <= 0:
-            raise RuntimeError(f"thumbnail was not written: {output_path}")
+            raise RuntimeError(f"缩略图未写入: {output_path}")
 
     def generate_thumbnails(
         self,
@@ -214,7 +214,7 @@ class FFmpegLocalVideoThumbnailService:
     ) -> Dict[str, Any]:
         normalized_video_path = os.path.abspath(str(video_path or "").strip())
         if not os.path.isfile(normalized_video_path):
-            raise RuntimeError("video file does not exist")
+            raise RuntimeError("视频文件不存在")
 
         os.makedirs(output_dir, exist_ok=True)
 

@@ -83,7 +83,7 @@
       </div>
       
       <!-- 封面预览 -->
-      <div v-else class="video-preview" @click="loadPlayUrls">
+      <div v-else class="video-preview" :class="{ 'is-unavailable': !canPlayPrimary }" @click="handleCoverPlayClick">
         <div class="cover-container">
           <van-image 
             v-if="preferredCoverUrl"
@@ -96,11 +96,15 @@
             <span>暂无封面</span>
           </div>
         </div>
-        <div class="play-overlay">
+        <div v-if="canPlayPrimary" class="play-overlay">
           <span class="play-orb">
             <AppIcon name="play" :size="26" :stroke-width="2" />
           </span>
           <span class="play-text">点击播放</span>
+        </div>
+        <div v-else class="play-overlay play-overlay--unavailable">
+          <span class="play-text">暂无可播放的正片</span>
+          <span class="play-subtext">{{ unavailablePlayHint }}</span>
         </div>
       </div>
       </div>
@@ -135,6 +139,17 @@
           <h1 class="video-title">{{ recommendation.title }}</h1>
           <div class="meta-chips">
             <span class="meta-chip meta-chip--mono" :title="'番号 ' + (recommendation.code || '-')">{{ recommendation.code || '-' }}</span>
+            <a
+              v-if="recommendation.source_page?.url"
+              class="meta-chip meta-chip--link"
+              :href="recommendation.source_page.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`在 ${recommendation.source_page.label} 打开：${recommendation.source_page.url}`"
+            >
+              在 {{ recommendation.source_page.label }} 打开
+              <van-icon name="share-o" />
+            </a>
             <span v-if="recommendation.series" class="meta-chip">系列 · {{ recommendation.series }}</span>
           </div>
           <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
@@ -216,7 +231,11 @@
                 v-for="tag in recommendation.tags"
                 :key="tag.id"
                 plain
-                class="tag-item"
+                class="tag-item tag-filter-link"
+                tabindex="0"
+                role="link"
+                :title="`点击筛选「${tag.name}」`"
+                @keydown.enter="filterByTag(tag.id)"
                 :closeable="showTagRemove"
                 @click="filterByTag(tag.id)"
                 @close="handleRemoveTag(tag)"
@@ -561,17 +580,39 @@ const {
 } = useVideoPlayback({
   media: recommendation,
   // 远程源（display.remote / display.teledrive）自带剧集清单，没有番号也能播
-  canLoad: () => {
-    const display = recommendation.value?.display || {}
-    const remotePayload = display.remote && typeof display.remote === 'object'
-      ? display.remote
-      : (display.teledrive && typeof display.teledrive === 'object' ? display.teledrive : null)
-    const remoteEpisodeCount = Array.isArray(remotePayload?.episodes) ? remotePayload.episodes.length : 0
-    return Boolean(recommendation.value?.code) || detailEpisodeList.value.length > 0 || remoteEpisodeCount > 0
-  },
+  canLoad: () => canPlayPrimary.value,
   fetchPlayUrls: (params) => videoRecommendationStore.getPlayUrls(recommendationId.value, params),
   logContext: () => ({ recommendationId: recommendationId.value })
 })
+
+// 远程源（display.remote / display.teledrive）自带剧集清单，没有番号也能播；
+// 只有番号、又没装在线播放源插件时，后端不会给出可用的播放源，这里也不给「点击播放」
+const canPlayPrimary = computed(() => {
+  const display = recommendation.value?.display || {}
+  const remotePayload = display.remote && typeof display.remote === 'object'
+    ? display.remote
+    : (display.teledrive && typeof display.teledrive === 'object' ? display.teledrive : null)
+  const remoteEpisodeCount = Array.isArray(remotePayload?.episodes) ? remotePayload.episodes.length : 0
+  return primarySourceGroups.value.length > 0 || detailEpisodeList.value.length > 0 || remoteEpisodeCount > 0
+})
+const unavailablePlayHint = computed(() => (
+  Array.isArray(recommendation.value?.magnets) && recommendation.value.magnets.length
+    ? '可先导入本地库，再用下方磁力下载并通过本地导入把文件挂上来'
+    : '这里只有信息和预览片段，需要导入视频文件后才能播放正片'
+))
+
+function handleCoverPlayClick() {
+  if (canPlayPrimary.value) {
+    loadPlayUrls()
+    return
+  }
+  const magnets = document.querySelector('.magnets-section')
+  if (magnets) {
+    magnets.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  } else {
+    showToast(unavailablePlayHint.value)
+  }
+}
 
 // 播放器：断点续播的键（视频 + 集数）与上一集 / 下一集
 const playerStorageKey = computed(() => `video-rec:${recommendationId.value}:${currentEpisodeIndex.value || 1}`)

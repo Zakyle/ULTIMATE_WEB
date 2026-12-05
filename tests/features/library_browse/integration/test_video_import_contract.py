@@ -689,8 +689,8 @@ def test_teledrive_migrated_local_video_play_urls_normalize_media_episodes_to_lo
         assert primary.get("mode") == "local"
         assert primary.get("default_source_key") == "local"
         source_groups = primary.get("source_groups") or []
-        assert [item.get("key") for item in source_groups] == ["local", "remote"]
-        assert source_groups[1].get("mode") == "online"
+        # 没有在线播放源插件时只保留本地源，不再附带一个点了必失败的「远程」源
+        assert [item.get("key") for item in source_groups] == ["local"]
         assert [item.get("name") for item in (primary.get("episodes") or [])] == ["ep-1.mp4", "ep-2.mp4"]
         assert preview.get("available") is False
 

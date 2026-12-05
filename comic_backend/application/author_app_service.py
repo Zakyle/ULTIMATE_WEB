@@ -1,4 +1,4 @@
-from typing import List, Dict, Set
+from typing import Any, List, Dict, Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import requests
@@ -20,7 +20,7 @@ from protocol.platform_meta import split_prefixed_id
 
 
 class AuthorAppService(BaseCreatorAppService):
-    _third_party_disabled_message: str = "third-party integration is disabled in current runtime profile"
+    _third_party_disabled_message: str = "当前运行模式未启用第三方集成"
     _entity_name: str = "作者"
     _content_type: ContentType = ContentType.COMIC
     
@@ -154,6 +154,47 @@ class AuthorAppService(BaseCreatorAppService):
             "page": page
         }
     
+    def _library_presence_repos(self):
+        return [
+            (self._comic_repo, "local"),
+            (self._recommendation_repo, "preview"),
+        ]
+
+    @staticmethod
+    def _manifest_presence_scope(manifest, fallback: str = "") -> str:
+        plugin_id = str(getattr(manifest, "plugin_id", "") or "").strip().lower() if manifest is not None else ""
+        return plugin_id or str(fallback or "").strip().lower()
+
+    def _entity_presence_keys(self, entity) -> List[str]:
+        keys = super()._entity_presence_keys(entity)
+        raw_id = str(getattr(entity, "id", "") or "").strip()
+        if raw_id and not raw_id.upper().startswith("LOCAL"):
+            try:
+                platform, original_id, manifest = split_prefixed_id(raw_id, media_type="comic")
+            except Exception:
+                platform, original_id, manifest = "", "", None
+            original_id = str(original_id or "").strip()
+            scope = self._manifest_presence_scope(manifest, platform)
+            if original_id and original_id != raw_id and scope:
+                keys.append(f"pid:{scope}:{original_id}")
+        return keys
+
+    def _work_presence_keys(self, work: Dict[str, Any]) -> List[str]:
+        keys = super()._work_presence_keys(work)
+        work_id = str((work or {}).get("id", "") or "").strip()
+        platform = str((work or {}).get("platform", "") or "").strip()
+        if work_id and platform:
+            try:
+                from protocol.platform_meta import resolve_platform_manifest
+
+                manifest = resolve_platform_manifest(platform, media_type="comic")
+            except Exception:
+                manifest = None
+            scope = self._manifest_presence_scope(manifest, platform)
+            if scope:
+                keys.append(f"pid:{scope}:{work_id}")
+        return keys
+
     def _get_existing_content_ids(self) -> Set[str]:
         """获取已存在的漫画ID集合"""
         def _normalize_existing_id(raw_id: str) -> str:
@@ -287,31 +328,29 @@ class AuthorAppService(BaseCreatorAppService):
                     latest_work_id = latest_work.get("id", "")
                     latest_work_title = latest_work.get("title", "")
                     
-                    cached_latest_id = None
-                    if cached_works:
-                        first_cached = cached_works[0] if isinstance(cached_works, list) and cached_works else None
-                        if first_cached:
-                            cached_latest_id = first_cached.get("id", "")
-                    
-                    has_update = cached_latest_id is None or cached_latest_id != latest_work_id
-                    new_count = 0
-                    
-                    if has_update:
-                        new_count = 1
-                        works_for_cache = works[:20]
-                        self._cache_manager.set_persistent(cache_key, works_for_cache, self._get_cache_key_prefix())
-                    
+                    baseline_id = ""
+                    if isinstance(cached_works, list) and cached_works and isinstance(cached_works[0], dict):
+                        baseline_id = str(cached_works[0].get("id", "") or "")
+                    if not baseline_id:
+                        baseline_id = str(author.last_work_id or "")
+                    fresh_works = self._collect_new_works(works, baseline_id)
+                    new_count = len(fresh_works)
+                    has_update = new_count > 0
+                    if has_update or not cached_works:
+                        self._reset_works_cache(cache_key, works)
+
+                    # 未读数累加：上次检查出的新作品还没看时，再次检查不能把它清零
                     author.update_check_info(
                         latest_work_id,
                         latest_work_title,
-                        new_count
+                        int(author.new_work_count or 0) + new_count,
                     )
                     authors_to_save.append(author)
                     
                     if has_update:
                         updated_authors.append({
                             "author": author.to_dict(),
-                            "new_works": [latest_work]
+                            "new_works": fresh_works[:20]
                         })
                         total_new_works += new_count
                         

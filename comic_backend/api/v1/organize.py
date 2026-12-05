@@ -33,7 +33,7 @@ def get_organize_options():
         return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"Get organize options failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @organize_bp.route("/run", methods=["POST"])
@@ -43,7 +43,7 @@ def run_organize_action():
         mode = payload.get("mode", "comic")
         action = payload.get("action", "")
         if not action:
-            return error_response(400, "missing parameter: action")
+            return error_response(400, "缺少参数: action")
 
         result = organize_service.run(mode, action)
         if result.success:
@@ -51,4 +51,4 @@ def run_organize_action():
         return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"Run organize action failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")

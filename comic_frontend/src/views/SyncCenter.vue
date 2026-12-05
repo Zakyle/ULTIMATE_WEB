@@ -685,7 +685,7 @@ async function connectPeer() {
     await loadPeers()
   } catch (error) {
     console.error('[SyncCenter] connectPeer failed:', error)
-    appendLog(`连接失败: ${error?.message || error || 'unknown error'}`)
+    appendLog(`连接失败: ${error?.message || error || '未知错误'}`)
     showFailToast(error?.message || '连接失败')
   } finally {
     connectingPeer.value = false

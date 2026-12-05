@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import os
 import threading
 import time
@@ -38,6 +40,7 @@ _usage_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 def invalidate_storage_usage_cache() -> None:
     with _usage_cache_lock:
         _usage_cache.clear()
+        _source_usage_cache.clear()
 
 
 def format_storage_size(size_bytes: int) -> str:
@@ -204,6 +207,37 @@ def _calculate_path_usage(abs_path: str) -> Dict[str, Any]:
         "is_symlink": False,
         "excluded_reason": "contains_symlink" if skipped_symlink else "",
     }
+
+
+_SOURCE_USAGE_CACHE_TTL_SECONDS = 300.0
+_source_usage_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+
+def get_source_path_usage(abs_path: str) -> Dict[str, Any]:
+    """统计 data 目录之外的真实来源（软引用漫画的原文件夹 / 压缩包）。
+
+    只用于详情页展示“原文件有多大”，不计入存储概览，也不会被清理。
+    不跟随软连接；结果缓存 5 分钟，避免反复扫描外部大目录。
+    """
+    path = str(abs_path or "").strip()
+    if not path:
+        return _empty_usage("missing")
+    try:
+        normalized = os.path.abspath(os.path.expandvars(os.path.expanduser(path)))
+    except Exception:
+        return _empty_usage("invalid_path")
+
+    now = time.monotonic()
+    cache_key = os.path.normcase(normalized)
+    with _usage_cache_lock:
+        cached = _source_usage_cache.get(cache_key)
+        if cached and (now - cached[0]) <= _SOURCE_USAGE_CACHE_TTL_SECONDS:
+            return dict(cached[1])
+
+    usage = _calculate_path_usage(normalized)
+    with _usage_cache_lock:
+        _source_usage_cache[cache_key] = (now, dict(usage))
+    return usage
 
 
 def _payload_from_item(item: Any) -> Dict[str, Any]:
@@ -418,6 +452,220 @@ def _video_preview_paths(payload: Dict[str, Any]) -> Tuple[List[str], str]:
     return paths, path_kind
 
 
+_PREVIEW_FILE_NAMES = {f"preview{ext}" for ext in (".mp4", ".webm", ".mov", ".m4v", ".m3u8")}
+
+
+def _is_inside(root: str, candidate: str) -> bool:
+    try:
+        root_abs = os.path.normcase(os.path.abspath(root))
+        cand_abs = os.path.normcase(os.path.abspath(candidate))
+        return cand_abs != root_abs and os.path.commonpath([root_abs, cand_abs]) == root_abs
+    except Exception:
+        return False
+
+
+def preview_asset_path_from_url(preview_url: str, *, allowed_root: str) -> str:
+    """把 preview_video_local 映射成可删除的预览资源：HLS 目录或单个 preview.* 文件。"""
+    abs_path = _resolve_data_candidate(preview_url)
+    if not abs_path or not _is_inside(allowed_root, abs_path):
+        return ""
+    parent = os.path.dirname(abs_path)
+    if os.path.basename(parent).lower() == "hls" and _is_inside(allowed_root, parent):
+        return parent
+    if os.path.basename(abs_path).lower() in _PREVIEW_FILE_NAMES:
+        return abs_path
+    return ""
+
+
+def _protected_video_files(videos: Sequence[Any]) -> set:
+    protected = set()
+    for video in videos or []:
+        payload = _payload_from_item(video)
+        for field_name in ("local_video_path", "local_source_path"):
+            candidate = _resolve_data_candidate(payload.get(field_name))
+            if candidate:
+                protected.add(os.path.normcase(os.path.abspath(candidate)))
+    return protected
+
+
+def collect_local_video_preview_assets(videos: Sequence[Any]) -> List[str]:
+    """本地库视频的预览片段：记录里引用的 + 素材目录下遗留的 hls/ 与 preview.*。"""
+    root = str(VIDEO_DIR)
+    protected = _protected_video_files(videos)
+    found: List[str] = []
+
+    def add(path: str) -> None:
+        if not path or not os.path.exists(path) or os.path.islink(path):
+            return
+        if os.path.normcase(os.path.abspath(path)) in protected:
+            return
+        found.append(os.path.abspath(path))
+
+    for video in videos or []:
+        payload = _payload_from_item(video)
+        add(preview_asset_path_from_url(payload.get("preview_video_local"), allowed_root=root))
+
+    # 下载失败 / 记录被重置后遗留在 video/<平台>/<素材目录>/ 下的预览资源
+    if os.path.isdir(root):
+        try:
+            platform_dirs = [entry for entry in os.scandir(root) if entry.is_dir(follow_symlinks=False)]
+        except OSError:
+            platform_dirs = []
+        for platform_entry in platform_dirs:
+            try:
+                asset_dirs = [entry for entry in os.scandir(platform_entry.path) if entry.is_dir(follow_symlinks=False)]
+            except OSError:
+                continue
+            for asset_entry in asset_dirs:
+                try:
+                    children = list(os.scandir(asset_entry.path))
+                except OSError:
+                    continue
+                for child in children:
+                    name = child.name.lower()
+                    if name == "hls" and child.is_dir(follow_symlinks=False):
+                        add(child.path)
+                    elif name in _PREVIEW_FILE_NAMES and child.is_file(follow_symlinks=False):
+                        add(child.path)
+    return _dedupe_parent_paths(found)
+
+
+def _remove_path(path: str) -> None:
+    import shutil
+
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    elif os.path.isfile(path):
+        os.remove(path)
+
+
+def _video_repo_factory():
+    return VideoJsonRepository()
+
+
+def clear_local_video_previews() -> Dict[str, Any]:
+    """删除本地库视频的预览片段，并清空对应记录的 preview_video_local。
+
+    只动 hls/ 目录和 preview.* 文件，不碰封面、截图、视频源文件。
+    """
+    repo = _video_repo_factory()
+    videos = [item for item in repo.get_all() if not bool(getattr(item, "is_deleted", False))]
+    assets = collect_local_video_preview_assets(videos)
+    usage = _combine_path_usage(assets, fallback_reason="")
+
+    for path in assets:
+        try:
+            _remove_path(path)
+        except Exception as exc:
+            error_logger.error(f"删除本地预览片段失败: {path}, error={exc}")
+
+    reset_count = 0
+    for video in videos:
+        if not str(getattr(video, "preview_video_local", "") or "").strip():
+            continue
+        video.preview_video_local = ""
+        if repo.save(video):
+            reset_count += 1
+
+    invalidate_storage_usage_cache()
+    return {
+        "deleted_file_count": int(usage.get("file_count") or 0),
+        "freed_size_bytes": int(usage.get("size_bytes") or 0),
+        "removed_asset_count": len(assets),
+        "reset_video_count": reset_count,
+    }
+
+
+def _decode_softref_locator(locator: str) -> Dict[str, Any]:
+    raw = str(locator or "").strip()
+    if not raw.startswith("softref://"):
+        return {}
+    encoded = raw[len("softref://"):]
+    if not encoded:
+        return {}
+    try:
+        padding = "=" * ((4 - len(encoded) % 4) % 4)
+        payload = json.loads(base64.urlsafe_b64decode((encoded + padding).encode("ascii")).decode("utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+
+
+def _external_abs_path(raw_path: Any) -> str:
+    """只接受 data 目录之外、真实存在的绝对路径（软连接的原文件 / 原目录 / 压缩包）。"""
+    value = str(raw_path or "").strip()
+    if not value or value.startswith(("softref://", "http://", "https://", "/media/", "/static/")):
+        return ""
+    try:
+        candidate = os.path.abspath(os.path.expandvars(os.path.expanduser(value)))
+    except Exception:
+        return ""
+    if not os.path.isabs(value) or _is_inside_data_dir(candidate):
+        return ""
+    return candidate if os.path.exists(candidate) else ""
+
+
+def comic_soft_ref_source_paths(payload: Dict[str, Any]) -> List[str]:
+    if str(payload.get("storage_mode") or "").strip().lower() != "soft_ref":
+        return []
+    locator = str(payload.get("soft_ref_locator") or payload.get("import_source") or "").strip()
+    decoded = _decode_softref_locator(locator)
+    if str(decoded.get("kind", "")).strip().lower() == "archive_dir":
+        archive_path = _external_abs_path(decoded.get("top_archive_path"))
+        if archive_path:
+            return [archive_path]
+    for candidate in (payload.get("import_source"), locator):
+        path = _external_abs_path(candidate)
+        if path:
+            return [path]
+    return []
+
+
+def video_soft_ref_source_paths(payload: Dict[str, Any]) -> List[str]:
+    paths: List[str] = []
+    display = payload.get("display") if isinstance(payload.get("display"), dict) else {}
+    for episode in display.get("local_episodes") or []:
+        if isinstance(episode, dict):
+            paths.append(_external_abs_path(episode.get("source_path")))
+    paths.append(_external_abs_path(payload.get("local_source_path")))
+    return [path for path in paths if path]
+
+
+def _dedupe_external_paths(paths: Iterable[str]) -> List[str]:
+    unique: Dict[str, str] = {}
+    for path in paths or []:
+        if path:
+            unique.setdefault(os.path.normcase(os.path.abspath(path)), os.path.abspath(path))
+    ordered = sorted(unique.values(), key=lambda item: len(os.path.normcase(item)))
+    kept: List[str] = []
+    for candidate in ordered:
+        key = os.path.normcase(candidate)
+        if any(os.path.commonpath([os.path.normcase(root), key]) == os.path.normcase(root) for root in kept if _same_drive(root, candidate)):
+            continue
+        kept.append(candidate)
+    return kept
+
+
+def _same_drive(a: str, b: str) -> bool:
+    return os.path.splitdrive(os.path.abspath(a))[0].lower() == os.path.splitdrive(os.path.abspath(b))[0].lower()
+
+
+def soft_ref_usage(paths: Iterable[str]) -> Dict[str, Any]:
+    total_size = 0
+    total_files = 0
+    for path in _dedupe_external_paths(paths):
+        usage = get_source_path_usage(path)
+        total_size += int(usage.get("size_bytes") or 0)
+        total_files += int(usage.get("file_count") or 0)
+    return {"size_bytes": total_size, "file_count": total_files, "is_symlink": False, "excluded_reason": ""}
+
+
+def item_soft_ref_paths(payload: Dict[str, Any], content_type: str) -> List[str]:
+    if str(content_type or "").strip().lower() == "comic":
+        return comic_soft_ref_source_paths(payload)
+    return video_soft_ref_source_paths(payload)
+
+
 def _has_external_source(payload: Dict[str, Any]) -> bool:
     for field_name in ("local_source_path", "import_source"):
         raw_value = str(payload.get(field_name) or "").strip()
@@ -517,6 +765,67 @@ def _module_payload(
         "clearable": bool(cache_type),
         "excluded_reason": str(usage.get("excluded_reason") or ""),
     }
+
+
+def _usage_module_payload(
+    *,
+    key: str,
+    label: str,
+    description: str,
+    usage: Dict[str, Any],
+    color: str,
+    cache_type: str = "",
+) -> Dict[str, Any]:
+    size_bytes = int(usage.get("size_bytes") or 0)
+    return {
+        "key": key,
+        "label": label,
+        "description": description,
+        "size_bytes": size_bytes,
+        "size_label": format_storage_size(size_bytes),
+        "file_count": int(usage.get("file_count") or 0),
+        "color": color,
+        "cache_type": cache_type,
+        "clearable": bool(cache_type),
+        "excluded_reason": str(usage.get("excluded_reason") or ""),
+    }
+
+
+def _with_link_breakdown(module: Dict[str, Any], soft_usage: Dict[str, Any], *, hard_hint: str) -> Dict[str, Any]:
+    hard_bytes = int(module.get("size_bytes") or 0)
+    hard_files = int(module.get("file_count") or 0)
+    soft_bytes = int(soft_usage.get("size_bytes") or 0)
+    soft_files = int(soft_usage.get("file_count") or 0)
+    module["size_bytes"] = hard_bytes + soft_bytes
+    module["size_label"] = format_storage_size(hard_bytes + soft_bytes)
+    module["file_count"] = hard_files + soft_files
+    module["breakdown"] = [
+        {
+            "key": "hard_link",
+            "label": "硬链接",
+            "hint": hard_hint,
+            "size_bytes": hard_bytes,
+            "size_label": format_storage_size(hard_bytes),
+            "file_count": hard_files,
+        },
+        {
+            "key": "soft_link",
+            "label": "软连接",
+            "hint": "文件保留在原位置，不占 data 目录",
+            "size_bytes": soft_bytes,
+            "size_label": format_storage_size(soft_bytes),
+            "file_count": soft_files,
+        },
+    ]
+    return module
+
+
+def _subtract_usage(module: Dict[str, Any], usage: Dict[str, Any]) -> Dict[str, Any]:
+    size_bytes = max(0, int(module.get("size_bytes") or 0) - int(usage.get("size_bytes") or 0))
+    module["size_bytes"] = size_bytes
+    module["size_label"] = format_storage_size(size_bytes)
+    module["file_count"] = max(0, int(module.get("file_count") or 0) - int(usage.get("file_count") or 0))
+    return module
 
 
 def _is_path_covered(candidate: str, roots: Sequence[str]) -> bool:
@@ -627,6 +936,20 @@ def _build_ranked_items(
     limit: int,
 ) -> List[Dict[str, Any]]:
     annotated = list(annotate_content_storage_usage(list(items or []), content_type=content_type, source=source))
+    if source == "local":
+        for item in annotated:
+            payload = _payload_from_item(item)
+            soft_paths = item_soft_ref_paths(payload, content_type)
+            if not soft_paths:
+                continue
+            soft = soft_ref_usage(soft_paths)
+            data_size = int(payload.get("storage_size_bytes") or 0)
+            data_files = int(payload.get("storage_file_count") or 0)
+            _apply_storage_fields(item, {
+                "storage_size_bytes": data_size + int(soft["size_bytes"]),
+                "storage_file_count": data_files + int(soft["file_count"]),
+                "storage_is_soft_ref": True,
+            })
     ranked = sorted(
         annotated,
         key=lambda item: int(_payload_from_item(item).get("storage_size_bytes") or 0),
@@ -661,6 +984,14 @@ def _safe_repo_items(factory) -> List[Any]:
     except Exception as exc:
         error_logger.error(f"读取存储概览数据失败: {exc}")
         return []
+
+
+def _load_local_comic_items() -> List[Any]:
+    return _safe_repo_items(ComicJsonRepository)
+
+
+def _load_local_video_items() -> List[Any]:
+    return _safe_repo_items(VideoJsonRepository)
 
 
 def _load_storage_overview_items() -> Tuple[List[Any], List[Any], List[Any], List[Any]]:
@@ -708,20 +1039,51 @@ def build_storage_ranking(category: str, limit: int = 12) -> Dict[str, Any]:
 
 
 def build_storage_overview() -> Dict[str, Any]:
+    local_comic_items = _load_local_comic_items()
+    local_video_items = _load_local_video_items()
+    local_preview_usage = _combine_path_usage(
+        collect_local_video_preview_assets(local_video_items),
+        fallback_reason="",
+    )
+    comic_soft_usage = soft_ref_usage(
+        path for item in local_comic_items for path in comic_soft_ref_source_paths(_payload_from_item(item))
+    )
+    video_soft_usage = soft_ref_usage(
+        path for item in local_video_items for path in video_soft_ref_source_paths(_payload_from_item(item))
+    )
     modules = [
-        _module_payload(
-            key="local_comics",
-            label="本地漫画",
-            description="data/comic 内的漫画图片与章节文件，跳过软连接目标",
-            paths=[COMIC_DIR],
-            color="#59a0ff",
+        _with_link_breakdown(
+            _module_payload(
+                key="local_comics",
+                label="本地漫画",
+                description="硬链接（已移进 data/comic）+ 软连接（文件保留在原位置）",
+                paths=[COMIC_DIR],
+                color="#59a0ff",
+            ),
+            comic_soft_usage,
+            hard_hint="已移进 data/comic",
         ),
-        _module_payload(
-            key="local_videos",
-            label="本地视频",
-            description="data/video 内的视频源文件、截图和本地预览资源",
-            paths=[VIDEO_DIR],
-            color="#00a875",
+        _with_link_breakdown(
+            _subtract_usage(
+                _module_payload(
+                    key="local_videos",
+                    label="本地视频",
+                    description="硬链接（已移进 data/video，含封面截图）+ 软连接（文件保留在原位置）；预览片段单独统计",
+                    paths=[VIDEO_DIR],
+                    color="#00a875",
+                ),
+                local_preview_usage,
+            ),
+            video_soft_usage,
+            hard_hint="已移进 data/video，含封面和截图",
+        ),
+        _usage_module_payload(
+            key="local_video_previews",
+            label="本地视频预览片段",
+            description="本地库视频下载的预览片段（HLS），可清理，之后在详情页点“更新预览视频”会重新下载",
+            usage=local_preview_usage,
+            color="#2bb3a6",
+            cache_type="local_video_preview",
         ),
         _module_payload(
             key="comic_preview_cache",
@@ -770,6 +1132,8 @@ def build_storage_overview() -> Dict[str, Any]:
     unknown_usage = _combine_path_usage(_unknown_data_root_paths(covered_roots), fallback_reason="")
     module_total = sum(int(module.get("size_bytes") or 0) for module in modules)
     module_file_count = sum(int(module.get("file_count") or 0) for module in modules)
+    soft_total = int(comic_soft_usage["size_bytes"]) + int(video_soft_usage["size_bytes"])
+    soft_file_count = int(comic_soft_usage["file_count"]) + int(video_soft_usage["file_count"])
     other_size = int(unknown_usage.get("size_bytes") or 0)
     other_file_count = int(unknown_usage.get("file_count") or 0)
     total_size = module_total + other_size
@@ -790,16 +1154,22 @@ def build_storage_overview() -> Dict[str, Any]:
             }
         )
 
+    data_size = total_size - soft_total
     return {
         "total": {
             "size_bytes": total_size,
             "size_label": format_storage_size(total_size),
             "file_count": total_file_count,
+            "data_size_bytes": data_size,
+            "data_size_label": format_storage_size(data_size),
+            "soft_ref_size_bytes": soft_total,
+            "soft_ref_size_label": format_storage_size(soft_total),
+            "soft_ref_file_count": soft_file_count,
         },
         "modules": modules,
         "rankings": {},
         "notes": [
-            "统计只计算 data 目录内的真实文件；软连接及其目标文件不会计入。",
-            "缓存模块可以清理，本地漫画/视频模块只提供查看和排序，不会删除真实媒体文件。",
+            "本地漫画/视频分“硬链接”（文件已移进 data 目录）和“软连接”（文件保留在原位置）两部分统计，总量包含两者。",
+            "软连接的原文件不在 data 目录里，存储管理只统计、不会删除；缓存模块可以清理。",
         ],
     }

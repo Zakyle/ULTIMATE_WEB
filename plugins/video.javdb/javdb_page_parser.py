@@ -307,6 +307,18 @@ def parse_detail(html: str, base_url: str, video_id: str = "", final_url: str = 
 
     preview_node = soup.select_one("#preview-video source") or soup.select_one("video#preview-video")
     preview_video = _abs(str(preview_node.get("src") or "") if preview_node is not None else "", base_url)
+    # 新版页面不再直接给 m3u8：<video data-url="/v/{id}/preview_url">，点击时才去取带签名的链接
+    preview_endpoint = ""
+    if not preview_video:
+        lazy_node = (
+            soup.select_one("video[data-movie-detail-target='previewVideo'][data-url]")
+            or soup.select_one("video[data-url*='preview']")
+        )
+        if lazy_node is not None:
+            preview_endpoint = _abs(str(lazy_node.get("data-url") or ""), base_url)
+    # 未登录时 JavDB 只给一个跳登录页的占位链接，既没有 m3u8 也没有取链接的接口
+    login_gate = soup.select_one("a.preview-video-container[data-auth-open], a.preview-video-container[href*='/login']")
+    preview_requires_login = bool(not preview_video and not preview_endpoint and login_gate is not None)
 
     rating = float(fields.get("rating") or 0.0)
     display_title = f"{code} {title}".strip() if code and title and not title.upper().startswith(code.upper()) else (title or code)
@@ -332,6 +344,8 @@ def parse_detail(html: str, base_url: str, video_id: str = "", final_url: str = 
         "actor_refs": actors,
         "thumbnail_images": thumbnails,
         "preview_video": preview_video,
+        "preview_video_endpoint": preview_endpoint,
+        "preview_video_requires_login": preview_requires_login,
         "magnets": _parse_magnets(soup, base_url),
         "platform": PLATFORM,
         "host_id": f"{HOST_ID_PREFIX}{video_id}" if video_id else "",

@@ -129,7 +129,7 @@ class DirectionalSyncService:
             "status": "queued",
             "stage": "queued",
             "progress": 0,
-            "message": "task queued",
+            "message": "任务已加入队列",
             "extra": dict(extra or {}),
             "result": None,
             "error": None,
@@ -142,7 +142,7 @@ class DirectionalSyncService:
     def _enqueue_task(self, task: Dict[str, Any], target: Callable[[str], None]) -> Dict[str, Any]:
         task_id = str((task or {}).get("task_id") or "").strip()
         if not task_id:
-            raise ValueError("task_id is required")
+            raise ValueError("缺少参数: task_id")
 
         with self._TASK_LOCK:
             self._TASKS[task_id] = task
@@ -240,7 +240,7 @@ class DirectionalSyncService:
     def start_directional_task(self, peer_id: str, direction: str) -> Dict[str, Any]:
         direction_key = str(direction or "").strip().lower()
         if direction_key not in {"push", "pull"}:
-            raise ValueError("direction must be push or pull")
+            raise ValueError("direction 只能是 push 或 pull")
         self._peer_or_raise(str(peer_id or "").strip())
 
         task = self._create_task_record(peer_id=peer_id, direction=direction_key, task_kind="directional")
@@ -251,7 +251,7 @@ class DirectionalSyncService:
         list_key = str(list_id or "").strip()
         direction_key = str(direction or "").strip().lower() or "push"
         if direction_key not in {"push", "pull"}:
-            raise ValueError("direction must be push or pull")
+            raise ValueError("direction 只能是 push 或 pull")
         self._peer_or_raise(peer_key)
         list_row = (
             self._get_list_scope_row_or_raise(list_key)
@@ -363,7 +363,7 @@ class DirectionalSyncService:
             status="running",
             stage="starting",
             progress=1,
-            message="list scope push started",
+            message="清单推送已开始",
             started_at=now_iso,
         )
         self._start_task_timing(task_id, "list_scope:push")
@@ -389,7 +389,7 @@ class DirectionalSyncService:
                 status="completed",
                 stage="completed",
                 progress=100,
-                message=f"list scope push completed: {list_name or list_id}",
+                message=f"清单推送完成: {list_name or list_id}",
                 result=result,
                 finished_at=_iso(_utc_now()),
             )
@@ -425,7 +425,7 @@ class DirectionalSyncService:
             status="running",
             stage="starting",
             progress=1,
-            message="list scope pull started",
+            message="清单拉取已开始",
             started_at=now_iso,
         )
         self._start_task_timing(task_id, "list_scope:pull")
@@ -448,7 +448,7 @@ class DirectionalSyncService:
                 status="completed",
                 stage="completed",
                 progress=100,
-                message=f"list scope pull completed: {list_name or list_id}",
+                message=f"清单拉取完成: {list_name or list_id}",
                 result=result,
                 finished_at=_iso(_utc_now()),
             )
@@ -624,9 +624,9 @@ class DirectionalSyncService:
         local_space_mode = self._current_space_mode()
         requested_remote_space_mode = self._normalize_space_mode(payload.get("remote_space_mode"), local_space_mode)
         if not remote_base:
-            raise ValueError("remote_base_url is required")
+            raise ValueError("缺少参数: remote_base_url")
         if not pairing_code:
-            raise ValueError("pairing_code is required")
+            raise ValueError("缺少参数: pairing_code")
 
         store = self._load_store()
         claim_payload = {
@@ -652,7 +652,7 @@ class DirectionalSyncService:
         peer_name = str(data.get("peer_name", "")).strip() or remote_base
         remote_space_mode = self._normalize_space_mode(data.get("space_mode"), requested_remote_space_mode)
         if not peer_id or not token:
-            raise RuntimeError("pairing response invalid")
+            raise RuntimeError("配对响应无效")
 
         now_iso = _iso(_utc_now())
         peer = store["peers"].get(peer_id, {})
@@ -899,7 +899,7 @@ class DirectionalSyncService:
         headers = {"X-Sync-Token": str(peer.get("auth_token", ""))}
         direction_key = str(direction or "").strip().lower()
         if direction_key not in {"push", "pull"}:
-            raise ValueError("direction must be push or pull")
+            raise ValueError("direction 只能是 push 或 pull")
 
         if direction_key == "push":
             remote_inv = self._request_json(
@@ -941,7 +941,7 @@ class DirectionalSyncService:
                     "file_count": 0,
                     "total_bytes": 0,
                     "total_mb": 0.0,
-                    "message": asset_message or "remote assets inventory endpoint not available",
+                    "message": asset_message or "远端不支持资源清单接口",
                 }
             return {
                 "direction": "push",
@@ -992,7 +992,7 @@ class DirectionalSyncService:
                 "file_count": 0,
                 "total_bytes": 0,
                 "total_mb": 0.0,
-                "message": "remote does not support assets estimate endpoint",
+                "message": "远端不支持资源估算接口",
             }
             try:
                 remote_asset_inv = self._request_json(
@@ -1018,7 +1018,7 @@ class DirectionalSyncService:
                         "file_count": 0,
                         "total_bytes": 0,
                         "total_mb": 0.0,
-                        "message": "remote does not support assets inventory endpoint",
+                        "message": "远端不支持资源清单接口",
                     }
                 else:
                     asset_sync = {
@@ -1085,7 +1085,7 @@ class DirectionalSyncService:
                 "file_count": 0,
                 "total_bytes": 0,
                 "total_mb": 0.0,
-                "message": asset_message or "remote assets inventory endpoint not available",
+                "message": asset_message or "远端不支持资源清单接口",
             }
         return {
             "direction": "push",
@@ -1247,7 +1247,7 @@ class DirectionalSyncService:
             asset_sync = {
                 "status": "unsupported_remote",
                 "file_count": 0,
-                "message": "remote assets inventory endpoint not available",
+                "message": "远端不支持资源清单接口",
             }
             self._report_progress(progress_cb, 92, "asset_push", "skip asset push: unsupported remote")
 
@@ -1458,7 +1458,7 @@ class DirectionalSyncService:
             asset_sync = {
                 "status": "unsupported_remote",
                 "file_count": 0,
-                "message": "remote assets inventory endpoint not available",
+                "message": "远端不支持资源清单接口",
             }
             self._report_progress(progress_cb, 92, "asset_push", "skip asset push: unsupported remote")
         if not datasets and int(asset_sync.get("file_count", 0)) == 0:
@@ -1619,14 +1619,14 @@ class DirectionalSyncService:
                 return {
                     "status": "unsupported_remote",
                     "file_count": 0,
-                    "message": f"remote assets apply endpoint http {response.status_code}",
+                    "message": f"远端资源写入接口返回 HTTP {response.status_code}",
                 }
             if response.status_code >= 400:
                 body_preview = self._response_body_preview(response)
-                raise RuntimeError(f"remote assets apply http {response.status_code}: {body_preview}")
+                raise RuntimeError(f"远端资源写入 HTTP {response.status_code}: {body_preview}")
             payload = self._decode_json_payload(response, "remote assets apply")
             if int(payload.get("code", 500)) != 200:
-                raise RuntimeError(f"remote assets apply failed: {payload.get('msg', 'unknown')}")
+                raise RuntimeError(f"远端资源写入失败: {payload.get('msg', 'unknown')}")
             app_logger.info(
                 f"[sync] push assets upload done remote={remote_base_url} files={file_count}"
             )
@@ -1707,17 +1707,17 @@ class DirectionalSyncService:
                     return {
                         "status": "unsupported_remote",
                         "file_count": 0,
-                        "message": f"remote assets delta endpoint http {response.status_code}",
+                        "message": f"远端资源差量接口返回 HTTP {response.status_code}",
                     }
             if response.status_code >= 400:
                 body_preview = self._response_body_preview(response)
-                raise RuntimeError(f"remote assets delta http {response.status_code}: {body_preview}")
+                raise RuntimeError(f"远端资源差量 HTTP {response.status_code}: {body_preview}")
 
             content_type = str(response.headers.get("Content-Type", "")).lower()
             if "application/json" in content_type:
                 payload = self._decode_json_payload(response, "remote assets delta")
                 if int(payload.get("code", 500)) != 200:
-                    raise RuntimeError(f"remote assets delta failed: {payload.get('msg', 'unknown')}")
+                    raise RuntimeError(f"远端资源差量获取失败: {payload.get('msg', 'unknown')}")
                 payload_data = payload.get("data")
                 declared_files = 0
                 if isinstance(payload_data, dict):
@@ -1896,14 +1896,14 @@ class DirectionalSyncService:
                 continue
             if str(row.get("id", "")).strip() == list_key:
                 return dict(row)
-        raise ValueError("list not found")
+        raise ValueError("清单不存在")
 
     def _fetch_list_scope_row_from_peer(self, peer_id: str, list_id: str) -> Dict[str, Any]:
         list_key = str(list_id or "").strip()
         for row in self.fetch_list_scope_options_from_peer(peer_id):
             if str(row.get("id", "")).strip() == list_key:
                 return dict(row)
-        raise ValueError("list not found")
+        raise ValueError("清单不存在")
 
     @staticmethod
     def _sanitize_list_scope_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -2895,11 +2895,11 @@ class DirectionalSyncService:
     def _peer_or_raise(self, peer_id: str) -> Dict[str, Any]:
         peer = self._load_store().get("peers", {}).get(peer_id)
         if not isinstance(peer, dict):
-            raise ValueError("peer not found")
+            raise ValueError("同步设备不存在")
         if str(peer.get("status", "")) != "active":
-            raise RuntimeError("peer is not active")
+            raise RuntimeError("该同步设备未激活")
         if not str(peer.get("remote_base_url", "")).strip():
-            raise RuntimeError("peer remote_base_url is empty")
+            raise RuntimeError("同步设备的远端地址为空")
         return peer
 
     def _touch_peer(self, peer_id: str) -> None:
@@ -3042,13 +3042,13 @@ class DirectionalSyncService:
             )
         except requests.exceptions.SSLError as exc:
             app_logger.error(f"[sync] SSL error connecting to {url}: {exc!r}")
-            raise RuntimeError(f"SSL certificate error connecting to {url}: {exc}") from exc
+            raise RuntimeError(f"连接 {url} 时 SSL 证书错误: {exc}") from exc
         except requests.exceptions.ConnectionError as exc:
             app_logger.error(f"[sync] connection error connecting to {url}: {exc!r}")
-            raise RuntimeError(f"Connection refused/unreachable at {url}: {exc}") from exc
+            raise RuntimeError(f"无法连接 {url}: {exc}") from exc
         except requests.exceptions.Timeout as exc:
             app_logger.error(f"[sync] timeout connecting to {url}: {exc!r}")
-            raise RuntimeError(f"Request timeout after {self.HTTP_TIMEOUT_SECONDS}s at {url}") from exc
+            raise RuntimeError(f"请求 {url} 超时（{self.HTTP_TIMEOUT_SECONDS} 秒）") from exc
         except Exception as exc:
             app_logger.error(f"[sync] request failed to {url}: {exc!r}")
             raise
@@ -3063,7 +3063,7 @@ class DirectionalSyncService:
                 payload = self._decode_json_payload(response, "remote api")
             except Exception as exc:
                 text_preview = (response.text or "").strip().replace("\n", " ")[:260]
-                raise RuntimeError(f"remote invalid json http {status}: {exc}; body={text_preview}") from exc
+                raise RuntimeError(f"远端返回的 JSON 无效 HTTP {status}: {exc}; body={text_preview}") from exc
         else:
             if response.content:
                 try:
@@ -3071,17 +3071,17 @@ class DirectionalSyncService:
                 except Exception:
                     text_preview = (response.text or "").strip().replace("\n", " ")[:260]
                     if status >= 400:
-                        raise RuntimeError(f"remote http {status}: {text_preview}")
-                    raise RuntimeError(f"remote non-json response http {status}: {text_preview}")
+                        raise RuntimeError(f"远端返回 HTTP {status}: {text_preview}")
+                    raise RuntimeError(f"远端返回的不是 JSON HTTP {status}: {text_preview}")
             else:
                 payload = {}
 
         if status >= 400:
-            raise RuntimeError(f"remote http {status}: {payload}")
+            raise RuntimeError(f"远端返回 HTTP {status}: {payload}")
         if not isinstance(payload, dict):
-            raise RuntimeError(f"remote api payload is not object: type={type(payload).__name__}")
+            raise RuntimeError(f"远端接口返回的不是对象: type={type(payload).__name__}")
         if int(payload.get("code", 500)) != 200:
-            raise RuntimeError(f"remote api error: {payload.get('msg', 'unknown')}")
+            raise RuntimeError(f"远端接口错误: {payload.get('msg', 'unknown')}")
         return payload
 
     @staticmethod

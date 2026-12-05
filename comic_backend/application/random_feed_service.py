@@ -206,7 +206,7 @@ class RandomFeedService:
     def register_strategy(self, name: str, factory: Callable[[], FeedWeightStrategy]) -> None:
         strategy_name = _clean_str(name)
         if not strategy_name:
-            raise ValueError("strategy name is required")
+            raise ValueError("缺少策略名称")
         self._strategy_factories[strategy_name] = factory
 
     def list_strategies(self) -> List[str]:

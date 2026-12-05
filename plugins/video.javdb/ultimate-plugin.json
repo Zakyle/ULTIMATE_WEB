@@ -3,16 +3,21 @@
   "plugin": {
     "id": "video.javdb",
     "name": "JavDB",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "entrypoint": "./javdb_ultimate_provider.py:JavdbProvider",
     "config_key": "javdb"
   },
-  "media_types": ["video"],
+  "media_types": [
+    "video"
+  ],
   "identity": {
     "content_type": "video",
     "host_id_prefix": "JAVDB",
     "platform_label": "JAVDB",
-    "aliases": ["javdb", "jdb"]
+    "aliases": [
+      "javdb",
+      "jdb"
+    ]
   },
   "presentation": {
     "media_card": {
@@ -25,15 +30,37 @@
         "show_platform_label": true,
         "label": "JAVDB"
       }
+    },
+    "source_page": {
+      "label": "JavDB",
+      "url_template": "https://javdb.com/v/{id}"
     }
   },
   "capabilities": [
-    { "key": "catalog.search" },
-    { "key": "catalog.detail" },
-    { "key": "catalog.by_code" },
-    { "key": "person.search" },
-    { "key": "person.works" },
-    { "key": "health.query.status" }
+    {
+      "key": "catalog.search"
+    },
+    {
+      "key": "catalog.detail"
+    },
+    {
+      "key": "catalog.by_code"
+    },
+    {
+      "key": "person.search"
+    },
+    {
+      "key": "person.works"
+    },
+    {
+      "key": "transport.http.request"
+    },
+    {
+      "key": "playback.proxy.url"
+    },
+    {
+      "key": "health.query.status"
+    }
   ],
   "configuration": {
     "order": 20,
@@ -43,7 +70,17 @@
         "id": "basic",
         "label": "基础配置",
         "fields": [
-          { "key": "enabled", "label": "启用", "type": "boolean" },
+          {
+            "key": "enabled",
+            "label": "启用",
+            "type": "boolean"
+          },
+          {
+            "key": "javtrailers_preview",
+            "label": "预览视频优先用 javtrailers（找不到再用 JavDB）",
+            "type": "boolean",
+            "description": "开启后先按番号去 javtrailers.com 找官方预告片（不过期、最高 1080p），找不到再用 JavDB 自己的预览"
+          },
           {
             "key": "domain",
             "label": "站点域名",
@@ -57,16 +94,36 @@
             "secret": true,
             "placeholder": "浏览器登录 javdb 后复制整段 Cookie，或只填 _jdb_session 的值。FC2 等内容需要登录才能搜到；留空保存不会清掉已有 Cookie。"
           },
-          { "key": "proxy", "label": "HTTP 代理", "type": "text", "placeholder": "http://127.0.0.1:7890" }
+          {
+            "key": "proxy",
+            "label": "HTTP 代理",
+            "type": "text",
+            "placeholder": "http://127.0.0.1:7890"
+          }
         ]
       },
       {
         "id": "advanced",
         "label": "请求设置",
         "fields": [
-          { "key": "timeout", "label": "请求超时（秒）", "type": "number", "placeholder": "30" },
-          { "key": "retry_times", "label": "失败重试次数", "type": "number", "placeholder": "3" },
-          { "key": "sleep_time", "label": "请求间隔（秒）", "type": "number", "placeholder": "0.8" }
+          {
+            "key": "timeout",
+            "label": "请求超时（秒）",
+            "type": "number",
+            "placeholder": "30"
+          },
+          {
+            "key": "retry_times",
+            "label": "失败重试次数",
+            "type": "number",
+            "placeholder": "3"
+          },
+          {
+            "key": "sleep_time",
+            "label": "请求间隔（秒）",
+            "type": "number",
+            "placeholder": "0.8"
+          }
         ]
       }
     ]
@@ -77,21 +134,52 @@
         "available": true,
         "download_enabled": true,
         "request_profiles": [
-          { "match_hosts": ["jdbstatic.com", "javdb.com"], "referer": "https://javdb.com/", "proxy_mode": "frontend" }
+          {
+            "match_hosts": [
+              "jdbstatic.com",
+              "javdb.com",
+              "javdb"
+            ],
+            "referer": "https://javdb.com/",
+            "proxy_mode": "frontend"
+          }
         ]
       },
       "image": {
         "available": true,
         "download_enabled": true,
         "request_profiles": [
-          { "match_hosts": ["jdbstatic.com", "javdb.com"], "referer": "https://javdb.com/", "proxy_mode": "frontend" }
+          {
+            "match_hosts": [
+              "jdbstatic.com",
+              "javdb.com",
+              "javdb"
+            ],
+            "referer": "https://javdb.com/",
+            "proxy_mode": "frontend"
+          }
         ]
       },
       "preview_video": {
         "available": true,
         "download_enabled": true,
         "request_profiles": [
-          { "match_hosts": ["jdbstatic.com", "javdb.com"], "referer": "https://javdb.com/", "proxy_mode": "frontend" }
+          {
+            "match_hosts": [
+              "jdbstatic.com",
+              "javdb.com",
+              "javdb"
+            ],
+            "referer": "https://javdb.com/",
+            "proxy_mode": "frontend"
+          },
+          {
+            "match_hosts": [
+              "javtrailers.com"
+            ],
+            "referer": "https://javtrailers.com/",
+            "proxy_mode": "frontend"
+          }
         ]
       }
     }

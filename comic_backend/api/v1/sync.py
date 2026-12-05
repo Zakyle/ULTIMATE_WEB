@@ -61,7 +61,7 @@ def create_session():
         })
     except Exception as exc:
         error_logger.error(f"sync create session failed: {exc}")
-        return error_response(500, "create sync session failed")
+        return error_response(500, "创建同步会话失败")
 
 
 @sync_bp.route("/manifest", methods=["GET"])
@@ -71,11 +71,11 @@ def get_manifest(session_id=None):
         resolved_session_id = str(session_id or request.args.get("session_id", "")).strip()
         manifest = sync_service.get_manifest(resolved_session_id)
         if not manifest:
-            return error_response(404, "session not found or expired")
+            return error_response(404, "会话不存在或已过期")
         return success_response(manifest)
     except Exception as exc:
         error_logger.error(f"sync get manifest failed: {exc}")
-        return error_response(500, "get sync manifest failed")
+        return error_response(500, "获取同步清单失败")
 
 
 @sync_bp.route("/download/<session_id>/<path:package_name>", methods=["GET"])
@@ -86,7 +86,7 @@ def download_package(session_id, package_name):
             str(package_name or "").strip(),
         )
         if not package:
-            return error_response(404, "package not found")
+            return error_response(404, "同步包不存在")
         return send_file(
             package["path"],
             as_attachment=True,
@@ -95,7 +95,7 @@ def download_package(session_id, package_name):
         )
     except Exception as exc:
         error_logger.error(f"sync download package failed: {exc}")
-        return error_response(500, "download package failed")
+        return error_response(500, "下载同步包失败")
 
 
 @sync_bp.route("/session/finish", methods=["POST"])
@@ -103,14 +103,14 @@ def finish_session():
     try:
         payload = request.get_json(silent=True) or {}
         if not str(payload.get("session_id", "")).strip():
-            return error_response(400, "session_id is required")
+            return error_response(400, "缺少参数: session_id")
         result = sync_service.finish_session(payload)
         if not result:
-            return error_response(404, "session not found or expired")
+            return error_response(404, "会话不存在或已过期")
         return success_response(result)
     except Exception as exc:
         error_logger.error(f"sync finish session failed: {exc}")
-        return error_response(500, "finish sync session failed")
+        return error_response(500, "结束同步会话失败")
 
 
 @sync_bp.route("/session/<session_id>", methods=["GET"])
@@ -118,11 +118,11 @@ def get_session(session_id):
     try:
         session = sync_service.get_session(str(session_id or "").strip())
         if not session:
-            return error_response(404, "session not found or expired")
+            return error_response(404, "会话不存在或已过期")
         return success_response(session)
     except Exception as exc:
         error_logger.error(f"sync get session failed: {exc}")
-        return error_response(500, "get sync session failed")
+        return error_response(500, "获取同步会话失败")
 
 
 @sync_bp.route("/pairing/invite", methods=["POST"])
@@ -142,7 +142,7 @@ def create_pairing_invite():
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync create pairing invite failed: {exc}")
-        return error_response(500, f"create pairing invite failed: {exc}")
+        return error_response(500, f"创建配对邀请失败: {exc}")
 
 
 @sync_bp.route("/pairing/claim", methods=["POST"])
@@ -158,12 +158,12 @@ def claim_pairing_invite():
         result = directional_service.claim_invite(payload)
         if not result:
             logger.warning(f"[sync] claim_pairing_invite failed: code {code!r} invalid or expired")
-            return error_response(404, "pairing code invalid or expired")
+            return error_response(404, "配对码无效或已过期")
         logger.info(f"[sync] pairing invite claimed: code={code!r} peer_id={result.get('peer_id')}")
         return success_response(result)
     except Exception as exc:
         error_logger.error(f"sync claim pairing invite failed: {exc}")
-        return error_response(500, "claim pairing invite failed")
+        return error_response(500, "领取配对邀请失败")
 
 
 @sync_bp.route("/pairing/connect", methods=["POST"])
@@ -189,7 +189,7 @@ def connect_pairing():
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync connect pairing failed: {exc}")
-        return error_response(500, "connect pairing failed")
+        return error_response(500, "配对连接失败")
 
 
 @sync_bp.route("/peers", methods=["GET"])
@@ -198,7 +198,7 @@ def list_peers():
         return success_response(directional_service.list_peers())
     except Exception as exc:
         error_logger.error(f"sync list peers failed: {exc}")
-        return error_response(500, "list peers failed")
+        return error_response(500, "获取同步设备列表失败")
 
 
 @sync_bp.route("/peers/<peer_id>", methods=["DELETE"])
@@ -206,11 +206,11 @@ def remove_peer(peer_id):
     try:
         ok = directional_service.remove_peer(str(peer_id or "").strip())
         if not ok:
-            return error_response(404, "peer not found")
+            return error_response(404, "同步设备不存在")
         return success_response({"peer_id": peer_id, "removed": True})
     except Exception as exc:
         error_logger.error(f"sync remove peer failed: {exc}")
-        return error_response(500, "remove peer failed")
+        return error_response(500, "移除同步设备失败")
 
 
 @sync_bp.route("/directional/inventory", methods=["GET"])
@@ -219,11 +219,11 @@ def directional_inventory():
         token = _extract_sync_token()
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
         return success_response(directional_service.inventory())
     except Exception as exc:
         error_logger.error(f"sync directional inventory failed: {exc}")
-        return error_response(500, "directional inventory failed")
+        return error_response(500, "定向同步清单获取失败")
 
 
 @sync_bp.route("/directional/assets/inventory", methods=["GET"])
@@ -232,11 +232,11 @@ def directional_assets_inventory():
         token = _extract_sync_token()
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
         return success_response(directional_service.asset_inventory())
     except Exception as exc:
         error_logger.error(f"sync directional assets inventory failed: {exc}")
-        return error_response(500, "directional assets inventory failed")
+        return error_response(500, "定向同步资源清单获取失败")
 
 
 @sync_bp.route("/directional/assets/apply", methods=["POST"])
@@ -245,11 +245,11 @@ def directional_assets_apply():
         token = _extract_sync_token()
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
 
         package = request.files.get("package")
         if package is None:
-            return error_response(400, "package file is required")
+            return error_response(400, "缺少同步包文件")
 
         fd, temp_path = tempfile.mkstemp(prefix="sync_assets_apply_", suffix=".zip")
         os.close(fd)
@@ -262,7 +262,7 @@ def directional_assets_apply():
         return success_response(result)
     except Exception as exc:
         error_logger.exception(f"sync directional assets apply failed: {exc}")
-        return error_response(500, f"directional assets apply failed: {exc}")
+        return error_response(500, f"定向同步资源写入失败: {exc}")
 
 
 @sync_bp.route("/directional/assets/delta/download", methods=["GET", "POST"])
@@ -272,7 +272,7 @@ def directional_assets_delta_download():
         token = _extract_sync_token(payload)
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
 
         known_files = payload.get("known_files", {})
         rel_paths = payload.get("rel_paths")
@@ -309,7 +309,7 @@ def directional_assets_delta_download():
         return response
     except Exception as exc:
         error_logger.exception(f"sync directional assets delta download failed: {exc}")
-        return error_response(500, f"directional assets delta download failed: {exc}")
+        return error_response(500, f"定向同步资源差量下载失败: {exc}")
 
 
 @sync_bp.route("/directional/estimate", methods=["POST"])
@@ -319,7 +319,7 @@ def directional_estimate():
         token = _extract_sync_token(payload)
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
         known_inventory = payload.get("known_inventory", {})
         known_files = payload.get("known_files", {})
         result = directional_service.estimate_delta_for_known(
@@ -329,7 +329,7 @@ def directional_estimate():
         return success_response(result)
     except Exception as exc:
         error_logger.exception(f"sync directional estimate failed: {exc}")
-        return error_response(500, f"directional estimate failed: {exc}")
+        return error_response(500, f"定向同步估算失败: {exc}")
 
 
 @sync_bp.route("/directional/preview", methods=["POST"])
@@ -339,20 +339,20 @@ def directional_preview():
         peer_id = str(payload.get("peer_id", "")).strip()
         direction = str(payload.get("direction", "")).strip().lower()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         if direction not in {"push", "pull"}:
-            return error_response(400, "direction must be push or pull")
+            return error_response(400, "direction 只能是 push 或 pull")
         result = directional_service.estimate_peer_sync(peer_id, direction)
         return success_response(result)
     except ValueError as exc:
         message = str(exc or "")
-        if message in {"peer not found", "direction must be push or pull"}:
+        if message in {"同步设备不存在", "direction 只能是 push 或 pull"}:
             return error_response(400, message)
         error_logger.exception(f"sync directional preview value error: {exc}")
-        return error_response(500, f"directional preview failed: {exc}")
+        return error_response(500, f"定向同步预览失败: {exc}")
     except Exception as exc:
         error_logger.exception(f"sync directional preview failed: {exc}")
-        return error_response(500, f"directional preview failed: {exc}")
+        return error_response(500, f"定向同步预览失败: {exc}")
 
 
 @sync_bp.route("/directional/delta", methods=["POST"])
@@ -362,12 +362,12 @@ def directional_delta():
         token = _extract_sync_token(payload)
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
         known_inventory = payload.get("known_inventory", {})
         return success_response(directional_service.delta_from_known(known_inventory))
     except Exception as exc:
         error_logger.exception(f"sync directional delta failed: {exc}")
-        return error_response(500, f"directional delta failed: {exc}")
+        return error_response(500, f"定向同步差量计算失败: {exc}")
 
 
 @sync_bp.route("/directional/apply", methods=["POST"])
@@ -377,12 +377,12 @@ def directional_apply():
         token = _extract_sync_token(payload)
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
         result = directional_service.apply_delta(payload)
         return success_response(result)
     except Exception as exc:
         error_logger.exception(f"sync directional apply failed: {exc}")
-        return error_response(500, f"directional apply failed: {exc}")
+        return error_response(500, f"定向同步写入失败: {exc}")
 
 
 @sync_bp.route("/directional/push", methods=["POST"])
@@ -391,14 +391,14 @@ def directional_push():
         payload = request.get_json(silent=True) or {}
         peer_id = str(payload.get("peer_id", "")).strip()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         result = directional_service.push_to_peer(peer_id)
         return success_response(result)
     except ValueError as exc:
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync directional push failed: {exc}")
-        return error_response(500, f"directional push failed: {exc}")
+        return error_response(500, f"定向同步推送失败: {exc}")
 
 
 @sync_bp.route("/directional/pull", methods=["POST"])
@@ -407,14 +407,14 @@ def directional_pull():
         payload = request.get_json(silent=True) or {}
         peer_id = str(payload.get("peer_id", "")).strip()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         result = directional_service.pull_from_peer(peer_id)
         return success_response(result)
     except ValueError as exc:
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync directional pull failed: {exc}")
-        return error_response(500, f"directional pull failed: {exc}")
+        return error_response(500, f"定向同步拉取失败: {exc}")
 
 
 @sync_bp.route("/directional/task/start", methods=["POST"])
@@ -424,9 +424,9 @@ def directional_task_start():
         peer_id = str(payload.get("peer_id", "")).strip()
         direction = str(payload.get("direction", "")).strip().lower()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         if direction not in {"push", "pull"}:
-            return error_response(400, "direction must be push or pull")
+            return error_response(400, "direction 只能是 push 或 pull")
         logger.info("[sync] start directional task peer_id=%s direction=%s", peer_id, direction)
         task = directional_service.start_directional_task(peer_id, direction)
         logger.info("[sync] directional task created task_id=%s peer_id=%s direction=%s", task.get("task_id"), peer_id, direction)
@@ -435,7 +435,7 @@ def directional_task_start():
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync directional task start failed: {exc}")
-        return error_response(500, f"directional task start failed: {exc}")
+        return error_response(500, f"定向同步任务启动失败: {exc}")
 
 
 @sync_bp.route("/directional/task/<task_id>", methods=["GET"])
@@ -443,11 +443,11 @@ def directional_task_status(task_id):
     try:
         task = directional_service.get_directional_task(str(task_id or "").strip())
         if not isinstance(task, dict):
-            return error_response(404, "task not found")
+            return error_response(404, "任务不存在")
         return success_response(task)
     except Exception as exc:
         error_logger.exception(f"sync directional task status failed: {exc}")
-        return error_response(500, f"directional task status failed: {exc}")
+        return error_response(500, f"获取定向同步任务状态失败: {exc}")
 
 
 @sync_bp.route("/list-scope/preview", methods=["POST"])
@@ -458,11 +458,11 @@ def list_scope_preview():
         list_id = str(payload.get("list_id", "")).strip()
         direction = str(payload.get("direction", "push") or "push").strip().lower()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         if not list_id:
-            return error_response(400, "list_id is required")
+            return error_response(400, "缺少参数: list_id")
         if direction not in {"push", "pull"}:
-            return error_response(400, "direction must be push or pull")
+            return error_response(400, "direction 只能是 push 或 pull")
         result = (
             directional_service.estimate_list_scope_push(peer_id, list_id)
             if direction == "push"
@@ -473,7 +473,7 @@ def list_scope_preview():
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync list scope preview failed: {exc}")
-        return error_response(500, f"list scope preview failed: {exc}")
+        return error_response(500, f"清单同步预览失败: {exc}")
 
 
 @sync_bp.route("/list-scope/options", methods=["GET"])
@@ -483,7 +483,7 @@ def list_scope_options():
         if token:
             peer = directional_service.verify_token(token)
             if not peer:
-                return error_response(401, "invalid sync token")
+                return error_response(401, "同步令牌无效")
             return success_response(directional_service.list_scope_options())
 
         peer_id = str(request.args.get("peer_id", "")).strip()
@@ -495,7 +495,7 @@ def list_scope_options():
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync list scope options failed: {exc}")
-        return error_response(500, f"list scope options failed: {exc}")
+        return error_response(500, f"获取清单同步选项失败: {exc}")
 
 
 @sync_bp.route("/list-scope/delta", methods=["POST"])
@@ -505,10 +505,10 @@ def list_scope_delta():
         token = _extract_sync_token(payload)
         peer = directional_service.verify_token(token)
         if not peer:
-            return error_response(401, "invalid sync token")
+            return error_response(401, "同步令牌无效")
         list_id = str(payload.get("list_id", "")).strip()
         if not list_id:
-            return error_response(400, "list_id is required")
+            return error_response(400, "缺少参数: list_id")
         known_inventory = payload.get("known_inventory", {})
         result = directional_service.list_scope_delta_from_known(list_id, known_inventory)
         return success_response(result)
@@ -516,7 +516,7 @@ def list_scope_delta():
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync list scope delta failed: {exc}")
-        return error_response(500, f"list scope delta failed: {exc}")
+        return error_response(500, f"清单同步差量计算失败: {exc}")
 
 
 @sync_bp.route("/list-scope/push", methods=["POST"])
@@ -526,16 +526,16 @@ def list_scope_push():
         peer_id = str(payload.get("peer_id", "")).strip()
         list_id = str(payload.get("list_id", "")).strip()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         if not list_id:
-            return error_response(400, "list_id is required")
+            return error_response(400, "缺少参数: list_id")
         result = directional_service.push_list_scope_to_peer(peer_id, list_id)
         return success_response(result)
     except ValueError as exc:
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync list scope push failed: {exc}")
-        return error_response(500, f"list scope push failed: {exc}")
+        return error_response(500, f"清单推送失败: {exc}")
 
 
 @sync_bp.route("/list-scope/pull", methods=["POST"])
@@ -545,16 +545,16 @@ def list_scope_pull():
         peer_id = str(payload.get("peer_id", "")).strip()
         list_id = str(payload.get("list_id", "")).strip()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         if not list_id:
-            return error_response(400, "list_id is required")
+            return error_response(400, "缺少参数: list_id")
         result = directional_service.pull_list_scope_from_peer(peer_id, list_id)
         return success_response(result)
     except ValueError as exc:
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync list scope pull failed: {exc}")
-        return error_response(500, f"list scope pull failed: {exc}")
+        return error_response(500, f"清单拉取失败: {exc}")
 
 
 @sync_bp.route("/list-scope/task/start", methods=["POST"])
@@ -565,11 +565,11 @@ def list_scope_task_start():
         list_id = str(payload.get("list_id", "")).strip()
         direction = str(payload.get("direction", "push") or "push").strip().lower()
         if not peer_id:
-            return error_response(400, "peer_id is required")
+            return error_response(400, "缺少参数: peer_id")
         if not list_id:
-            return error_response(400, "list_id is required")
+            return error_response(400, "缺少参数: list_id")
         if direction not in {"push", "pull"}:
-            return error_response(400, "direction must be push or pull")
+            return error_response(400, "direction 只能是 push 或 pull")
         logger.info("[sync] start list-scope task peer_id=%s list_id=%s direction=%s", peer_id, list_id, direction)
         task = directional_service.start_list_scope_task(peer_id, list_id, direction)
         logger.info("[sync] list-scope task created task_id=%s peer_id=%s list_id=%s direction=%s", task.get("task_id"), peer_id, list_id, direction)
@@ -578,7 +578,7 @@ def list_scope_task_start():
         return error_response(400, str(exc))
     except Exception as exc:
         error_logger.exception(f"sync list scope task start failed: {exc}")
-        return error_response(500, f"list scope task start failed: {exc}")
+        return error_response(500, f"清单同步任务启动失败: {exc}")
 
 
 @sync_bp.route("/list-scope/task/<task_id>", methods=["GET"])
@@ -586,8 +586,8 @@ def list_scope_task_status(task_id):
     try:
         task = directional_service.get_directional_task(str(task_id or "").strip())
         if not isinstance(task, dict):
-            return error_response(404, "task not found")
+            return error_response(404, "任务不存在")
         return success_response(task)
     except Exception as exc:
         error_logger.exception(f"sync list scope task status failed: {exc}")
-        return error_response(500, f"list scope task status failed: {exc}")
+        return error_response(500, f"获取清单同步任务状态失败: {exc}")

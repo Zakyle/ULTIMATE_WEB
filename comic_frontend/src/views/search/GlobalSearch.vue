@@ -108,8 +108,8 @@
 
     <van-action-sheet v-model:show="showImportSheet" title="导入位置">
       <div class="sheet-content">
-        <van-button block type="primary" @click="confirmImport('home')">导入到主页</van-button>
-        <van-button block type="success" @click="confirmImport('recommendation')">导入到推荐页</van-button>
+        <van-button block type="primary" @click="confirmImport('home')">导入到本地库</van-button>
+        <van-button block type="success" @click="confirmImport('recommendation')">导入到预览库</van-button>
       </div>
     </van-action-sheet>
   </div>

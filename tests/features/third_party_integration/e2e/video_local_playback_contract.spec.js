@@ -16,6 +16,7 @@ const VIDEO_ID = "VA900001";
  *   3. 播放链路实际命中后端代理地址（而非裸第三方地址）。
  * - 历史变更:
  *   - 2026-03-24: 初始创建，覆盖本地视频播放链路 E2E 第三方代理契约。
+ *   - 2026-12-06: 没有在线播放源插件时详情不再给「远程」入口，改为在详情响应里模拟远程播放源。
  */
 test("local video detail click-to-play triggers play-urls and proxy src mapping", async ({ page }) => {
   const requests = startApiRequestRecorder(page);
@@ -94,6 +95,43 @@ test("local video detail click-to-play triggers play-urls and proxy src mapping"
       contentType: "application/vnd.apple.mpegurl",
       body: "#EXTM3U\n#EXT-X-VERSION:3\n",
     });
+  });
+
+  // 测试运行时没有在线播放源插件，后端详情不会给「远程」入口；这里模拟装了在线播放源插件的详情
+  await page.route("**/api/v1/video/detail**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("video_id") !== VIDEO_ID) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const payload = await response.json();
+    const remoteGroup = {
+      key: "remote",
+      label: "远程",
+      mode: "online",
+      available: true,
+      supports_play_session: true,
+      supports_episode_selection: false,
+      default_episode_index: 1,
+      episodes: [],
+    };
+    const playback = (payload.data && payload.data.playback) || {};
+    payload.data.playback = {
+      ...playback,
+      primary: {
+        available: true,
+        mode: "online",
+        supports_play_session: true,
+        supports_episode_selection: false,
+        default_episode_index: 1,
+        episodes: [],
+        default_source_key: "remote",
+        source_groups: [remoteGroup],
+        sources: [{ key: "remote", label: "远程", kind: "online" }],
+      },
+    };
+    await route.fulfill({ response, json: payload });
   });
 
   await page.goto(`/video/${VIDEO_ID}`);

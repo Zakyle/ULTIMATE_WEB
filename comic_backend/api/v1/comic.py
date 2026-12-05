@@ -474,7 +474,7 @@ def third_party_comic_detail():
     from core.runtime_profile import is_third_party_enabled
 
     if not is_third_party_enabled():
-        return error_response(503, "third-party integration is disabled")
+        return error_response(503, "第三方集成未启用")
 
     try:
         comic_id = request.args.get('comic_id')
@@ -948,7 +948,7 @@ def comic_third_party_health_status(platform):
         return success_response(dict(payload or {}))
     except Exception as e:
         error_logger.error(f"检查漫画平台配置状态失败 platform={platform}: {e}")
-        return error_response(500, "server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/third-party/<platform>/tags', methods=['GET'])
@@ -970,7 +970,7 @@ def comic_third_party_tags(platform):
         return success_response(dict(payload or {}))
     except Exception as e:
         error_logger.error(f"获取漫画平台标签失败 platform={platform}: {e}")
-        return error_response(500, "server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/third-party/<platform>/search-by-tags', methods=['GET', 'POST'])
@@ -1034,7 +1034,7 @@ def comic_third_party_tag_search(platform):
         return error_response(403, str(e))
     except Exception as e:
         error_logger.error(f"漫画平台标签搜索失败 platform={platform}: {e}")
-        return error_response(500, "server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/filter', methods=['GET'])
@@ -2003,7 +2003,7 @@ def repair_comic_cover():
         comic_id = data.get('comic_id') or data.get('recommendation_id') or data.get('content_id')
         source = str(data.get('source') or 'local').strip().lower()
         if not comic_id:
-            return error_response(400, "missing parameter: comic_id")
+            return error_response(400, "缺少参数: comic_id")
 
         app_logger.info("[comic-cover-repair] start comic_id=%s source=%s", comic_id, source)
         result = comic_service.repair_single_cover(comic_id, source=source)
@@ -2020,7 +2020,7 @@ def repair_comic_cover():
         return error_response(400, result.message)
     except Exception as e:
         error_logger.exception("repair comic cover api failed: comic_id=%s source=%s error=%s", comic_id, source, e)
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/local-metadata/refresh', methods=['POST'])
@@ -2031,7 +2031,7 @@ def refresh_local_comic_metadata():
         data = request.json or {}
         comic_id = str(data.get('comic_id') or '').strip()
         if not comic_id:
-            return error_response(400, "missing parameter: comic_id")
+            return error_response(400, "缺少参数: comic_id")
 
         result = comic_service.refresh_local_comic_metadata(comic_id)
         if result.success:
@@ -2039,7 +2039,7 @@ def refresh_local_comic_metadata():
         return error_response(400, result.message or "LOCAL 漫画详情更新失败")
     except Exception as e:
         error_logger.error(f"refresh local comic metadata api failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/local-metadata/refresh/batch', methods=['POST'])
@@ -2053,7 +2053,7 @@ def refresh_local_comic_metadata_batch():
             if str(item or "").strip()
         ]
         if not comic_ids:
-            return error_response(400, "missing parameter: comic_ids")
+            return error_response(400, "缺少参数: comic_ids")
 
         from infrastructure.task_manager import task_manager
 
@@ -2072,7 +2072,7 @@ def refresh_local_comic_metadata_batch():
         return error_response(400, str(e))
     except Exception as e:
         error_logger.error(f"create batch local comic metadata task failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/update/check', methods=['POST'])
@@ -2082,7 +2082,7 @@ def check_comic_update():
         data = request.json or {}
         comic_id = data.get('comic_id') or data.get('recommendation_id') or data.get('content_id')
         if not comic_id:
-            return error_response(400, "missing parameter: comic_id")
+            return error_response(400, "缺少参数: comic_id")
 
         source = str(data.get('source') or '').strip().lower()
         if source in {"preview", "recommendation", "recommendation_library"}:
@@ -2095,7 +2095,7 @@ def check_comic_update():
             return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"Check comic update api failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/update/download', methods=['POST'])
@@ -2106,7 +2106,7 @@ def download_comic_update():
         comic_id = data.get('comic_id') or data.get('recommendation_id') or data.get('content_id')
         force = bool(data.get('force', False))
         if not comic_id:
-            return error_response(400, "missing parameter: comic_id")
+            return error_response(400, "缺少参数: comic_id")
 
         source = str(data.get('source') or '').strip().lower()
         if source in {"preview", "recommendation", "recommendation_library"}:
@@ -2119,7 +2119,7 @@ def download_comic_update():
             return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"Download comic update api failed: {e}")
-        return error_response(500, "internal server error")
+        return error_response(500, "服务器内部错误")
 
 
 @comic_bp.route('/trash/restore', methods=['PUT'])

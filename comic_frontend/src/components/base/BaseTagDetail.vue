@@ -17,11 +17,11 @@
       <div class="tag-stats">
         <div class="stat-item">
           <span class="stat-value">{{ homeCount }}</span>
-          <span class="stat-label">主页{{ contentLabel }}</span>
+          <span class="stat-label">本地库{{ contentLabel }}</span>
         </div>
         <div class="stat-item">
           <span class="stat-value">{{ recommendationCount }}</span>
-          <span class="stat-label">推荐{{ contentLabel }}</span>
+          <span class="stat-label">预览库{{ contentLabel }}</span>
         </div>
         <div class="stat-item">
           <span class="stat-value">{{ totalCount }}</span>
@@ -30,9 +30,9 @@
       </div>
 
       <van-tabs v-model:active="activeTab" sticky>
-        <van-tab :title="`主页${contentLabel}`">
+        <van-tab :title="`本地库${contentLabel}`">
           <div v-if="homeItems.length === 0" class="empty-section">
-            <van-empty :description="`主页暂无此标签的${contentLabel}`" />
+            <van-empty :description="`本地库暂无此标签的${contentLabel}`" />
           </div>
           <MediaGrid 
             v-else 
@@ -50,9 +50,9 @@
           />
         </van-tab>
 
-        <van-tab :title="`推荐${contentLabel}`">
+        <van-tab :title="`预览库${contentLabel}`">
           <div v-if="recommendationItems.length === 0" class="empty-section">
-            <van-empty :description="`推荐页暂无此标签的${contentLabel}`" />
+            <van-empty :description="`预览库暂无此标签的${contentLabel}`" />
           </div>
           <MediaGrid 
             v-else 

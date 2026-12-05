@@ -495,6 +495,10 @@ def test_actor_check_updates_persists_latest_work_and_calls_search_contract(fake
     assert subscribe_resp.status_code == 200
     assert subscribe_payload["code"] == 200
     actor_id = subscribe_payload["data"]["id"]
+    # 上次检查时的最新作品作为基线；第一次检查（无基线）只建立基线、不算新作品
+    baseline_actor = service._actor_repo.get_by_id(actor_id)
+    baseline_actor.update_check_info("AV-9000", "Old Actor Work", 0)
+    service._actor_repo.save(baseline_actor)
 
     class FakeCache:
         def get_persistent(self, *_args, **_kwargs):

@@ -25,7 +25,7 @@ from application.persisted_content_metadata import (
     normalize_data_relative_path,
     resolve_data_relative_path,
 )
-from application.storage_usage_service import annotate_comic_storage_usage
+from application.storage_usage_service import annotate_comic_storage_usage, format_storage_size, get_source_path_usage
 from domain.comic import Comic, ComicRepository
 from domain.recommendation import Recommendation
 from domain.tag import TagRepository
@@ -442,6 +442,16 @@ class ComicAppService:
             detail["source"] = "local"
             detail["storage_path"] = storage_path
             detail["storage_path_kind"] = storage_path_kind or str(detail.get("storage_path_kind", "")).strip()
+            # 软引用 / 外部来源的文件不在 data 目录里，存储统计记为 0；详情页单独统计原位置的真实大小
+            if storage_path and (detail.get("storage_is_soft_ref") or detail.get("storage_size_scope") == "external"):
+                try:
+                    source_usage = get_source_path_usage(storage_path)
+                    source_bytes = int(source_usage.get("size_bytes") or 0)
+                    detail["storage_source_size_bytes"] = source_bytes
+                    detail["storage_source_size_label"] = format_storage_size(source_bytes) if source_bytes > 0 else ""
+                    detail["storage_source_file_count"] = int(source_usage.get("file_count") or 0)
+                except Exception as source_error:
+                    error_logger.error(f"统计漫画原位置大小失败: {comic_id}, {source_error}")
             if include_chapters:
                 detail["chapters"] = self._resolve_comic_chapters(comic)
             
@@ -1393,7 +1403,7 @@ class ComicAppService:
             is_recommendation,
         )
         if not normalized_id:
-            return ServiceResult.error("missing parameter: comic_id")
+            return ServiceResult.error("缺少参数: comic_id")
 
         try:
             repo = self._recommendation_repo if is_recommendation else self._comic_repo
@@ -1678,12 +1688,12 @@ class ComicAppService:
             home_records = self._comic_document_repo.read_items()
             home_stats = self._deduplicate_records_by_title(home_records)
             if not self._comic_document_repo.write_items(home_records):
-                return ServiceResult.error("Failed to write home database")
+                return ServiceResult.error("写入本地库数据库失败")
 
             rec_records = self._recommendation_document_repo.read_items()
             rec_stats = self._deduplicate_records_by_title(rec_records)
             if not self._recommendation_document_repo.write_items(rec_records):
-                return ServiceResult.error("Failed to write recommendation database")
+                return ServiceResult.error("写入预览库数据库失败")
 
             moved_total = int(home_stats.get("moved_to_trash", 0)) + int(rec_stats.get("moved_to_trash", 0))
             summary = (
@@ -1702,7 +1712,7 @@ class ComicAppService:
             )
         except Exception as e:
             error_logger.error(f"Organize deduplicate failed: {e}")
-            return ServiceResult.error("Deduplicate failed")
+            return ServiceResult.error("去重失败")
 
     @staticmethod
     def _normalize_tag_name(raw_name: Any) -> str:
@@ -1894,7 +1904,7 @@ class ComicAppService:
 
                 summary = f"LOCAL 补全跳过：当前运行配置关闭第三方能力，跳过 {stats['skipped_third_party_disabled']} 项"
                 stats["summary"] = summary
-                return ServiceResult.ok(stats, "Local metadata enrich skipped")
+                return ServiceResult.ok(stats, "本地详情补全已跳过")
 
             from protocol.platform_service import get_platform_service
 
@@ -2005,10 +2015,10 @@ class ComicAppService:
 
             if tag_changed:
                 if not self._tag_document_repo.write_items(tags_data.get("tags", [])):
-                    return ServiceResult.error("Failed to write tags database")
+                    return ServiceResult.error("写入标签数据库失败")
 
             if not self._comic_document_repo.write_items(home_records):
-                return ServiceResult.error("Failed to write home database")
+                return ServiceResult.error("写入本地库数据库失败")
 
             summary = (
                 f"LOCAL 补全完成：成功 {stats['updated_records']}，"
@@ -2018,10 +2028,10 @@ class ComicAppService:
             )
             stats["summary"] = summary
 
-            return ServiceResult.ok(stats, "Local metadata enrich completed")
+            return ServiceResult.ok(stats, "本地详情补全完成")
         except Exception as e:
             error_logger.error(f"Organize enrich local metadata failed: {e}")
-            return ServiceResult.error("Local metadata enrich failed")
+            return ServiceResult.error("本地详情补全失败")
 
     def _normalize_comic_remote_tags(self, raw_tags: Any) -> List[str]:
         if not isinstance(raw_tags, list):
@@ -2090,22 +2100,22 @@ class ComicAppService:
 
             target_comic_id = str(comic_id or "").strip()
             if not target_comic_id:
-                return ServiceResult.error("missing parameter: comic_id")
+                return ServiceResult.error("缺少参数: comic_id")
 
             comic = self._comic_repo.get_by_id(target_comic_id)
             if not comic:
-                return ServiceResult.error("comic not found")
+                return ServiceResult.error("漫画不存在")
             if bool(comic.is_deleted):
-                return ServiceResult.error("comic is deleted")
+                return ServiceResult.error("漫画已被删除")
             if not self._is_local_import_comic_id(comic.id):
-                return ServiceResult.error("only LOCAL comics support metadata refresh")
+                return ServiceResult.error("只有本地导入的漫画支持更新详情")
 
             if not is_third_party_enabled():
-                return ServiceResult.error("third-party integration is disabled in current runtime profile")
+                return ServiceResult.error("当前运行模式未启用第三方集成")
 
             clean_title, chapter_key = self._build_dedupe_key(comic.title or "")
             if not clean_title:
-                return ServiceResult.error("comic title is invalid for metadata matching")
+                return ServiceResult.error("漫画标题无法用于匹配详情")
 
             from protocol.platform_service import get_platform_service
             platform_service = get_platform_service()
@@ -2126,7 +2136,7 @@ class ComicAppService:
                     )
 
             if not matched:
-                return ServiceResult.error("no remote match found for current comic")
+                return ServiceResult.error("没有在远端找到与当前漫画匹配的内容")
 
             detail = matched.get("detail") if isinstance(matched.get("detail"), dict) else {}
 
@@ -2160,7 +2170,7 @@ class ComicAppService:
                 updated_fields += 1
 
             if not self._comic_repo.save(comic):
-                return ServiceResult.error("save comic metadata failed")
+                return ServiceResult.error("保存漫画详情失败")
 
             detail_result = self.get_comic_detail(comic.id)
             detail_payload = detail_result.data if detail_result.success else (comic.to_dict() if hasattr(comic, "to_dict") else {})
@@ -2171,10 +2181,10 @@ class ComicAppService:
                     "created_tags": created_tags,
                     "bound_tags": bound_tags,
                 }
-            return ServiceResult.ok(detail_payload, "local comic metadata refreshed")
+            return ServiceResult.ok(detail_payload, "本地漫画详情已更新")
         except Exception as e:
             error_logger.error(f"refresh local comic metadata failed: {comic_id}, {e}")
-            return ServiceResult.error("refresh local comic metadata failed")
+            return ServiceResult.error("更新本地漫画详情失败")
 
     def check_comic_update(self, comic_id: str) -> ServiceResult:
         """Check whether remote comic has more pages than local files."""
@@ -2183,11 +2193,11 @@ class ComicAppService:
 
             comic = self._comic_repo.get_by_id(comic_id)
             if not comic:
-                return ServiceResult.error("Comic not found")
+                return ServiceResult.error("漫画不存在")
 
             platform_key, original_id, _manifest, _host_prefix = self._resolve_comic_platform_context(comic_id)
             if not platform_key or not original_id:
-                return ServiceResult.error("Current platform does not support update check")
+                return ServiceResult.error("当前平台不支持检查更新")
 
             local_page_count = self._get_local_page_count(comic_id)
             db_total_page = normalize_total_page(comic.total_page, default=0)
@@ -2196,7 +2206,7 @@ class ComicAppService:
             remote_meta = platform_service.get_album_by_id(platform_key, original_id)
             remote_total_page = self._extract_remote_total_page(remote_meta)
             if remote_total_page <= 0:
-                return ServiceResult.error("Failed to get remote page count")
+                return ServiceResult.error("获取远端页数失败")
 
             payload = build_update_check_payload(
                 content_id=comic_id,
@@ -2206,10 +2216,10 @@ class ComicAppService:
                 remote_total_page=remote_total_page,
                 known_page_key="local_page_count",
             )
-            return ServiceResult.ok(payload, "Update check completed")
+            return ServiceResult.ok(payload, "检查更新完成")
         except Exception as e:
             error_logger.error(f"Check comic update failed: {comic_id}, {e}")
-            return ServiceResult.error("Update check failed")
+            return ServiceResult.error("检查更新失败")
 
     def download_comic_update(self, comic_id: str, force: bool = False) -> ServiceResult:
         """Download update and sync total_page with local file count."""
@@ -2218,7 +2228,7 @@ class ComicAppService:
 
             comic = self._comic_repo.get_by_id(comic_id)
             if not comic:
-                return ServiceResult.error("Comic not found")
+                return ServiceResult.error("漫画不存在")
 
             check_result = self.check_comic_update(comic_id)
             if not check_result.success:
@@ -2227,15 +2237,15 @@ class ComicAppService:
             check_data = check_result.data or {}
             has_update = bool(check_data.get("has_update"))
             if not has_update and not force:
-                return ServiceResult.error("No downloadable update found")
+                return ServiceResult.error("没有可下载的更新")
 
             platform_key, original_id, manifest, _host_prefix = self._resolve_comic_platform_context(comic_id)
             if not platform_key or not original_id:
-                return ServiceResult.error("Current platform does not support update download")
+                return ServiceResult.error("当前平台不支持下载更新")
 
             download_dir = self._get_download_dir(platform_key)
             if not download_dir:
-                return ServiceResult.error("Download directory not found")
+                return ServiceResult.error("下载目录不存在")
 
             platform_service = get_platform_service()
             kwargs = get_capability_default_params(manifest, "asset.bundle.fetch")
@@ -2248,11 +2258,11 @@ class ComicAppService:
                 **kwargs
             )
             if not success:
-                return ServiceResult.error("Update download failed")
+                return ServiceResult.error("下载更新失败")
 
             local_page_count = self._get_local_page_count(comic_id)
             if local_page_count <= 0:
-                return ServiceResult.error("No local pages found after download")
+                return ServiceResult.error("下载后没有找到本地页面")
 
             old_total_page = normalize_total_page(comic.total_page, default=0)
             old_current_page = normalize_total_page(comic.current_page, default=1)
@@ -2260,7 +2270,7 @@ class ComicAppService:
             comic.current_page = max(1, min(old_current_page, local_page_count))
 
             if not self._comic_repo.save(comic):
-                return ServiceResult.error("Failed to persist updated page count")
+                return ServiceResult.error("保存更新后的页数失败")
 
             try:
                 self._ensure_cover(comic)
@@ -2276,7 +2286,7 @@ class ComicAppService:
             }, "Update download completed")
         except Exception as e:
             error_logger.error(f"Download comic update failed: {comic_id}, {e}")
-            return ServiceResult.error("Update download failed")
+            return ServiceResult.error("下载更新失败")
 
     def organize_database_v2(self) -> ServiceResult:
         """
@@ -2349,7 +2359,7 @@ class ComicAppService:
                     error_logger.error(f"Organize home comic failed: {comic_id}, {item_error}")
 
             if not self._comic_document_repo.write_items(home_comics):
-                return ServiceResult.error("Failed to write home database")
+                return ServiceResult.error("写入本地库数据库失败")
 
             # Recommendation DB (cover repair only)
             rec_comics = self._recommendation_document_repo.read_items()
@@ -2374,7 +2384,7 @@ class ComicAppService:
                     error_logger.error(f"Organize recommendation comic failed: {comic_id}, {item_error}")
 
             if not self._recommendation_document_repo.write_items(rec_comics):
-                return ServiceResult.error("Failed to write recommendation database")
+                return ServiceResult.error("写入预览库数据库失败")
 
             return ServiceResult.ok({
                 "home": home_stats,
@@ -2382,7 +2392,7 @@ class ComicAppService:
             }, "Database organize completed")
         except Exception as e:
             error_logger.error(f"Organize database v2 failed: {e}")
-            return ServiceResult.error("Database organize failed")
+            return ServiceResult.error("数据库整理失败")
 
     def organize_refresh_persisted_metadata(self) -> ServiceResult:
         try:
@@ -2449,7 +2459,7 @@ class ComicAppService:
             )
         except Exception as e:
             error_logger.error(f"refresh comic persisted metadata failed: {e}")
-            return ServiceResult.error("refresh comic persisted metadata failed")
+            return ServiceResult.error("刷新漫画存储信息失败")
     
     def organize_database(self) -> ServiceResult:
         """兼容旧入口，统一转发到协议化的新整理流程。"""

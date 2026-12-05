@@ -41,21 +41,21 @@ def get_query_status_for_video_platform(platform_name: str) -> dict:
 def get_client_for_config_key(config_key: str, *args, **kwargs):
     plugin_id = get_plugin_id_for_adapter_name(config_key)
     if not plugin_id:
-        raise ValueError(f"unsupported adapter: {config_key}")
+        raise ValueError(f"不支持的插件: {config_key}")
     return get_protocol_gateway().get_client(plugin_id, *args, **kwargs)
 
 
 def get_client_for_comic_platform(platform: Any, *args, **kwargs):
     plugin_id = get_plugin_id_for_comic_platform(platform)
     if not plugin_id:
-        raise ValueError(f"unsupported comic platform: {platform}")
+        raise ValueError(f"不支持的漫画平台: {platform}")
     return get_protocol_gateway().get_client(plugin_id, *args, **kwargs)
 
 
 def get_video_client(platform_name: str, *args, **kwargs):
     plugin_id = get_plugin_id_for_video_platform(platform_name)
     if not plugin_id:
-        raise ValueError(f"unsupported video platform: {platform_name}")
+        raise ValueError(f"不支持的视频平台: {platform_name}")
     return get_protocol_gateway().get_client(plugin_id, *args, **kwargs)
 
 
@@ -63,7 +63,7 @@ def get_playback_proxy_client(*args, **kwargs):
     gateway = get_protocol_gateway()
     manifests = list(gateway.list_manifests(media_type="video", capability="playback.proxy.stream"))
     if not manifests:
-        raise ValueError("unsupported video proxy client")
+        raise ValueError("不支持的视频代理客户端")
     plugin_id = str(getattr(manifests[0], "plugin_id", "") or "").strip()
     return gateway.get_client(plugin_id, *args, **kwargs)
 

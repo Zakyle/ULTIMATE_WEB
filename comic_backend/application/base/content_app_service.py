@@ -292,6 +292,112 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
     def _search_works_for_creator(self, creator: BaseCreator, page: int = 1, max_pages: int = 1) -> Dict:
         return self._search_works(creator.name, page=page, max_pages=max_pages)
 
+    @staticmethod
+    def _collect_new_works(works: List[Dict[str, Any]], baseline_id: str) -> List[Dict[str, Any]]:
+        """返回排在上次最新作品之前的作品（即新作品）。
+
+        没有基线（第一次检查）时只建立基线、不算新作品；基线不在本次抓到的
+        列表里时，说明新作品已经超过抓取范围，整页都算新作品。
+        """
+        baseline = str(baseline_id or "").strip()
+        if not baseline:
+            return []
+        fresh: List[Dict[str, Any]] = []
+        for work in works or []:
+            if not isinstance(work, dict):
+                continue
+            if str(work.get("id", "") or "").strip() == baseline:
+                return fresh
+            fresh.append(work)
+        return fresh
+
+    def _reset_works_cache(self, cache_key: str, works: List[Dict[str, Any]]) -> None:
+        """检查更新拿到新列表后重置作品缓存；分页元数据一并归位，下次翻页从第 1 页按 id 去重续抓。"""
+        prefix = self._get_cache_key_prefix()
+        self._cache_manager.set_persistent(cache_key, list(works or []), prefix)
+        self._cache_manager.set_persistent(
+            f"{cache_key}_meta",
+            {"has_more": True, "next_page": 1, "all_fetched": False},
+            prefix,
+        )
+
+    # ---------- 作品在本地库 / 预览库中的存在情况 ----------
+
+    def _library_presence_repos(self):
+        """[(repo, "local" | "preview"), ...]，本地库在前，命中时优先标本地库。"""
+        return []
+
+    def _entity_presence_keys(self, entity) -> List[str]:
+        raw_id = str(getattr(entity, "id", "") or "").strip()
+        return [f"id:{raw_id}"] if raw_id else []
+
+    def _work_presence_keys(self, work: Dict[str, Any]) -> List[str]:
+        raw_id = str((work or {}).get("id", "") or "").strip()
+        return [f"id:{raw_id}"] if raw_id else []
+
+    def _build_library_presence_index(self) -> Dict[str, List[Dict[str, str]]]:
+        """key -> 命中的条目列表（本地库在前）；同一作品可能同时在本地库和预览库。"""
+        index: Dict[str, List[Dict[str, str]]] = {}
+        for repo, source in self._library_presence_repos():
+            if repo is None:
+                continue
+            try:
+                items = repo.get_all()
+            except Exception as e:
+                error_logger.error(f"读取{source}内容用于订阅标注失败: {e}")
+                continue
+            for item in items or []:
+                if bool(getattr(item, "is_deleted", False)):
+                    continue
+                item_id = str(getattr(item, "id", "") or "").strip()
+                if not item_id:
+                    continue
+                for key in self._entity_presence_keys(item):
+                    if not key:
+                        continue
+                    hits = index.setdefault(key, [])
+                    if not any(hit["source"] == source for hit in hits):
+                        hits.append({"source": source, "id": item_id})
+        return index
+
+    def _annotate_library_presence(
+        self,
+        works: List[Dict[str, Any]],
+        index: Optional[Dict[str, List[Dict[str, str]]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """给作品附上存在信息，前端据此显示「本地库/预览库」标签并跳转。
+
+        library_presences: 所在的每个库各一条 {source, id}，本地库在前；
+        library_presence: 第一条（兼容只认一个标签的调用方）。
+        """
+        if not works:
+            return []
+        if index is None:
+            try:
+                index = self._build_library_presence_index()
+            except Exception as e:
+                error_logger.error(f"构建订阅作品存在索引失败: {e}")
+                index = {}
+        annotated = []
+        for work in works:
+            if not isinstance(work, dict):
+                annotated.append(work)
+                continue
+            item = dict(work)
+            item.pop("library_presence", None)
+            item.pop("library_presences", None)
+            found: Dict[str, Dict[str, str]] = {}
+            for key in self._work_presence_keys(item):
+                for hit in index.get(key) or []:
+                    found.setdefault(hit["source"], dict(hit))
+            if found:
+                ordered = [found[src] for src in ("local", "preview") if src in found]
+                ordered += [hit for src, hit in found.items() if src not in ("local", "preview")]
+                item["library_presences"] = ordered
+                item["library_presence"] = dict(ordered[0])
+            annotated.append(item)
+        return annotated
+
     def _collect_existing_content_ids(self, repo_specs, normalize_existing_id=None) -> Set[str]:
         existing_ids = set()
         normalize = normalize_existing_id or (lambda raw_id: str(raw_id or "").strip())
@@ -311,10 +417,18 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
         try:
             creators = repo.get_all()
             creator_list = []
+            presence_index = None
             for creator in creators:
                 creator_info = creator.to_dict()
                 latest_work = self._get_cached_latest_work_for_creator(creator)
                 if latest_work:
+                    if presence_index is None:
+                        try:
+                            presence_index = self._build_library_presence_index()
+                        except Exception as e:
+                            error_logger.error(f"构建订阅作品存在索引失败: {e}")
+                            presence_index = {}
+                    latest_work = self._annotate_library_presence([latest_work], index=presence_index)[0]
                     creator_info["latest_work"] = latest_work
                     creator_info["latest_work_cover_url"] = latest_work.get("cover_url", "")
                     creator_info["latest_work_platform"] = latest_work.get("platform", "")
@@ -509,8 +623,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                 if not new_works:
                     break
             
-            existing_ids = self._get_existing_content_ids()
-            app_logger.info(f"[Paginated] 从持久化缓存读取{self._entity_name} {creator.name} 作品，共 {len(cached_all_works)} 个，已存在 {len(existing_ids)} 个")
+            app_logger.info(f"[Paginated] 从持久化缓存读取{self._entity_name} {creator.name} 作品，共 {len(cached_all_works)} 个")
             
             paginated_works = cached_all_works[offset:offset + limit]
             total = len(cached_all_works)
@@ -523,7 +636,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
             
             return ServiceResult.ok({
                 "creator": creator.to_dict(),
-                "works": paginated_works,
+                "works": self._annotate_library_presence(paginated_works),
                 "total": total,
                 "offset": offset,
                 "limit": limit,
@@ -567,7 +680,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
 
             return ServiceResult.ok({
                 "creator": creator.to_dict(),
-                "works": paginated_works,
+                "works": self._annotate_library_presence(paginated_works),
                 "total": total,
                 "offset": offset,
                 "limit": limit,
@@ -577,7 +690,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
             })
         except Exception as e:
             error_logger.error(f"get cached works failed: {e}")
-            return ServiceResult.error("get cached works failed")
+            return ServiceResult.error("获取缓存作品失败")
 
     def search_works_by_name_impl(
         self,
@@ -632,8 +745,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                 if not new_works:
                     break
             
-            existing_ids = self._get_existing_content_ids()
-            app_logger.info(f"[Paginated] 从持久化缓存搜索{self._entity_name} {creator_name} 作品，共 {len(cached_all_works)} 个，已存在 {len(existing_ids)} 个")
+            app_logger.info(f"[Paginated] 从持久化缓存搜索{self._entity_name} {creator_name} 作品，共 {len(cached_all_works)} 个")
             
             paginated_works = cached_all_works[offset:offset + limit]
             total = len(cached_all_works)
@@ -646,7 +758,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
             
             return ServiceResult.ok({
                 "creator_name": creator_name,
-                "works": paginated_works,
+                "works": self._annotate_library_presence(paginated_works),
                 "total": total,
                 "offset": offset,
                 "limit": limit,

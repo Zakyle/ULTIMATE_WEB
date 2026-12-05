@@ -27,7 +27,7 @@ class ListAppService:
     DEFAULT_COMIC_LIST_ID = "list_favorites_comic"
     DEFAULT_VIDEO_LIST_ID = "list_favorites_video"
     DEFAULT_IMPORT_MAX_WORKERS = 10
-    THIRD_PARTY_DISABLED_MESSAGE = "third-party integration is disabled in current runtime profile"
+    THIRD_PARTY_DISABLED_MESSAGE = "当前运行模式未启用第三方集成"
     REMOTE_TRACKING_IMPORT_SOURCE = "preview"
     COMIC_RECENT_IMPORT_TAG_ID = "tag_recent_import"
     COMIC_RECENT_IMPORT_TAG_NAME = "最近导入"

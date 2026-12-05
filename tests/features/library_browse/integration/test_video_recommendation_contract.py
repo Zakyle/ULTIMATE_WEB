@@ -189,8 +189,11 @@ def test_video_recommendation_detail_exposes_protocol_display_metadata(integrati
         primary = playback.get("primary") or {}
         preview = playback.get("preview") or {}
         assert playback.get("bucket") == "candidate"
-        assert primary.get("mode") == "online"
-        assert primary.get("supports_play_session") is True
+        # 测试运行时没有声明 playback.proxy.stream / playback.sources.build 的插件：
+        # 只有番号不再给出「远程」播放入口，避免点了只得到「远程播放源不可用」
+        assert primary.get("mode") == "none"
+        assert primary.get("available") is False
+        assert primary.get("supports_play_session") is False
         assert preview.get("available") is True
         assets = preview.get("assets") or []
         assert len(assets) == 1

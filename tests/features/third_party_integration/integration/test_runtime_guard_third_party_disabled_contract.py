@@ -7,7 +7,7 @@ def _assert_disabled_payload(response) -> None:
     payload = response.get_json()
     assert response.status_code == 200
     assert payload["code"] == 503
-    assert "third-party integration is disabled" in str(payload["msg"]).lower()
+    assert "未启用第三方集成" in str(payload["msg"])
 
 
 @pytest.mark.integration

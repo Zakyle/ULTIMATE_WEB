@@ -40,271 +40,305 @@
     </div>
     
     <div v-else class="detail-content">
-      <div class="cover-section" :style="{ '--hero-cover': coverUrl ? `url(&quot;${coverUrl}&quot;)` : 'none' }">
+      <section class="hero" :style="{ '--hero-cover': coverUrl ? `url(&quot;${coverUrl}&quot;)` : 'none' }">
         <div class="hero-backdrop" aria-hidden="true" />
-        <div class="cover-main">
-          <div class="cover-wrapper">
-            <van-image 
-              :src="coverUrl" 
-              fit="cover" 
-              class="cover" 
-              lazy-load
-              @click="startReading"
-            >
-              <template #loading>
-                <van-loading class="loading" />
-              </template>
-            </van-image>
-            <van-tag
-              v-if="isThirdPartyMode"
-              type="warning"
-              size="small"
-              class="source-tag"
-            >{{ route.query.platform }}</van-tag>
-            <van-tag
-              v-else-if="comic.source === 'preview'"
-              type="primary"
-              size="small"
-              class="source-tag"
-            >预览库</van-tag>
-            <van-tag
-              v-else
-              type="success"
-              size="small"
-              class="source-tag"
-            >本地库</van-tag>
-          </div>
-          <div class="info">
-            <van-icon v-if="!isThirdPartyMode" name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
-            <h1 class="title">{{ comic.title }}</h1>
-            <div class="author-row">
-              <p class="author" v-if="comic.author">
-                <span class="author-link" @click="filterByAuthor(comic.author)">{{ comic.author }}</span>
-              </p>
-              <p class="author" v-else>未知作者</p>
-              <van-button 
-                v-if="!isThirdPartyMode && comic.author && !isSubscribed" 
-                size="mini" 
-                type="primary" 
-                plain
-                @click="subscribeAuthor"
-                :loading="subscribing"
-              >
-                订阅作者
-              </van-button>
-              <van-tag v-else-if="!isThirdPartyMode && comic.author && isSubscribed" type="success" size="medium">
-                已订阅
-              </van-tag>
-            </div>
-            
-            <div v-if="!isThirdPartyMode" class="stats">
-              <span class="stat-item stat-item--mono">{{ comic.id }}</span>
-              <span class="stat-item">{{ comic.total_page }} 页</span>
-              <span class="stat-item">已读 {{ comic.current_page }}/{{ comic.total_page }}</span>
-            </div>
 
-            <div v-if="!isThirdPartyMode" class="hero-progress" :title="`阅读进度 ${progressPercent}%`">
-              <div class="hero-progress__track">
-                <div class="hero-progress__bar" :style="{ width: `${progressPercent}%` }" />
-              </div>
-              <span class="hero-progress__text">{{ progressPercent }}%</span>
-            </div>
-
-            <div v-if="!isThirdPartyMode && comicStoragePath" class="storage-path-row" :title="comicStoragePath">
-              <span class="storage-path-label">Path:</span>
-              <span class="storage-path-value">{{ comicStoragePath }}</span>
-            </div>
-
+        <div class="hero-cover">
+          <van-image
+            :src="coverUrl"
+            fit="cover"
+            class="cover"
+            lazy-load
+            @click="isThirdPartyMode ? startThirdPartyReading() : startReading()"
+          >
+            <template #loading>
+              <van-loading class="loading" />
+            </template>
+          </van-image>
+          <span class="source-badge" :class="`source-badge--${sourceBadge.tone}`">{{ sourceBadge.label }}</span>
+          <div v-if="!isThirdPartyMode && progressPercent > 0" class="cover-progress" aria-hidden="true">
+            <i :style="{ width: `${progressPercent}%` }" />
           </div>
         </div>
 
-        <div v-if="!isThirdPartyMode" class="score-section">
-          <div class="score-display">
-            <div class="score-summary">
-              <span class="score-label">评分</span>
+        <div class="hero-body">
+          <div class="hero-eyebrow">
+            <span v-if="platformLabel" class="eyebrow-chip">{{ platformLabel }}</span>
+            <span v-if="!isThirdPartyMode && isRead" class="eyebrow-chip eyebrow-chip--ok">已读完</span>
+            <span v-else-if="!isThirdPartyMode && progressPercent === 0" class="eyebrow-chip eyebrow-chip--muted">未读</span>
+            <van-icon v-if="!isThirdPartyMode" name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
+          </div>
+
+          <h1 class="title">{{ comic.title }}</h1>
+          <p v-if="subTitle" class="title-sub">{{ subTitle }}</p>
+
+          <div class="author-row">
+            <button v-if="comic.author" type="button" class="author-chip" @click="filterByAuthor(comic.author)">
+              <span class="author-avatar">{{ String(comic.author).slice(0, 1) }}</span>
+              <span class="author-name">{{ comic.author }}</span>
+            </button>
+            <span v-else class="author-unknown">未知作者</span>
+            <van-button
+              v-if="!isThirdPartyMode && comic.author && !isSubscribed"
+              size="mini"
+              type="primary"
+              plain
+              :loading="subscribing"
+              @click="subscribeAuthor"
+            >
+              订阅作者
+            </van-button>
+            <span v-else-if="!isThirdPartyMode && comic.author && isSubscribed" class="subscribed-tag">已订阅</span>
+          </div>
+
+          <div class="stat-row">
+            <div v-for="stat in heroStats" :key="stat.label" class="stat">
+              <span class="stat-value">{{ stat.value }}</span>
+              <span class="stat-label">{{ stat.label }}</span>
             </div>
           </div>
-          <div class="score-rate-wrap">
+
+          <div v-if="!isThirdPartyMode" class="hero-progress" :title="`阅读进度 ${progressPercent}%`">
+            <div class="hero-progress__head">
+              <span>阅读进度</span>
+              <span class="hero-progress__text">
+                {{ comic.current_page || 0 }} / {{ comic.total_page || 0 }} 页 · {{ progressPercent }}%
+              </span>
+            </div>
+            <div class="hero-progress__track">
+              <div class="hero-progress__bar" :style="{ width: `${progressPercent}%` }" />
+            </div>
+          </div>
+
+          <div class="hero-actions">
+            <template v-if="isThirdPartyMode">
+              <van-button
+                type="primary"
+                class="read-button"
+                :disabled="!comic.image_urls || comic.image_urls.length === 0"
+                @click="startThirdPartyReading"
+              >
+                在线阅读
+              </van-button>
+              <van-button plain class="secondary-button" :loading="importing" @click="handleThirdPartyImport">
+                导入到本地
+              </van-button>
+            </template>
+            <template v-else>
+              <van-button type="primary" class="read-button" @click="startReading">
+                <span class="read-button__inner">
+                  <AppIcon name="play" :size="14" />
+                  {{ comic.current_page > 1 ? `继续阅读 · 第 ${comic.current_page} 页` : '开始阅读' }}
+                </span>
+              </van-button>
+              <div class="detail-action-strip">
+                <van-button
+                  size="small"
+                  plain
+                  class="favorite-action"
+                  :class="{ 'is-active': isFavorited }"
+                  :icon="isFavorited ? 'star' : 'star-o'"
+                  :loading="favoriteLoading"
+                  @click="handleToggleFavorite"
+                >
+                  {{ isFavorited ? '已收藏' : '收藏' }}
+                </van-button>
+                <van-button size="small" plain icon="records-o" @click="openListManager">
+                  加入清单
+                </van-button>
+                <van-button
+                  v-if="visionDraftAvailable"
+                  size="small"
+                  plain
+                  icon="photograph"
+                  :loading="visionDrafting"
+                  @click="handleVisionDraft"
+                >
+                  识图补全
+                </van-button>
+                <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
+                  删除
+                </van-button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </section>
+
+      <div class="detail-body">
+        <div class="detail-main">
+          <section v-if="comic.desc" class="panel">
+            <h2 class="section-title">简介</h2>
+            <p class="desc">{{ comic.desc }}</p>
+          </section>
+
+          <section v-if="!isThirdPartyMode" class="panel">
+            <div class="section-heading">
+              <h2 class="section-title">标签</h2>
+              <span v-if="comic.tags && comic.tags.length" class="section-hint">{{ comic.tags.length }} 个</span>
+            </div>
+            <div class="tags-container">
+              <van-tag
+                v-for="tag in comic.tags"
+                :key="tag.id"
+                size="medium"
+                type="primary"
+                plain
+                class="tag tag-filter-link"
+                tabindex="0"
+                role="link"
+                :title="`点击筛选「${tag.name}」`"
+                @keydown.enter="filterByTag(tag.id)"
+                :closeable="showTagRemove"
+                @click="filterByTag(tag.id)"
+                @close="handleRemoveTag(tag)"
+              >
+                {{ tag.name }}
+              </van-tag>
+              <span v-if="!comic.tags || comic.tags.length === 0" class="tags-empty">暂无标签</span>
+              <button type="button" class="tag-tool" title="添加标签" @click="openAddTagPopup">
+                <van-icon name="plus" />
+              </button>
+              <button
+                v-if="comic.tags && comic.tags.length > 0"
+                type="button"
+                class="tag-tool tag-tool--danger"
+                :class="{ 'is-active': showTagRemove }"
+                title="移除标签"
+                @click="showTagRemove = !showTagRemove"
+              >
+                <van-icon name="minus" />
+              </button>
+            </div>
+          </section>
+
+          <section v-else-if="thirdPartyTagNames.length" class="panel">
+            <h2 class="section-title">标签</h2>
+            <div class="tags-container">
+              <van-tag v-for="name in thirdPartyTagNames" :key="name" size="medium" type="primary" plain class="tag">
+                {{ name }}
+              </van-tag>
+            </div>
+          </section>
+
+          <section v-if="hasChapters" class="panel">
+            <div class="section-heading">
+              <h2 class="section-title">章节</h2>
+              <span class="section-hint">共 {{ chapterCards.length }} 个章节</span>
+            </div>
+            <div class="chapter-list">
+              <button
+                v-for="chapter in chapterCards"
+                :key="chapter.key"
+                type="button"
+                class="chapter-card"
+                :class="{ 'is-current': chapter.isCurrent }"
+                @click="openChapter(chapter)"
+              >
+                <span class="chapter-order">{{ chapter.displayIndex }}</span>
+                <span class="chapter-main">
+                  <span class="chapter-title-row">
+                    <span class="chapter-name">{{ chapter.title }}</span>
+                    <van-tag v-if="chapter.isCurrent" size="medium" type="primary" plain class="chapter-current-tag">
+                      当前
+                    </van-tag>
+                  </span>
+                  <span class="chapter-meta">{{ chapter.pageRangeLabel }} · 共 {{ chapter.pageCountLabel }}</span>
+                </span>
+                <span class="chapter-side">
+                  <span class="chapter-state">{{ chapter.statusText }}</span>
+                  <van-icon name="arrow" class="chapter-arrow" />
+                </span>
+              </button>
+            </div>
+          </section>
+
+          <section v-if="previewImages.length > 0" class="panel">
+            <div class="section-heading">
+              <h2 class="section-title">内容预览</h2>
+              <span class="section-hint">{{ previewImages.length }} 张</span>
+            </div>
+            <div class="preview-grid">
+              <div
+                v-for="(item, index) in displayedPreviewItems"
+                :key="index"
+                class="preview-item"
+                @click="previewImage(index)"
+              >
+                <img :src="item.url" class="preview-image" loading="lazy" />
+                <div class="preview-hover-overlay">
+                  <button class="preview-jump-btn" @click.stop="goToPreviewPage(item.pageNum)">
+                    跳转到此页
+                  </button>
+                </div>
+                <span class="preview-page">P{{ item.pageNum }}</span>
+              </div>
+            </div>
+            <div v-if="isPreviewLimited" class="preview-actions">
+              <button v-if="hasMorePreviews" class="preview-action-btn" @click="expandPreview">
+                展开更多 ({{ previewImages.length - previewLimit }})
+              </button>
+              <button class="preview-action-btn preview-action-btn--primary" @click="showAllPreviews">
+                显示全部 ({{ previewImages.length }})
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <aside class="detail-side">
+          <section v-if="!isThirdPartyMode" class="panel score-panel">
+            <div class="section-heading">
+              <h2 class="section-title">我的评分</h2>
+              <span class="score-number">{{ scoreText }}</span>
+            </div>
             <van-rate
               v-model="scoreValue"
               :count="12"
               allow-half
-              @change="handleScoreChange"
               class="score-rate"
+              @change="handleScoreChange"
             />
-          </div>
-        </div>
+          </section>
 
-        <div class="action-section hero-actions">
-          <template v-if="isThirdPartyMode">
-            <van-button type="primary" size="large" @click="startThirdPartyReading" :disabled="!comic.image_urls || comic.image_urls.length === 0" class="read-button">
-              在线阅读
-            </van-button>
-            <van-button plain size="large" @click="handleThirdPartyImport" :loading="importing">
-              导入到本地
-            </van-button>
-          </template>
-          <van-button v-else type="primary" size="large" @click="startReading" class="read-button">
-            <span class="read-button__inner">
-              <AppIcon name="play" :size="14" />
-              {{ comic.current_page > 1 ? `继续阅读 · 第 ${comic.current_page} 页` : '开始阅读' }}
-            </span>
-          </van-button>
-          <div v-if="!isThirdPartyMode" class="detail-action-strip">
-            <van-button
-              size="small"
-              plain
-              class="favorite-action"
-              :class="{ 'is-active': isFavorited }"
-              :icon="isFavorited ? 'star' : 'star-o'"
-              :loading="favoriteLoading"
-              @click="handleToggleFavorite"
-            >
-              {{ isFavorited ? '已收藏' : '收藏' }}
-            </van-button>
-            <van-button size="small" plain icon="records-o" @click="openListManager">
-              加入清单
-            </van-button>
-            <van-button
-              v-if="visionDraftAvailable"
-              size="small"
-              plain
-              icon="photograph"
-              :loading="visionDrafting"
-              @click="handleVisionDraft"
-            >
-              识图补全
-            </van-button>
-            <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
-              删除
-            </van-button>
-          </div>
-        </div>
-      </div>
-      
-      <div v-if="!isThirdPartyMode" class="tags-section">
-        <h2 class="section-title">标签</h2>
-        <div class="tags-container">
-          <van-tag 
-            v-for="tag in comic.tags" 
-            :key="tag.id" 
-            size="medium" 
-            type="primary" 
-            plain 
-            class="tag"
-            :closeable="showTagRemove"
-            @click="filterByTag(tag.id)"
-            @close="handleRemoveTag(tag)"
-          >
-            {{ tag.name }}
-          </van-tag>
-          <van-tag 
-            size="medium" 
-            type="primary"
-            class="tag tag-add"
-            @click="openAddTagPopup"
-          >
-            <van-icon name="plus" size="12" />
-          </van-tag>
-          <van-tag
-            v-if="comic.tags && comic.tags.length > 0"
-            size="medium"
-            type="danger"
-            :plain="!showTagRemove"
-            class="tag tag-remove"
-            @click="showTagRemove = !showTagRemove"
-          >
-            <van-icon name="minus" size="12" />
-          </van-tag>
-          <van-tag 
-            v-if="!comic.tags || comic.tags.length === 0" 
-            size="medium" 
-            type="default"
-          >
-            暂无标签
-          </van-tag>
-        </div>
-      </div>
-      
-      <div class="desc-section" v-if="comic.desc">
-        <h2 class="section-title">简介</h2>
-        <p class="desc">{{ comic.desc }}</p>
+          <section class="panel">
+            <h2 class="section-title">详细信息</h2>
+            <dl class="info-grid">
+              <div v-for="row in infoRows" :key="row.label" class="info-row">
+                <dt class="info-label">{{ row.label }}</dt>
+                <dd class="info-value" :class="{ 'info-value--mono': row.mono }">
+                  <template v-if="row.kind === 'lists'">
+                    <span class="list-chips">
+                      <button
+                        v-for="list in row.lists"
+                        :key="list.id"
+                        type="button"
+                        class="list-chip"
+                        @click="router.push({ name: 'ListDetail', params: { id: list.id } })"
+                      >
+                        {{ list.name }}
+                      </button>
+                    </span>
+                  </template>
+                  <template v-else>
+                    <span class="info-text" :title="row.value">{{ row.value }}</span>
+                    <span v-if="row.hint" class="info-hint">{{ row.hint }}</span>
+                  </template>
+                  <button
+                    v-if="row.copy"
+                    type="button"
+                    class="info-copy"
+                    :title="`复制${row.label}`"
+                    @click="copyValue(row.copy, row.label)"
+                  >
+                    <van-icon name="description" />
+                  </button>
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </aside>
       </div>
 
-      <div v-if="hasChapters" class="chapter-section">
-        <div class="section-heading">
-          <h2 class="section-title">章节</h2>
-          <span class="section-hint">共 {{ chapterCards.length }} 个章节</span>
-        </div>
-        <div class="chapter-list">
-          <button
-            v-for="chapter in chapterCards"
-            :key="chapter.key"
-            type="button"
-            class="chapter-card"
-            :class="{ 'is-current': chapter.isCurrent }"
-            @click="openChapter(chapter)"
-          >
-            <span class="chapter-order">{{ chapter.displayIndex }}</span>
-            <span class="chapter-main">
-              <span class="chapter-title-row">
-                <span class="chapter-name">{{ chapter.title }}</span>
-                <van-tag
-                  v-if="chapter.isCurrent"
-                  size="medium"
-                  type="primary"
-                  plain
-                  class="chapter-current-tag"
-                >
-                  当前
-                </van-tag>
-              </span>
-              <span class="chapter-meta">{{ chapter.pageRangeLabel }} · 共 {{ chapter.pageCountLabel }}</span>
-            </span>
-            <span class="chapter-side">
-              <span class="chapter-state">{{ chapter.statusText }}</span>
-              <van-icon name="arrow" class="chapter-arrow" />
-            </span>
-          </button>
-        </div>
-      </div>
-      
-      <div class="preview-section" v-if="previewImages.length > 0">
-        <h2 class="section-title">内容预览</h2>
-        <div class="preview-grid">
-          <div 
-            v-for="(item, index) in displayedPreviewItems" 
-            :key="index" 
-            class="preview-item" 
-            @click="previewImage(index)"
-          >
-            <img 
-              :src="item.url" 
-              class="preview-image"
-            />
-            <div class="preview-hover-overlay">
-              <button class="preview-jump-btn" @click.stop="goToPreviewPage(item.pageNum)">
-                跳转到此页
-              </button>
-            </div>
-            <span class="preview-page">第{{ item.pageNum }}页</span>
-          </div>
-        </div>
-        <div class="preview-actions">
-          <button
-            v-if="isPreviewLimited && hasMorePreviews"
-            class="preview-action-btn"
-            @click="expandPreview"
-          >
-            展开更多 ({{ previewImages.length - previewLimit }})
-          </button>
-          <button class="preview-action-btn preview-action-btn--primary" @click="showAllPreviews">
-            显示全部 ({{ previewImages.length }})
-          </button>
-        </div>
-      </div>
-      
-      <!-- 图片预览 -->
       <van-image-preview
         v-model:show="showPreview"
         :images="previewImages"
@@ -313,7 +347,6 @@
         close-icon="close"
         @change="onPreviewChange"
       />
-      
     </div>
     
     <van-action-sheet 
@@ -416,7 +449,8 @@ import { buildCoverUrl, buildImageUrl } from '@/api/image'
 import { authorApi, comicApi, historyApi, semanticApi } from '@/api'
 import { tagApi } from '@/api/tag'
 import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
-import { applyListMembershipChanges, buildListChangeMessage, isReadByProgress } from '@/utils'
+import { applyListMembershipChanges, buildListChangeMessage, isReadByProgress, formatDateTime, formatRelativeTime } from '@/utils'
+import { copyTextToClipboard } from '@/runtime/browser'
 
 const route = useRoute()
 const router = useRouter()
@@ -454,6 +488,7 @@ const showActionSheet = ref(false)
 const showEditPopup = ref(false)
 const showListPopup = ref(false)
 const showAddTag = ref(false)
+const showTagRemove = ref(false)
 const showPreview = ref(false)
 const previewIndex = ref(0)
 const previewLimit = ref(0)
@@ -585,6 +620,149 @@ const comicStoragePath = computed(() => {
   const path = String(comic.value?.storage_path || comic.value?.import_source || '').trim()
   return path
 })
+
+const FAVORITE_LIST_IDS = new Set(['list_favorites_comic', 'list_favorites_video'])
+
+const sourceBadge = computed(() => {
+  if (isThirdPartyMode.value) return { label: String(route.query.platform || '在线'), tone: 'remote' }
+  if (comic.value?.source === 'preview') return { label: '预览库', tone: 'preview' }
+  return { label: '本地库', tone: 'local' }
+})
+
+const platformLabel = computed(() => {
+  if (!comic.value) return ''
+  if (isThirdPartyMode.value) return ''
+  const name = String(comic.value.plugin_name || comic.value.platform || '').trim()
+  if (name) return name
+  return isLocalImportedComic.value ? '本地导入' : ''
+})
+
+const subTitle = computed(() => {
+  const jp = String(comic.value?.title_jp || '').trim()
+  return jp && jp !== String(comic.value?.title || '').trim() ? jp : ''
+})
+
+const chapterCount = computed(() => (Array.isArray(comic.value?.chapters) ? comic.value.chapters.length : 0))
+
+const scoreText = computed(() => {
+  const score = Number(comic.value?.score || 0)
+  return score > 0 ? `${Number.isInteger(score) ? score : score.toFixed(1)} / 12` : '未评分'
+})
+
+const thirdPartyTagNames = computed(() => {
+  if (!isThirdPartyMode.value) return []
+  return (comic.value?.tags || [])
+    .map((tag) => (typeof tag === 'string' ? tag : tag?.name || ''))
+    .map((name) => String(name).trim())
+    .filter(Boolean)
+})
+
+const heroStats = computed(() => {
+  if (!comic.value) return []
+  const stats = [{ label: '页数', value: comic.value.total_page || 0 }]
+  if (chapterCount.value > 1) stats.push({ label: '章节', value: chapterCount.value })
+  if (!isThirdPartyMode.value) {
+    const score = Number(comic.value.score || 0)
+    stats.push({ label: '评分', value: score > 0 ? (Number.isInteger(score) ? score : score.toFixed(1)) : '—' })
+    if (sizeLabel.value) stats.push({ label: '大小', value: sizeLabel.value })
+    stats.push({
+      label: '最近阅读',
+      value: comic.value.last_read_time ? formatRelativeTime(comic.value.last_read_time) : '从未'
+    })
+  }
+  return stats
+})
+
+// 软引用漫画的文件在原位置，data 目录里统计为 0；详情接口会单独返回原位置的真实大小
+const isSoftRefStorage = computed(() => Boolean(
+  comic.value?.storage_is_soft_ref || comic.value?.storage_mode === 'soft_ref' || comic.value?.storage_size_scope === 'external'
+))
+const sizeLabel = computed(() => {
+  if (!comic.value) return ''
+  if (isSoftRefStorage.value) return comic.value.storage_source_size_label || ''
+  return Number(comic.value.storage_size_bytes || 0) > 0 ? comic.value.storage_size_label || '' : ''
+})
+const fileCount = computed(() => {
+  if (!comic.value) return 0
+  return Number(isSoftRefStorage.value ? comic.value.storage_source_file_count : comic.value.storage_file_count) || 0
+})
+
+const memberLists = computed(() => {
+  const ids = Array.isArray(comic.value?.list_ids) ? comic.value.list_ids : []
+  if (!ids.length) return []
+  const byId = new Map((listStore.lists || []).map((list) => [list.id, list]))
+  return ids
+    .filter((id) => !FAVORITE_LIST_IDS.has(id))
+    .map((id) => byId.get(id))
+    .filter(Boolean)
+    .map((list) => ({ id: list.id, name: list.name }))
+})
+
+const storageModeLabel = computed(() => {
+  if (!comic.value) return ''
+  if (isSoftRefStorage.value) return '软引用（文件保留在原位置）'
+  if (comic.value.source === 'preview') return '预览缓存'
+  return '库内存储'
+})
+
+const infoRows = computed(() => {
+  const item = comic.value
+  if (!item) return []
+  const rows = []
+  const push = (row) => {
+    if (row.kind === 'lists' ? row.lists?.length : String(row.value ?? '').trim()) rows.push(row)
+  }
+  push({ label: '原标题', value: subTitle.value })
+  push({ label: '作者', value: item.author })
+  if (isThirdPartyMode.value) {
+    push({ label: '来源', value: route.query.platform })
+    push({ label: '页数', value: item.total_page ? `${item.total_page} 页` : '' })
+    if (chapterCount.value > 1) push({ label: '章节', value: `${chapterCount.value} 个` })
+    return rows
+  }
+  push({ label: '来源', value: platformLabel.value || (item.source === 'preview' ? '预览库' : '本地库') })
+  push({
+    label: '页数',
+    value: item.total_page ? `${item.total_page} 页` : '',
+    hint: chapterCount.value > 1 ? `${chapterCount.value} 个章节` : ''
+  })
+  push({
+    label: '文件',
+    value: [
+      fileCount.value ? `${fileCount.value} 个文件` : '',
+      sizeLabel.value
+    ].filter(Boolean).join(' · '),
+    hint: isSoftRefStorage.value && sizeLabel.value ? '原位置' : ''
+  })
+  push({ label: '存储', value: storageModeLabel.value })
+  push({
+    label: '收录于',
+    value: item.create_time ? formatDateTime(item.create_time) : '',
+    hint: item.create_time ? formatRelativeTime(item.create_time) : ''
+  })
+  push({
+    label: '最近阅读',
+    value: item.last_read_time ? formatDateTime(item.last_read_time) : '从未阅读'
+  })
+  push({ label: '清单', kind: 'lists', lists: memberLists.value })
+  push({ label: '路径', value: comicStoragePath.value, mono: true, copy: comicStoragePath.value })
+  const importSource = String(item.import_source || '').trim()
+  if (importSource && importSource !== comicStoragePath.value) {
+    push({ label: '导入自', value: importSource, mono: true, copy: importSource })
+  }
+  return rows
+})
+
+async function copyValue(text, label = '') {
+  const value = String(text || '').trim()
+  if (!value) return
+  try {
+    await copyTextToClipboard(value)
+    showSuccessToast(`已复制${label}`)
+  } catch {
+    showFailToast('复制失败')
+  }
+}
 
 const hasChapters = computed(() => {
   return Array.isArray(comic.value?.chapters) && comic.value.chapters.length > 1
@@ -1201,263 +1379,444 @@ watch(showListPopup, async (val) => {
 </script>
 
 <style scoped>
+/* ============================== 漫画详情（重排版） ============================== */
 .comic-detail {
-  padding-bottom: 20px;
+  padding-bottom: 32px;
   background: transparent;
-  border-radius: 12px;
-  overflow: hidden;
 }
 
 .nav-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-left: 4px;
+  border-radius: 10px;
   font-size: 20px;
-  margin-left: 12px;
   color: var(--text-secondary);
   cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.nav-icon:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
 }
 
 .nav-icon.active {
-  color: #f5a21e;
-}
-
-.tag-add {
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-.tag-add:hover {
-  opacity: 1;
+  color: #ffb020;
 }
 
 .detail-content {
-  background: var(--surface-2);
-  border: 1px solid var(--border-soft);
-  border-radius: 18px;
-  box-shadow: 0 16px 30px rgba(2, 8, 18, 0.38);
+  animation: detailIn 420ms var(--ease-out) both;
 }
 
-.cover-section {
-  display: flex;
-  flex-direction: column;
-  padding: 16px;
-  gap: 16px;
-  background: linear-gradient(125deg, var(--brand-600) 0%, #1c49ad 65%, #12316f 100%);
-  color: #fff;
+@keyframes detailIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
-.cover-main {
-  display: flex;
-  gap: 16px;
+/* ---------- 头部 ---------- */
+.hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 28px;
+  padding: 32px;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 20px;
+  color: var(--text-primary);
+}
+
+.hero-backdrop {
+  position: absolute;
+  inset: -60px;
+  z-index: -1;
+  background-image: var(--hero-cover);
+  background-position: center;
+  background-size: cover;
+  filter: blur(52px) saturate(1.4);
+  opacity: 0.34;
+  transform: scale(1.15);
+}
+
+.hero-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 0%, var(--surface-1) 94%);
+}
+
+html[data-theme='dark'] .hero-backdrop {
+  opacity: 0.26;
+}
+
+.hero-cover {
+  position: relative;
+  align-self: start;
+  width: 200px;
 }
 
 .cover {
-  width: 120px;
-  height: 160px;
-  border-radius: 8px;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
   overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  flex-shrink: 0;
+  border-radius: 14px;
+  background: var(--surface-2);
+  box-shadow: 0 18px 40px rgba(6, 12, 24, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.06);
   cursor: pointer;
-  position: relative;
+  transition: transform var(--motion-base, 220ms) var(--ease-out), box-shadow var(--motion-base, 220ms) var(--ease-out);
 }
 
-.cover-wrapper {
-  position: relative;
-  width: 120px;
-  flex-shrink: 0;
+.cover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 24px 48px rgba(6, 12, 24, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.1);
 }
 
-.source-tag {
+.cover :deep(.van-image__img) {
+  width: 100%;
+  height: 100%;
+}
+
+.loading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+
+.source-badge {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 2;
+  top: 10px;
+  left: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
-.info {
-  flex: 1;
+.source-badge--local {
+  background: rgba(22, 163, 74, 0.88);
+}
+
+.source-badge--preview {
+  background: rgba(59, 108, 246, 0.88);
+}
+
+.source-badge--remote {
+  background: rgba(234, 140, 0, 0.9);
+}
+
+.cover-progress {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.cover-progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6aa3ff, var(--brand-500));
+}
+
+.hero-body {
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   min-width: 0;
-  position: relative;
+}
+
+.hero-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+
+.eyebrow-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: rgb(var(--brand-rgb) / 0.1);
+  color: var(--brand-600);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.eyebrow-chip--ok {
+  background: rgba(22, 163, 74, 0.12);
+  color: #16a34a;
+}
+
+.eyebrow-chip--muted {
+  background: var(--surface-2);
+  color: var(--text-tertiary);
 }
 
 .info-edit-btn {
-  position: absolute;
-  top: 0;
-  right: 0;
-  font-size: 18px;
-  color: rgba(255, 255, 255, 0.75);
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  font-size: 16px;
   cursor: pointer;
-  padding: 4px;
-  z-index: 1;
-  transition: color var(--motion-fast) var(--ease-standard);
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 
 .info-edit-btn:hover {
-  color: #fff;
+  background: var(--surface-hover);
+  color: var(--text-strong);
 }
 
 .title {
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0 0 8px 0;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 26px;
+  font-weight: 750;
   line-height: 1.3;
-  padding-right: 34px;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
-.author {
-  font-size: 14px;
-  margin: 0 0 12px 0;
-  opacity: 0.9;
-}
-
-.author-link {
-  color: #d7e8ff;
-  cursor: pointer;
-  transition: opacity var(--motion-fast) var(--ease-standard);
-}
-
-.author-link:hover {
-  opacity: 0.86;
+.title-sub {
+  margin: 6px 0 0;
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .author-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-top: 14px;
 }
 
-.author-row .author {
-  margin: 0;
+.author-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
 }
 
-.stats {
+.author-chip:hover {
+  border-color: rgb(var(--brand-rgb) / 0.4);
+  background: rgb(var(--brand-rgb) / 0.08);
+}
+
+.author-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6aa3ff, var(--brand-600));
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.author-name {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.author-unknown {
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+.subscribed-tag {
+  color: #16a34a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.stat-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
+  margin-top: 18px;
 }
 
-.stat-item {
-  font-size: 12px;
-  background: rgba(255, 255, 255, 0.18);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  padding: 4px 8px;
-  border-radius: 999px;
-}
-
-.storage-path-row {
+.stat {
   display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 76px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-1) 72%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.stat-value {
+  color: var(--text-strong);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stat-label {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.hero-progress {
+  max-width: 520px;
+  margin-top: 18px;
+}
+
+.hero-progress__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
   font-size: 12px;
-  line-height: 1.4;
-  color: rgba(255, 255, 255, 0.95);
 }
 
-.storage-path-label {
-  flex-shrink: 0;
-  font-weight: 600;
-  opacity: 0.92;
+.hero-progress__text {
+  font-variant-numeric: tabular-nums;
 }
 
-.storage-path-value {
-  min-width: 0;
-  word-break: break-all;
-  opacity: 0.9;
+.hero-progress__track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3, rgba(127, 127, 127, 0.18));
+}
+
+.hero-progress__bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6aa3ff, var(--brand-500));
+  transition: width 400ms var(--ease-out);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.read-button {
+  min-width: 200px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 650;
+  box-shadow: 0 10px 22px rgb(var(--brand-rgb) / 0.28);
+}
+
+.read-button__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.secondary-button {
+  height: 44px;
+  border-radius: 12px;
 }
 
 .detail-action-strip {
   display: flex;
-  justify-content: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: 14px auto 0;
+  gap: 8px;
 }
 
 .detail-action-strip :deep(.van-button) {
-  min-width: 112px;
-  border: 0;
-  border-radius: 999px;
-  box-shadow: 0 10px 20px rgba(17, 27, 45, 0.12);
-}
-
-.score-section {
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  height: 44px;
+  padding: 0 14px;
   border-radius: 12px;
-  padding: 8px 14px;
+  font-size: 13.5px;
+}
+
+.detail-action-strip :deep(.van-button--plain:not(.van-button--danger)) {
+  border-color: var(--border-soft);
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+.detail-action-strip :deep(.favorite-action.is-active) {
+  border-color: rgba(255, 176, 32, 0.5);
+  background: rgba(255, 176, 32, 0.12);
+  color: #e69500;
+}
+
+/* ---------- 主体两栏 ---------- */
+.detail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: start;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.detail-main,
+.detail-side {
   display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.score-display {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.score-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.score-label {
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.9);
-}
-
-.score-star {
-  color: #ffd36a;
-  font-size: 15px;
-}
-
-.score-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 58px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #ffc657 0%, #f78a1d 70%);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  box-shadow: 0 6px 12px rgba(245, 154, 34, 0.34);
-}
-
-.score-chip.is-empty {
-  background: rgba(255, 255, 255, 0.24);
-  color: rgba(255, 255, 255, 0.88);
-  box-shadow: none;
-}
-
-.score-rate-wrap {
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 2px;
-  flex: 1;
+  flex-direction: column;
+  gap: 16px;
   min-width: 0;
 }
 
-.score-rate {
-  --van-rate-icon-size: 20px;
-  margin: 0;
-  width: max-content;
-  white-space: nowrap;
+.detail-side {
+  position: sticky;
+  top: 12px;
 }
 
-.tags-section,
-.desc-section,
-.chapter-section,
-.preview-section {
-  padding: 16px;
-  border-bottom: 1px solid rgba(73, 98, 146, 0.15);
+.panel {
+  padding: 18px 20px;
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  background: var(--surface-1);
 }
 
 .section-heading {
@@ -1469,26 +1828,35 @@ watch(showListPopup, async (val) => {
 }
 
 .section-title {
-  font-size: 16px;
-  font-weight: 600;
-  margin: 0;
+  margin: 0 0 12px;
   color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 700;
 }
 
-.tags-section > .section-title,
-.desc-section > .section-title,
-.preview-section > .section-title {
-  margin-bottom: 12px;
+.section-heading .section-title {
+  margin: 0;
 }
 
 .section-hint {
-  font-size: 12px;
   color: var(--text-tertiary);
+  font-size: 12px;
 }
 
+.desc {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 标签 ---------- */
 .tags-container {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -1496,135 +1864,241 @@ watch(showListPopup, async (val) => {
   cursor: pointer;
 }
 
-.desc {
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--text-secondary);
-  margin: 0;
-  white-space: pre-wrap;
+.tags-empty {
+  color: var(--text-tertiary);
+  font-size: 13px;
 }
 
+.tag-tool {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  border: 1px dashed var(--border-strong, var(--border-soft));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+}
+
+.tag-tool:hover {
+  border-color: var(--brand-500);
+  color: var(--brand-600);
+}
+
+.tag-tool--danger:hover,
+.tag-tool--danger.is-active {
+  border-color: #ee0a24;
+  border-style: solid;
+  color: #ee0a24;
+}
+
+/* ---------- 侧栏：评分 & 信息 ---------- */
+.score-panel .section-heading {
+  margin-bottom: 8px;
+}
+
+.score-number {
+  color: #f5a21e;
+  font-size: 18px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-rate {
+  --van-rate-icon-size: 17px;
+  --van-rate-icon-gutter: 3px;
+  flex-wrap: wrap;
+}
+
+.info-grid {
+  display: grid;
+  margin: 0;
+}
+
+.info-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.info-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.info-label {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.info-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.info-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.info-value--mono .info-text {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.info-hint {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.info-copy {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.info-copy:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.list-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.list-chip {
+  padding: 1px 9px;
+  border: 1px solid rgb(var(--brand-rgb) / 0.25);
+  border-radius: 999px;
+  background: rgb(var(--brand-rgb) / 0.07);
+  color: var(--brand-600);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.list-chip:hover {
+  background: rgb(var(--brand-rgb) / 0.14);
+}
+
+/* ---------- 章节 ---------- */
 .chapter-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 10px;
 }
 
 .chapter-card {
-  appearance: none;
-  -webkit-appearance: none;
-  border: 1px solid var(--border-soft);
-  border-radius: 16px;
-  background: linear-gradient(180deg, var(--surface-1) 0%, var(--surface-2) 100%);
-  color: var(--text-primary);
-  width: 100%;
-  font: inherit;
-  padding: 14px 16px;
-  text-align: left;
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
+  appearance: none;
   transition:
     transform var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
-    box-shadow var(--motion-fast) var(--ease-standard),
-    background-color var(--motion-fast) var(--ease-standard);
-  box-shadow: 0 10px 22px rgba(17, 27, 45, 0.06);
-  position: relative;
-  overflow: hidden;
+    border-color var(--motion-fast) var(--ease-standard);
 }
 
 .chapter-card:hover {
   transform: translateY(-1px);
   border-color: var(--border-strong);
-  box-shadow: 0 14px 28px rgba(17, 27, 45, 0.1);
 }
 
 .chapter-card.is-current {
-  border-color: rgba(56, 118, 255, 0.32);
-  background:
-    linear-gradient(180deg, rgba(71, 124, 255, 0.08) 0%, var(--surface-2) 100%);
-  box-shadow: 0 14px 30px rgba(38, 86, 189, 0.12);
-}
-
-.chapter-card.is-current::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 12px;
-  bottom: 12px;
-  width: 4px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #5f9bff 0%, var(--brand-600) 100%);
+  border-color: rgb(var(--brand-rgb) / 0.4);
+  background: rgb(var(--brand-rgb) / 0.07);
 }
 
 .chapter-order {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: rgb(var(--brand-rgb) / 0.09);
-  border: 1px solid rgb(var(--brand-rgb) / 0.12);
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgb(var(--brand-rgb) / 0.1);
   color: var(--brand-600);
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
   flex-shrink: 0;
 }
 
 .chapter-main {
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .chapter-title-row {
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
 
 .chapter-name {
-  font-size: 15px;
-  font-weight: 600;
   color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 600;
 }
 
-.chapter-current-tag {
-  flex-shrink: 0;
-}
-
-.chapter-meta {
+.chapter-meta,
+.chapter-state {
+  color: var(--text-tertiary);
   font-size: 12px;
-  color: var(--text-secondary);
 }
 
 .chapter-side {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  justify-self: end;
-  min-width: 0;
+  gap: 6px;
 }
 
 .chapter-state {
-  font-size: 12px;
-  color: var(--text-tertiary);
   white-space: nowrap;
 }
 
 .chapter-arrow {
   color: var(--text-tertiary);
-  font-size: 15px;
 }
 
+/* ---------- 预览图 ---------- */
 .preview-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1651,28 +2125,35 @@ watch(showListPopup, async (val) => {
 
 .preview-item {
   position: relative;
-  cursor: pointer;
-  border-radius: 10px;
   overflow: hidden;
-  background: linear-gradient(145deg, #15243f 0%, #203659 100%);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+  aspect-ratio: 2 / 3;
 }
 
 .preview-image {
-  width: 100%;
-  height: auto;
   display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 260ms var(--ease-out);
+}
+
+.preview-item:hover .preview-image {
+  transform: scale(1.03);
 }
 
 .preview-page {
   position: absolute;
-  bottom: 8px;
-  left: 8px;
-  background: rgba(16, 29, 57, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: #fff;
-  font-size: 10px;
-  padding: 2px 7px;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 7px;
   border-radius: 999px;
+  background: rgba(10, 18, 34, 0.72);
+  color: #fff;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .preview-hover-overlay {
@@ -1681,7 +2162,7 @@ watch(showListPopup, async (val) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.45);
   opacity: 0;
   transition: opacity 0.2s;
 }
@@ -1697,13 +2178,8 @@ watch(showListPopup, async (val) => {
   background: var(--brand-500);
   color: #fff;
   font-size: 13px;
-  cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s;
-}
-
-.preview-jump-btn:hover {
-  background: var(--brand-600);
+  cursor: pointer;
 }
 
 .preview-actions {
@@ -1721,7 +2197,6 @@ watch(showListPopup, async (val) => {
   color: var(--text-secondary);
   font-size: 14px;
   cursor: pointer;
-  transition: background 0.2s, color 0.2s;
 }
 
 .preview-action-btn:hover {
@@ -1730,459 +2205,32 @@ watch(showListPopup, async (val) => {
 }
 
 .preview-action-btn--primary {
-  background: var(--brand-500);
   border-color: transparent;
+  background: var(--brand-500);
   color: #fff;
 }
 
 .preview-action-btn--primary:hover {
-  opacity: 0.9;
+  background: var(--brand-600);
+  color: #fff;
 }
 
-.action-section {
-  padding: 16px;
-  text-align: center;
-}
-
-.action-buttons {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-
-.action-buttons .van-button {
-  min-width: 80px;
-}
-
-.read-button {
-  width: 100%;
-}
-
+/* ---------- 弹窗 ---------- */
 .edit-popup,
 .list-popup {
-  height: 100%;
   display: flex;
   flex-direction: column;
+  height: 100%;
 }
 
 .list-count {
-  font-size: 12px;
-  color: var(--text-tertiary);
   margin-left: 4px;
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
 .list-action {
   padding: 16px;
-}
-
-@media (max-width: 767px) {
-  .comic-detail {
-    padding-bottom: 70px;
-  }
-
-  .detail-content {
-    border-radius: 16px;
-  }
-
-  .cover-section {
-    padding: 14px;
-    gap: 12px;
-  }
-
-  .cover-main {
-    gap: 12px;
-  }
-
-  .cover {
-    width: 110px;
-    height: 148px;
-  }
-
-  .cover-wrapper {
-    width: 110px;
-  }
-
-  .score-section {
-    padding: 10px 12px;
-  }
-
-  .score-display {
-    flex-wrap: wrap;
-    align-items: center;
-  }
-
-  .score-rate {
-    --van-rate-icon-size: 17px;
-  }
-
-  .detail-action-strip {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-    gap: 8px;
-  }
-
-  .detail-action-strip :deep(.van-button) {
-    width: 100%;
-    min-width: 0;
-    padding-inline: 6px;
-  }
-
-  .action-buttons {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .action-buttons .van-button {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .section-heading {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-
-  .chapter-list {
-    grid-template-columns: 1fr;
-  }
-
-  .chapter-card {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .chapter-side {
-    grid-column: 2;
-    justify-self: start;
-    padding-left: 0;
-  }
-}
-
-@media (min-width: 1024px) {
-  .detail-content {
-    margin: 0 auto;
-  }
-}
-/* ============================== 详情页视觉（重设计） ============================== */
-.comic-detail {
-  padding-bottom: 32px;
-  border-radius: 20px;
-}
-
-.detail-content {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  animation: detailIn 520ms var(--ease-out) both;
-}
-
-@keyframes detailIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.nav-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-left: 4px;
-  border-radius: 10px;
-  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
-}
-
-.nav-icon:hover {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-}
-
-.nav-icon.active {
-  color: #ffb020;
-}
-
-/* ---------- 封面区 ---------- */
-.cover-section {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  gap: 22px;
-  padding: 32px 32px 28px;
-  background: transparent;
-  color: var(--text-primary);
-}
-
-.hero-backdrop {
-  position: absolute;
-  inset: -60px;
-  z-index: -1;
-  background-image: var(--hero-cover);
-  background-position: center;
-  background-size: cover;
-  filter: blur(48px) saturate(1.5);
-  opacity: 0.38;
-  transform: scale(1.15);
-}
-
-.hero-backdrop::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 0%, var(--surface-1) 92%);
-}
-
-html[data-theme='dark'] .hero-backdrop {
-  opacity: 0.3;
-}
-
-.cover-main {
-  gap: 28px;
-  align-items: flex-end;
-}
-
-.cover-wrapper {
-  width: 188px;
-}
-
-.cover {
-  width: 188px;
-  height: auto;
-  aspect-ratio: 2 / 3;
-  border-radius: 14px;
-  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(0, 0, 0, 0.06);
-  transition: transform 420ms var(--ease-out), box-shadow 420ms var(--ease-out);
-}
-
-.cover:hover {
-  transform: translateY(-3px) scale(1.01);
-}
-
-.source-tag {
-  top: 10px;
-  left: 10px;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: rgba(10, 10, 14, 0.6) !important;
-  color: #fff !important;
-  font-size: 11px;
-  backdrop-filter: blur(8px);
-}
-
-.info {
-  padding-bottom: 4px;
-}
-
-.info-edit-btn {
-  color: var(--text-tertiary);
-  border-radius: 8px;
-}
-
-.info-edit-btn:hover {
-  color: var(--text-strong);
-  background: var(--surface-hover);
-}
-
-.title {
-  margin: 0 0 10px;
-  padding-right: 40px;
-  color: var(--text-strong);
-  font-family: var(--font-display);
-  font-size: clamp(22px, 2.2vw, 30px);
-  font-weight: 750;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-}
-
-.author {
-  opacity: 1;
-  color: var(--text-secondary);
-}
-
-.author-link {
-  color: var(--brand-600);
-  font-weight: 600;
-}
-
-.author-link:hover {
-  opacity: 1;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.author-row {
-  gap: 10px;
-  margin-bottom: 16px;
-}
-
-.stats {
-  gap: 6px;
-  margin-bottom: 14px;
-}
-
-.stat-item {
-  padding: 3px 9px;
-  border: 1px solid var(--border-soft);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 550;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-item--mono {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-
-.hero-progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 360px;
-  margin-bottom: 14px;
-}
-
-.hero-progress__track {
-  flex: 1;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--surface-pressed);
-}
-
-.hero-progress__bar {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--brand-500), var(--brand-600));
-  transition: width 700ms var(--ease-out);
-}
-
-.hero-progress__text {
-  min-width: 36px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
-.storage-path-row {
-  margin-bottom: 0;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.storage-path-label {
-  font-weight: 600;
-  opacity: 1;
-}
-
-/* ---------- 评分 ---------- */
-.score-section {
-  padding: 10px 16px;
-  border: 1px solid var(--border-soft);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
-  backdrop-filter: blur(12px);
-}
-
-.score-label {
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-/* ---------- 操作 ---------- */
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 0;
-  text-align: left;
-}
-
-.hero-actions .read-button {
-  width: auto;
-  min-width: 200px;
-  height: 46px;
-  padding: 0 26px;
-  border-radius: 14px;
-  font-size: 15px;
-}
-
-.read-button__inner {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.detail-action-strip {
-  margin: 0;
-  gap: 8px;
-}
-
-.detail-action-strip :deep(.van-button) {
-  min-width: 0;
-  height: 38px;
-  padding: 0 14px;
-  border-radius: 12px;
-  box-shadow: none;
-}
-
-.detail-action-strip :deep(.van-button--plain:not(.van-button--danger)) {
-  border-color: var(--border-soft);
-  background: color-mix(in srgb, var(--surface-3) 80%, transparent);
-  color: var(--text-primary);
-}
-
-.detail-action-strip :deep(.favorite-action.is-active) {
-  border-color: rgba(255, 176, 32, 0.4);
-  background: rgba(255, 176, 32, 0.12);
-  color: #d98a00;
-}
-
-/* ---------- 内容分区 ---------- */
-.tags-section,
-.desc-section,
-.chapter-section,
-.preview-section {
-  padding: 22px 32px;
-  border-bottom: 0;
-}
-
-.section-title {
-  color: var(--text-strong);
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.desc {
-  color: var(--text-secondary);
-  line-height: 1.75;
-}
-
-.preview-item {
-  border-radius: 10px;
-  transition: transform 360ms var(--ease-out), box-shadow 360ms var(--ease-out);
-}
-
-.preview-item:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-md);
 }
 
 /* ---------- 加载骨架 ---------- */
@@ -2193,7 +2241,7 @@ html[data-theme='dark'] .hero-backdrop {
 }
 
 .detail-skeleton__cover {
-  width: 188px;
+  width: 200px;
   aspect-ratio: 2 / 3;
   border-radius: 14px;
   flex-shrink: 0;
@@ -2213,49 +2261,102 @@ html[data-theme='dark'] .hero-backdrop {
   border-radius: 7px;
 }
 
+/* ---------- 响应式 ---------- */
+@media (max-width: 1023px) {
+  .detail-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail-side {
+    position: static;
+  }
+}
+
 @media (max-width: 767px) {
-  .comic-detail {
-    padding-bottom: 40px;
+  .hero {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 14px 16px;
+    padding: 18px 14px 16px;
+    border-radius: 0;
   }
 
-  .cover-section {
-    padding: 20px 16px 18px;
-    gap: 16px;
+  .hero-cover {
+    width: 112px;
   }
 
-  .cover-main {
-    gap: 16px;
+  .hero-body {
+    display: contents;
   }
 
-  .cover-wrapper,
-  .cover {
-    width: 116px;
+  .hero-eyebrow,
+  .title,
+  .title-sub,
+  .author-row {
+    grid-column: 2;
   }
 
-  .cover {
-    height: auto;
+  .hero-eyebrow {
+    grid-row: 1;
+    align-self: start;
+    margin-bottom: 0;
+  }
+
+  .hero-cover {
+    grid-row: 1 / span 4;
   }
 
   .title {
-    font-size: 19px;
-    padding-right: 30px;
+    font-size: 18px;
+  }
+
+  .title-sub {
+    margin-top: -8px;
+    font-size: 12.5px;
   }
 
   .author-row {
-    margin-bottom: 10px;
+    margin-top: 0;
+  }
+
+  .stat-row,
+  .hero-progress,
+  .hero-actions {
+    grid-column: 1 / -1;
+    margin-top: 0;
+  }
+
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+    gap: 6px;
+  }
+
+  .stat {
+    min-width: 0;
+    padding: 7px 8px;
+    align-items: center;
+  }
+
+  .stat-value {
+    font-size: 15px;
   }
 
   .hero-progress {
-    margin-bottom: 8px;
+    max-width: none;
   }
 
-  .hero-actions .read-button {
+  .read-button {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .secondary-button {
     width: 100%;
   }
 
   .detail-action-strip {
-    display: flex;
     width: 100%;
+    flex-wrap: nowrap;
     gap: 6px;
   }
 
@@ -2271,11 +2372,23 @@ html[data-theme='dark'] .hero-backdrop {
     margin-right: 3px;
   }
 
-  .tags-section,
-  .desc-section,
-  .chapter-section,
-  .preview-section {
-    padding: 16px;
+  .detail-body {
+    gap: 10px;
+    padding: 0 10px;
+  }
+
+  .detail-main,
+  .detail-side {
+    gap: 10px;
+  }
+
+  .panel {
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .preview-hover-overlay {
+    display: none;
   }
 
   .detail-skeleton {
@@ -2284,7 +2397,7 @@ html[data-theme='dark'] .hero-backdrop {
   }
 
   .detail-skeleton__cover {
-    width: 116px;
+    width: 112px;
   }
 }
 </style>

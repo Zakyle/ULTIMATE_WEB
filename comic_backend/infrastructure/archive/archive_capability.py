@@ -46,16 +46,16 @@ def probe_7z_encryption_capability() -> Dict[str, Any]:
             with py7zr.SevenZipFile(str(archive_path), "r", password=password) as archive:
                 names = [str(name or "") for name in archive.getnames()]
             if "probe.txt" not in names:
-                raise RuntimeError(f"missing member after create/read: {names}")
+                raise RuntimeError(f"创建或读取后缺少成员: {names}")
 
             with py7zr.SevenZipFile(str(archive_path), "r", password=password) as archive:
                 archive.extractall(path=str(extract_dir))
 
             extracted = extract_dir / "probe.txt"
             if not extracted.exists() or not extracted.is_file():
-                raise RuntimeError("extract probe file missing")
+                raise RuntimeError("解压探测文件缺失")
             if extracted.read_bytes() != payload:
-                raise RuntimeError("extract probe payload mismatch")
+                raise RuntimeError("解压探测内容不一致")
     except Exception as exc:
         result["error"] = str(exc)
         return result

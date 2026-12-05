@@ -51,7 +51,7 @@ FAVORITES_LIST_ID = "list_favorites_comic"
 
 
 class RecommendationAppService:
-    THIRD_PARTY_DISABLED_MESSAGE = "third-party integration is disabled in current runtime profile"
+    THIRD_PARTY_DISABLED_MESSAGE = "当前运行模式未启用第三方集成"
     """推荐漫画应用服务 - 与 ComicAppService 功能一致，但操作 Recommendation"""
     
     def __init__(
@@ -741,7 +741,7 @@ class RecommendationAppService:
             next_candidate = os.path.abspath(os.path.join(base_dir, f"{dir_name}__{index}"))
             if not os.path.exists(next_candidate):
                 return next_candidate
-        raise RuntimeError(f"failed to allocate TeleDrive comic directory: {candidate}")
+        raise RuntimeError(f"无法分配 TeleDrive 漫画目录: {candidate}")
 
     @staticmethod
     def _build_local_teledrive_origin_display(display: Dict[str, Any]) -> Dict[str, Any]:
@@ -780,7 +780,7 @@ class RecommendationAppService:
             for index, page in enumerate(pages, start=1):
                 file_id = str(page.get("file_id") or "").strip()
                 if not file_id:
-                    raise RuntimeError(f"TeleDrive page has no file id: index={index}")
+                    raise RuntimeError(f"TeleDrive 页面缺少文件 ID: index={index}")
                 page_name = str(page.get("name") or "").strip() or f"{index:05d}.jpg"
                 relative = self._safe_teledrive_relative_path(
                     str(page.get("relative_path") or page_name),
@@ -790,9 +790,9 @@ class RecommendationAppService:
                 tmp_root = os.path.abspath(tmp_dir)
                 try:
                     if os.path.commonpath([tmp_root, target_path]) != tmp_root:
-                        raise RuntimeError("invalid TeleDrive page path")
+                        raise RuntimeError("TeleDrive 页面路径无效")
                 except Exception as exc:
-                    raise RuntimeError("invalid TeleDrive page path") from exc
+                    raise RuntimeError("TeleDrive 页面路径无效") from exc
 
                 if os.path.exists(target_path):
                     stem, ext = os.path.splitext(target_path)
@@ -903,7 +903,7 @@ class RecommendationAppService:
         """Migrate preview recommendations into local comic library."""
         try:
             if not recommendation_ids:
-                return ServiceResult.error("recommendation_ids is required")
+                return ServiceResult.error("缺少参数: recommendation_ids")
 
             imported_count = 0
             skipped_count = 0

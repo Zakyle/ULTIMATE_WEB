@@ -92,6 +92,10 @@ def test_author_check_updates_route_triggers_remote_search_and_persists_latest_w
     assert subscribe_resp.status_code == 200
     assert subscribe_payload["code"] == 200
     author_id = subscribe_payload["data"]["id"]
+    # 上次检查时的最新作品作为基线；第一次检查（无基线）只建立基线、不算新作品
+    baseline_author = service._author_repo.get_by_id(author_id)
+    baseline_author.update_check_info("910000", "Older Work", 0)
+    service._author_repo.save(baseline_author)
 
     class FakeCache:
         def get_persistent(self, *_args, **_kwargs):
@@ -154,7 +158,7 @@ def test_author_works_route_returns_503_when_external_api_unavailable_and_cache_
     monkeypatch.setattr(
         author_api.author_service,
         "_get_external_api",
-        lambda: (_ for _ in ()).throw(RuntimeError("third-party integration is disabled in current runtime profile: full")),
+        lambda: (_ for _ in ()).throw(RuntimeError("当前运行模式未启用第三方集成: full")),
     )
 
     response = client.get(
@@ -165,7 +169,7 @@ def test_author_works_route_returns_503_when_external_api_unavailable_and_cache_
 
     assert response.status_code == 200
     assert payload["code"] == 503
-    assert "third-party integration is disabled" in str(payload["msg"]).lower()
+    assert "未启用第三方集成" in str(payload["msg"])
 
 
 @pytest.mark.integration

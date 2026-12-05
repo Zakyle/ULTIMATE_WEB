@@ -15,6 +15,7 @@
           :type="isSubscribed ? 'default' : 'primary'"
           size="small"
           round
+          :loading="subscribing"
           @click="toggleSubscribe"
         >
           {{ isSubscribed ? '已订阅' : '订阅' }}
@@ -63,6 +64,19 @@
                 lazy-load
               />
               <div v-if="shouldRenderPlatformBadge(item)" class="platform-badge">{{ getPlatformBadgeLabel(item) }}</div>
+              <div v-if="presenceList(item).length" class="presence-badges">
+                <button
+                  v-for="presence in presenceList(item)"
+                  :key="presence.source"
+                  type="button"
+                  class="presence-badge"
+                  :class="`presence-badge--${presence.source}`"
+                  :title="`已在${presenceLabel(presence)}，点击查看`"
+                  @click.stop="openPresence(presence)"
+                >
+                  {{ presenceLabel(presence) }}
+                </button>
+              </div>
               <div v-if="isSelected(item)" class="select-overlay">
                 <van-icon name="success" class="select-icon" />
               </div>
@@ -93,20 +107,20 @@
 
     <van-action-sheet v-model:show="showImportSheet" title="导入位置">
       <div class="sheet-content">
-        <van-button block type="primary" @click="confirmImport('home')">导入到主页</van-button>
-        <van-button block type="success" @click="confirmImport('recommendation')">导入到推荐页</van-button>
+        <van-button block type="primary" @click="confirmImport('home')">导入到本地库</van-button>
+        <van-button block type="success" @click="confirmImport('recommendation')">导入到预览库</van-button>
       </div>
     </van-action-sheet>
   </div>
 </template>
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useModeStore, useImportTaskStore, useConfigStore } from '@/stores'
 import { actorApi, authorApi } from '@/api'
 import AppPagination from '@/components/common/AppPagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { showToast } from 'vant'
+import { showToast, showConfirmDialog } from 'vant'
 import { usePersistentPage } from '@/composables/useClientPagination'
 import {
   buildDisplayCoverStyle,
@@ -120,6 +134,7 @@ import {
 } from '@/utils'
 
 const route = useRoute()
+const router = useRouter()
 const modeStore = useModeStore()
 const importTaskStore = useImportTaskStore()
 const configStore = useConfigStore()
@@ -142,6 +157,7 @@ const hasMoreWorks = ref(false)
 const selectedIds = ref([])
 const showImportSheet = ref(false)
 const isSubscribed = ref(false)
+const subscribing = ref(false)
 const authorSubscriptionId = ref(null)
 const actorId = ref(null)
 const totalPages = computed(() => {
@@ -391,7 +407,66 @@ async function confirmImport(target) {
 }
 
 async function toggleSubscribe() {
-  showToast('订阅功能稍后完善')
+  if (subscribing.value) return
+  const name = creatorName.value
+  const subscriptionId = isVideoMode.value ? actorId.value : authorSubscriptionId.value
+
+  if (isSubscribed.value) {
+    try {
+      await showConfirmDialog({ title: '取消订阅', message: `确定取消订阅 ${name} 吗？` })
+    } catch (_) {
+      return
+    }
+  }
+
+  subscribing.value = true
+  try {
+    if (isSubscribed.value) {
+      const res = isVideoMode.value
+        ? await actorApi.unsubscribe(subscriptionId)
+        : await authorApi.unsubscribe(subscriptionId)
+      if (res?.code !== 200) {
+        showToast(res?.msg || '取消订阅失败')
+        return
+      }
+      showToast('已取消订阅')
+    } else {
+      const res = isVideoMode.value
+        ? await actorApi.subscribe(name)
+        : await authorApi.subscribe(name)
+      if (res?.code !== 200) {
+        showToast(res?.msg || '订阅失败')
+        return
+      }
+      showToast('订阅成功')
+    }
+    await resolveSubscription()
+  } catch (e) {
+    showToast(e?.message || '操作失败')
+  } finally {
+    subscribing.value = false
+  }
+}
+
+// 同一作品可能同时在本地库和预览库，各给一个标签
+function presenceList(item) {
+  const list = Array.isArray(item?.library_presences) ? item.library_presences : []
+  if (list.length) return list.filter((presence) => presence && presence.id)
+  return item?.library_presence?.id ? [item.library_presence] : []
+}
+
+function presenceLabel(presence) {
+  return presence?.source === 'preview' ? '预览库' : '本地库'
+}
+
+function openPresence(presence) {
+  const id = String(presence?.id || '').trim()
+  if (!id) return
+  const isPreview = presence.source === 'preview'
+  const name = isVideoMode.value
+    ? (isPreview ? 'VideoRecommendationDetail' : 'VideoDetail')
+    : (isPreview ? 'RecommendationDetail' : 'ComicDetail')
+  router.push({ name, params: { id } })
 }
 
 watch(pageStorageKey, async () => {
@@ -413,6 +488,44 @@ onMounted(async () => {
 })
 </script>
 <style scoped>
+.presence-badges {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.presence-badge {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  transition: transform var(--motion-fast, 0.15s) ease, filter var(--motion-fast, 0.15s) ease;
+}
+
+.presence-badge--local {
+  background: #16a34a;
+}
+
+.presence-badge--preview {
+  background: #2563eb;
+}
+
+.presence-badge:hover,
+.presence-badge:focus-visible {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+  outline: none;
+}
+
 .creator-detail-page {
   display: flex;
   flex-direction: column;

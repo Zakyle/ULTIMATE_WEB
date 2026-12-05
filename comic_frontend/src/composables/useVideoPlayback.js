@@ -163,7 +163,7 @@ export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, l
   async function loadPlayUrls(options = {}) {
     const playbackSource = String(options.playbackSource || resolveInitialPlaybackSourceKey()).trim()
     if (!canLoad()) {
-      showFailToast('视频没有番号信息')
+      showFailToast('暂无可播放的正片')
       return
     }
 
@@ -218,7 +218,11 @@ export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, l
       if (!options.silentLoading) {
         closeToast()
       }
-      showFailToast('加载播放链接失败')
+      // 后端给了原因（如「还没有可播放的正片」）就直接显示，别吞成笼统的失败
+      const serverMsg = String(error?.response?.data?.msg || '').trim()
+      const plainMsg = error?.response ? '' : String(error?.message || '').trim()
+      const reason = serverMsg || (plainMsg && plainMsg !== 'Network Error' ? plainMsg : '')
+      showFailToast(reason || '加载播放链接失败')
       console.error(error)
       throw error
     }

@@ -19,7 +19,7 @@ class JsonDocumentRepository:
         self._count_key = str(count_key or "").strip()
         normalized_root_type = str(root_type or "list").strip().lower()
         if normalized_root_type not in {"list", "dict"}:
-            raise ValueError("root_type must be 'list' or 'dict'")
+            raise ValueError("root_type 只能是 'list' 或 'dict'")
         self._root_type = normalized_root_type
 
     def _empty_root(self) -> Any:

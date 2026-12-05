@@ -172,7 +172,7 @@ import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import FloatingModeSwitch from '@/components/common/FloatingModeSwitch.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { comicApi } from '@/api/comic'
-import { useConfigStore, useRuntimeStore } from '@/stores'
+import { useConfigStore, useModeStore, useRuntimeStore } from '@/stores'
 import { APP_THEME } from '@/utils/constants'
 
 const { isDesktop, isMobile } = useDevice()
@@ -351,6 +351,44 @@ onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
   scheduleIndicatorUpdate()
 })
+
+// 只属于某一种内容类型的页面：进入时把“漫画/视频”开关同步成页面类型；
+// 在这些页面上切换开关时，跳到另一种类型对应的页面，而不是停在原页面没反应。
+const MODE_BOUND_ROUTES = {
+  ComicDetail: { type: 'comic', target: { video: 'Library' } },
+  RecommendationDetail: { type: 'comic', target: { video: 'Preview' } },
+  TagDetail: { type: 'comic', target: { video: 'VideoTagManage' } },
+  VideoDetail: { type: 'video', target: { comic: 'Library' } },
+  VideoRecommendationDetail: { type: 'video', target: { comic: 'Preview' } },
+  VideoTagDetail: { type: 'video', target: { comic: 'TagManage' } },
+  // 清单详情的类型取决于清单本身，不同步开关，切换时回到清单管理页
+  ListDetail: { type: '', target: { comic: 'ListManage', video: 'ListManage' } },
+}
+const modeStore = useModeStore()
+let syncingModeFromRoute = false
+
+watch(
+  () => route.name,
+  (name) => {
+    const binding = MODE_BOUND_ROUTES[name]
+    if (!binding?.type || modeStore.currentMode === binding.type) return
+    syncingModeFromRoute = true
+    modeStore.setMode(binding.type)
+    nextTick(() => { syncingModeFromRoute = false })
+  },
+  { immediate: true }
+)
+
+watch(
+  () => modeStore.currentMode,
+  (mode) => {
+    if (syncingModeFromRoute) return
+    const binding = MODE_BOUND_ROUTES[route.name]
+    if (!binding || binding.type === mode) return
+    const targetName = binding.target?.[mode]
+    if (targetName) router.push({ name: targetName })
+  }
+)
 
 watch(() => runtimeStore.loaded, (loaded) => { if (loaded) loadTeleDriveNavState() })
 watch(() => route.path, () => {
