@@ -39,6 +39,7 @@ import {
   getNavigator,
   getScrollX,
   getScrollY,
+  getViewportHeight,
   getViewportWidth,
   getWindow,
   isOntouchstartSupported,
@@ -181,6 +182,9 @@ export function useReaderEngine(hooks) {
     if (!getWindow() || !getNavigator()) return false
     const ua = getNavigator()?.userAgent || ''
     const mobileUa = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua)
+    // iPadOS 的 Safari 默认伪装成 Mac，只能靠多点触控识别
+    const iPadOs = /Macintosh/i.test(ua) && (getNavigator()?.maxTouchPoints || 0) > 1
+    if (iPadOs) return true
     const coarsePointer =
       matchMediaQuery('(pointer: coarse)')
     const narrowViewport = getViewportWidth() <= 1024
@@ -1050,7 +1054,10 @@ export function useReaderEngine(hooks) {
       const hasPreferredElement = Boolean(getPageElementByNumber(container, targetPage))
       const scrollPosition =
         hasPreferredElement ? preferredOffset : fallbackOffset
-      const shouldAnimateSinglePage = smooth && isSinglePageBrowsing.value && zoomLevel.value <= 1
+      // 单步翻页（点击/按钮/方向键）统一用 220ms 的自绘动画：比浏览器原生 smooth 快且各平台一致，
+      // 安卓浏览器的原生 smooth 滚动明显偏慢
+      const shouldAnimateSinglePage =
+        smooth && zoomLevel.value <= 1 && (isSinglePageBrowsing.value || reason === 'step')
       const programmaticGuardDuration = smooth
         ? shouldAnimateSinglePage
           ? SINGLE_PAGE_PROGRAMMATIC_GUARD_MS
@@ -1138,6 +1145,16 @@ export function useReaderEngine(hooks) {
   }
 
   const handleMobileTapGesture = (clientX, clientY) => {
+    // 左右两侧的点击直接翻页，不等双击判定（双击放大保留在中间区域）
+    const sideZone = getTapSideZone(clientX)
+    if (sideZone && !showMenu.value && zoomLevel.value <= 1) {
+      clearMobileSingleTapTimer()
+      touchTapLastTime.value = 0
+      if (sideZone === 'prev') prevPage()
+      else nextPage()
+      return false
+    }
+
     const now = Date.now()
     const timeDelta = now - touchTapLastTime.value
     const distance = Math.hypot(clientX - touchTapLastX.value, clientY - touchTapLastY.value)
@@ -1161,11 +1178,53 @@ export function useReaderEngine(hooks) {
     mobileSingleTapTimer = setTimeout(() => {
       mobileSingleTapTimer = null
       if (Date.now() - touchTapLastTime.value >= DOUBLE_TAP_INTERVAL_MS - 8) {
-        toggleMenuVisibility()
+        handleTapZone(clientX)
         touchTapLastTime.value = 0
       }
     }, DOUBLE_TAP_INTERVAL_MS)
     return false
+  }
+
+  // 触屏单击分区：左侧上一页、右侧下一页、中间呼出/收起设置栏
+  const TAP_ZONE_SIDE_RATIO = 0.3
+
+  const getTapSideZone = (clientX) => {
+    const rootRect = readerRoot.value?.getBoundingClientRect?.()
+    const left = rootRect?.width ? rootRect.left : 0
+    const width = rootRect?.width || getViewportWidth() || 0
+    if (!width) return ''
+    const ratio = (Number(clientX) - left) / width
+    if (ratio < TAP_ZONE_SIDE_RATIO) return 'prev'
+    if (ratio > 1 - TAP_ZONE_SIDE_RATIO) return 'next'
+    return ''
+  }
+
+  const handleTapZone = (clientX) => {
+    // 设置栏开着时，点哪里都先收起，避免误翻页
+    if (showMenu.value) {
+      showMenu.value = false
+      return
+    }
+    // 放大查看时只切换设置栏，不翻页（左右点击用于看局部容易误触）
+    if (zoomLevel.value > 1) {
+      toggleMenuVisibility()
+      return
+    }
+    const rootRect = readerRoot.value?.getBoundingClientRect?.()
+    const left = rootRect?.width ? rootRect.left : 0
+    const width = rootRect?.width || getViewportWidth() || 0
+    if (!width) {
+      toggleMenuVisibility()
+      return
+    }
+    const ratio = (Number(clientX) - left) / width
+    if (ratio < TAP_ZONE_SIDE_RATIO) {
+      prevPage()
+    } else if (ratio > 1 - TAP_ZONE_SIDE_RATIO) {
+      nextPage()
+    } else {
+      toggleMenuVisibility()
+    }
   }
 
   const handleImageClick = (event) => {
@@ -1195,6 +1254,24 @@ export function useReaderEngine(hooks) {
     clearRestoreRetry()
     pageMode.value = pageMode.value === 'left_right' ? 'up_down' : 'left_right'
     configStore.setPageMode(pageMode.value)
+    writeDisplayedPage(anchorPage)
+    preloadImages(anchorPage)
+
+    await nextTick()
+    await nextAnimationFrame()
+    await tryRestorePendingPage(restoreSession)
+  }
+
+  // 单页 / 多页切换：保持当前页不变
+  const toggleSinglePageBrowsing = async () => {
+    if (totalPage.value <= 0) return
+    const anchorPage = clampPage(currentPage.value, totalPage.value)
+    const restoreSession = nextRestoreSessionToken()
+    pendingRestorePage.value = anchorPage
+    restoreRetryCount = 0
+    clearRestoreRetry()
+    resetZoomState()
+    configStore.setSinglePageBrowsing(!isSinglePageBrowsing.value)
     writeDisplayedPage(anchorPage)
     preloadImages(anchorPage)
 
@@ -1623,7 +1700,20 @@ export function useReaderEngine(hooks) {
     removeDocumentListener('mouseup', endZoomDrag)
   }
 
+  let lastAlignedViewportWidth = 0
+  let lastAlignedViewportHeight = 0
+
   const alignToCurrentPageAfterViewportChange = () => {
+    // 移动浏览器地址栏收起/展开只会让高度小幅变化，此时重新对齐会造成画面一闪一闪
+    const width = getViewportWidth() || 0
+    const height = getViewportHeight() || 0
+    const widthChanged = Math.abs(width - lastAlignedViewportWidth) > 1
+    const heightDelta = Math.abs(height - lastAlignedViewportHeight)
+    if (lastAlignedViewportWidth && !widthChanged && heightDelta < 160 && !getFullscreenElement()) {
+      return
+    }
+    lastAlignedViewportWidth = width
+    lastAlignedViewportHeight = height
     if (resizeAlignTimer) {
       clearTimeout(resizeAlignTimer)
     }
@@ -2100,6 +2190,7 @@ export function useReaderEngine(hooks) {
     handleImageClick,
     toggleMenuVisibility,
     togglePageMode,
+    toggleSinglePageBrowsing,
     enterZoomMode,
     exitZoomMode,
     zoomIn,

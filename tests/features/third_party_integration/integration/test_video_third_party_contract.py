@@ -347,7 +347,7 @@ def test_video_third_party_import_home_normalizes_id_and_calls_expected_dependen
     assert imported["id"] == "VAABP123"
     assert imported["code"] == "ABP-123"
     assert imported["tag_ids"] == ["tag_1"]
-    assert imported["creator"] == "Actor-X"
+    assert imported["creator"] == ""  # creator 表示片商，详情里没有片商
 
     assert len(schedule_calls) == 1
     assert schedule_calls[0]["video_id"] == "VAABP123"

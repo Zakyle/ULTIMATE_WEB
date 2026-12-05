@@ -6,10 +6,11 @@ export const localLibraryApi = {
     return request.get('/v1/local-library/watch')
   },
 
-  updateWatchSettings({ autoSync, intervalMinutes } = {}) {
+  updateWatchSettings({ autoSync, intervalMinutes, autoProcessVideos } = {}) {
     const payload = {}
     if (autoSync !== undefined) payload.auto_sync = autoSync
     if (intervalMinutes !== undefined) payload.interval_minutes = intervalMinutes
+    if (autoProcessVideos !== undefined) payload.auto_process_videos = autoProcessVideos
     return request.put('/v1/local-library/watch/settings', payload)
   },
 
@@ -26,6 +27,11 @@ export const localLibraryApi = {
     if (enabled !== undefined) payload.enabled = enabled
     if (groupingMode !== undefined) payload.grouping_mode = groupingMode
     return request.put(`/v1/local-library/watch/folders/${folderId}`, payload)
+  },
+
+  /** 把还没封面 / 还能补全信息的本地视频排进后台处理队列 */
+  processExistingVideos() {
+    return request.post('/v1/local-library/videos/process-existing')
   },
 
   removeWatchFolder(folderId) {

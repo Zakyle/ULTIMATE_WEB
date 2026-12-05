@@ -161,7 +161,6 @@
           <div class="meta-chips">
             <span class="meta-chip meta-chip--mono" :title="'番号 ' + (video.code || '-')">{{ video.code || '-' }}</span>
             <span v-if="video.series" class="meta-chip">系列 · {{ video.series }}</span>
-            <span v-if="video.creator" class="meta-chip">{{ video.creator }}</span>
           </div>
           <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
         </header>
@@ -206,6 +205,18 @@
                   订阅
                 </van-button>
                 <span v-else class="subscribed-tag">已订阅</span>
+              </div>
+            </dd>
+          </div>
+
+          <div v-if="video.creator" class="info-row">
+            <dt class="label">片商</dt>
+            <dd class="actor-tags">
+              <div class="actor-item">
+                <button type="button" class="actor-chip" :title="'查看片商「' + video.creator + '」的全部视频'" @click="goToMaker(video.creator)">
+                  <span class="actor-avatar">{{ String(video.creator).slice(0, 1) }}</span>
+                  <span class="actor-name">{{ video.creator }}</span>
+                </button>
               </div>
             </dd>
           </div>
@@ -533,6 +544,7 @@
           <van-field v-model="editForm.code" label="番号" placeholder="请输入番号" />
           <van-field v-model="editForm.date" label="日期" placeholder="请输入发布日期" />
           <van-field v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
+          <van-field v-model="editForm.maker" label="片商" placeholder="请输入片商（制作商）" />
           <van-field
             v-model="editForm.actors"
             label="演员"
@@ -660,6 +672,7 @@ const editForm = ref({
   code: '',
   date: '',
   series: '',
+  maker: '',
   actors: '',
   desc: ''
 })
@@ -1103,6 +1116,7 @@ function syncEditFormFromVideo(detail) {
     code: detail.code || '',
     date: detail.date || '',
     series: detail.series || '',
+    maker: detail.creator || '',
     actors: Array.isArray(detail.actors) ? detail.actors.join(', ') : '',
     desc: detail.desc || ''
   }
@@ -1359,6 +1373,12 @@ function goToActor(actorName) {
   }
 }
 
+function goToMaker(makerName) {
+  const maker = String(makerName || '').trim()
+  if (!maker) return
+  router.push({ name: video.value.source === 'preview' ? 'Preview' : 'Library', query: { maker } })
+}
+
 function filterByTag(tagId) {
   if (video.value.source === 'preview') {
     router.push({ name: 'Preview', query: { tagId: tagId } })
@@ -1545,7 +1565,7 @@ async function saveEdit() {
       date: editForm.value.date?.trim(),
       series: editForm.value.series?.trim(),
       actors: actorList,
-      creator: actorList[0] || '',
+      creator: editForm.value.maker?.trim() || '',
       desc: editForm.value.desc?.trim()
     }
 

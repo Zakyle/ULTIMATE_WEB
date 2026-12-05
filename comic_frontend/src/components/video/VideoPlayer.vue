@@ -21,10 +21,13 @@
       @ended="onEnded"
       @timeupdate="onTimeUpdate"
       @durationchange="duration = videoRef?.duration || 0"
+      @loadstart="onLoadStart"
+      @emptied="onEmptied"
       @loadedmetadata="onLoadedMetadata"
       @progress="updateBuffered"
-      @waiting="loading = true"
-      @stalled="loading = true"
+      @waiting="onBuffering"
+      @stalled="onBuffering"
+      @suspend="onSuspend"
       @playing="loading = false"
       @canplay="loading = false"
       @seeked="loading = false"
@@ -35,8 +38,14 @@
       @error="emit('error', $event)"
     ></video>
 
-    <!-- 点击层：鼠标单击播放/暂停、双击全屏；触屏单击切换控制栏 -->
-    <div class="vp-surface" @pointerup="onSurfacePointerUp" @dblclick="toggleFullscreen"></div>
+    <!-- 点击层：鼠标单击播放/暂停、双击全屏；触屏单击切换控制栏。
+         用 click 而不是 pointerup：iOS Safari 只把 click/touchend 算作用户手势，pointerup 里调 play() 会被拦 -->
+    <div
+      class="vp-surface"
+      @pointerdown="lastPointerType = $event.pointerType || ''"
+      @click="onSurfaceClick"
+      @dblclick="toggleFullscreen"
+    ></div>
 
     <div v-if="loading && hasSource" class="vp-spinner" aria-hidden="true"></div>
 
@@ -71,8 +80,29 @@
           <div class="vp-progress-played" :style="{ width: `${playedRatio * 100}%` }"></div>
           <div class="vp-progress-thumb" :style="{ left: `${playedRatio * 100}%` }"></div>
         </div>
+        <!-- 悬停缩略图：隐藏的第二个 video 跳到悬停时间点显示该帧（只对直链源启用，hls 源只显示时间） -->
         <div
-          v-if="hoverRatio >= 0 && duration"
+          v-show="previewVisible"
+          class="vp-preview"
+          :style="{ left: `${previewLeft}px` }"
+          aria-hidden="true"
+        >
+          <video
+            ref="previewRef"
+            class="vp-preview-video"
+            :class="{ 'vp-preview-video--ready': previewReady }"
+            muted
+            playsinline
+            preload="metadata"
+            disablepictureinpicture
+            @loadedmetadata="onPreviewLoaded"
+            @seeked="onPreviewSeeked"
+            @error="onPreviewError"
+          ></video>
+          <span class="vp-preview-time">{{ formatTime(hoverRatio * duration) }}</span>
+        </div>
+        <div
+          v-if="hoverRatio >= 0 && duration && !previewVisible"
           class="vp-progress-tip"
           :style="{ left: `${hoverRatio * 100}%` }"
         >
@@ -151,6 +181,37 @@
                 @click="emit('change-quality', option.value); menu = ''"
               >
                 {{ option.name }}
+              </button>
+            </div>
+          </div>
+
+          <div class="vp-menu-anchor">
+            <button
+              type="button"
+              class="vp-btn"
+              :class="{ 'vp-btn--on': menu === 'settings' }"
+              title="播放器设置"
+              @click="toggleMenu('settings')"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+              </svg>
+            </button>
+            <div v-if="menu === 'settings'" class="vp-menu vp-menu--settings">
+              <button type="button" class="vp-setting" role="switch" :aria-checked="hoverPreview" @click="toggleHoverPreview">
+                <span class="vp-setting-text">
+                  <span>进度条预览图</span>
+                  <small>鼠标悬停进度条时显示画面，会额外读取视频</small>
+                </span>
+                <span class="vp-switch" :class="{ 'vp-switch--on': hoverPreview }"><i></i></span>
+              </button>
+              <button type="button" class="vp-setting" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
+                <span class="vp-setting-text">
+                  <span>自动连播</span>
+                  <small>播完自动播放下一集</small>
+                </span>
+                <span class="vp-switch" :class="{ 'vp-switch--on': autoNext }"><i></i></span>
               </button>
             </div>
           </div>
@@ -241,6 +302,8 @@ const volume = ref(1)
 const muted = ref(false)
 const rate = ref(1)
 const autoNext = ref(true)
+/** 进度条悬停缩略图（播放器设置里可关，省流量/性能） */
+const hoverPreview = ref(true)
 const fullscreen = ref(false)
 const pip = ref(false)
 const idle = ref(false)
@@ -261,6 +324,7 @@ let feedbackTimer = 0
 let lastSavedAt = 0
 let lastKnownTime = 0
 let lastLoadedKey = ''
+let lastPointerType = ''
 
 // ---------- 偏好（音量 / 倍速 / 连播）
 
@@ -278,7 +342,8 @@ function writePrefs() {
       volume: volume.value,
       muted: muted.value,
       rate: rate.value,
-      autoNext: autoNext.value
+      autoNext: autoNext.value,
+      hoverPreview: hoverPreview.value
     }))
   } catch (_) {
     // 存储不可用时忽略
@@ -340,7 +405,10 @@ function wake() {
   idleTimer = setTimeout(() => { idle.value = true }, IDLE_MS)
 }
 
-function onPointerLeave() {
+function onPointerLeave(event) {
+  // 触屏/触控笔抬起手指时浏览器也会发 pointerleave，若当作“鼠标移出”立即隐藏控制栏，
+  // 平板上控制栏一出现就消失且不可点击。只有真正的鼠标移出才立即隐藏，触屏交给空闲计时器。
+  if (event && event.pointerType && event.pointerType !== 'mouse') return
   if (!scrubbing.value) {
     clearTimeout(idleTimer)
     idle.value = true
@@ -349,11 +417,20 @@ function onPointerLeave() {
 
 // ---------- 播放控制
 
+function elementHasSource(el) {
+  return Boolean(el && (el.currentSrc || el.getAttribute('src') || el.srcObject))
+}
+
 function togglePlay() {
   const el = videoRef.value
-  if (!el || !hasSource.value) return
+  // iOS 不预载元数据，loadedmetadata 要等开始播放才来，所以按「设置了播放源」判断
+  if (!el || !(hasSource.value || elementHasSource(el))) return
   if (el.paused || el.ended) {
-    el.play().catch(() => {})
+    loading.value = true
+    el.play().catch((error) => {
+      loading.value = false
+      if (error?.name === 'NotAllowedError') flash('点击播放按钮开始播放')
+    })
   } else {
     el.pause()
   }
@@ -432,6 +509,19 @@ function toggleAutoNext() {
   flash(autoNext.value ? '自动连播已开启' : '自动连播已关闭')
 }
 
+function toggleHoverPreview() {
+  hoverPreview.value = !hoverPreview.value
+  writePrefs()
+  flash(hoverPreview.value ? '进度条预览图：开' : '进度条预览图：关')
+  if (!hoverPreview.value && previewRef.value && previewLoadedSrc) {
+    // 关掉时顺便停止已加载的预览视频，下次打开再重新加载
+    previewRef.value.removeAttribute('src')
+    previewRef.value.load()
+    previewLoadedSrc = ''
+    previewReady.value = false
+  }
+}
+
 function toggleMenu(name) {
   menu.value = menu.value === name ? '' : name
   wake()
@@ -506,9 +596,109 @@ function ratioFromEvent(event) {
 
 function onTrackHover(event) {
   hoverRatio.value = ratioFromEvent(event)
+  trackWidth.value = trackRef.value?.getBoundingClientRect().width || 0
   if (scrubbing.value) {
     currentTime.value = hoverRatio.value * duration.value
   }
+  previewByMouse.value = event.pointerType === 'mouse'
+  if (previewByMouse.value) requestPreview(hoverRatio.value * duration.value)
+}
+
+// ---------- 进度条悬停缩略图
+
+const PREVIEW_WIDTH = 168
+const previewRef = ref(null)
+const previewSrc = ref('')
+const previewReady = ref(false)
+const previewFailed = ref(false)
+const trackWidth = ref(0)
+// 只给鼠标悬停用：触屏拖动时第二个 video 在 iOS 上不会加载画面，也白白耗流量
+const previewByMouse = ref(false)
+let previewLoadedSrc = ''
+let previewSeeking = false
+let previewPending = -1
+
+const previewVisible = computed(() => (
+  hoverPreview.value && previewByMouse.value &&
+  hoverRatio.value >= 0 && duration.value > 0 && !!previewSrc.value && !previewFailed.value
+))
+
+// 缩略图框居中对准悬停位置，但不超出进度条两端
+const previewLeft = computed(() => {
+  const width = trackWidth.value
+  const half = PREVIEW_WIDTH / 2
+  const x = hoverRatio.value * width
+  if (width <= PREVIEW_WIDTH) return width / 2
+  return Math.max(half, Math.min(width - half, x))
+})
+
+function syncPreviewSource() {
+  const src = String(videoRef.value?.currentSrc || videoRef.value?.src || '')
+  // hls.js 走 MediaSource（blob:），第二个 video 无法复用，只显示时间
+  const usable = src && !src.startsWith('blob:') && !src.startsWith('mediasource:')
+  const next = usable ? src : ''
+  if (next !== previewSrc.value) {
+    previewSrc.value = next
+    previewReady.value = false
+    previewFailed.value = false
+    previewLoadedSrc = ''
+    previewSeeking = false
+    previewPending = -1
+    const el = previewRef.value
+    if (el && !next) {
+      el.removeAttribute('src')
+      el.load()
+    }
+  }
+}
+
+function requestPreview(time) {
+  if (!hoverPreview.value || !previewSrc.value || previewFailed.value || !(time >= 0)) return
+  const el = previewRef.value
+  if (!el) return
+  // 粒度：长视频按 1/400 总时长取整，短视频按 1 秒，减少无意义的 seek
+  const step = Math.max(1, duration.value / 400)
+  previewPending = Math.min(Math.max(0, duration.value - 0.5), Math.floor(time / step) * step)
+  if (previewLoadedSrc !== previewSrc.value) {
+    // 第一次悬停才开始加载，避免每次打开页面都多拉一份视频
+    previewLoadedSrc = previewSrc.value
+    el.src = previewSrc.value
+    return
+  }
+  if (el.readyState >= 1 && !previewSeeking) runPreviewSeek()
+}
+
+function runPreviewSeek() {
+  const el = previewRef.value
+  if (!el || previewPending < 0) return
+  if (Math.abs(el.currentTime - previewPending) < 0.05 && previewReady.value) {
+    previewPending = -1
+    return
+  }
+  previewSeeking = true
+  try {
+    el.currentTime = previewPending
+  } catch (_) {
+    previewSeeking = false
+  }
+  previewPending = -1
+}
+
+function onPreviewLoaded() {
+  if (previewPending >= 0) runPreviewSeek()
+}
+
+function onPreviewSeeked() {
+  previewSeeking = false
+  previewReady.value = true
+  // 鼠标移动期间只保留最新的目标时间，上一次 seek 完成后再跳过去
+  if (previewPending >= 0) runPreviewSeek()
+}
+
+function onPreviewError() {
+  if (!previewLoadedSrc) return
+  previewFailed.value = true
+  previewSeeking = false
 }
 
 function onScrubStart(event) {
@@ -549,12 +739,32 @@ function onTimeUpdate() {
   saveProgress()
 }
 
+function onLoadStart() {
+  // 设置了新的播放源就显示播放按钮；iOS 上页面异步取到地址后自动 play() 会被拦，需要用户再点一次
+  if (elementHasSource(videoRef.value)) hasSource.value = true
+}
+
+function onEmptied() {
+  hasSource.value = elementHasSource(videoRef.value)
+  loading.value = false
+}
+
+function onBuffering() {
+  // 暂停状态下的 stalled/waiting（iOS 不预载时常见）不转圈，否则会挡住播放按钮
+  if (videoRef.value && !videoRef.value.paused) loading.value = true
+}
+
+function onSuspend() {
+  if (videoRef.value?.paused) loading.value = false
+}
+
 function onLoadedMetadata() {
   const el = videoRef.value
   if (!el) return
   hasSource.value = true
   duration.value = el.duration || 0
   el.playbackRate = rate.value
+  syncPreviewSource()
   // 同一集换画质：接着刚才的位置；换了一集/一个视频：读记忆的进度
   const key = props.storageKey
   const resumeAt = key && key === lastLoadedKey && lastKnownTime > 1 ? lastKnownTime : readProgress()
@@ -585,12 +795,14 @@ function onEnded() {
   }
 }
 
-function onSurfacePointerUp(event) {
+function onSurfaceClick(event) {
   if (menu.value) {
     menu.value = ''
     return
   }
-  if (event.pointerType === 'touch') {
+  // Chrome 的 click 是 PointerEvent 带 pointerType；Safari 的 click 是 MouseEvent，用按下时记的类型
+  const pointerType = event.pointerType || lastPointerType
+  if (pointerType === 'touch' || pointerType === 'pen') {
     // 触屏：第一次点亮控制栏，控制栏可见时再点才切换播放
     if (idle.value && playing.value) {
       wake()
@@ -664,6 +876,7 @@ onMounted(() => {
   muted.value = Boolean(prefs.muted)
   if (RATES.includes(prefs.rate)) rate.value = prefs.rate
   if (typeof prefs.autoNext === 'boolean') autoNext.value = prefs.autoNext
+  if (typeof prefs.hoverPreview === 'boolean') hoverPreview.value = prefs.hoverPreview
   if (el) {
     el.volume = volume.value
     el.muted = muted.value
@@ -680,6 +893,11 @@ onBeforeUnmount(() => {
   saveProgress(true)
   clearTimeout(idleTimer)
   clearTimeout(feedbackTimer)
+  // 停掉缩略图用的第二个 video 的下载
+  if (previewRef.value) {
+    previewRef.value.removeAttribute('src')
+    previewRef.value.load()
+  }
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
@@ -818,6 +1036,44 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   transform: translateX(-50%);
   pointer-events: none;
+  white-space: nowrap;
+}
+
+.vp-preview {
+  position: absolute;
+  bottom: 22px;
+  width: 168px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.82);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.vp-preview-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border-radius: 5px;
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.vp-preview-video--ready {
+  opacity: 1;
+}
+
+.vp-preview-time {
+  font-size: 12px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -979,6 +1235,62 @@ onBeforeUnmount(() => {
 .vp-menu button.active {
   color: var(--vp-accent);
   font-weight: 700;
+}
+
+.vp-menu--settings {
+  width: 248px;
+  max-width: calc(100vw - 32px);
+}
+
+.vp-menu button.vp-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+.vp-setting-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vp-setting-text small {
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.vp-switch {
+  flex-shrink: 0;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  transition: background 0.18s ease;
+}
+
+.vp-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s ease;
+}
+
+.vp-switch--on {
+  background: var(--vp-accent);
+}
+
+.vp-switch--on i {
+  transform: translateX(14px);
 }
 
 /* 中央播放键 / 加载 / 提示 */

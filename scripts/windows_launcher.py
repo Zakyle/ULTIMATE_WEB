@@ -379,10 +379,10 @@ def _brand_image_path(root: Path) -> Optional[Path]:
     """Find the web brand image in both development and PyInstaller layouts."""
     bundled_root = Path(getattr(sys, "_MEIPASS", ""))
     candidates = (
-        root / "comic_frontend" / "public" / "vite.jpg",
-        root / "assets" / "vite.jpg",
-        bundled_root / "assets" / "vite.jpg",
-        Path(__file__).resolve().parents[1] / "comic_frontend" / "public" / "vite.jpg",
+        root / "comic_frontend" / "public" / "app-icon.png",
+        root / "assets" / "app-icon.png",
+        bundled_root / "assets" / "app-icon.png",
+        Path(__file__).resolve().parents[1] / "comic_frontend" / "public" / "app-icon.png",
     )
     return next((path for path in candidates if path.is_file()), None)
 
@@ -667,7 +667,7 @@ class _ShapeFactory:
             return None
         try:
             k = self.SUPERSAMPLE
-            source = self.Image.open(path).convert("RGB")
+            source = self.Image.open(path).convert("RGBA")
             resampling = getattr(self.Image, "Resampling", self.Image)
             side = min(source.size)
             left = (source.width - side) // 2
@@ -675,8 +675,12 @@ class _ShapeFactory:
             source = source.crop((left, top, left + side, top + side)).resize((size * k, size * k), resampling.LANCZOS)
             mask = self.Image.new("L", (size * k, size * k), 0)
             self.ImageDraw.Draw(mask).rounded_rectangle((0, 0, size * k - 1, size * k - 1), radius=radius * k, fill=255)
+            # 图片自带的透明圆角和这里的圆角取交集，避免透明角落被填成黑色
+            from PIL import ImageChops
+
+            mask = ImageChops.multiply(mask, source.getchannel("A"))
             canvas = self.Image.new("RGB", (size * k, size * k), background)
-            canvas.paste(source, (0, 0), mask)
+            canvas.paste(source.convert("RGB"), (0, 0), mask)
             return self._finish(canvas, size, size)
         except (OSError, ValueError):
             return None
@@ -950,11 +954,14 @@ class LauncherApp:
 
         image_path = _brand_image_path(self.root)
         self.brand_image_path = image_path
-        if image_path:
+        # Windows 上有 .ico 就只用 .ico：先 iconphoto 再 iconbitmap(default=...) 时 Tk 会退回系统默认图标
+        use_native_icon = os.name == "nt" and self.window_icon_path is not None
+        self.window_photo = None
+        if image_path and not use_native_icon:
             try:
                 from PIL import Image, ImageTk
 
-                image = Image.open(image_path).convert("RGB")
+                image = Image.open(image_path).convert("RGBA")  # 品牌图标带透明圆角
                 resampling = getattr(Image, "Resampling", Image)
                 image.thumbnail((64, 64), resampling.LANCZOS)
                 self.window_photo = ImageTk.PhotoImage(image, master=self.window)

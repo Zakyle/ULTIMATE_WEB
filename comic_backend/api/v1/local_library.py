@@ -42,10 +42,12 @@ def update_watch_settings():
     data = request.json or {}
     auto_sync = data.get("auto_sync")
     interval = data.get("interval_minutes")
+    auto_process = data.get("auto_process_videos")
     return _handle(
         lambda: _service().update_settings(
             auto_sync=None if auto_sync is None else bool(auto_sync),
             interval_minutes=None if interval is None else int(interval),
+            auto_process_videos=None if auto_process is None else bool(auto_process),
         ),
         "更新自动同步设置",
     )
@@ -94,6 +96,16 @@ def sync_watch_folder(folder_id):
 @local_library_bp.route("/watch/sync", methods=["POST"])
 def sync_all_watch_folders():
     return _handle(lambda: _service().sync_all(), "同步全部监视文件夹")
+
+
+@local_library_bp.route("/videos/process-existing", methods=["POST"])
+def process_existing_videos():
+    """把还没封面 / 还能补全信息的本地视频排进后台处理队列。"""
+    def action():
+        queued = _service().enqueue_existing_videos()
+        return {"queued": queued, "processing": _service().get_processing_status()}
+
+    return _handle(action, "处理现有本地视频")
 
 
 @local_library_bp.route("/missing", methods=["GET"])

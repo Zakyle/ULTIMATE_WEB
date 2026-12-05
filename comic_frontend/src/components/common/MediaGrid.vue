@@ -371,7 +371,7 @@ function displaySubtitle(item) {
   if (isVideoItem(item)) {
     const actorText = Array.isArray(item.actors) && item.actors.length > 0
       ? item.actors.slice(0, 2).join(', ')
-      : String(item.actor || item.creator || '').trim()
+      : String(item.actor || '').trim()
     const code = String(item.code || '').trim()
     if (actorText && code) return `${actorText} · ${code}`
     return actorText || code

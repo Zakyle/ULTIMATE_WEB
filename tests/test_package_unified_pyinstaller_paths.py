@@ -637,7 +637,7 @@ def test_windows_launcher_pyinstaller_command_bundles_web_brand_and_taskbar_icon
         assert command[command.index("--icon") + 1] == str(ROOT_DIR / "comic_frontend" / "public" / "ultimate_web.ico")
         add_data = [command[index + 1] for index, value in enumerate(command) if value == "--add-data"]
         assert all(value.endswith(";assets") for value in add_data)
-        assert any(str(ROOT_DIR / "comic_frontend" / "public" / "vite.jpg") in value for value in add_data)
+        assert any(str(ROOT_DIR / "comic_frontend" / "public" / "app-icon.png") in value for value in add_data)
         assert any(str(ROOT_DIR / "comic_frontend" / "public" / "ultimate_web.ico") in value for value in add_data)
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)

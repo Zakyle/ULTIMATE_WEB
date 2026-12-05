@@ -59,6 +59,37 @@
         </div>
       </section>
 
+      <section v-if="showVideoProcessing" class="sync-card process-card">
+        <div class="process-main">
+          <div>
+            <h3>导入后自动补全视频</h3>
+            <p>
+              本地导入或文件夹同步进来的视频会在后台逐个处理：能识别番号的先按番号补全标题、封面、演员等信息
+              （远端结果的番号对不上、或像登录页 / 错误页的会被丢弃）；仍然没有封面的再用 ffmpeg 截图生成封面。
+            </p>
+          </div>
+          <van-switch
+            :model-value="overview.auto_process_videos !== false"
+            size="20px"
+            @update:model-value="setAutoProcess"
+          />
+        </div>
+        <div class="process-footer">
+          <span class="settings-hint">
+            <template v-if="processing.running_id || processing.queued > 0">
+              <van-loading size="12" /> 正在处理，剩余 {{ processing.queued + (processing.running_id ? 1 : 0) }} 个
+            </template>
+            <template v-else-if="processing.done > 0">
+              本次已处理 {{ processing.done }} 个：补全 {{ processing.enriched }}，生成封面 {{ processing.thumbnails }}
+            </template>
+            <template v-else>队列空闲</template>
+          </span>
+          <van-button size="small" plain :loading="queueingExisting" @click="processExisting">
+            处理现有视频
+          </van-button>
+        </div>
+      </section>
+
       <section v-for="section in visibleSections" :key="section.type" class="sync-card">
         <header class="section-header">
           <div>
@@ -161,7 +192,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
@@ -203,7 +234,15 @@ const INTERVAL_OPTIONS = [
 const comicStore = useComicStore()
 const videoStore = useVideoStore()
 
-const overview = ref({ auto_sync: true, interval_minutes: 30, last_auto_sync_at: '', running_folder_id: '', folders: [] })
+const overview = ref({
+  auto_sync: true,
+  interval_minutes: 30,
+  last_auto_sync_at: '',
+  running_folder_id: '',
+  auto_process_videos: true,
+  processing: {},
+  folders: []
+})
 const drafts = reactive({ comic: '', video: '' })
 const adding = ref('')
 const syncingId = ref('')
@@ -216,6 +255,11 @@ const missingType = ref('comic')
 const visibleSections = computed(() => (
   props.contentType ? SECTIONS.filter(section => section.type === props.contentType) : SECTIONS
 ))
+
+const showVideoProcessing = computed(() => !props.contentType || props.contentType === 'video')
+const processing = computed(() => ({ queued: 0, running_id: '', done: 0, enriched: 0, thumbnails: 0, ...(overview.value.processing || {}) }))
+const queueingExisting = ref(false)
+let processPollTimer = null
 
 const enabledFolderCount = computed(() => overview.value.folders.filter(folder => folder.enabled).length)
 
@@ -235,8 +279,44 @@ async function load() {
   try {
     const response = await localLibraryApi.getWatchOverview()
     overview.value = response.data
+    scheduleProcessPoll()
   } catch (error) {
     showFailToast(error?.message || '读取失败')
+  }
+}
+
+// 后台还有视频在处理时定时刷新进度，处理完刷新一次列表让新封面显示出来
+function scheduleProcessPoll() {
+  if (processPollTimer) return
+  const busy = processing.value.running_id || processing.value.queued > 0
+  if (!busy) return
+  processPollTimer = setTimeout(async () => {
+    processPollTimer = null
+    const wasBusy = processing.value.running_id || processing.value.queued > 0
+    await load()
+    const stillBusy = processing.value.running_id || processing.value.queued > 0
+    if (wasBusy && !stillBusy) void videoStore.fetchList?.()
+  }, 3000)
+}
+
+async function setAutoProcess(value) {
+  try {
+    overview.value = (await localLibraryApi.updateWatchSettings({ autoProcessVideos: value })).data
+  } catch (error) {
+    showFailToast(error?.message || '保存失败')
+  }
+}
+
+async function processExisting() {
+  queueingExisting.value = true
+  try {
+    const result = (await localLibraryApi.processExistingVideos()).data || {}
+    showToast(result.queued ? `已加入队列：${result.queued} 个视频` : '没有需要处理的视频')
+    await load()
+  } catch (error) {
+    showFailToast(error?.message || '操作失败')
+  } finally {
+    queueingExisting.value = false
   }
 }
 
@@ -367,6 +447,11 @@ onMounted(async () => {
   await load()
   await refreshMissingCounts()
 })
+
+onBeforeUnmount(() => {
+  if (processPollTimer) clearTimeout(processPollTimer)
+  processPollTimer = null
+})
 </script>
 
 <style scoped>
@@ -388,6 +473,45 @@ onMounted(async () => {
   border-radius: 18px;
   background: var(--surface-1);
   box-shadow: var(--shadow-sm, none);
+}
+
+.process-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.process-main > .van-switch {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.process-main h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  color: var(--text-strong);
+}
+
+.process-main p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.process-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.process-footer .settings-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-card {

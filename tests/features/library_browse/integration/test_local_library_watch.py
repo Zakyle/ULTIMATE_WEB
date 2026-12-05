@@ -195,3 +195,55 @@ def test_watch_folder_comic_sync_and_missing_cleanup(integration_runtime, tmp_pa
     finally:
         _api(base_url, "DELETE", f"/local-library/watch/folders/{folder['id']}")
         _purge(base_url, "comic", source, created_ids)
+
+
+@pytest.mark.integration
+def test_local_video_import_queues_post_processing_and_respects_toggle(integration_runtime, tmp_path):
+    """
+    用例描述:
+    - 用例目的: 本地视频导入后自动排进「补全 / 截图」后台队列；关闭开关后不再排队。
+    - 预期结果: 开关开启时 auto_processing_queued 等于新视频数，队列最终跑空；关闭后为 0。
+    """
+    import time as _time
+
+    base_url = integration_runtime["base_url"]
+    meta_dir = integration_runtime["meta_dir"]
+    first_dir = tmp_path / "auto_on"
+    second_dir = tmp_path / "auto_off"
+    _write_video(first_dir / "自动处理甲.mp4")
+    _write_video(second_dir / "自动处理乙.mp4")
+    created_ids = []
+    try:
+        result = _api(
+            base_url,
+            "POST",
+            "/video/local-import/from-path",
+            json={"source_path": str(first_dir), "import_mode": "softlink_ref", "grouping_mode": "smart"},
+        )
+        created_ids.extend(result["imported_ids"])
+        assert result["auto_processing_queued"] == 1
+
+        deadline = _time.time() + 30
+        processing = {}
+        while _time.time() < deadline:
+            processing = _api(base_url, "GET", "/local-library/watch")["processing"]
+            if not processing["running_id"] and processing["queued"] == 0:
+                break
+            _time.sleep(0.5)
+        assert processing["queued"] == 0 and not processing["running_id"], processing
+        assert processing["done"] >= 1
+
+        _api(base_url, "PUT", "/local-library/watch/settings", json={"auto_process_videos": False})
+        off = _api(
+            base_url,
+            "POST",
+            "/video/local-import/from-path",
+            json={"source_path": str(second_dir), "import_mode": "softlink_ref", "grouping_mode": "smart"},
+        )
+        created_ids.extend(off["imported_ids"])
+        assert off["auto_processing_queued"] == 0
+        assert _video_by_title(meta_dir, "自动处理乙")
+    finally:
+        _api(base_url, "PUT", "/local-library/watch/settings", json={"auto_process_videos": True})
+        shutil.rmtree(second_dir, ignore_errors=True)
+        _purge(base_url, "video", first_dir, created_ids)

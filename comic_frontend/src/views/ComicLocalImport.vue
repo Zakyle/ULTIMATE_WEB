@@ -308,7 +308,7 @@ const route = useRoute()
 const sourceMode = ref('path')
 const sourcePath = ref('')
 const archiveFiles = ref([])
-const pathImportMode = ref('hardlink_move')
+const pathImportMode = ref('softlink_ref') // 默认软链接：不动源文件，可配合文件夹同步
 // 最近一次按路径解析的来源，提交成功后用来询问是否设为同步文件夹
 const lastParsedSource = ref(null)
 const pathArchivePassword = ref('')
@@ -702,7 +702,7 @@ function clearRuntimeState() {
   collapsedIds.value = new Set()
   commitSummary.value = null
   markMode.value = 'work'
-  pathImportMode.value = 'hardlink_move'
+  pathImportMode.value = 'softlink_ref'
   pathArchivePassword.value = ''
   localStorage.removeItem(STORAGE_KEY)
 }

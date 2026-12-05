@@ -25,6 +25,7 @@ class CatalogQueryService:
         include_tags: Iterable[Any] | None = None,
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
+        makers: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
         page: int = 1,
@@ -43,6 +44,7 @@ class CatalogQueryService:
                 include_tags=include_tags,
                 exclude_tags=exclude_tags,
                 authors=authors,
+                makers=makers,
                 list_ids=list_ids,
                 unread_only=unread_only,
                 page=page,
@@ -58,6 +60,7 @@ class CatalogQueryService:
                 "page_size": result.page_size,
                 "total_pages": result.total_pages,
                 "available_authors": result.available_authors if include_available_authors else [],
+                "available_makers": result.available_makers if include_available_authors else [],
                 "performance": {
                     "index": "sqlite",
                     "index_rebuilt": result.rebuilt,
@@ -83,6 +86,7 @@ class CatalogQueryService:
         include_tags: Iterable[Any] | None = None,
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
+        makers: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
     ) -> Dict[str, Any] | None:
@@ -98,6 +102,7 @@ class CatalogQueryService:
                 include_tags=include_tags,
                 exclude_tags=exclude_tags,
                 authors=authors,
+                makers=makers,
                 list_ids=list_ids,
                 unread_only=unread_only,
             )

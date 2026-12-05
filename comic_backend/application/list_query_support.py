@@ -100,12 +100,37 @@ def extract_item_authors(item: Any) -> List[str]:
     return deduped
 
 
+def extract_available_makers(items: Sequence[Any] | None) -> List[str]:
+    """视频片商（creator）去重排序。"""
+    makers = set()
+    for item in items or []:
+        value = item.get("creator") if isinstance(item, dict) else getattr(item, "creator", "")
+        text = str(value or "").strip()
+        if text:
+            makers.add(text)
+    return sorted(makers)
+
+
 def extract_available_authors(items: Sequence[Any] | None) -> List[str]:
     author_set = set()
     for item in items or []:
         for author in extract_item_authors(item):
             author_set.add(author)
     return sorted(author_set)
+
+
+def extract_available_actors(items: Sequence[Any] | None) -> List[str]:
+    """视频筛选用：只收集演员（视频的 creator 是片商，不算在内）。"""
+    actor_set = set()
+    for item in items or []:
+        single = str(read_value(item, "actor") or "").strip()
+        if single:
+            actor_set.add(single)
+        for raw in read_value(item, "actors") or []:
+            text = str(raw or "").strip()
+            if text:
+                actor_set.add(text)
+    return sorted(actor_set)
 
 
 def normalize_page(value: Any, default: int = 1) -> int:

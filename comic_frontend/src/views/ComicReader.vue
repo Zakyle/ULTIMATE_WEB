@@ -10,8 +10,8 @@
       :style="{ background: 'transparent' }"
     >
       <template #right>
-        <span class="mode-switch" @click="togglePageMode">
-          {{ pageMode === 'left_right' ? '左右' : '上下' }}
+        <span class="mode-switch" :title="isSinglePageBrowsing ? '当前单页浏览，点击切换为多页' : '当前多页浏览，点击切换为单页'" @click="toggleSinglePageBrowsing">
+          {{ isSinglePageBrowsing ? '单页' : '多页' }}
         </span>
       </template>
     </van-nav-bar>
@@ -39,6 +39,7 @@
         @touchmove="handleReaderTouchMove"
         @touchend="handleReaderTouchEnd"
         @touchcancel="handleReaderTouchEnd"
+        @click="handleImageClick"
       >
         <div class="page-track page-track-horizontal" :style="getContentStyle">
           <div 
@@ -56,7 +57,6 @@
               :loading="getImageLoading(pageNum)"
               draggable="false"
               @load="handlePageImageLoad(pageNum)"
-              @click="handleImageClick"
               @mousedown="startDrag($event, index)"
             />
           </div>
@@ -76,6 +76,7 @@
         @touchmove="handleReaderTouchMove"
         @touchend="handleReaderTouchEnd"
         @touchcancel="handleReaderTouchEnd"
+        @click="handleImageClick"
       >
         <div class="page-track page-track-vertical" :style="getContentStyle">
           <div 
@@ -93,7 +94,6 @@
               :loading="getImageLoading(pageNum)"
               draggable="false"
               @load="handlePageImageLoad(pageNum)"
-              @click="handleImageClick"
               @mousedown="startDrag($event, index)"
             />
           </div>
@@ -154,7 +154,7 @@
       <div class="actions">
         <van-button size="small" @click="prevPage">上一页</van-button>
         <van-button size="small" @click="togglePageMode" class="mode-btn">
-          {{ pageMode === 'left_right' ? '上下' : '左右' }}
+          {{ pageMode === 'left_right' ? '左右' : '上下' }}
         </van-button>
         <van-button size="small" @click="nextPage">下一页</van-button>
         <van-button size="small" @click="toggleFullscreen">全屏</van-button>
@@ -246,6 +246,7 @@ const {
   handleImageClick,
   toggleMenuVisibility,
   togglePageMode,
+  toggleSinglePageBrowsing,
   exitZoomMode,
   handleWheel,
   handleReaderTouchStart,

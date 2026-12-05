@@ -9,6 +9,10 @@
     逐条检查本地库里引用本机文件的条目：文件 / 目录不在了就算失效；视频若只是部分分P丢失，
     记为「部分失效」。清理只删库记录（以及视频里丢失的分P），绝不动磁盘上的任何文件。
 
+导入后自动处理（视频）
+    本地导入 / 文件夹同步新进来的视频排进后台队列逐个处理：有番号先按番号补全信息，
+    补全后仍没有封面就用 ffmpeg 截图生成封面。开关 auto_process_videos 默认开启。
+
 状态文件按空间（normal / private）各存一份：<META_DIR>/local_watch_folders.json
 """
 
@@ -21,6 +25,7 @@ import re
 import threading
 import time
 import uuid
+from collections import deque
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -190,6 +195,14 @@ class LocalLibraryWatchService:
         self._thread: Optional[threading.Thread] = None
         self._running_folder_id = ""
         self._missing_cache: Dict[str, Any] = {}
+        # 导入后自动处理队列（单线程顺序执行，避免同时跑多个 ffmpeg / 频繁请求刮削站）
+        self._process_lock = threading.Lock()
+        self._process_queue: deque = deque()
+        self._process_pending: set = set()
+        self._process_wakeup = threading.Event()
+        self._process_thread: Optional[threading.Thread] = None
+        self._process_running_id = ""
+        self._process_stats = {"done": 0, "enriched": 0, "thumbnails": 0, "last_finished_at": ""}
 
     # ---------- 状态 ----------
 
@@ -201,6 +214,7 @@ class LocalLibraryWatchService:
             "auto_sync": True,
             "interval_minutes": DEFAULT_INTERVAL_MINUTES,
             "last_auto_sync_at": "",
+            "auto_process_videos": True,
             "folders": [],
         }
 
@@ -244,6 +258,8 @@ class LocalLibraryWatchService:
             "interval_minutes": int(state.get("interval_minutes") or DEFAULT_INTERVAL_MINUTES),
             "last_auto_sync_at": str(state.get("last_auto_sync_at") or ""),
             "running_folder_id": self._running_folder_id,
+            "auto_process_videos": bool(state.get("auto_process_videos", True)),
+            "processing": self.get_processing_status(),
             "folders": [self._present_folder(folder) for folder in state["folders"]],
         }
 
@@ -253,11 +269,18 @@ class LocalLibraryWatchService:
         result["exists"] = os.path.isdir(str(folder.get("path") or ""))
         return result
 
-    def update_settings(self, auto_sync: Optional[bool] = None, interval_minutes: Optional[int] = None) -> Dict[str, Any]:
+    def update_settings(
+        self,
+        auto_sync: Optional[bool] = None,
+        interval_minutes: Optional[int] = None,
+        auto_process_videos: Optional[bool] = None,
+    ) -> Dict[str, Any]:
         with self._state_lock:
             state = self._read_state()
             if auto_sync is not None:
                 state["auto_sync"] = bool(auto_sync)
+            if auto_process_videos is not None:
+                state["auto_process_videos"] = bool(auto_process_videos)
             if interval_minutes is not None:
                 state["interval_minutes"] = max(MIN_INTERVAL_MINUTES, min(MAX_INTERVAL_MINUTES, int(interval_minutes)))
             self._write_state(state)
@@ -435,6 +458,100 @@ class LocalLibraryWatchService:
             message += f"，{failed} 部导入失败"
         return imported, message
 
+    # ---------- 导入后自动处理（视频） ----------
+
+    def is_auto_process_enabled(self) -> bool:
+        with self._state_lock:
+            return bool(self._read_state().get("auto_process_videos", True))
+
+    def get_processing_status(self) -> Dict[str, Any]:
+        with self._process_lock:
+            return {
+                "running_id": self._process_running_id,
+                "queued": len(self._process_queue),
+                **self._process_stats,
+            }
+
+    def enqueue_video_post_processing(self, video_ids: List[str], force: bool = False) -> int:
+        """把视频排进自动处理队列；开关关闭时（且非强制）不做任何事。返回新入队数量。"""
+        if not force and not self.is_auto_process_enabled():
+            return 0
+        added = 0
+        with self._process_lock:
+            for raw_id in video_ids or []:
+                video_id = str(raw_id or "").strip()
+                if not video_id or video_id in self._process_pending:
+                    continue
+                self._process_pending.add(video_id)
+                self._process_queue.append(video_id)
+                added += 1
+            if added and not (self._process_thread and self._process_thread.is_alive()):
+                self._process_thread = threading.Thread(
+                    target=self._process_loop, name=f"local-video-process-{self._space_mode}", daemon=True
+                )
+                self._process_thread.start()
+        if added:
+            self._process_wakeup.set()
+        return added
+
+    def enqueue_existing_videos(self) -> int:
+        """把库里还没封面、或还能补全信息的本地视频全部排进队列（「处理现有视频」按钮）。"""
+        from application.video_app_service import VideoAppService
+
+        service = VideoAppService()
+        service.repair_junk_local_video_titles()
+        service.repair_video_creator_actor_duplicates()
+        ids = [
+            video.id
+            for video in service._video_repo.get_all()
+            if service.needs_post_import_processing(video)
+        ]
+        return self.enqueue_video_post_processing(ids, force=True)
+
+    def _process_loop(self) -> None:
+        set_current_space_mode(self._space_mode)
+        from application.video_app_service import VideoAppService
+
+        service = VideoAppService()
+        adapters = None
+        idle_rounds = 0
+        while not self._stop.is_set():
+            with self._process_lock:
+                video_id = self._process_queue.popleft() if self._process_queue else ""
+                self._process_running_id = video_id
+            if not video_id:
+                # 队列空了：适配器缓存作废（插件配置可能变了），等新任务；长时间空闲则退出线程
+                adapters = None
+                self._process_wakeup.clear()
+                if not self._process_wakeup.wait(60):
+                    idle_rounds += 1
+                    if idle_rounds >= 5:
+                        with self._process_lock:
+                            if not self._process_queue:
+                                self._process_thread = None
+                                return
+                continue
+            idle_rounds = 0
+            try:
+                if adapters is None:
+                    try:
+                        adapters = service._build_video_metadata_adapters()
+                    except Exception as exc:
+                        error_logger.error(f"构建视频刮削适配器失败: {exc}")
+                        adapters = {}
+                result = service.auto_process_local_video(video_id, adapters=adapters)
+                with self._process_lock:
+                    self._process_stats["done"] += 1
+                    self._process_stats["enriched"] += 1 if result.get("enriched") else 0
+                    self._process_stats["thumbnails"] += 1 if result.get("thumbnail") else 0
+                    self._process_stats["last_finished_at"] = _now()
+            except Exception as exc:
+                error_logger.error(f"本地视频导入后处理失败: id={video_id}, error={exc}")
+            finally:
+                with self._process_lock:
+                    self._process_pending.discard(video_id)
+                    self._process_running_id = ""
+
     # ---------- 后台 ----------
 
     def start(self) -> None:
@@ -447,10 +564,34 @@ class LocalLibraryWatchService:
     def stop(self) -> None:
         self._stop.set()
 
+    def _migrate_video_creator_to_maker(self) -> None:
+        """一次性迁移：视频「作者」改为表示片商。清掉以前填的第一位演员；
+        有清理时（即第一次升级）且开启了导入后自动处理，就把这些本地视频排队补片商。"""
+        from application.video_app_service import VideoAppService
+
+        service = VideoAppService()
+        if service.repair_video_creator_actor_duplicates() <= 0:
+            return
+        if not self.is_auto_process_enabled():
+            return
+        ids = [video.id for video in service._video_repo.get_all() if service._needs_maker_backfill(video)]
+        if ids:
+            self.enqueue_video_post_processing(ids)
+
     def _run_loop(self) -> None:
         set_current_space_mode(self._space_mode)
         if self._stop.wait(STARTUP_DELAY_SECONDS):
             return
+        try:
+            from application.video_app_service import VideoAppService
+
+            VideoAppService().repair_junk_local_video_titles()
+        except Exception as exc:
+            error_logger.error(f"修复本地视频异常标题失败: {exc}")
+        try:
+            self._migrate_video_creator_to_maker()
+        except Exception as exc:
+            error_logger.error(f"视频片商迁移失败: {exc}")
         while not self._stop.is_set():
             try:
                 self._maybe_auto_sync()

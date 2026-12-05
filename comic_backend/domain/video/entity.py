@@ -48,7 +48,7 @@ class Video(BaseContent):
             id=data.get("id", ""),
             title=data.get("title", ""),
             title_jp=data.get("title_jp", ""),
-            creator=data.get("creator", data.get("actors", [""])[0] if data.get("actors") else ""),
+            creator=data.get("creator", "") or "",
             desc=data.get("desc", ""),
             cover_path=data.get("cover_path", ""),
             total_units=data.get("total_units", 0),
@@ -137,3 +137,18 @@ class Video(BaseContent):
         })
         return base_dict
     
+
+
+# 视频的 creator 字段表示「片商」（制作商），不再用第一位演员代替；演员只看 actors。
+VIDEO_MAKER_DETAIL_KEYS = ("maker", "studio", "publisher", "label")
+
+
+def video_maker_from_detail(detail: Any) -> str:
+    """从插件返回的影片详情里取片商；没有片商时返回空字符串（不要回退到演员）。"""
+    if not isinstance(detail, dict):
+        return ""
+    for key in VIDEO_MAKER_DETAIL_KEYS:
+        value = str(detail.get(key) or "").strip()
+        if value:
+            return value
+    return ""

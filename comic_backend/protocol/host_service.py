@@ -362,7 +362,9 @@ class ProtocolHostService:
             manifests = list(self._gateway.list_manifests(media_type="video", capability=capability))
             manifest = manifests[0] if manifests else None
         if manifest is None:
-            raise ValueError(f"不支持的视频平台: {platform_name or capability or 'unknown'}")
+            if not requested_platform:
+                raise ValueError(f"没有可用的视频插件（需要支持 {capability or 'catalog.search'}）")
+            raise ValueError(f"不支持的视频平台: {platform_name}")
         return _resolve_canonical_platform_name(manifest, fallback=requested_platform), manifest
 
     @staticmethod

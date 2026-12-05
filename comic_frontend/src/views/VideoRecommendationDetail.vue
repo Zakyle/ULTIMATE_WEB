@@ -136,7 +136,6 @@
           <div class="meta-chips">
             <span class="meta-chip meta-chip--mono" :title="'番号 ' + (recommendation.code || '-')">{{ recommendation.code || '-' }}</span>
             <span v-if="recommendation.series" class="meta-chip">系列 · {{ recommendation.series }}</span>
-            <span v-if="recommendation.creator" class="meta-chip">{{ recommendation.creator }}</span>
           </div>
           <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
         </header>
@@ -181,6 +180,18 @@
                   订阅
                 </van-button>
                 <span v-else class="subscribed-tag">已订阅</span>
+              </div>
+            </dd>
+          </div>
+
+          <div v-if="recommendation.creator" class="info-row">
+            <dt class="label">片商</dt>
+            <dd class="actor-tags">
+              <div class="actor-item">
+                <button type="button" class="actor-chip" :title="'查看片商「' + recommendation.creator + '」的全部视频'" @click="goToMaker(recommendation.creator)">
+                  <span class="actor-avatar">{{ String(recommendation.creator).slice(0, 1) }}</span>
+                  <span class="actor-name">{{ recommendation.creator }}</span>
+                </button>
               </div>
             </dd>
           </div>
@@ -862,6 +873,12 @@ async function updateScore(value) {
 
 function goToActor(actorName) {
   router.push({ name: 'Preview', query: { author: actorName } })
+}
+
+function goToMaker(makerName) {
+  const maker = String(makerName || '').trim()
+  if (!maker) return
+  router.push({ name: 'Preview', query: { maker } })
 }
 
 function filterByTag(tagId) {

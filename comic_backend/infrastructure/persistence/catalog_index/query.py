@@ -5,12 +5,12 @@ import math
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Sequence
 
 from infrastructure.logger import app_logger, error_logger
 
-from .builder import document_stats, rebuild_index
+from .builder import INDEX_BUILDER_VERSION, document_stats, rebuild_index
 from .connection import catalog_index_connection, get_catalog_index_path
 from .schema import catalog_search_available
 
@@ -49,6 +49,7 @@ class CatalogQueryResult:
     rebuilt: bool
     elapsed_ms: float
     search_index: str
+    available_makers: List[str] = field(default_factory=list)
 
 
 class CatalogIndex:
@@ -281,6 +282,7 @@ class CatalogIndex:
         include_tags: Iterable[Any] | None = None,
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
+        makers: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
         page: int = 1,
@@ -299,6 +301,7 @@ class CatalogIndex:
             include_tags=include_tags,
             exclude_tags=exclude_tags,
             authors=authors,
+            makers=makers,
             list_ids=list_ids,
             unread_only=unread_only,
             page=page,
@@ -320,6 +323,7 @@ class CatalogIndex:
         include_tags: Iterable[Any] | None = None,
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
+        makers: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
     ) -> CatalogQueryResult | None:
@@ -336,6 +340,7 @@ class CatalogIndex:
             include_tags=include_tags,
             exclude_tags=exclude_tags,
             authors=authors,
+            makers=makers,
             list_ids=list_ids,
             unread_only=unread_only,
             page=None,
@@ -357,6 +362,7 @@ class CatalogIndex:
         include_tags: Iterable[Any] | None,
         exclude_tags: Iterable[Any] | None,
         authors: Iterable[Any] | None,
+        makers: Iterable[Any] | None,
         list_ids: Iterable[Any] | None,
         unread_only: bool,
         page: int | None,
@@ -386,6 +392,7 @@ class CatalogIndex:
                 include_tags=include_tags,
                 exclude_tags=exclude_tags,
                 authors=authors,
+                makers=makers,
                 list_ids=list_ids,
                 unread_only=unread_only,
                 search_available=search_available,
@@ -413,7 +420,29 @@ class CatalogIndex:
                 item_params.extend([normalized_page_size, offset])
             item_rows = conn.execute(sql, item_params).fetchall()
             items = [json.loads(row["payload_json"]) for row in item_rows]
-            available_authors = self._load_available_authors(conn, where, params) if include_available_authors else []
+            available_authors = []
+            available_makers = []
+            if include_available_authors:
+                # 可选作者/演员列表只按媒体类型、来源和回收站范围统计，不受当前筛选影响，
+                # 否则按某个演员筛选后列表只剩同片演员，高级筛选里就看不到其他人了
+                author_where, author_params, _ = self._build_where(
+                    media_type=media_type,
+                    source=source,
+                    include_deleted=include_deleted,
+                    min_score=None,
+                    max_score=None,
+                    keyword="",
+                    include_tags=None,
+                    exclude_tags=None,
+                    authors=None,
+                    makers=None,
+                    list_ids=None,
+                    unread_only=False,
+                    search_available=False,
+                )
+                available_authors = self._load_available_authors(conn, author_where, author_params)
+                if media_type == "video":
+                    available_makers = self._load_available_makers(conn, author_where, author_params)
 
         elapsed_ms = (time.perf_counter() - started) * 1000
         if rebuilt:
@@ -425,6 +454,7 @@ class CatalogIndex:
             page_size=normalized_page_size,
             total_pages=total_pages,
             available_authors=available_authors,
+            available_makers=available_makers,
             rebuilt=rebuilt,
             elapsed_ms=elapsed_ms,
             search_index=search_index,
@@ -448,6 +478,11 @@ class CatalogIndex:
 
     def _is_stale(self, conn) -> bool:
         try:
+            version_row = conn.execute(
+                "SELECT value FROM catalog_index_state WHERE key = 'builder_version'"
+            ).fetchone()
+            if not version_row or str(version_row[0]) != INDEX_BUILDER_VERSION:
+                return True
             rows = conn.execute(
                 "SELECT logical_name, size_bytes, mtime_ns FROM catalog_index_meta"
             ).fetchall()
@@ -473,6 +508,7 @@ class CatalogIndex:
         include_tags: Iterable[Any] | None,
         exclude_tags: Iterable[Any] | None,
         authors: Iterable[Any] | None,
+        makers: Iterable[Any] | None,
         list_ids: Iterable[Any] | None,
         unread_only: bool,
         search_available: bool,
@@ -518,6 +554,13 @@ class CatalogIndex:
             )
             params.extend(normalized_authors)
 
+        # 片商（视频 creator）精确匹配
+        normalized_makers = normalize_string_list(makers)
+        if normalized_makers:
+            placeholders = ",".join("?" for _ in normalized_makers)
+            clauses.append(f"i.creator IN ({placeholders})")
+            params.extend(normalized_makers)
+
         normalized_list_ids = normalize_string_list(list_ids)
         if normalized_list_ids:
             placeholders = ",".join("?" for _ in normalized_list_ids)
@@ -531,7 +574,7 @@ class CatalogIndex:
             tokens,
             search_available=search_available,
             include_tags=normalized_include_tags,
-            authors=normalized_authors,
+            authors=[*normalized_authors, *normalized_makers],
             list_ids=normalized_list_ids,
         )
         for token in tokens:
@@ -577,6 +620,18 @@ class CatalogIndex:
         if normalized_sort_type == "custom":
             return "CASE WHEN i.custom_order IS NULL THEN 1 ELSE 0 END ASC, i.custom_order ASC, i.create_time DESC, i.title ASC, i.item_id ASC"
         return "i.source_order ASC"
+
+    def _load_available_makers(self, conn, where: str, params: Sequence[Any]) -> List[str]:
+        rows = conn.execute(
+            f"""
+            SELECT DISTINCT i.creator AS name
+            FROM catalog_item i
+            WHERE {where} AND i.creator IS NOT NULL AND TRIM(i.creator) <> ''
+            ORDER BY i.creator ASC
+            """,
+            list(params),
+        ).fetchall()
+        return [str(row["name"]).strip() for row in rows]
 
     def _load_available_authors(self, conn, where: str, params: Sequence[Any]) -> List[str]:
         rows = conn.execute(

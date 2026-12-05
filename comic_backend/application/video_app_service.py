@@ -25,6 +25,8 @@ from application.cover_thumbnail_service import warm_cover_thumbnails_for_items
 from application.cover_versioning import annotate_cover_url
 from application.list_query_support import (
     build_paginated_payload,
+    extract_available_actors,
+    extract_available_makers,
     extract_available_authors,
     matches_keyword,
     normalize_page,
@@ -39,6 +41,7 @@ from application.persisted_content_metadata import (
 from application.storage_usage_service import annotate_video_storage_usage
 
 from domain.video import Video, VideoRepository
+from domain.video.entity import video_maker_from_detail
 from domain.video_recommendation import VideoRecommendationRepository, VideoRecommendation
 from domain.tag import Tag, TagRepository
 from domain.actor import ActorSubscription, ActorRepository
@@ -548,6 +551,7 @@ class VideoAppService(BaseContentAppService):
         page: int = 1,
         page_size: int = 24,
         paginate: bool = False,
+        makers: List[str] = None,
         summary_only: bool = False,
         include_available_authors: bool = False,
         include_storage_usage: bool = False
@@ -580,6 +584,7 @@ class VideoAppService(BaseContentAppService):
                     include_tags=include_tags,
                     exclude_tags=exclude_tags,
                     authors=authors,
+                    makers=makers,
                     list_ids=list_ids,
                     page=page,
                     page_size=page_size,
@@ -600,10 +605,13 @@ class VideoAppService(BaseContentAppService):
             include_tag_ids = set(normalize_string_list(include_tags))
             exclude_tag_ids = set(normalize_string_list(exclude_tags))
             author_set = set(normalize_string_list(authors))
+            maker_set = set(normalize_string_list(makers))
             list_id_set = set(normalize_string_list(list_ids))
 
             if not include_deleted:
                 videos = [v for v in videos if not v.is_deleted]
+            # 可选演员列表不受当前筛选影响
+            author_option_videos = list(videos)
 
             if min_score is not None:
                 videos = [v for v in videos if v.score is not None and v.score >= min_score]
@@ -618,8 +626,10 @@ class VideoAppService(BaseContentAppService):
                     v for v in videos
                     if author_set.intersection(
                         set(str(actor or "").strip() for actor in (v.actors or []) if str(actor or "").strip())
-                    ) or str(v.creator or "").strip() in author_set
+                    )
                 ]
+            if maker_set:
+                videos = [v for v in videos if str(v.creator or "").strip() in maker_set]
             if list_id_set:
                 videos = [v for v in videos if list_id_set.intersection(set(v.list_ids or []))]
             if keyword:
@@ -650,7 +660,8 @@ class VideoAppService(BaseContentAppService):
                     page_size=normalize_page_size(page_size),
                     serializer=serialize_video_card if summary_only else serialize_video_summary,
                     extra={
-                        "available_authors": extract_available_authors(videos) if include_available_authors else [],
+                        "available_authors": extract_available_actors(author_option_videos) if include_available_authors else [],
+                        "available_makers": extract_available_makers(author_option_videos) if include_available_authors else [],
                     },
                 )
                 app_logger.info(
@@ -2267,6 +2278,7 @@ class VideoAppService(BaseContentAppService):
                         app_logger.warning(
                             f"update recent import tags failed after local video import: {recent_result.message}"
                         )
+            auto_processing_queued = self._queue_post_import_processing(imported_ids)
             sync_elapsed_ms = (time.perf_counter() - sync_started_at) * 1000
             app_logger.info(
                 "本地视频导入写入与索引同步完成: "
@@ -2299,6 +2311,7 @@ class VideoAppService(BaseContentAppService):
                     "skipped_count": skipped_count,
                     "failed_count": failed_count,
                     "imported_ids": imported_ids,
+                    "auto_processing_queued": auto_processing_queued,
                     "skipped_items": skipped_items,
                     "failed_items": failed_items,
                     "summary": summary,
@@ -2308,6 +2321,179 @@ class VideoAppService(BaseContentAppService):
         except Exception as e:
             error_logger.error(f"import local videos from path failed: {e}")
             return ServiceResult.error("import local videos failed")
+
+    @staticmethod
+    def _queue_post_import_processing(video_ids: List[str]) -> int:
+        """导入完成后把新视频交给后台补全/截图队列（开关在「文件夹同步」设置里）。"""
+        if not video_ids:
+            return 0
+        try:
+            from application.local_library_watch_service import get_local_library_watch_service
+
+            return get_local_library_watch_service().enqueue_video_post_processing(video_ids)
+        except Exception as exc:
+            app_logger.warning(f"queue local video post-import processing failed: {exc}")
+            return 0
+
+    def _local_video_fallback_title(self, video: Video) -> str:
+        code = str(getattr(video, "code", "") or "").strip()
+        if code and not self._is_abnormal_code(code):
+            return code
+        for raw in (getattr(video, "local_source_filename", ""), getattr(video, "local_source_path", "")):
+            stem = os.path.splitext(os.path.basename(str(raw or "").strip()))[0].strip()
+            if stem:
+                return stem
+        return "本地视频"
+
+    def repair_junk_local_video_titles(self) -> int:
+        """修复以前补全时被登录页/错误页标题（如「登入」）覆盖的本地视频：恢复为番号或文件名，并允许重新补全。"""
+        fixed = 0
+        for video in self._video_repo.get_all():
+            if not isinstance(video, Video) or bool(video.is_deleted) or not self._is_local_video_id(video.id):
+                continue
+            if not self._is_junk_remote_title(video.title):
+                continue
+            fallback = self._local_video_fallback_title(video)
+            if fallback == str(video.title or "").strip():
+                continue
+            video.title = fallback
+            video.local_metadata_enriched = False
+            if self._video_repo.save(video):
+                fixed += 1
+        if fixed:
+            app_logger.info(f"repaired {fixed} local video titles polluted by login/error pages")
+        return fixed
+
+    def repair_video_creator_actor_duplicates(self) -> int:
+        """以前视频的 creator 直接取第一位演员；现在 creator 表示片商，清掉这些和演员重复的旧值（本地库 + 预览库）。"""
+        fixed = 0
+        for repo in (self._video_repo, self._video_rec_repo):
+            try:
+                items = repo.get_all()
+            except Exception as exc:
+                app_logger.warning(f"load videos for creator repair failed: {exc}")
+                continue
+            changed = []
+            for item in items:
+                creator = str(getattr(item, "creator", "") or "").strip()
+                if creator and creator in set(getattr(item, "actors", []) or []):
+                    item.creator = ""
+                    changed.append(item)
+            if changed:
+                fixed += int(repo.save_many(changed) or 0)
+        if fixed:
+            app_logger.info(f"cleared {fixed} video creators that duplicated the first actor (creator now means maker)")
+        return fixed
+
+    # 本进程里已经尝试过补片商的视频，避免反复去站点查没有片商的影片
+    _maker_backfill_attempted: set = set()
+
+    def _needs_maker_backfill(self, video: Video) -> bool:
+        if not isinstance(video, Video) or bool(video.is_deleted) or not self._is_local_video_id(video.id):
+            return False
+        if not bool(getattr(video, "local_metadata_enriched", False)) or str(video.creator or "").strip():
+            return False
+        code = str(video.code or "").strip()
+        if not code or self._is_abnormal_code(code):
+            return False
+        return video.id not in VideoAppService._maker_backfill_attempted
+
+    def _fetch_remote_detail_for_code(self, code: str, adapters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        from core.runtime_profile import is_third_party_enabled
+
+        if not is_third_party_enabled():
+            return {}
+        platform_adapters = adapters if adapters is not None else self._build_video_metadata_adapters()
+        for platform_name, adapter in platform_adapters.items():
+            try:
+                matched = self._search_first_video_detail(adapter, code)
+            except Exception as search_error:
+                error_logger.error(f"remote detail search on {platform_name} failed: code={code}, error={search_error}")
+                continue
+            detail = matched.get("detail", {}) if isinstance(matched, dict) else {}
+            if detail:
+                return detail
+        return {}
+
+    @staticmethod
+    def _video_has_cover(video: Video) -> bool:
+        return bool(
+            str(getattr(video, "cover_path", "") or "").strip()
+            or str(getattr(video, "cover_path_local", "") or "").strip()
+        )
+
+    def needs_post_import_processing(self, video: Video) -> bool:
+        if not isinstance(video, Video) or bool(video.is_deleted) or not self._is_local_video_id(video.id):
+            return False
+        return (
+            self._can_enrich_local_video(video)
+            or not self._video_has_cover(video)
+            or self._needs_maker_backfill(video)
+        )
+
+    def auto_process_local_video(
+        self,
+        video_id: str,
+        *,
+        adapters: Optional[Dict[str, Any]] = None,
+        enrich: bool = True,
+        thumbnail: bool = True,
+    ) -> Dict[str, Any]:
+        """导入后的自动处理：有番号先按番号补全信息；补全后仍没有封面就用 ffmpeg 截图生成封面。
+
+        adapters 由调用方传入可在一批视频间复用（建一次插件适配器开销不小）。
+        """
+        result: Dict[str, Any] = {"video_id": str(video_id or ""), "enriched": False, "thumbnail": False, "message": ""}
+        video = self._video_repo.get_by_id(str(video_id or "").strip())
+        if not isinstance(video, Video) or bool(video.is_deleted) or not self._is_local_video_id(video.id):
+            result["message"] = "not_local_video"
+            return result
+
+        if enrich and self._can_enrich_local_video(video):
+            try:
+                detail = self._fetch_remote_detail_for_code(str(video.code or ""), adapters)
+                if detail:
+                    tag_name_to_id = {
+                        str(tag.name or "").strip().lower(): tag.id
+                        for tag in self._tag_repo.get_all(ContentType.VIDEO)
+                        if str(tag.name or "").strip()
+                    }
+                    self._apply_remote_detail_to_video(video, detail, tag_name_to_id)
+                    self._refresh_video_persisted_metadata(video, source="local")
+                    if self._video_repo.save(video):
+                        result["enriched"] = True
+                        if str(video.cover_path or "").strip():
+                            self.cache_cover_to_static_async(video.id, video.cover_path, source="local")
+                        if list(video.thumbnail_images or []):
+                            self.cache_thumbnail_images_async(
+                                video.id, list(video.thumbnail_images or []), source="local", force=True
+                            )
+            except Exception as exc:
+                error_logger.error(f"auto enrich local video failed: id={video_id}, error={exc}")
+        elif enrich and self._needs_maker_backfill(video):
+            # 已补全过的老视频只补片商，不动标题等其它（可能被手动改过的）信息
+            VideoAppService._maker_backfill_attempted.add(video.id)
+            try:
+                maker = video_maker_from_detail(self._fetch_remote_detail_for_code(str(video.code or ""), adapters))
+                if maker:
+                    video.creator = maker
+                    if self._video_repo.save(video):
+                        result["enriched"] = True
+            except Exception as exc:
+                error_logger.error(f"backfill video maker failed: id={video_id}, error={exc}")
+
+        if thumbnail:
+            video = self._video_repo.get_by_id(video.id) or video
+            if not self._video_has_cover(video):
+                capability = self._build_local_thumbnail_capability(video)
+                if bool(capability.get("can_generate")):
+                    generated = self.generate_local_video_thumbnails(video.id)
+                    result["thumbnail"] = bool(generated.success)
+                    if not generated.success:
+                        result["message"] = str(generated.message or "")
+                else:
+                    result["message"] = str(capability.get("reason") or "")
+        return result
 
     def merge_local_videos(self, target_id: str, source_ids: List[str]) -> ServiceResult:
         """把若干本地视频并入目标视频，作为它的后续分P。
@@ -2957,44 +3143,118 @@ class VideoAppService(BaseContentAppService):
         first = videos[0]
         return first if isinstance(first, dict) else {}
 
+    # 站点要求登录 / 风控拦截 / 出错时，插件可能把这类页面标题当成影片标题返回（例如 FC2 在 javdb 上需登录，标题变成「登入」）
+    _JUNK_REMOTE_TITLE_PATTERN = re.compile(
+        r"(?i)^(?:請|请)?(?:登入|登录|登錄|注册|註冊|会员登录|會員登入|sign\s*in|sign\s*up|log\s*in|login|"
+        r"just a moment|attention required|access denied|forbidden|(?:page\s+)?not found|"
+        r"(?:40[0-9]|50[0-9])(?:\s+[a-z ]+)?|error|验证|驗證|安全验证|安全驗證|人机验证|captcha|"
+        r"are you a robot|too many requests|please wait|loading|无标题|無標題|untitled)[\s!！.。…?？]*$"
+    )
+
+    @classmethod
+    def _is_junk_remote_title(cls, title: Any) -> bool:
+        text = str(title or "").strip()
+        if not text:
+            return False
+        head = re.split(r"\s*[|｜–—:：]\s*|\s+-\s+", text, maxsplit=1)[0].strip()
+        return bool(cls._JUNK_REMOTE_TITLE_PATTERN.match(head)) or bool(cls._JUNK_REMOTE_TITLE_PATTERN.match(text))
+
+    @classmethod
+    def _is_abnormal_code(cls, code: Any) -> bool:
+        return str(code or "").strip().upper().startswith(cls.ABNORMAL_CODE_PREFIX)
+
+    def _remote_item_matches_code(self, code: str, item: Any) -> bool:
+        """远端条目必须能对上本地番号才采用，避免把搜索结果第一条（可能毫不相干）套到本地视频上。"""
+        if not isinstance(item, dict):
+            return False
+        target = self._normalize_code_for_compare(code)
+        if not target:
+            return False
+        for key in ("code", "number", "video_code", "dvd_id", "title", "video_id", "id", "host_id"):
+            raw = str(item.get(key) or "").strip()
+            if not raw:
+                continue
+            if self._normalize_code_for_compare(raw) == target:
+                return True
+            extracted = self.extract_code_from_filename(raw)
+            if extracted and self._normalize_code_for_compare(extracted) == target:
+                return True
+        return False
+
+    def _remote_item_has_code(self, item: Any) -> bool:
+        if not isinstance(item, dict):
+            return False
+        if any(str(item.get(key) or "").strip() for key in ("code", "number", "video_code", "dvd_id")):
+            return True
+        # 站点内部 id（如 VA_111_FIRST）可能长得像番号，不算番号信息，只看标题
+        return bool(self.extract_code_from_filename(str(item.get("title") or "").strip()))
+
+    def _is_usable_remote_detail(self, code: str, detail: Any) -> bool:
+        if not isinstance(detail, dict) or not detail:
+            return False
+        if self._is_junk_remote_title(detail.get("title")):
+            return False
+        return self._remote_item_matches_code(code, detail)
+
     def _search_first_video_detail(self, adapter: Any, code: str) -> Dict[str, Any]:
-        search_result = adapter.search_videos(code, page=1, max_pages=1) or {}
-        first_result = self._first_item_from_search_result(search_result)
-        if not first_result:
+        """按番号搜索并返回第一条「番号对得上、内容不是登录/错误页」的详情；都不满足时返回空。"""
+        if self._is_abnormal_code(code):
             return {}
+        search_result = adapter.search_videos(code, page=1, max_pages=1) or {}
+        # 搜索条目自带番号且对不上的直接跳过；条目里没有番号信息的（有的插件只在详情里给番号）
+        # 最多取前 3 条去拉详情，再用详情里的番号核对
+        candidates: List[Dict[str, Any]] = []
+        unverified = 0
+        for item in list((search_result or {}).get("videos") or [])[:10]:
+            if not isinstance(item, dict):
+                continue
+            if self._remote_item_matches_code(code, item):
+                candidates.append(item)
+            elif not self._remote_item_has_code(item) and unverified < 3:
+                candidates.append(item)
+                unverified += 1
 
-        video_id = str(first_result.get("video_id") or first_result.get("id") or "").strip()
-        detail = {}
-        should_skip_detail = False
-        if hasattr(adapter, "should_skip_remote_detail"):
-            try:
-                should_skip_detail = bool(adapter.should_skip_remote_detail(first_result))
-            except Exception as detail_policy_error:
-                error_logger.error(
-                    f"resolve video detail policy failed: code={code}, error={detail_policy_error}"
-                )
+        for candidate in candidates:
+            video_id = str(candidate.get("video_id") or candidate.get("id") or "").strip()
+            detail: Dict[str, Any] = {}
+            should_skip_detail = False
+            if hasattr(adapter, "should_skip_remote_detail"):
+                try:
+                    should_skip_detail = bool(adapter.should_skip_remote_detail(candidate))
+                except Exception as detail_policy_error:
+                    error_logger.error(
+                        f"resolve video detail policy failed: code={code}, error={detail_policy_error}"
+                    )
 
-        if should_skip_detail:
-            detail = first_result if isinstance(first_result, dict) else {}
-        elif video_id and hasattr(adapter, "get_video_detail"):
-            try:
-                detail = adapter.get_video_detail(video_id) or {}
-            except Exception as detail_error:
-                error_logger.error(f"fetch video detail failed: code={code}, video_id={video_id}, error={detail_error}")
+            if not should_skip_detail and video_id and hasattr(adapter, "get_video_detail"):
+                try:
+                    detail = adapter.get_video_detail(video_id) or {}
+                except Exception as detail_error:
+                    error_logger.error(f"fetch video detail failed: code={code}, video_id={video_id}, error={detail_error}")
 
-        if not detail and hasattr(adapter, "get_video_by_code"):
-            try:
-                detail = adapter.get_video_by_code(code) or {}
-            except Exception as detail_error:
-                error_logger.error(f"fetch video by code failed: code={code}, error={detail_error}")
+            if not self._is_usable_remote_detail(code, detail) and hasattr(adapter, "get_video_by_code"):
+                try:
+                    detail = adapter.get_video_by_code(code) or {}
+                except Exception as detail_error:
+                    error_logger.error(f"fetch video by code failed: code={code}, error={detail_error}")
+                    detail = {}
 
-        if not detail:
-            detail = first_result
+            if not self._is_usable_remote_detail(code, detail):
+                if detail:
+                    app_logger.warning(
+                        f"discard unusable remote detail: code={code}, video_id={video_id}, "
+                        f"title={str(detail.get('title') or '')[:40]!r}"
+                    )
+                # 详情页拿不到（常见于需要登录）时退回搜索结果本身：同样要番号对得上、标题不是登录页
+                detail = candidate if self._is_usable_remote_detail(code, candidate) else {}
 
-        return {
-            "video_id": video_id or str(detail.get("video_id") or "").strip(),
-            "detail": detail if isinstance(detail, dict) else {},
-        }
+            if detail:
+                return {
+                    "video_id": video_id or str(detail.get("video_id") or "").strip(),
+                    "detail": detail,
+                }
+
+        return {}
 
     @staticmethod
     def _pick_first_non_empty(*values) -> str:
@@ -3013,6 +3273,8 @@ class VideoAppService(BaseContentAppService):
         updated_fields = 0
 
         remote_title = self._pick_first_non_empty(detail.get("title"))
+        if self._is_junk_remote_title(remote_title):
+            remote_title = ""
         if remote_title and remote_title != str(video.title or ""):
             video.title = remote_title
             updated_fields += 1
@@ -3041,13 +3303,14 @@ class VideoAppService(BaseContentAppService):
             video.actor_refs = remote_actor_refs
             updated_fields += 1
 
-        remote_creator = self._pick_first_non_empty(
-            detail.get("creator"),
-            detail.get("author"),
-            remote_actors[0] if remote_actors else "",
-        )
-        if remote_creator and remote_creator != str(video.creator or ""):
-            video.creator = remote_creator
+        # 视频的 creator 表示片商；远端没有片商时，清掉以前用第一位演员填进去的旧值
+        remote_maker = video_maker_from_detail(detail)
+        current_creator = str(video.creator or "").strip()
+        if remote_maker and remote_maker != current_creator:
+            video.creator = remote_maker
+            updated_fields += 1
+        elif not remote_maker and current_creator and current_creator in set(video.actors or []):
+            video.creator = ""
             updated_fields += 1
 
         remote_cover = self._pick_first_non_empty(detail.get("cover_url"), detail.get("cover_path"))
@@ -3096,9 +3359,9 @@ class VideoAppService(BaseContentAppService):
             return False
         if not VideoAppService._is_local_video_id(video.id):
             return False
-        if bool(getattr(video, "local_metadata_enriched", False)):
+        if bool(getattr(video, "local_metadata_enriched", False)) and not VideoAppService._is_junk_remote_title(video.title):
             return False
-        if not str(video.code or "").strip():
+        if not str(video.code or "").strip() or VideoAppService._is_abnormal_code(video.code):
             return False
         return True
 
@@ -3202,12 +3465,12 @@ class VideoAppService(BaseContentAppService):
 
                 stats["total_local_candidates"] += 1
 
-                if bool(getattr(video, "local_metadata_enriched", False)):
+                if bool(getattr(video, "local_metadata_enriched", False)) and not self._is_junk_remote_title(video.title):
                     stats["skipped_already_enriched"] += 1
                     continue
 
                 code = str(video.code or "").strip()
-                if not code:
+                if not code or self._is_abnormal_code(code):
                     stats["skipped_no_code"] += 1
                     continue
 
@@ -4156,10 +4419,9 @@ class VideoAppService(BaseContentAppService):
                 video.creator = str(meta.get("creator")).strip()
             elif "author" in meta and meta.get("author") is not None:
                 video.creator = str(meta.get("author")).strip()
-            elif video.actors:
-                video.creator = video.actors[0]
-            else:
-                video.creator = ""
+            elif "maker" in meta and meta.get("maker") is not None:
+                video.creator = str(meta.get("maker")).strip()
+            # 没传片商就保持原值，不再用第一位演员顶替
 
             if not self._video_repo.save(video):
                 return ServiceResult.error("failed to save video")

@@ -4,6 +4,7 @@ from typing import Any, Callable, Dict, List as ListType, Optional
 from domain.list import List, ListRepository
 from domain.comic import ComicRepository
 from domain.video import VideoRepository, Video
+from domain.video.entity import video_maker_from_detail
 from domain.recommendation import RecommendationRepository
 from domain.video_recommendation import VideoRecommendationRepository, VideoRecommendation
 from infrastructure.persistence.repositories import ListJsonRepository, ComicJsonRepository, JsonDocumentRepository
@@ -1499,7 +1500,7 @@ class ListAppService:
                     "code": video_code,
                     "date": video_detail.get("date", ""),
                     "series": video_detail.get("series", ""),
-                    "creator": video_detail.get("actors", [""])[0] if video_detail.get("actors") else "",
+                    "creator": video_maker_from_detail(video_detail),
                     "actors": video_detail.get("actors", []),
                     "magnets": video_detail.get("magnets", []),
                     "thumbnail_images": video_detail.get("thumbnail_images", []),

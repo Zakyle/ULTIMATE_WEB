@@ -159,11 +159,11 @@ def test_video_organize_enrich_local_metadata_prefers_primary_then_fallback_and_
         assert local_c is not None
 
         assert local_a["title"] == "Video Alpha 标题"
-        assert local_a["creator"] == "演员A"
+        assert local_a["creator"] == ""  # 远端没给片商时不再用第一位演员顶替
         assert local_a["local_metadata_enriched"] is True
 
         assert local_b["title"] == "Video Beta 首条标题"
-        assert local_b["creator"] == "演员B"
+        assert local_b["creator"] == ""  # 同上：没有片商就留空
         assert local_b["local_metadata_enriched"] is True
 
         assert bool(local_c.get("local_metadata_enriched", False)) is False
@@ -278,7 +278,7 @@ def test_video_local_metadata_refresh_updates_single_local_record_and_appends_ta
         data = payload["data"] or {}
         assert data["id"] == "LOCALV_A"
         assert data["title"] == "Remote Updated Title"
-        assert data["creator"] == "Actor Remote"
+        assert data["creator"] == ""  # creator 表示片商，远端只给了演员
         assert data["metadata_refresh"]["matched_platform"] == "video_alpha"
         assert data["metadata_refresh"]["search_platform_order"] == ["video_alpha", "video_beta"]
         assert data["metadata_refresh"]["bound_tags"] >= 1
@@ -298,3 +298,80 @@ def test_video_local_metadata_refresh_updates_single_local_record_and_appends_ta
     finally:
         save_json(videos_path, original_videos)
         save_json(tags_path, original_tags)
+
+
+@pytest.mark.integration
+def test_video_enrich_rejects_login_page_and_repairs_polluted_titles(
+    fake_third_party_client,
+    monkeypatch,
+):
+    """
+    用例描述:
+    - 用例目的: FC2 等需要登录才能看的条目，刮削源返回登录页（标题「登入」）时不能覆盖本地标题；
+      以前已经被「登入」污染的记录能恢复成番号并重新允许补全。
+    - 测试步骤:
+      1. 准备一条已被污染的本地视频（标题「登入」、已标记补全）和一条正常待补全的 FC2 视频。
+      2. 刮削适配器对任何番号都返回标题为「登入」的结果，执行批量补全。
+      3. 调用修复方法。
+    - 预期结果:
+      1. 待补全视频没有匹配（skipped_no_match），标题保持原样。
+      2. 被污染的视频标题恢复成番号，补全标记清除。
+    """
+    meta_dir: Path = fake_third_party_client["meta_dir"]
+    client = fake_third_party_client["client"]
+    video_service_module = fake_third_party_client["video_service_module"]
+    videos_path = meta_dir / "videos_database.json"
+    original_videos = load_json(videos_path)
+
+    class LoginWallAdapter:
+        def search_videos(self, keyword, page=1, max_pages=1):
+            return {"videos": [{"video_id": "LOGIN_1", "code": str(keyword), "title": "登入"}]}
+
+        def get_video_detail(self, video_id, movie_type=None):
+            return {"video_id": video_id, "code": "", "title": "登入 | JavDB"}
+
+    monkeypatch.setattr(
+        video_service_module.VideoAppService,
+        "_build_video_metadata_adapters",
+        lambda self: {"video_alpha": LoginWallAdapter()},
+    )
+
+    try:
+        save_json(
+            videos_path,
+            {
+                **original_videos,
+                "videos": [
+                    {
+                        "id": "LOCALV_POLLUTED",
+                        "code": "FC2-PPV-4536489",
+                        "title": "登入",
+                        "local_metadata_enriched": True,
+                        "local_source_filename": "fc2-4536489本編2k.mp4",
+                        "creator": "", "actors": [], "tag_ids": [], "is_deleted": False,
+                    },
+                    {
+                        "id": "LOCALV_FRESH",
+                        "code": "FC2-PPV-4502211",
+                        "title": "FC2-PPV-4502211",
+                        "creator": "", "actors": [], "tag_ids": [], "is_deleted": False,
+                    },
+                ],
+            },
+        )
+
+        resp = client.post("/api/v1/organize/run", json={"mode": "video", "action": "enrich_local_metadata"})
+        data = resp.get_json()["data"] or {}
+        assert data["updated_records"] == 0
+        assert data["skipped_no_match"] == 2
+
+        fresh = find_by_id(load_json(videos_path).get("videos") or [], "LOCALV_FRESH")
+        assert fresh["title"] == "FC2-PPV-4502211"
+
+        fixed = video_service_module.VideoAppService().repair_junk_local_video_titles()
+        assert fixed == 1
+        polluted = find_by_id(load_json(videos_path).get("videos") or [], "LOCALV_POLLUTED")
+        assert polluted["title"] == "FC2-PPV-4536489"
+        assert polluted["local_metadata_enriched"] is False
+    finally:
+        save_json(videos_path, original_videos)

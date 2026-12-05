@@ -106,7 +106,8 @@ test("local video detail click-to-play triggers play-urls and proxy src mapping"
   await expect(page.locator(".source-selector .van-button")).toHaveCount(0);
 
   expect(playUrlHits).toHaveLength(1);
-  expect(proxyHits.length).toBeGreaterThan(0);
+  // hls.js 是按需加载的分包，代理请求在播放器出现之后才发出，需要等一下而不是立刻断言
+  await expect.poll(() => proxyHits.length, { timeout: 15000 }).toBeGreaterThan(0);
   expect(proxyHits[0]).toContain("/api/v1/video/proxy2?url=");
   expect(proxyHits[0]).toContain(encodeURIComponent("https://media.example/seed-900001.m3u8"));
   expect(

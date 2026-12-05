@@ -175,11 +175,13 @@
           v-model:include-tags="tempIncludeTags"
           v-model:exclude-tags="tempExcludeTags"
           v-model:selected-authors="tempSelectedAuthors"
+          v-model:selected-makers="tempSelectedMakers"
           v-model:selected-list-ids="tempSelectedListIds"
           v-model:min-score="tempMinScore"
           v-model:unread-only="tempUnreadOnly"
           :tags="availableTags"
           :authors="availableAuthors"
+          :makers="availableMakers"
           :lists="availableLists"
           :is-video-mode="isVideoMode"
         />
@@ -235,7 +237,7 @@
 
 <script setup>
 import SortPanel from '@/components/common/SortPanel.vue'
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useModeStore, useRecommendationStore, useVideoRecommendationStore, useListStore, useTagStore, useImportTaskStore, useConfigStore } from '@/stores'
 import { uiStateApi, librarySyncApi } from '@/api'
@@ -292,6 +294,8 @@ const searchKeyword = ref('')
 const tempIncludeTags = ref([])
 const tempExcludeTags = ref([])
 const tempSelectedAuthors = ref([])
+// 片商筛选（仅视频，来自详情页点击片商跳转）
+const tempSelectedMakers = ref([])
 const tempSelectedListIds = ref([])
 const tempMinScore = ref(0)
 const tempUnreadOnly = ref(false)
@@ -336,6 +340,7 @@ function buildPersistedStatePayload() {
     includeTags: tempIncludeTags.value,
     excludeTags: tempExcludeTags.value,
     selectedAuthors: tempSelectedAuthors.value,
+    selectedMakers: tempSelectedMakers.value,
     selectedListIds: tempSelectedListIds.value,
     minScore: tempMinScore.value,
     unreadOnly: tempUnreadOnly.value
@@ -348,6 +353,7 @@ function buildPersistedStatePayload() {
     payload.includeTags.length === 0 &&
     payload.excludeTags.length === 0 &&
     payload.selectedAuthors.length === 0 &&
+    payload.selectedMakers.length === 0 &&
     payload.selectedListIds.length === 0 &&
     Number(payload.minScore) <= 0 &&
     !payload.unreadOnly &&
@@ -398,6 +404,7 @@ async function restoreViewState() {
     tempIncludeTags.value = []
     tempExcludeTags.value = []
     tempSelectedAuthors.value = []
+    tempSelectedMakers.value = []
     tempSelectedListIds.value = []
     tempMinScore.value = 0
     tempUnreadOnly.value = false
@@ -411,6 +418,7 @@ async function restoreViewState() {
   tempIncludeTags.value = parsed.includeTags || []
   tempExcludeTags.value = parsed.excludeTags || []
   tempSelectedAuthors.value = parsed.selectedAuthors || []
+  tempSelectedMakers.value = Array.isArray(parsed.selectedMakers) ? parsed.selectedMakers : []
   tempSelectedListIds.value = parsed.selectedListIds || []
   tempMinScore.value = Number(parsed.minScore) > 0 ? Number(parsed.minScore) : 0
   tempUnreadOnly.value = Boolean(parsed.unreadOnly)
@@ -456,6 +464,9 @@ function buildListQueryParams(options = {}) {
   }
   if (tempSelectedAuthors.value.length > 0) {
     params.authors = [...tempSelectedAuthors.value]
+  }
+  if (isVideoMode.value && tempSelectedMakers.value.length > 0) {
+    params.makers = [...tempSelectedMakers.value]
   }
   if (tempSelectedListIds.value.length > 0) {
     params.list_ids = [...tempSelectedListIds.value]
@@ -553,6 +564,8 @@ const emptyDescription = computed(() => {
 
 const availableTags = computed(() => isVideoMode.value ? tagStore.videoTags : tagStore.tags)
 
+const availableMakers = computed(() => (isVideoMode.value ? (videoRecStore.availableMakers || []) : []))
+
 const availableAuthors = computed(() => {
   return isVideoMode.value ? videoRecStore.availableAuthors : comicRecStore.availableAuthors
 })
@@ -595,9 +608,20 @@ const activeFilters = computed(() => {
       id: `author-${author}`,
       type: 'author',
       value: author,
-      label: `作者: ${author}`
+      label: `${isVideoMode.value ? '演员' : '作者'}: ${author}`
     })
   })
+
+  if (isVideoMode.value) {
+    tempSelectedMakers.value.forEach(maker => {
+      filters.push({
+        id: `maker-${maker}`,
+        type: 'maker',
+        value: maker,
+        label: `片商: ${maker}`
+      })
+    })
+  }
 
   tempSelectedListIds.value.forEach(listId => {
     const list = availableLists.value.find(item => item.id === listId)
@@ -854,6 +878,7 @@ async function clearAllFilters() {
   tempIncludeTags.value = []
   tempExcludeTags.value = []
   tempSelectedAuthors.value = []
+  tempSelectedMakers.value = []
   tempSelectedListIds.value = []
   tempMinScore.value = 0
   tempUnreadOnly.value = false
@@ -876,6 +901,8 @@ async function removeFilter(filter) {
     tempExcludeTags.value = tempExcludeTags.value.filter(id => id !== filter.value)
   } else if (filter.type === 'author') {
     tempSelectedAuthors.value = tempSelectedAuthors.value.filter(author => author !== filter.value)
+  } else if (filter.type === 'maker') {
+    tempSelectedMakers.value = tempSelectedMakers.value.filter(maker => maker !== filter.value)
   } else if (filter.type === 'list') {
     tempSelectedListIds.value = tempSelectedListIds.value.filter(id => id !== filter.value)
   } else if (filter.type === 'minScore') {
@@ -979,7 +1006,8 @@ async function loadData(force = false, options = {}) {
 }
 
 function shouldRequestAvailableAuthors() {
-  return (isVideoMode.value ? videoRecStore.availableAuthors : comicRecStore.availableAuthors).length === 0
+  // 每次都带上：演员/片商列表是全量的，且与当前筛选无关，开销很小，避免列表被清空或过期
+  return true
 }
 
 async function applyCurrentFilters(options = {}) {
@@ -1000,8 +1028,8 @@ async function initializePage(force = false) {
   const currentVersion = ++initVersion.value
   pageWatchReady.value = false
   await restoreViewState()
-  if (route.query.author) {
-    tempSelectedAuthors.value = [route.query.author]
+  if (await applyPersonJumpFromRoute()) {
+    currentPage.value = 1
   }
   if (route.query.tagId) {
     tempIncludeTags.value = [route.query.tagId]
@@ -1022,9 +1050,31 @@ watch(() => modeStore.currentMode, async () => {
   await initializePage(false)
 })
 
-watch(() => route.query.author, async (newAuthor) => {
-  if (newAuthor) {
-    tempSelectedAuthors.value = [newAuthor]
+// 从详情页点击演员/片商跳转过来：只按该演员/片商筛选，清掉残留的其它条件
+async function applyPersonJumpFromRoute() {
+  const author = String(route.query.author || '').trim()
+  const maker = String(route.query.maker || '').trim()
+  if (!author && !maker) {
+    return false
+  }
+  if (searchKeyword.value) {
+    suppressSearchStateWatch.value = true
+    searchKeyword.value = ''
+    await nextTick()
+    suppressSearchStateWatch.value = false
+  }
+  tempIncludeTags.value = []
+  tempExcludeTags.value = []
+  tempSelectedListIds.value = []
+  tempMinScore.value = 0
+  tempUnreadOnly.value = false
+  tempSelectedAuthors.value = author ? [author] : []
+  tempSelectedMakers.value = maker ? [maker] : []
+  return true
+}
+
+watch(() => [route.query.author, route.query.maker], async () => {
+  if (await applyPersonJumpFromRoute()) {
     await applyCurrentFilters({ resetPage: true })
   }
 })

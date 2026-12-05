@@ -180,7 +180,7 @@ const emit = defineEmits(['watch-folder'])
 const sourcePath = ref('')
 const importing = ref(false)
 const result = ref(null)
-const importMode = ref('hardlink_move')
+const importMode = ref('softlink_ref') // 默认软连接：不动源文件，直接引用源路径
 const groupingMode = ref('smart')
 const groupingModeHints = {
   smart: '智能识别分P：同一目录里「xxx P1 / xxx P2」「第1集」「(1)」「上 / 下」这类文件合并成一个视频的多个分P，其余视频各自独立；已导入过的文件会自动跳过，新增的分P会追加到原视频。',
@@ -245,7 +245,8 @@ async function runImport() {
 
     result.value = response.data || {}
     await videoStore.fetchList()
-    showSuccessToast('导入任务执行完成')
+    const queued = Number(result.value.auto_processing_queued || 0)
+    showSuccessToast(queued ? `导入完成，${queued} 个视频正在后台补全信息 / 生成封面` : '导入任务执行完成')
     importing.value = false
 
     if (importMode.value === 'softlink_ref' && !Number(result.value.failed_count || 0)) {

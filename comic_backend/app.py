@@ -50,6 +50,28 @@ from infrastructure.persistence.repositories.tag_repository_impl import TagJsonR
 from infrastructure.persistence.repositories.config_repository_impl import ConfigJsonRepository
 
 
+from flask import Request as _FlaskRequest
+from werkzeug.datastructures import ImmutableMultiDict
+from werkzeug.utils import cached_property
+
+
+class _BracketTolerantRequest(_FlaskRequest):
+    """兼容 `key[]=a&key[]=b` 形式的数组查询参数（axios/qs 默认格式）。
+
+    把 `key[]` 合并进 `key`，这样各接口统一用 `request.args.getlist('key')` 即可。
+    """
+
+    @cached_property
+    def args(self):  # type: ignore[override]
+        raw = super().args
+        if not any(key.endswith('[]') for key in raw.keys()):
+            return raw
+        merged = []
+        for key, value in raw.items(multi=True):
+            merged.append((key[:-2] if key.endswith('[]') else key, value))
+        return ImmutableMultiDict(merged)
+
+
 def load_server_config():
     if os.path.exists(SERVER_CONFIG_PATH):
         try:
@@ -370,6 +392,7 @@ def create_app(space_mode: str = SPACE_MODE_NORMAL, require_auth: bool = False) 
     ensure_storage_layout(space_mode)
 
     app = Flask(__name__)
+    app.request_class = _BracketTolerantRequest
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 300
     app.config['SECRET_KEY'] = _resolve_secret_key()
     app.config['SPACE_MODE'] = space_mode

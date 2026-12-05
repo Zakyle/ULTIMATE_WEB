@@ -34,7 +34,7 @@ class VideoRecommendation(BaseContent):
             id=data.get("id", ""),
             title=data.get("title", ""),
             title_jp=data.get("title_jp", ""),
-            creator=data.get("creator", data.get("actors", [""])[0] if data.get("actors") else ""),
+            creator=data.get("creator", "") or "",
             desc=data.get("desc", ""),
             cover_path=data.get("cover_path", ""),
             total_units=int(data.get("total_units", 0) or 0),

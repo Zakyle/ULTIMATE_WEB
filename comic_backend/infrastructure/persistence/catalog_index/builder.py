@@ -11,6 +11,9 @@ from core.storage_layout import get_meta_dir
 from .schema import catalog_search_available
 
 _NATURAL_TOKEN_RE = re.compile(r"(\d+)")
+# 索引内容的提取规则变了就 +1，已有索引会在下次查询时整体重建
+# 2: 视频的作者索引只收演员（creator 改为片商）
+INDEX_BUILDER_VERSION = "2"
 
 
 CATALOG_DOCUMENTS: Tuple[Tuple[str, str, str, str], ...] = (
@@ -199,7 +202,8 @@ def _extract_item(media_type: str, source: str, index: int, raw: Dict[str, Any],
     ):
         _append_search_part(search_parts, value)
 
-    author_names = _normalize_string_list([creator, *actors])
+    # 视频的 creator 是片商，「演员」筛选只认 actors；漫画仍按作者
+    author_names = _normalize_string_list(actors if media_type == "video" else [creator, *actors])
 
     score = _normalize_score(raw.get("score"))
     if (media_type == "comic" or source == "preview") and score is None:
@@ -253,6 +257,10 @@ def rebuild_index(conn) -> Dict[str, Any]:
 
     with conn:
         search_available = catalog_search_available(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO catalog_index_state(key, value) VALUES ('builder_version', ?)",
+            (INDEX_BUILDER_VERSION,),
+        )
         conn.execute("DELETE FROM catalog_author")
         conn.execute("DELETE FROM catalog_list")
         conn.execute("DELETE FROM catalog_tag")

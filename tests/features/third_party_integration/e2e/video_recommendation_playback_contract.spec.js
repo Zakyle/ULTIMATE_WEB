@@ -142,7 +142,8 @@ test("recommendation video detail click-to-play triggers recommendation play-url
 
   expect(detailHits).toHaveLength(1);
   expect(playUrlHits).toHaveLength(1);
-  expect(proxyHits.length).toBeGreaterThan(0);
+  // hls.js 按需加载，代理请求在播放器出现之后才发出，轮询等待而不是立刻断言
+  await expect.poll(() => proxyHits.length, { timeout: 15000 }).toBeGreaterThan(0);
   expect(proxyHits[0]).toContain("/api/v1/video/proxy2?url=");
   expect(proxyHits[0]).toContain(encodeURIComponent("https://media.example/rec-9001.m3u8"));
   expect(

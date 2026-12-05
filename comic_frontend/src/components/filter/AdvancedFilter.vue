@@ -37,7 +37,7 @@
       </div>
 
       <div v-if="selectedAuthors.length" class="selected-section">
-        <span class="section-label">作者:</span>
+        <span class="section-label">{{ authorLabel }}:</span>
         <div class="items-list">
           <span
             v-for="author in selectedAuthors"
@@ -46,6 +46,20 @@
           >
             {{ author }}
             <span class="close-btn" @click="removeAuthor(author)">×</span>
+          </span>
+        </div>
+      </div>
+
+      <div v-if="isVideoMode && selectedMakers.length" class="selected-section">
+        <span class="section-label">片商:</span>
+        <div class="items-list">
+          <span
+            v-for="maker in selectedMakers"
+            :key="maker"
+            class="selected-badge primary"
+          >
+            {{ maker }}
+            <span class="close-btn" @click="removeMaker(maker)">×</span>
           </span>
         </div>
       </div>
@@ -132,7 +146,7 @@
           <input
             v-model="authorSearch"
             type="text"
-            placeholder="搜索作者..."
+            :placeholder="`搜索${authorLabel}...`"
             class="search-input"
           />
         </div>
@@ -146,6 +160,29 @@
           >
             {{ author }}
           </span>
+        </div>
+      </div>
+
+      <div v-if="isVideoMode" v-show="activeTab === 'makers'" class="author-panel">
+        <div class="search-box">
+          <input
+            v-model="makerSearch"
+            type="text"
+            placeholder="搜索片商..."
+            class="search-input"
+          />
+        </div>
+        <div class="authors-grid">
+          <span
+            v-for="maker in filteredMakers"
+            :key="maker"
+            class="author-item"
+            :class="{ selected: selectedMakers.includes(maker) }"
+            @click="toggleMaker(maker)"
+          >
+            {{ maker }}
+          </span>
+          <span v-if="filteredMakers.length === 0" class="empty-hint">暂无片商</span>
         </div>
       </div>
 
@@ -217,6 +254,15 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  // 片商（仅视频）
+  makers: {
+    type: Array,
+    default: () => []
+  },
+  selectedMakers: {
+    type: Array,
+    default: () => []
+  },
   selectedListIds: {
     type: Array,
     default: () => []
@@ -255,6 +301,7 @@ const emit = defineEmits([
   'update:includeTags',
   'update:excludeTags',
   'update:selectedAuthors',
+  'update:selectedMakers',
   'update:selectedListIds',
   'update:minScore',
   'update:unreadOnly',
@@ -264,13 +311,17 @@ const emit = defineEmits([
 const activeTab = ref('tags')
 const tagSearch = ref('')
 const authorSearch = ref('')
+const makerSearch = ref('')
 
 const showUnreadFilter = computed(() => !props.isVideoMode)
+// 视频按演员筛选（视频的 creator 表示片商，不参与这里的筛选）
+const authorLabel = computed(() => (props.isVideoMode ? '演员' : '作者'))
 
 const tabs = computed(() => {
   const baseTabs = [
     { id: 'tags', name: '标签' },
-    { id: 'authors', name: '作者' },
+    { id: 'authors', name: authorLabel.value },
+    ...(props.isVideoMode ? [{ id: 'makers', name: '片商' }] : []),
     { id: 'lists', name: '清单' },
     { id: 'score', name: '最低评分' }
   ]
@@ -292,6 +343,7 @@ const hasSelection = computed(() => {
     props.includeTags.length > 0 ||
     props.excludeTags.length > 0 ||
     props.selectedAuthors.length > 0 ||
+    (props.isVideoMode && props.selectedMakers.length > 0) ||
     props.selectedListIds.length > 0 ||
     normalizedMinScore.value > 0 ||
     (showUnreadFilter.value && props.unreadOnly)
@@ -365,6 +417,12 @@ const filteredAuthors = computed(() => {
   )
 })
 
+const filteredMakers = computed(() => {
+  const keyword = makerSearch.value.trim().toLowerCase()
+  if (!keyword) return props.makers
+  return props.makers.filter(maker => maker.toLowerCase().includes(keyword))
+})
+
 function isIncludeTag(tagId) {
   return props.includeTags.includes(tagId)
 }
@@ -426,6 +484,20 @@ function removeAuthor(author) {
   emitChange(props.includeTags, props.excludeTags, newAuthors)
 }
 
+function toggleMaker(maker) {
+  const newMakers = props.selectedMakers.includes(maker)
+    ? props.selectedMakers.filter(m => m !== maker)
+    : [...props.selectedMakers, maker]
+  emit('update:selectedMakers', newMakers)
+  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, props.minScore, props.unreadOnly, newMakers)
+}
+
+function removeMaker(maker) {
+  const newMakers = props.selectedMakers.filter(m => m !== maker)
+  emit('update:selectedMakers', newMakers)
+  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, props.minScore, props.unreadOnly, newMakers)
+}
+
 function toggleList(listId) {
   let newListIds
   if (props.selectedListIds.includes(listId)) {
@@ -479,12 +551,14 @@ function emitChange(
   authors = props.selectedAuthors,
   listIds = props.selectedListIds,
   minScore = props.minScore,
-  unreadOnly = props.unreadOnly
+  unreadOnly = props.unreadOnly,
+  makers = props.selectedMakers
 ) {
   emit('change', {
     includeTags,
     excludeTags,
     authors,
+    makers,
     listIds,
     minScore: normalizeMinScoreValue(minScore),
     unreadOnly: Boolean(unreadOnly)
@@ -495,6 +569,7 @@ function handleClear() {
   emit('update:includeTags', [])
   emit('update:excludeTags', [])
   emit('update:selectedAuthors', [])
+  emit('update:selectedMakers', [])
   emit('update:selectedListIds', [])
   emit('update:minScore', 0)
   emit('update:unreadOnly', false)
@@ -502,6 +577,7 @@ function handleClear() {
     includeTags: [],
     excludeTags: [],
     authors: [],
+    makers: [],
     listIds: [],
     minScore: 0,
     unreadOnly: false
@@ -716,6 +792,11 @@ function handleClear() {
 .tag-item.danger {
   background: rgba(222, 91, 109, 0.2);
   color: #ff4d4f;
+}
+
+.empty-hint {
+  color: var(--text-tertiary, #999);
+  font-size: 13px;
 }
 
 .author-item.selected,

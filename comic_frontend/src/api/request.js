@@ -18,7 +18,10 @@ function _getAuthStore() {
 const request = axios.create({
   baseURL: resolveApiBaseUrl(),
   timeout: 30000,
-  withCredentials: true
+  withCredentials: true,
+  // 数组参数按 key=a&key=b 发送（Flask getlist 读取的就是这种格式；
+  // axios 默认的 key[]=a 会让后端读不到，导致演员/标签等筛选失效）
+  paramsSerializer: { indexes: null }
 })
 
 request.interceptors.request.use(

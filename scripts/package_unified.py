@@ -4299,7 +4299,7 @@ def _write_launcher_pyinstaller_script(
     work_dir = out_dir / "build"
     spec_dir = out_dir / "spec"
     source = ROOT_DIR / "scripts" / "windows_launcher.py"
-    brand_image = ROOT_DIR / "comic_frontend" / "public" / "vite.jpg"
+    brand_image = ROOT_DIR / "comic_frontend" / "public" / "app-icon.png"
     launcher_icon = ROOT_DIR / "comic_frontend" / "public" / "ultimate_web.ico"
     sep = ";" if target == "windows" else ":"
     cmd = [

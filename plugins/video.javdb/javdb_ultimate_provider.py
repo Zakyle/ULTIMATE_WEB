@@ -1,0 +1,387 @@
+"""JavDB 视频元数据插件（网页解析）。
+
+能力
+  catalog.search    关键词 / 番号搜索            /search?q=..&f=all
+  catalog.detail    影片详情（标题、封面、演员、标签、预览图、磁链）  /v/{id}
+  catalog.by_code   按番号精确匹配并返回详情（本地视频补全主要用它）
+  person.search     演员搜索                      /search?q=..&f=actor
+  person.works      演员作品分页                  /actors/{id}?page=N
+  health.query.status
+
+登录
+  多数影片不登录也能看；FC2 等内容需要登录才能搜到 / 打开详情。页面被重定向到登录页时
+  抛出明确的「需要登录」错误，绝不把登录页当成影片返回（以前的「登入」标题问题）。
+
+请求
+  有 curl_cffi 时用它模拟浏览器指纹（更不容易被 Cloudflare 拦），否则用 requests；
+  请求之间按配置间隔节流，失败按次数重试并轮换备用域名。
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import sys
+import threading
+import time
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote, urlsplit
+
+_PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+if _PLUGIN_DIR not in sys.path:
+    sys.path.insert(0, _PLUGIN_DIR)
+
+from javdb_page_parser import (  # noqa: E402
+    HOST_ID_PREFIX,
+    JavdbLoginRequired,
+    is_empty_result_page,
+    is_login_page,
+    normalize_code,
+    parse_actor_name,
+    parse_actor_search,
+    parse_detail,
+    parse_movie_list,
+)
+
+try:  # noqa: E402
+    from protocol.base import ProtocolProvider
+except Exception:  # pragma: no cover - 脱离宿主单独测试时
+    class ProtocolProvider:  # type: ignore
+        def __init__(self, manifest: Dict[str, Any], manifest_path: str):
+            self.manifest = dict(manifest or {})
+            self.manifest_path = str(manifest_path or "")
+
+try:  # noqa: E402
+    from curl_cffi import requests as _curl_requests  # type: ignore
+except Exception:  # pragma: no cover
+    _curl_requests = None
+
+import requests as _requests  # noqa: E402
+
+# 旧版插件用 domain_index 选域名，这里保持同样的顺序兼容已有配置
+DOMAINS = ["javdb.com", "javdb570.com", "javdb372.com"]
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+DEFAULT_TIMEOUT = 30
+DEFAULT_RETRY = 3
+DEFAULT_SLEEP = 0.8
+SESSION_COOKIE = "_jdb_session"
+LOGIN_HINT = "JavDB 需要登录才能查看该内容：请在插件配置里填入浏览器登录后的 Cookie（至少包含 _jdb_session）。"
+
+_THROTTLE_LOCK = threading.Lock()
+_LAST_REQUEST_AT = [0.0]
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _as_number(value: Any, default: float, minimum: float, maximum: float) -> float:
+    try:
+        number = float(value)
+    except Exception:
+        return default
+    return max(minimum, min(maximum, number))
+
+
+def parse_cookie_value(raw: Any) -> Dict[str, str]:
+    """接受 dict / JSON / Python 字面量 / 'a=b; c=d' 请求头 / 只有 _jdb_session 的值。"""
+    if isinstance(raw, dict):
+        return {str(key).strip(): str(value).strip() for key, value in raw.items() if str(key).strip()}
+    if isinstance(raw, list):  # 浏览器扩展导出的 [{name, value}, ...]
+        return {
+            str(item.get("name")).strip(): str(item.get("value") or "").strip()
+            for item in raw
+            if isinstance(item, dict) and str(item.get("name") or "").strip()
+        }
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    if text[0] in "{[":
+        for loader in (json.loads, ast.literal_eval):
+            try:
+                return parse_cookie_value(loader(text))
+            except Exception:
+                continue
+    if text.lower().startswith("cookie:"):
+        text = text.split(":", 1)[1].strip()
+    if "=" not in text:
+        return {SESSION_COOKIE: text}
+    cookies: Dict[str, str] = {}
+    for part in text.replace("\n", ";").split(";"):
+        if "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        if key.strip():
+            cookies[key.strip()] = value.strip()
+    return cookies
+
+
+def _resolve_domain(raw_domain: Any, domain_index: Any) -> str:
+    text = str(raw_domain or "").strip()
+    if text:
+        if "://" not in text:
+            text = f"https://{text}"
+        parts = urlsplit(text)
+        return f"{parts.scheme or 'https'}://{parts.netloc or parts.path}".rstrip("/")
+    try:
+        index = int(domain_index)
+    except Exception:
+        index = 0
+    if not 0 <= index < len(DOMAINS):
+        index = 0
+    return f"https://{DOMAINS[index]}"
+
+
+class JavdbProvider(ProtocolProvider):
+    # ---------- 配置 ----------
+
+    def normalize_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        raw = dict(payload or {})
+        cookies = parse_cookie_value(raw.get("cookies"))
+        cookies.update(parse_cookie_value(raw.get("cookie_string")))
+        cookies.setdefault("over18", "1")
+        cookies.setdefault("locale", "zh")
+        domain = _resolve_domain(raw.get("domain"), raw.get("domain_index"))
+        try:
+            domain_index = DOMAINS.index(urlsplit(domain).netloc)
+        except ValueError:
+            domain_index = 0
+        return {
+            "enabled": _as_bool(raw.get("enabled"), True),
+            "domain": domain,
+            "domain_index": domain_index,
+            "cookies": cookies,
+            "proxy": str(raw.get("proxy") or "").strip(),
+            "timeout": int(_as_number(raw.get("timeout"), DEFAULT_TIMEOUT, 5, 120)),
+            "retry_times": int(_as_number(raw.get("retry_times"), DEFAULT_RETRY, 1, 10)),
+            "sleep_time": _as_number(raw.get("sleep_time"), DEFAULT_SLEEP, 0, 10),
+            "user_agent": str(raw.get("user_agent") or "").strip() or DEFAULT_USER_AGENT,
+        }
+
+    def serialize_public_config(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        normalized = self.normalize_config(config)
+        public = dict(normalized)
+        cookies = normalized.get("cookies") or {}
+        public["cookies"] = ""  # 机密字段不回显；空提交时宿主保留旧值
+        public["cookie_keys"] = sorted(cookies.keys())
+        public["has_session_cookie"] = bool(cookies.get(SESSION_COOKIE))
+        return public
+
+    def get_query_status(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        normalized = self.normalize_config(config)
+        cookies = normalized.get("cookies") or {}
+        enabled = bool(normalized.get("enabled"))
+        has_session = bool(cookies.get(SESSION_COOKIE))
+        if not enabled:
+            message = "JavDB 插件未启用。"
+        elif not has_session:
+            message = "未配置登录 Cookie：普通影片可正常查询，FC2 等需要登录的内容查不到。"
+        else:
+            message = ""
+        return {
+            "configured": enabled,
+            "message": message,
+            "missing_fields": [],
+            "has_session_cookie": has_session,
+            "cookie_keys": sorted(cookies.keys()),
+            "domain": normalized.get("domain"),
+        }
+
+    # ---------- 网络 ----------
+
+    def _throttle(self, interval: float) -> None:
+        if interval <= 0:
+            return
+        with _THROTTLE_LOCK:
+            wait = _LAST_REQUEST_AT[0] + interval - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            _LAST_REQUEST_AT[0] = time.monotonic()
+
+    def _domains(self, config: Dict[str, Any]) -> List[str]:
+        primary = str(config.get("domain") or "").rstrip("/") or f"https://{DOMAINS[0]}"
+        others = [f"https://{domain}" for domain in DOMAINS if f"https://{domain}" != primary]
+        return [primary] + others
+
+    def _fetch(self, config: Dict[str, Any], path: str) -> Dict[str, str]:
+        """GET 一个站内路径，返回 {html, url, base_url}；登录页、拦截页转成可读错误。"""
+        headers = {
+            "User-Agent": str(config.get("user_agent") or DEFAULT_USER_AGENT),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+            "Accept-Language": "zh-CN,zh;q=0.9,zh-TW;q=0.8,en;q=0.6",
+        }
+        cookies = dict(config.get("cookies") or {})
+        proxy = str(config.get("proxy") or "").strip()
+        proxies = {"http": proxy, "https": proxy} if proxy else None
+        timeout = int(config.get("timeout") or DEFAULT_TIMEOUT)
+        retries = int(config.get("retry_times") or DEFAULT_RETRY)
+        interval = float(config.get("sleep_time") if config.get("sleep_time") is not None else DEFAULT_SLEEP)
+
+        last_error = ""
+        domains = self._domains(config)
+        for attempt in range(retries):
+            base_url = domains[min(attempt, len(domains) - 1)] if attempt else domains[0]
+            url = f"{base_url}{path}"
+            self._throttle(interval)
+            try:
+                if _curl_requests is not None:
+                    response = _curl_requests.get(
+                        url, headers=headers, cookies=cookies, proxies=proxies,
+                        timeout=timeout, impersonate="chrome", allow_redirects=True,
+                    )
+                else:
+                    response = _requests.get(
+                        url, headers=headers, cookies=cookies, proxies=proxies,
+                        timeout=timeout, allow_redirects=True,
+                    )
+            except Exception as exc:
+                last_error = f"网络错误：{exc}"
+                continue
+
+            status = int(getattr(response, "status_code", 0) or 0)
+            final_url = str(getattr(response, "url", "") or url)
+            html = response.text or ""
+            if status == 404:
+                raise LookupError("JavDB 上没有这个页面（404）")
+            if status in (403, 429, 503) or "cf-chl" in html[:4000]:
+                last_error = f"被站点拦截（HTTP {status}），可能触发了 Cloudflare 验证或请求过快"
+                time.sleep(min(5.0, 1.5 * (attempt + 1)))
+                continue
+            if status >= 400:
+                last_error = f"HTTP {status}"
+                continue
+            if is_login_page(html, final_url):
+                raise JavdbLoginRequired(LOGIN_HINT)
+            return {"html": html, "url": final_url, "base_url": base_url}
+
+        raise RuntimeError(f"JavDB 请求失败：{last_error or '未知错误'}")
+
+    # ---------- 能力 ----------
+
+    def execute(self, capability: str, params: Dict[str, Any], context: Dict[str, Any], config: Dict[str, Any]) -> Any:
+        normalized = self.normalize_config(config)
+        params = dict(params or {})
+        if capability == "health.query.status":
+            return self.get_query_status(config)
+        if not normalized.get("enabled"):
+            raise RuntimeError("JavDB 插件未启用。")
+
+        if capability == "catalog.search":
+            return self._search(normalized, params)
+        if capability == "catalog.detail":
+            return self._detail(normalized, params)
+        if capability == "catalog.by_code":
+            return self._by_code(normalized, params)
+        if capability == "person.search":
+            return self._person_search(normalized, params)
+        if capability == "person.works":
+            return self._person_works(normalized, params)
+        raise ValueError(f"不支持的能力: {capability}")
+
+    @staticmethod
+    def _page_range(params: Dict[str, Any]) -> range:
+        page = int(_as_number(params.get("page"), 1, 1, 10000))
+        max_pages = int(_as_number(params.get("max_pages"), 1, 1, 10))
+        return range(page, page + max_pages)
+
+    def _collect_pages(self, config: Dict[str, Any], params: Dict[str, Any], path_for_page) -> Dict[str, Any]:
+        videos: List[Dict[str, Any]] = []
+        seen = set()
+        has_next = False
+        pages = self._page_range(params)
+        last_page = pages.start
+        for page in pages:
+            fetched = self._fetch(config, path_for_page(page))
+            parsed = parse_movie_list(fetched["html"], fetched["base_url"])
+            for video in parsed["videos"]:
+                if video["video_id"] not in seen:
+                    seen.add(video["video_id"])
+                    videos.append(video)
+            has_next = bool(parsed["has_next"])
+            last_page = page
+            if not has_next:
+                break
+        return {"videos": videos, "page": pages.start, "last_page": last_page, "has_next": has_next}
+
+    def _search(self, config: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+        keyword = str(params.get("keyword") or params.get("query") or "").strip()
+        if not keyword:
+            raise ValueError("catalog.search 缺少 keyword")
+        result = self._collect_pages(
+            config, params, lambda page: f"/search?q={quote(keyword)}&f=all&page={page}"
+        )
+        result["keyword"] = keyword
+        if not result["videos"] and not (config.get("cookies") or {}).get(SESSION_COOKIE):
+            result["message"] = "没有结果。部分内容（如 FC2）需要配置登录 Cookie 才能搜到。"
+        return result
+
+    @staticmethod
+    def _strip_prefix(video_id: str) -> str:
+        raw = str(video_id or "").strip()
+        if raw.upper().startswith(HOST_ID_PREFIX) and len(raw) > len(HOST_ID_PREFIX):
+            return raw[len(HOST_ID_PREFIX):]
+        return raw
+
+    def _detail(self, config: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+        video_id = self._strip_prefix(params.get("video_id") or params.get("id") or "")
+        if not video_id:
+            raise ValueError("catalog.detail 缺少 video_id")
+        fetched = self._fetch(config, f"/v/{quote(video_id)}")
+        return parse_detail(fetched["html"], fetched["base_url"], video_id=video_id, final_url=fetched["url"])
+
+    def _by_code(self, config: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+        code = str(params.get("code") or "").strip()
+        if not code:
+            raise ValueError("catalog.by_code 缺少 code")
+        target = normalize_code(code)
+        result = self._search(config, {"keyword": code, "page": 1, "max_pages": 1})
+        match = next((video for video in result["videos"] if normalize_code(video.get("code")) == target), None)
+        if match is None:
+            return {}
+        try:
+            return self._detail(config, {"video_id": match["video_id"]})
+        except JavdbLoginRequired:
+            # 搜得到但详情要登录：至少返回列表里的标题 / 封面 / 日期
+            return dict(match)
+
+    def _person_search(self, config: Dict[str, Any], params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        name = str(params.get("actor_name") or params.get("keyword") or "").strip()
+        if not name:
+            raise ValueError("person.search 缺少 actor_name")
+        fetched = self._fetch(config, f"/search?q={quote(name)}&f=actor")
+        return parse_actor_search(fetched["html"], fetched["base_url"])
+
+    def _person_works(self, config: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+        actor_id = str(params.get("actor_id") or "").strip().rstrip("/").split("/actors/")[-1]
+        if not actor_id:
+            raise ValueError("person.works 缺少 actor_id")
+        actor_name = ""
+
+        def path_for_page(page: int) -> str:
+            return f"/actors/{quote(actor_id)}?page={page}" if page > 1 else f"/actors/{quote(actor_id)}"
+
+        result = self._collect_pages(config, params, path_for_page)
+        if result["videos"]:
+            try:
+                first = self._fetch(config, path_for_page(result["page"]))
+                actor_name = parse_actor_name(first["html"])
+            except Exception:
+                actor_name = ""
+        return {
+            "actor_id": actor_id,
+            "actor_name": actor_name,
+            "works": result["videos"],
+            "videos": result["videos"],
+            "page": result["page"],
+            "has_next": result["has_next"],
+        }
+
+
+__all__ = ["JavdbProvider", "parse_cookie_value", "is_empty_result_page"]

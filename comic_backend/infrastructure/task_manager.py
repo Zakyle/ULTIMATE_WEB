@@ -933,13 +933,15 @@ class TaskManager:
                         if cover_url
                         else ""
                     )
+                    from domain.video.entity import video_maker_from_detail
+
                     video_data = {
                         "id": video_id_full,
                         "title": detail.get("title", ""),
                         "code": video_code,
                         "date": detail.get("date", ""),
                         "series": detail.get("series", ""),
-                        "creator": detail.get("actors", [""])[0] if detail.get("actors") else "",
+                        "creator": video_maker_from_detail(detail),
                         "actors": detail.get("actors", []),
                         "magnets": detail.get("magnets", []),
                         "thumbnail_images": detail.get("thumbnail_images", []),

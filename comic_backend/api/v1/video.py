@@ -3,6 +3,7 @@
 """
 
 from flask import Blueprint, request, jsonify, Response, make_response, send_file, stream_with_context
+from domain.video.entity import video_maker_from_detail
 from application.video_app_service import VideoAppService
 from application.actor_app_service import ActorAppService
 from application.catalog_query_service import CatalogQueryService
@@ -14,6 +15,8 @@ from application.content_sorting import (
 )
 from application.list_query_support import (
     build_paginated_payload,
+    extract_available_actors,
+    extract_available_makers,
     extract_available_authors,
     matches_keyword,
     normalize_page,
@@ -665,6 +668,7 @@ def video_list():
         include_tag_ids = request.args.getlist('include_tag_ids')
         exclude_tag_ids = request.args.getlist('exclude_tag_ids')
         authors = request.args.getlist('authors')
+        makers = request.args.getlist('makers')
         list_ids = request.args.getlist('list_ids')
         paginate = _parse_bool_arg('paginate')
         summary_only = _parse_bool_arg('summary')
@@ -682,6 +686,7 @@ def video_list():
             include_tags=include_tag_ids,
             exclude_tags=exclude_tag_ids,
             authors=authors,
+            makers=makers,
             list_ids=list_ids,
             page=page,
             page_size=page_size,
@@ -2939,7 +2944,7 @@ def third_party_import():
                 "code": video_code,
                 "date": detail.get("date", ""),
                 "series": detail.get("series", ""),
-                "creator": detail.get("actors", [""])[0] if detail.get("actors") else "",
+                "creator": video_maker_from_detail(detail),
                 "actors": detail.get("actors", []),
                 "actor_refs": detail.get("actor_refs", []),
                 "magnets": detail.get("magnets", []),
@@ -3040,7 +3045,7 @@ def third_party_import():
                 "code": video_code,
                 "date": detail.get("date", ""),
                 "series": detail.get("series", ""),
-                "creator": detail.get("actors", [""])[0] if detail.get("actors") else "",
+                "creator": video_maker_from_detail(detail),
                 "actors": detail.get("actors", []),
                 "actor_refs": detail.get("actor_refs", []),
                 "magnets": detail.get("magnets", []),
@@ -3119,6 +3124,7 @@ def get_video_recommendation_list():
         include_tag_ids = set(normalize_string_list(request.args.getlist('include_tag_ids')))
         exclude_tag_ids = set(normalize_string_list(request.args.getlist('exclude_tag_ids')))
         authors = set(normalize_string_list(request.args.getlist('authors')))
+        makers = set(normalize_string_list(request.args.getlist('makers')))
         list_ids = set(normalize_string_list(request.args.getlist('list_ids')))
         paginate = _parse_bool_arg('paginate')
         summary_only = _parse_bool_arg('summary')
@@ -3154,6 +3160,7 @@ def get_video_recommendation_list():
                 include_tags=include_tag_ids,
                 exclude_tags=exclude_tag_ids,
                 authors=authors,
+                makers=makers,
                 list_ids=list_ids,
                 page=page,
                 page_size=page_size,
@@ -3185,11 +3192,10 @@ def get_video_recommendation_list():
                     for actor in (video.get('actors') or [])
                     if str(actor or "").strip()
                 )
-                creator = str(video.get('creator') or '').strip()
-                if creator:
-                    video_authors.add(creator)
                 if not authors.intersection(video_authors):
                     continue
+            if makers and str(video.get('creator') or '').strip() not in makers:
+                continue
             if list_ids:
                 video_list_ids = set(str(list_id or "").strip() for list_id in (video.get('list_ids') or []) if str(list_id or "").strip())
                 if not list_ids.intersection(video_list_ids):
@@ -3212,7 +3218,8 @@ def get_video_recommendation_list():
                 page_size=normalize_page_size(page_size),
                 serializer=serialize_card if summary_only else serialize_detail,
                 extra={
-                    "available_authors": extract_available_authors(filtered_videos) if include_available_authors else [],
+                    "available_authors": extract_available_actors([v for v in videos if not v.get('is_deleted')]) if include_available_authors else [],
+                    "available_makers": extract_available_makers([v for v in videos if not v.get('is_deleted')]) if include_available_authors else [],
                 },
             )
             return success_response(payload)

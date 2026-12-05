@@ -141,7 +141,8 @@ export const useComicStore = defineStore('comic', () => {
         currentPageState.value = Number(payload.page) || 1
         pageSizeState.value = Number(payload.page_size) || comics.value.length || 0
         totalPagesState.value = Number(payload.total_pages) || 1
-        if (Array.isArray(payload.available_authors)) {
+        // 只有本次请求要了可选列表才覆盖，否则后端返回的空数组会把已有的全部列表清掉
+        if (Array.isArray(payload.available_authors) && (params.include_available_authors || payload.available_authors.length > 0)) {
           availableAuthors.value = payload.available_authors
         } else if (availableAuthors.value.length === 0) {
           availableAuthors.value = extractAuthors(comics.value)

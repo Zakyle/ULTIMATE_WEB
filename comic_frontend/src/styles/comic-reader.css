@@ -1,14 +1,14 @@
 /* 本地漫画阅读器 / 预览库阅读器共用样式（两个页面以 <style scoped src> 引入） */
+/* 阅读器始终固定铺满视口：手机/平板上如果让页面本身可滚动，浏览器地址栏会随触摸收起展开，
+   视口高度来回变化导致画面一闪一闪 */
 .comic-reader {
-  position: relative;
-  background: #000;
-  overflow: hidden;
-}
-
-.comic-reader.reader-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 900;
+  background: #000;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
 }
 
 .loading, .error {

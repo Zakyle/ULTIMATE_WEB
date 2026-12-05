@@ -492,7 +492,8 @@ def test_video_filter_multi_include_exclude_author_list(integration_runtime):
 
     include_tag = "tag_video"
     exclude_tag = "tag_video_story"
-    author = "Video Creator B"
+    # 视频的「演员」筛选只认 actors（creator 表示片商）
+    author = "Actor B"
     list_id = "list_curated_video"
 
     videos = load_json(meta_dir / "videos_database.json").get("videos", [])
@@ -502,9 +503,10 @@ def test_video_filter_multi_include_exclude_author_list(integration_runtime):
         for item in active
         if include_tag in (item.get("tag_ids") or [])
         and exclude_tag not in (item.get("tag_ids") or [])
-        and item.get("creator") == author
+        and author in (item.get("actors") or [])
         and list_id in (item.get("list_ids") or [])
     }
+    assert expected_ids
 
     response = requests.get(
         f"{base_url}/api/v1/video/filter",
@@ -524,6 +526,60 @@ def test_video_filter_multi_include_exclude_author_list(integration_runtime):
     results = payload["data"]
     actual_ids = {item["id"] for item in results}
     assert actual_ids == expected_ids
+
+
+@pytest.mark.integration
+def test_video_list_actor_and_maker_filters_accept_bracket_params(integration_runtime):
+    """
+    用例描述:
+    - 用例目的: 看护视频分页列表的演员/片商筛选，兼容 axios 默认的 `authors[]=` 数组参数格式，
+      并保证可选演员列表不被当前筛选条件缩小。
+    - 测试步骤:
+      1. 用 `authors[]=<演员>` 请求 `/api/v1/video/list?paginate=1&include_available_authors=1`。
+      2. 用 `makers=<片商>` 请求同一接口。
+    - 预期结果:
+      1. 演员筛选结果只包含 actors 含该演员的视频。
+      2. 片商筛选结果只包含 creator 等于该片商的视频。
+      3. `available_authors` 始终包含全部未删除视频的演员。
+    - 历史变更:
+      - 2026-12-05: 初始创建，修复演员筛选失效（数组参数带 [] 被忽略）并新增片商筛选。
+    """
+    base_url = integration_runtime["base_url"]
+    meta_dir = integration_runtime["meta_dir"]
+
+    videos = load_json(meta_dir / "videos_database.json").get("videos", [])
+    active = [item for item in videos if not item.get("is_deleted", False)]
+    all_actors = sorted({str(a).strip() for item in active for a in (item.get("actors") or []) if str(a).strip()})
+    target = next(item for item in active if item.get("actors") and str(item.get("creator") or "").strip())
+    actor = target["actors"][0]
+    maker = str(target["creator"]).strip()
+    assert len(all_actors) > 1
+
+    expected_by_actor = {item["id"] for item in active if actor in (item.get("actors") or [])}
+    expected_by_maker = {item["id"] for item in active if str(item.get("creator") or "").strip() == maker}
+
+    def fetch(params):
+        response = requests.get(
+            f"{base_url}/api/v1/video/list",
+            params=[("paginate", "1"), ("page_size", "100"), ("include_available_authors", "1"), *params],
+            timeout=5,
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["code"] == 200
+        return payload["data"]
+
+    by_actor = fetch([("authors[]", actor)])
+    assert {item["id"] for item in by_actor["items"]} == expected_by_actor
+    assert sorted(by_actor["available_authors"]) == all_actors
+
+    by_maker = fetch([("makers", maker)])
+    assert {item["id"] for item in by_maker["items"]} == expected_by_maker
+    assert sorted(by_maker["available_authors"]) == all_actors
+
+    all_makers = sorted({str(item.get("creator") or "").strip() for item in active if str(item.get("creator") or "").strip()})
+    assert sorted(by_actor["available_makers"]) == all_makers
+    assert sorted(by_maker["available_makers"]) == all_makers
 
 
 @pytest.mark.integration

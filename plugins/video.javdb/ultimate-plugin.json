@@ -1,0 +1,99 @@
+{
+  "protocol_version": "1.0",
+  "plugin": {
+    "id": "video.javdb",
+    "name": "JavDB",
+    "version": "1.0.0",
+    "entrypoint": "./javdb_ultimate_provider.py:JavdbProvider",
+    "config_key": "javdb"
+  },
+  "media_types": ["video"],
+  "identity": {
+    "content_type": "video",
+    "host_id_prefix": "JAVDB",
+    "platform_label": "JAVDB",
+    "aliases": ["javdb", "jdb"]
+  },
+  "presentation": {
+    "media_card": {
+      "cover": {
+        "aspect_ratio": "16 / 9",
+        "mobile_aspect_ratio": "16 / 9",
+        "fit": "cover"
+      },
+      "badge": {
+        "show_platform_label": true,
+        "label": "JAVDB"
+      }
+    }
+  },
+  "capabilities": [
+    { "key": "catalog.search" },
+    { "key": "catalog.detail" },
+    { "key": "catalog.by_code" },
+    { "key": "person.search" },
+    { "key": "person.works" },
+    { "key": "health.query.status" }
+  ],
+  "configuration": {
+    "order": 20,
+    "label": "JavDB",
+    "sections": [
+      {
+        "id": "basic",
+        "label": "基础配置",
+        "fields": [
+          { "key": "enabled", "label": "启用", "type": "boolean" },
+          {
+            "key": "domain",
+            "label": "站点域名",
+            "type": "text",
+            "placeholder": "javdb.com（打不开时可填镜像域名）"
+          },
+          {
+            "key": "cookies",
+            "label": "登录 Cookie",
+            "type": "textarea",
+            "secret": true,
+            "placeholder": "浏览器登录 javdb 后复制整段 Cookie，或只填 _jdb_session 的值。FC2 等内容需要登录才能搜到；留空保存不会清掉已有 Cookie。"
+          },
+          { "key": "proxy", "label": "HTTP 代理", "type": "text", "placeholder": "http://127.0.0.1:7890" }
+        ]
+      },
+      {
+        "id": "advanced",
+        "label": "请求设置",
+        "fields": [
+          { "key": "timeout", "label": "请求超时（秒）", "type": "number", "placeholder": "30" },
+          { "key": "retry_times", "label": "失败重试次数", "type": "number", "placeholder": "3" },
+          { "key": "sleep_time", "label": "请求间隔（秒）", "type": "number", "placeholder": "0.8" }
+        ]
+      }
+    ]
+  },
+  "resource_policy": {
+    "assets": {
+      "cover": {
+        "available": true,
+        "download_enabled": true,
+        "request_profiles": [
+          { "match_hosts": ["jdbstatic.com", "javdb.com"], "referer": "https://javdb.com/", "proxy_mode": "frontend" }
+        ]
+      },
+      "image": {
+        "available": true,
+        "download_enabled": true,
+        "request_profiles": [
+          { "match_hosts": ["jdbstatic.com", "javdb.com"], "referer": "https://javdb.com/", "proxy_mode": "frontend" }
+        ]
+      },
+      "preview_video": {
+        "available": true,
+        "download_enabled": true,
+        "request_profiles": [
+          { "match_hosts": ["jdbstatic.com", "javdb.com"], "referer": "https://javdb.com/", "proxy_mode": "frontend" }
+        ]
+      }
+    }
+  }
+}
