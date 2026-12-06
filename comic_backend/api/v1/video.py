@@ -3,7 +3,7 @@
 """
 
 from flask import Blueprint, request, jsonify, Response, make_response, send_file, stream_with_context
-from domain.video.entity import video_maker_from_detail
+from domain.video.entity import apply_source_rating_from_detail, video_maker_from_detail
 from application.video_app_service import VideoAppService
 from application.actor_app_service import ActorAppService
 from application.catalog_query_service import CatalogQueryService
@@ -40,6 +40,9 @@ from infrastructure.common.result import ServiceResult
 from infrastructure.logger import app_logger, error_logger
 from infrastructure.persistence.repositories import JsonDocumentRepository
 from core.host_platform_fallback import infer_host_video_platform, merge_host_video_display
+from application.card_magnet import build_card_magnet
+from application.composite_score import build_composite_score
+from application.video_name_badges import auto_name_badges, normalize_version_badges, video_name_badges
 from core.constants import DATA_DIR, VIDEO_RECOMMENDATION_JSON_FILE
 from core.utils import get_current_time
 from core.runtime_profile import is_third_party_enabled, get_runtime_profile
@@ -126,6 +129,15 @@ def _build_local_video_detail_payload(video_id: str):
     return ServiceResult.ok(detail, result.message or "成功")
 
 
+def _attach_name_badges(video_data: dict) -> dict:
+    """版本标签：name_badges 是实际显示的；name_badges_auto 是按文件名识别的结果，详情页编辑时用来提示。"""
+    if isinstance(video_data, dict):
+        video_data["name_badges"] = video_name_badges(video_data)
+        video_data["name_badges_auto"] = auto_name_badges(video_data)
+        video_data["name_badges_manual"] = video_data.get("version_badges") is not None
+    return video_data
+
+
 def _attach_source_page(video_data: dict) -> dict:
     """给详情附上 source_page={url, label}，前端据此显示「在 JavDB 打开」。
 
@@ -176,6 +188,7 @@ def _decorate_local_video_payload_dict(video_data: dict) -> dict:
     detail = _ensure_preview_video_detail(detail, source="local")
     detail = _attach_video_playback_projection(detail, source="local")
     detail = _attach_source_page(detail)
+    _attach_name_badges(detail)
     _schedule_local_cover_thumbnail_cache(detail, source="local")
     _schedule_preview_video_local_cache(detail, source="local")
     return detail
@@ -717,6 +730,7 @@ def video_list():
         exclude_tag_ids = request.args.getlist('exclude_tag_ids')
         authors = request.args.getlist('authors')
         makers = request.args.getlist('makers')
+        series = request.args.getlist('series')
         list_ids = request.args.getlist('list_ids')
         paginate = _parse_bool_arg('paginate')
         summary_only = _parse_bool_arg('summary')
@@ -735,6 +749,7 @@ def video_list():
             exclude_tags=exclude_tag_ids,
             authors=authors,
             makers=makers,
+            series=series,
             list_ids=list_ids,
             page=page,
             page_size=page_size,
@@ -990,6 +1005,25 @@ def update_progress():
             return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"更新进度失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/activity', methods=['POST'])
+def record_video_activity():
+    """详情页上报：opened=点开了一次详情；watch_seconds=这段时间实际播放的秒数。"""
+    try:
+        data = request.get_json(silent=True) or {}
+        result = video_service.record_video_activity(
+            data.get('video_id'),
+            source=str(data.get('source') or 'local'),
+            opened=bool(data.get('opened')),
+            watch_seconds=data.get('watch_seconds'),
+        )
+        if result.success:
+            return success_response(result.data)
+        return error_response(400, result.message)
+    except Exception as e:
+        error_logger.error(f"记录视频使用数据失败: {e}")
         return error_response(500, "服务器内部错误")
 
 
@@ -1409,11 +1443,13 @@ def edit_video():
             'cover_path': data.get('cover_path')
         }
         meta = {k: v for k, v in meta.items() if v is not None}
+        if 'version_badges' in data:
+            meta['version_badges'] = data.get('version_badges')
 
         result = video_service.update_meta(video_id, meta)
         if result.success:
             app_logger.info(f"edit video success: {video_id}")
-            return success_response(result.data)
+            return success_response(_attach_name_badges(dict(result.data or {})))
         else:
             return error_response(400, result.message)
     except Exception as e:
@@ -2016,13 +2052,16 @@ def _fetch_remote_preview_detail(adapter, *, video_id: str, lookup: str, code: s
 
 
 def _remember_source_page(repo, entity, detail) -> None:
-    """拿到平台详情时顺手记下来源页地址（如 JavDB 详情页），详情页据此给出跳转。"""
+    """拿到平台详情时顺手记下来源页地址和来源站评分，详情页 / 首页卡片据此给出跳转和评分。"""
     if entity is None or not hasattr(entity, "source_page_url"):
         return
+    changed = apply_source_rating_from_detail(entity, detail)
     url = video_service.sanitize_source_page_url((detail or {}).get("source_url"))
-    if not url or url == str(entity.source_page_url or ""):
+    if url and url != str(entity.source_page_url or ""):
+        entity.source_page_url = url
+        changed = True
+    if not changed:
         return
-    entity.source_page_url = url
     try:
         repo.save(entity)
     except Exception as e:
@@ -2258,6 +2297,7 @@ def _decorate_video_recommendation_item(
         decorated = annotated
 
     decorated = _attach_video_playback_projection(decorated, source="preview")
+    _attach_name_badges(decorated)
     if include_preview_detail:
         decorated = _attach_source_page(decorated)
         _schedule_preview_video_local_cache(decorated, source="preview")
@@ -2328,6 +2368,11 @@ def _build_preview_video_card_dict(video_data: dict, *, tag_map: dict | None = N
         "cover_thumbnail_url",
         "actors",
         "source",
+        "source_page_url",
+        "source_rating",
+        "source_rating_count",
+        "view_count",
+        "watch_seconds",
         "storage_size_bytes",
         "storage_size_label",
         "storage_file_count",
@@ -2336,7 +2381,11 @@ def _build_preview_video_card_dict(video_data: dict, *, tag_map: dict | None = N
         "storage_excluded_reason",
     }
     annotate_cover_url(card)
-    return {key: card.get(key) for key in allowed_keys}
+    payload = {key: card.get(key) for key in allowed_keys}
+    payload["card_magnet"] = build_card_magnet(card.get("magnets"))
+    payload["composite_score"] = build_composite_score(card)
+    payload["name_badges"] = video_name_badges(card)
+    return payload
 
 
 def _refresh_preview_video_persisted_fields(video_data: dict) -> bool:
@@ -3244,6 +3293,7 @@ def get_video_recommendation_list():
         exclude_tag_ids = set(normalize_string_list(request.args.getlist('exclude_tag_ids')))
         authors = set(normalize_string_list(request.args.getlist('authors')))
         makers = set(normalize_string_list(request.args.getlist('makers')))
+        series = set(normalize_string_list(request.args.getlist('series')))
         list_ids = set(normalize_string_list(request.args.getlist('list_ids')))
         paginate = _parse_bool_arg('paginate')
         summary_only = _parse_bool_arg('summary')
@@ -3280,6 +3330,7 @@ def get_video_recommendation_list():
                 exclude_tags=exclude_tag_ids,
                 authors=authors,
                 makers=makers,
+                series=series,
                 list_ids=list_ids,
                 page=page,
                 page_size=page_size,
@@ -3314,6 +3365,8 @@ def get_video_recommendation_list():
                 if not authors.intersection(video_authors):
                     continue
             if makers and str(video.get('creator') or '').strip() not in makers:
+                continue
+            if series and str(video.get('series') or '').strip() not in series:
                 continue
             if list_ids:
                 video_list_ids = set(str(list_id or "").strip() for list_id in (video.get('list_ids') or []) if str(list_id or "").strip())
@@ -3476,21 +3529,33 @@ def edit_video_recommendation():
         db_data = document_repo.read_document()
         videos = db_data.get('video_recommendations', [])
         
-        found = False
+        found = None
         for video in videos:
             if video.get('id') == video_id:
                 video.update(meta)
-                found = True
+                if 'version_badges' in data:
+                    raw_badges = data.get('version_badges')
+                    video['version_badges'] = (
+                        None if raw_badges in (None, "auto") else normalize_version_badges(raw_badges)
+                    )
+                found = video
                 break
         
-        if not found:
+        if found is None:
             return error_response(404, "视频不存在")
         
         if not document_repo.write_document(db_data):
             return error_response(500, "数据写入失败")
         
         app_logger.info(f"编辑推荐视频成功: {video_id}")
-        return success_response({"message": "编辑成功"})
+        badges = _attach_name_badges(dict(found))
+        return success_response({
+            "message": "编辑成功",
+            "version_badges": badges.get("version_badges"),
+            "name_badges": badges["name_badges"],
+            "name_badges_auto": badges["name_badges_auto"],
+            "name_badges_manual": badges["name_badges_manual"],
+        })
     except Exception as e:
         error_logger.error(f"编辑推荐视频失败: {e}")
         return error_response(500, "服务器内部错误")

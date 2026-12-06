@@ -49,6 +49,14 @@ request.interceptors.request.use(
   error => Promise.reject(error)
 )
 
+// 接口报出 JavDB Cookie 相关错误时，通知 useJavdbCookieWatch 立刻检查并弹出失效提醒
+// （这里不直接 import 那个 composable，避免和 request 循环引用）
+function notifyIfJavdbCookieError(message) {
+  const text = String(message || '')
+  if (typeof window === 'undefined' || !/JavDB/i.test(text) || !/(Cookie|登录)/i.test(text)) return
+  window.dispatchEvent(new CustomEvent('ultimate:javdb-cookie-check'))
+}
+
 request.interceptors.response.use(
   response => {
     console.log('[response]', response.config.url, response.status)
@@ -61,6 +69,7 @@ request.interceptors.response.use(
     if (res.code === 200) {
       return res
     }
+    notifyIfJavdbCookieError(res.msg)
     return Promise.reject(new Error(res.msg || '请求失败'))
   },
   error => {

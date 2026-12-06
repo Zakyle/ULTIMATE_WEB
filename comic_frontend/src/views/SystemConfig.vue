@@ -23,6 +23,13 @@
             <van-switch v-model="singlePageBrowsingValue" @change="updateSinglePageBrowsing" />
           </template>
         </van-cell>
+        <div class="select-row" @click.stop="toggleDropdown('pageTurn', $event)">
+          <div class="setting-copy">
+            <span class="select-label">翻页效果</span>
+            <span class="setting-description">点按、方向键、按钮和滚轮翻页时的过渡；滑动手势始终跟手。仅保存在当前设备</span>
+          </div>
+          <span class="select-value">{{ pageTurnLabel }} <van-icon name="arrow-down" size="12" /></span>
+        </div>
         <div class="select-row" @click.stop="toggleDropdown('background', $event)">
           <div class="setting-copy">
             <span class="select-label">默认背景色</span>
@@ -1018,7 +1025,14 @@ const appThemeColumns = [
   { text: '护眼色', value: 'sepia' },
 ]
 
+const pageTurnColumns = [
+  { text: '无动画（即时切换）', value: 'none' },
+  { text: '淡入', value: 'fade' },
+  { text: '滑动', value: 'slide' },
+]
+
 const dropdownColumnMap = {
+  pageTurn: pageTurnColumns,
   pageMode: pageModeColumns,
   pageSize: pageSizeColumns,
   background: backgroundColumns,
@@ -1031,6 +1045,7 @@ const pageModeSelection = computed(() => {
 })
 
 const dropdownValueMap = computed(() => ({
+  pageTurn: configStore.pageTurnEffect,
   pageMode: pageModeSelection.value,
   pageSize: pageSizeValue.value,
   background: backgroundValue.value,
@@ -1048,6 +1063,9 @@ const pageModeLabel = computed(() => {
 })
 const pageSizeLabel = computed(() => `每页 ${pageSizeValue.value} 条`)
 const backgroundLabel = computed(() => backgroundMap[backgroundValue.value] || backgroundValue.value)
+const pageTurnLabel = computed(() => (
+  pageTurnColumns.find(option => option.value === configStore.pageTurnEffect)?.text || '无动画（即时切换）'
+))
 const appThemeLabel = computed(() => (
   appThemeColumns.find(option => option.value === configStore.appTheme)?.text || '跟随系统'
 ))
@@ -1123,6 +1141,9 @@ async function onDropdownSelect(value) {
   } else if (name === 'appTheme') {
     if (configStore.appTheme === value) return
     configStore.setAppTheme(value)
+  } else if (name === 'pageTurn') {
+    if (configStore.pageTurnEffect === value) return
+    configStore.setPageTurnEffect(value)
   }
 }
 

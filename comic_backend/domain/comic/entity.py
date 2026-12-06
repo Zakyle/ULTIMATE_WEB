@@ -14,6 +14,8 @@ class Comic(BaseContent):
     soft_ref_locator: str = ""
     local_asset_dir_name: str = ""
     local_metadata_enriched: bool = False
+    # 作者别名：导入时从「[社团 (作者)]」这类目录名的圆括号里提取
+    author_alias: str = ""
     # 语义检索专用元数据（可由识图补全写入）：
     #   vibe    —— 整本的气质梗概，只喂向量
     #   catalog —— 收录速览 / 篇名清单，只喂关键词索引
@@ -81,6 +83,7 @@ class Comic(BaseContent):
             soft_ref_locator=data.get("soft_ref_locator", ""),
             local_asset_dir_name=data.get("local_asset_dir_name", ""),
             local_metadata_enriched=bool(data.get("local_metadata_enriched", False)),
+            author_alias=str(data.get("author_alias") or "").strip(),
             vibe=str(data.get("vibe") or ""),
             catalog=str(data.get("catalog") or ""),
             content_type=ContentType.COMIC
@@ -114,6 +117,7 @@ class Comic(BaseContent):
             "soft_ref_locator": self.soft_ref_locator,
             "local_asset_dir_name": self.local_asset_dir_name,
             "local_metadata_enriched": bool(self.local_metadata_enriched),
+            "author_alias": self.author_alias,
             "vibe": self.vibe,
             "catalog": self.catalog,
         }
@@ -126,6 +130,8 @@ class Comic(BaseContent):
             self.vibe = str(meta.get("vibe") or "")
         if "catalog" in meta:
             self.catalog = str(meta.get("catalog") or "")
+        if "author_alias" in meta:
+            self.author_alias = str(meta.get("author_alias") or "").strip()
     
     def update_progress(self, page: int) -> bool:
         if 1 <= page <= self.total_units:

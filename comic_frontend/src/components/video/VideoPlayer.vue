@@ -280,7 +280,7 @@ const props = defineProps({
   hasNext: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['element', 'error', 'change-quality', 'prev', 'next'])
+const emit = defineEmits(['element', 'error', 'change-quality', 'prev', 'next', 'watch'])
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 const PREF_KEY = 'ultimate.player.prefs'
@@ -288,6 +288,29 @@ const PROGRESS_PREFIX = 'ultimate.player.progress:'
 const IDLE_MS = 2600
 const RESUME_MIN_SECONDS = 10
 const RESUME_TAIL_SECONDS = 15
+// 观看时长：按真实经过的时间累计（倍速不多算、拖进度不算），攒够一段就通过 watch 事件交给页面上报
+const WATCH_FLUSH_SECONDS = 20
+const WATCH_MAX_TICK_SECONDS = 2
+let watchAccum = 0
+let watchLastTick = 0
+
+function tickWatch() {
+  const el = videoRef.value
+  const now = performance.now()
+  if (el && !el.paused && !el.ended && !scrubbing.value && watchLastTick) {
+    const delta = (now - watchLastTick) / 1000
+    if (delta > 0 && delta <= WATCH_MAX_TICK_SECONDS) watchAccum += delta
+  }
+  watchLastTick = now
+  if (watchAccum >= WATCH_FLUSH_SECONDS) flushWatch()
+}
+
+function flushWatch() {
+  const seconds = Math.floor(watchAccum)
+  if (seconds < 1) return
+  watchAccum -= seconds
+  emit('watch', seconds)
+}
 
 const rootRef = ref(null)
 const videoRef = ref(null)
@@ -737,6 +760,7 @@ function onTimeUpdate() {
   if (el.currentTime > 0) lastKnownTime = el.currentTime
   updateBuffered()
   saveProgress()
+  tickWatch()
 }
 
 function onLoadStart() {
@@ -781,6 +805,9 @@ function onPause() {
   playing.value = false
   idle.value = false
   saveProgress(true)
+  tickWatch()
+  watchLastTick = 0
+  flushWatch()
 }
 
 function onEnded() {
@@ -866,7 +893,11 @@ function onDocumentPointerDown(event) {
 }
 
 watch(() => props.storageKey, (next, prev) => {
-  if (prev && next !== prev) saveProgress(true)
+  if (prev && next !== prev) {
+    saveProgress(true)
+    watchLastTick = 0
+    flushWatch()
+  }
 })
 
 onMounted(() => {
@@ -891,6 +922,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   saveProgress(true)
+  tickWatch()
+  flushWatch()
   clearTimeout(idleTimer)
   clearTimeout(feedbackTimer)
   // 停掉缩略图用的第二个 video 的下载

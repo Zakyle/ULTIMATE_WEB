@@ -3,7 +3,7 @@
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from domain.base.entity import BaseContent
 from core.enums import ContentType
 
@@ -32,8 +32,17 @@ class Video(BaseContent):
     local_metadata_enriched: bool = False
     # 远端来源页（如 JavDB 详情页），拿到过平台详情时记下，详情页据此给出跳转
     source_page_url: str = ""
+    # 来源站自己的评分（JavDB 为 0~5 分）和评分人数，首页卡片封面上展示；0 表示没拿到
+    source_rating: float = 0.0
+    source_rating_count: int = 0
+    # 我的使用数据：点开详情的次数、累计实际播放秒数、最后一次点开时间（综合评分用）
+    view_count: int = 0
+    watch_seconds: int = 0
+    last_view_time: str = ""
+    # 版本标签（LTX去码 / 普通去码 / 无码）的手动设置；None = 按本地文件名自动识别
+    version_badges: Optional[List[str]] = None
     actor_refs: List[Dict[str, Any]] = field(default_factory=list)
-    
+
     @property
     def actors(self) -> List[str]:
         return self._actors
@@ -92,6 +101,12 @@ class Video(BaseContent):
             source_updated_time=data.get("source_updated_time", ""),
             local_metadata_enriched=bool(data.get("local_metadata_enriched", False)),
             source_page_url=str(data.get("source_page_url", "") or ""),
+            source_rating=normalize_source_rating(data.get("source_rating")),
+            source_rating_count=normalize_source_rating_count(data.get("source_rating_count")),
+            view_count=normalize_source_rating_count(data.get("view_count")),
+            watch_seconds=normalize_source_rating_count(data.get("watch_seconds")),
+            last_view_time=str(data.get("last_view_time", "") or ""),
+            version_badges=_normalize_version_badges(data.get("version_badges")),
             actor_refs=[
                 dict(item or {})
                 for item in (data.get("actor_refs") or [])
@@ -132,6 +147,12 @@ class Video(BaseContent):
             "source_updated_time": self.source_updated_time,
             "local_metadata_enriched": bool(self.local_metadata_enriched),
             "source_page_url": self.source_page_url,
+            "source_rating": self.source_rating,
+            "source_rating_count": self.source_rating_count,
+            "view_count": self.view_count,
+            "watch_seconds": self.watch_seconds,
+            "last_view_time": self.last_view_time,
+            "version_badges": None if self.version_badges is None else list(self.version_badges),
             "actor_refs": [
                 dict(item or {})
                 for item in (self.actor_refs or [])
@@ -145,6 +166,53 @@ class Video(BaseContent):
 
 # 视频的 creator 字段表示「片商」（制作商），不再用第一位演员代替；演员只看 actors。
 VIDEO_MAKER_DETAIL_KEYS = ("maker", "studio", "publisher", "label")
+
+
+def _normalize_version_badges(value: Any) -> Optional[List[str]]:
+    # 延迟导入：规则放在 application 层，实体只负责存
+    from application.video_name_badges import normalize_version_badges
+
+    return normalize_version_badges(value)
+
+
+def normalize_source_rating(value: Any) -> float:
+    try:
+        rating = round(float(value or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+    return rating if 0 < rating <= 5 else 0.0
+
+
+def normalize_source_rating_count(value: Any) -> int:
+    try:
+        count = int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+    return max(count, 0)
+
+
+def video_source_rating_from_detail(detail: Any) -> tuple:
+    """从插件详情里取来源站评分 (rating 0~5, 评分人数)；没有时返回 (0.0, 0)。"""
+    if not isinstance(detail, dict):
+        return 0.0, 0
+    rating = normalize_source_rating(detail.get("rating"))
+    if not rating:
+        return 0.0, 0
+    return rating, normalize_source_rating_count(detail.get("rating_count"))
+
+
+def apply_source_rating_from_detail(entity: Any, detail: Any) -> bool:
+    """把详情里的来源站评分写到实体上，有变化返回 True。"""
+    if entity is None or not hasattr(entity, "source_rating"):
+        return False
+    rating, count = video_source_rating_from_detail(detail)
+    if not rating:
+        return False
+    if rating == entity.source_rating and count == entity.source_rating_count:
+        return False
+    entity.source_rating = rating
+    entity.source_rating_count = count
+    return True
 
 
 def video_maker_from_detail(detail: Any) -> str:

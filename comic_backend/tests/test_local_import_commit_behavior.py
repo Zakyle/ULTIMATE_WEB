@@ -346,3 +346,49 @@ def test_file_parser_prefers_persisted_relative_path_for_remote_comic(tmp_path, 
     parsed_images = file_parser_module.file_parser.parse_comic_images(comic_id)
     assert len(parsed_images) == 2
     assert Path(parsed_images[0]).name == "001.png"
+
+
+def test_local_import_extracts_author_alias_and_strips_tag_order_prefix(tmp_path, monkeypatch):
+    workspace_dir = tmp_path / "workspace"
+    local_pictures_dir = tmp_path / "comic" / "local"
+    meta_dir = tmp_path / "meta"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(json_storage_module, "get_meta_dir", lambda: str(meta_dir))
+    monkeypatch.setattr(local_import_module, "_local_import_workspace_dir", lambda: workspace_dir)
+    monkeypatch.setattr(local_import_module, "LOCAL_PICTURES_DIR", str(local_pictures_dir))
+    monkeypatch.setattr(file_parser_module, "LOCAL_PICTURES_DIR", str(local_pictures_dir))
+    monkeypatch.setattr(file_parser_module, "COMIC_DIR", str(tmp_path / "comic"))
+    monkeypatch.setattr(file_parser_module, "JSON_FILE", str(comics_json := meta_dir / "comics_database.json"))
+    monkeypatch.setattr(file_parser_module, "RECOMMENDATION_JSON_FILE", str(meta_dir / "recommendations_database.json"))
+    monkeypatch.setattr(image_handler_module, "COVER_DIR", str(tmp_path / "static" / "cover"))
+    monkeypatch.setattr(persisted_metadata_module, "DATA_DIR", str(tmp_path))
+    tags_json = meta_dir / "tags_database.json"
+
+    service = LocalComicImportService()
+    service._db_storage = JsonDocumentRepository(str(comics_json), "comics", "total_comics")
+    service._tag_storage = JsonDocumentRepository(str(tags_json), "tags", "total_tags")
+
+    source_root = tmp_path / "source"
+    category = "1. 同人志"
+    author_dir = "[クレスタ (呉マサヒロ)]"
+    _create_image(source_root / category / author_dir / "作品A" / "001.png", (255, 0, 0))
+
+    session_payload = service.create_session_from_path(str(source_root))
+    session_id = str(session_payload["session_id"])
+    result = service.commit_session_import(
+        session_id,
+        # 会话树把源目录本身作为 "source" 节点
+        {f"source/{category}": "author", f"source/{category}/{author_dir}": "work"},
+        {"source": True},
+    )
+    assert result["imported_count"] == 1
+
+    comic = service._db_storage.read_document()["comics"][0]
+    assert comic["author"] == "クレスタ"
+    assert comic["author_alias"] == "呉マサヒロ"
+
+    tag_names = {t["id"]: t["name"] for t in service._tag_storage.read_document().get("tags", [])}
+    imported_tag_names = {tag_names.get(tag_id) for tag_id in comic["tag_ids"]}
+    assert "同人志" in imported_tag_names
+    assert category not in tag_names.values()

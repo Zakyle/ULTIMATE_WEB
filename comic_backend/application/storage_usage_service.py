@@ -214,7 +214,7 @@ _source_usage_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
 def get_source_path_usage(abs_path: str) -> Dict[str, Any]:
-    """统计 data 目录之外的真实来源（软引用漫画的原文件夹 / 压缩包）。
+    """统计 data 目录之外的真实来源（引用导入漫画的原文件夹 / 压缩包）。
 
     只用于详情页展示“原文件有多大”，不计入存储概览，也不会被清理。
     不跟随软连接；结果缓存 5 分钟，避免反复扫描外部大目录。
@@ -592,7 +592,7 @@ def _decode_softref_locator(locator: str) -> Dict[str, Any]:
 
 
 def _external_abs_path(raw_path: Any) -> str:
-    """只接受 data 目录之外、真实存在的绝对路径（软连接的原文件 / 原目录 / 压缩包）。"""
+    """只接受 data 目录之外、真实存在的绝对路径（引用导入的原文件 / 原目录 / 压缩包）。"""
     value = str(raw_path or "").strip()
     if not value or value.startswith(("softref://", "http://", "https://", "/media/", "/static/")):
         return ""
@@ -802,7 +802,7 @@ def _with_link_breakdown(module: Dict[str, Any], soft_usage: Dict[str, Any], *, 
     module["breakdown"] = [
         {
             "key": "hard_link",
-            "label": "硬链接",
+            "label": "托管",
             "hint": hard_hint,
             "size_bytes": hard_bytes,
             "size_label": format_storage_size(hard_bytes),
@@ -810,7 +810,7 @@ def _with_link_breakdown(module: Dict[str, Any], soft_usage: Dict[str, Any], *, 
         },
         {
             "key": "soft_link",
-            "label": "软连接",
+            "label": "引用",
             "hint": "文件保留在原位置，不占 data 目录",
             "size_bytes": soft_bytes,
             "size_label": format_storage_size(soft_bytes),
@@ -1056,26 +1056,26 @@ def build_storage_overview() -> Dict[str, Any]:
             _module_payload(
                 key="local_comics",
                 label="本地漫画",
-                description="硬链接（已移进 data/comic）+ 软连接（文件保留在原位置）",
+                description="托管（已移入 data/comic）+ 引用（文件保留在原位置）",
                 paths=[COMIC_DIR],
                 color="#59a0ff",
             ),
             comic_soft_usage,
-            hard_hint="已移进 data/comic",
+            hard_hint="已移入 data/comic",
         ),
         _with_link_breakdown(
             _subtract_usage(
                 _module_payload(
                     key="local_videos",
                     label="本地视频",
-                    description="硬链接（已移进 data/video，含封面截图）+ 软连接（文件保留在原位置）；预览片段单独统计",
+                    description="托管（已移入 data/video，含封面截图）+ 引用（文件保留在原位置）；预览片段单独统计",
                     paths=[VIDEO_DIR],
                     color="#00a875",
                 ),
                 local_preview_usage,
             ),
             video_soft_usage,
-            hard_hint="已移进 data/video，含封面和截图",
+            hard_hint="已移入 data/video，含封面和截图",
         ),
         _usage_module_payload(
             key="local_video_previews",
@@ -1169,7 +1169,7 @@ def build_storage_overview() -> Dict[str, Any]:
         "modules": modules,
         "rankings": {},
         "notes": [
-            "本地漫画/视频分“硬链接”（文件已移进 data 目录）和“软连接”（文件保留在原位置）两部分统计，总量包含两者。",
-            "软连接的原文件不在 data 目录里，存储管理只统计、不会删除；缓存模块可以清理。",
+            "本地漫画/视频分“托管”（文件已移入 data 目录）和“引用”（文件保留在原位置）两部分统计，总量包含两者。",
+            "引用的原文件不在 data 目录里，存储管理只统计、不会删除；缓存模块可以清理。",
         ],
     }

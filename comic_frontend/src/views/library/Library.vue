@@ -104,6 +104,8 @@
         @toggle-favorite="toggleFavorite"
         @select="toggleSelection"
         @direct-read="onDirectRead"
+        person-filter
+        @filter="onCardFilter"
         :class="{ 'video-mode': isVideoMode }"
       />
     </div>
@@ -325,6 +327,8 @@ const excludeTags = ref([])
 const selectedAuthors = ref([])
 // 片商筛选（仅视频，来自详情页点击片商跳转）
 const selectedMakers = ref([])
+// 系列筛选（仅视频，来自详情页点击系列跳转）
+const selectedSeries = ref([])
 const selectedListIds = ref([])
 const minScore = ref(0)
 const unreadOnly = ref(false)
@@ -370,6 +374,7 @@ function buildPersistedStatePayload() {
     excludeTags: excludeTags.value,
     selectedAuthors: selectedAuthors.value,
     selectedMakers: selectedMakers.value,
+    selectedSeries: selectedSeries.value,
     selectedListIds: selectedListIds.value,
     minScore: minScore.value,
     unreadOnly: unreadOnly.value
@@ -383,6 +388,7 @@ function buildPersistedStatePayload() {
     payload.excludeTags.length === 0 &&
     payload.selectedAuthors.length === 0 &&
     payload.selectedMakers.length === 0 &&
+    payload.selectedSeries.length === 0 &&
     payload.selectedListIds.length === 0 &&
     Number(payload.minScore) <= 0 &&
     !payload.unreadOnly &&
@@ -434,6 +440,7 @@ async function restoreViewState() {
     excludeTags.value = []
     selectedAuthors.value = []
     selectedMakers.value = []
+    selectedSeries.value = []
     selectedListIds.value = []
     minScore.value = 0
     unreadOnly.value = false
@@ -448,6 +455,7 @@ async function restoreViewState() {
   excludeTags.value = parsed.excludeTags || []
   selectedAuthors.value = parsed.selectedAuthors || []
   selectedMakers.value = Array.isArray(parsed.selectedMakers) ? parsed.selectedMakers : []
+  selectedSeries.value = Array.isArray(parsed.selectedSeries) ? parsed.selectedSeries : []
   selectedListIds.value = parsed.selectedListIds || []
   minScore.value = Number(parsed.minScore) > 0 ? Number(parsed.minScore) : 0
   unreadOnly.value = Boolean(parsed.unreadOnly)
@@ -496,6 +504,9 @@ function buildListQueryParams(options = {}) {
   }
   if (isVideoMode.value && selectedMakers.value.length > 0) {
     params.makers = [...selectedMakers.value]
+  }
+  if (isVideoMode.value && selectedSeries.value.length > 0) {
+    params.series = [...selectedSeries.value]
   }
   if (selectedListIds.value.length > 0) {
     params.list_ids = [...selectedListIds.value]
@@ -772,6 +783,14 @@ const activeFilters = computed(() => {
         label: `片商: ${maker}`
       })
     })
+    selectedSeries.value.forEach(series => {
+      filters.push({
+        id: `series-${series}`,
+        type: 'series',
+        value: series,
+        label: `系列: ${series}`
+      })
+    })
   }
 
   selectedListIds.value.forEach(listId => {
@@ -826,6 +845,19 @@ async function onMenuSelect(action) {
   if (action.text === '刷新列表') {
     await initializePage(true)
   }
+}
+
+// 卡片上点演员 / 作者 / 片商：只按这个人筛选（复用详情页跳转过来的 ?author= / ?maker= 逻辑）
+function onCardFilter({ field, value } = {}) {
+  const name = String(value || '').trim()
+  if (!name || !['author', 'maker', 'series'].includes(field)) return
+  const query = { ...route.query }
+  delete query.author
+  delete query.maker
+  delete query.series
+  delete query.tagId
+  query[field] = name
+  router.push({ path: route.path, query })
 }
 
 function onItemClick(item) {
@@ -1059,6 +1091,7 @@ async function clearAllFilters() {
   excludeTags.value = []
   selectedAuthors.value = []
   selectedMakers.value = []
+  selectedSeries.value = []
   selectedListIds.value = []
   minScore.value = 0
   unreadOnly.value = false
@@ -1083,6 +1116,8 @@ async function removeFilter(filter) {
     selectedAuthors.value = selectedAuthors.value.filter(author => author !== filter.value)
   } else if (filter.type === 'maker') {
     selectedMakers.value = selectedMakers.value.filter(maker => maker !== filter.value)
+  } else if (filter.type === 'series') {
+    selectedSeries.value = selectedSeries.value.filter(series => series !== filter.value)
   } else if (filter.type === 'list') {
     selectedListIds.value = selectedListIds.value.filter(id => id !== filter.value)
   } else if (filter.type === 'minScore') {
@@ -1227,7 +1262,8 @@ async function mergeSelectedVideosAsParts(ids) {
 async function applyPersonJumpFromRoute() {
   const author = String(route.query.author || '').trim()
   const maker = String(route.query.maker || '').trim()
-  if (!author && !maker) {
+  const series = String(route.query.series || '').trim()
+  if (!author && !maker && !series) {
     return false
   }
   if (searchKeyword.value) {
@@ -1244,10 +1280,11 @@ async function applyPersonJumpFromRoute() {
   unreadOnly.value = false
   selectedAuthors.value = author ? [author] : []
   selectedMakers.value = maker ? [maker] : []
+  selectedSeries.value = series ? [series] : []
   return true
 }
 
-watch(() => [route.query.author, route.query.maker], async () => {
+watch(() => [route.query.author, route.query.maker, route.query.series], async () => {
   if (await applyPersonJumpFromRoute()) {
     await applyFilters({ closePanel: false })
   }

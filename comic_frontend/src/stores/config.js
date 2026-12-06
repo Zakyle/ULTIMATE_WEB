@@ -6,6 +6,7 @@ import {
   PAGE_MODE,
   BACKGROUND,
   LIST_PAGE_SIZE_OPTIONS,
+  PAGE_TURN_EFFECTS,
   STORAGE_KEYS
 } from '@/utils'
 import { getDocumentElement, getWindow } from '@/runtime/browser'
@@ -24,6 +25,8 @@ export const useConfigStore = defineStore('config', () => {
   const showFloatingModeSwitch = ref(DEFAULT_CONFIG.SHOW_FLOATING_MODE_SWITCH)
   const listPageSize = ref(DEFAULT_CONFIG.LIST_PAGE_SIZE)
   const leftRightReadingReversed = ref(DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED)
+  // 翻页效果：只保存在本机（手机 / 电脑可以各自选）
+  const pageTurnEffect = ref(DEFAULT_CONFIG.PAGE_TURN_EFFECT)
   const debugMode = ref(DEFAULT_CONFIG.DEBUG_MODE)
   const loading = ref(false)
 
@@ -47,6 +50,10 @@ export const useConfigStore = defineStore('config', () => {
     }
     return DEFAULT_CONFIG.BACKGROUND
   }
+
+  const normalizePageTurnEffect = (effect) => (
+    PAGE_TURN_EFFECTS.includes(effect) ? effect : DEFAULT_CONFIG.PAGE_TURN_EFFECT
+  )
 
   const normalizeListPageSize = (size) => {
     const normalized = Number(size)
@@ -116,6 +123,7 @@ export const useConfigStore = defineStore('config', () => {
     showFloatingModeSwitch: showFloatingModeSwitch.value,
     listPageSize: listPageSize.value,
     leftRightReadingReversed: leftRightReadingReversed.value,
+    pageTurnEffect: pageTurnEffect.value,
     debugMode: debugMode.value
   }))
 
@@ -178,6 +186,7 @@ export const useConfigStore = defineStore('config', () => {
       saved.left_right_reading_reversed ??
       DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED
     )
+    pageTurnEffect.value = normalizePageTurnEffect(saved.pageTurnEffect)
     applyAppTheme()
   }
 
@@ -290,6 +299,11 @@ export const useConfigStore = defineStore('config', () => {
     saveConfig()
   }
 
+  function setPageTurnEffect(value) {
+    pageTurnEffect.value = normalizePageTurnEffect(value)
+    saveConfig()
+  }
+
   function setSinglePageBrowsing(value) {
     singlePageBrowsing.value = !!value
     saveConfig()
@@ -374,6 +388,7 @@ export const useConfigStore = defineStore('config', () => {
     showFloatingModeSwitch,
     listPageSize,
     leftRightReadingReversed,
+    pageTurnEffect,
     debugMode,
     loading,
 
@@ -398,6 +413,7 @@ export const useConfigStore = defineStore('config', () => {
     setShowPageNumber,
     setAutoDownloadPreviewImportAssets,
     setSinglePageBrowsing,
+    setPageTurnEffect,
     setShowFloatingModeSwitch,
     setListPageSize,
     setLeftRightReadingReversed,

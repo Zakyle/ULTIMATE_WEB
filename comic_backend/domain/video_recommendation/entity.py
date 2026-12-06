@@ -1,8 +1,9 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from core.enums import ContentType
 from domain.base.entity import BaseContent
+from domain.video.entity import _normalize_version_badges, normalize_source_rating, normalize_source_rating_count
 
 
 @dataclass
@@ -17,6 +18,12 @@ class VideoRecommendation(BaseContent):
     thumbnail_images_local: List[str] = field(default_factory=list)
     preview_video_local: str = ""
     source_page_url: str = ""
+    source_rating: float = 0.0
+    source_rating_count: int = 0
+    view_count: int = 0
+    watch_seconds: int = 0
+    last_view_time: str = ""
+    version_badges: Optional[List[str]] = None
     actor_refs: List[Dict[str, Any]] = field(default_factory=list)
     content_type: ContentType = ContentType.VIDEO
     _actors: List[str] = field(default_factory=list, repr=False)
@@ -64,6 +71,12 @@ class VideoRecommendation(BaseContent):
             thumbnail_images_local=[str(item or "") for item in (data.get("thumbnail_images_local") or [])],
             preview_video_local=data.get("preview_video_local", ""),
             source_page_url=str(data.get("source_page_url", "") or ""),
+            source_rating=normalize_source_rating(data.get("source_rating")),
+            source_rating_count=normalize_source_rating_count(data.get("source_rating_count")),
+            view_count=normalize_source_rating_count(data.get("view_count")),
+            watch_seconds=normalize_source_rating_count(data.get("watch_seconds")),
+            last_view_time=str(data.get("last_view_time", "") or ""),
+            version_badges=_normalize_version_badges(data.get("version_badges")),
             actor_refs=[
                 dict(item or {})
                 for item in (data.get("actor_refs") or [])
@@ -86,6 +99,12 @@ class VideoRecommendation(BaseContent):
                 "thumbnail_images_local": list(self.thumbnail_images_local),
                 "preview_video_local": self.preview_video_local,
                 "source_page_url": self.source_page_url,
+                "source_rating": self.source_rating,
+                "source_rating_count": self.source_rating_count,
+                "view_count": self.view_count,
+                "watch_seconds": self.watch_seconds,
+                "last_view_time": self.last_view_time,
+                "version_badges": None if self.version_badges is None else list(self.version_badges),
                 "actor_refs": [
                     dict(item or {})
                     for item in (self.actor_refs or [])

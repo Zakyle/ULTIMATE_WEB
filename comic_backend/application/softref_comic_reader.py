@@ -361,7 +361,7 @@ class SoftRefComicReader:
         if not comic_record:
             raise ValueError("漫画不存在")
         if str(comic_record.get("storage_mode", "")).strip().lower() != "soft_ref":
-            raise ValueError("该漫画不是软连接导入")
+            raise ValueError("该漫画不是引用导入")
 
         fp = str(archive_fingerprint or "").strip().lower()
         if not fp:
@@ -385,11 +385,11 @@ class SoftRefComicReader:
         if not item:
             raise ValueError("漫画不存在")
         if str(item.get("storage_mode", "")).strip().lower() != "soft_ref":
-            raise ValueError("该漫画不是软连接导入")
+            raise ValueError("该漫画不是引用导入")
 
         locator = str(item.get("soft_ref_locator", "") or item.get("import_source", "")).strip()
         if not locator:
-            raise SoftRefSourceMissingError("软连接定位信息缺失")
+            raise SoftRefSourceMissingError("引用定位信息缺失")
         source_path = str(item.get("import_source", "")).strip()
         return _SoftRefContext(comic_id=comic_id, locator=locator, source_path=source_path)
 
@@ -467,7 +467,7 @@ class SoftRefComicReader:
             data = self._read_archive_member_bytes_by_chain(top_archive_path, chain, member_name)
             return io.BytesIO(data), self._guess_mimetype_from_name(member_name)
 
-        raise SoftRefSourceMissingError("不支持的软连接页面类型")
+        raise SoftRefSourceMissingError("不支持的引用页面类型")
 
     def _build_page_entries(self, context: _SoftRefContext, locator_payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         if not self._is_softref_locator(context.locator):
@@ -492,11 +492,11 @@ class SoftRefComicReader:
                 return entries
             if source.is_file() and source.suffix.lower() in IMAGE_EXTENSIONS:
                 return [{"kind": "file", "path": str(source.resolve()), "sort_path": source.name}]
-            raise SoftRefSourceMissingError("软连接源不是可读目录或图片文件")
+            raise SoftRefSourceMissingError("引用的原文件不是可读目录或图片文件")
 
         kind = str(locator_payload.get("kind", "")).strip().lower()
         if kind != "archive_dir":
-            raise SoftRefSourceMissingError("不支持的软连接定位类型")
+            raise SoftRefSourceMissingError("不支持的引用定位类型")
 
         source_path = str(locator_payload.get("source_path", "")).strip()
         top_archive_path = str(locator_payload.get("top_archive_path", "")).strip()
@@ -700,7 +700,7 @@ class SoftRefComicReader:
 
         if suffix == ".rar":
             if rarfile is None:
-                raise RuntimeError("缺少 rarfile 依赖，无法读取 RAR 软连接漫画")
+                raise RuntimeError("缺少 rarfile 依赖，无法读取 RAR 引用漫画")
             temp_path = None
             try:
                 rar_path = str(archive_source)
@@ -746,7 +746,7 @@ class SoftRefComicReader:
 
         if suffix == ".7z":
             if py7zr is None:
-                raise RuntimeError("缺少 py7zr 依赖，无法读取 7z 软连接漫画")
+                raise RuntimeError("缺少 py7zr 依赖，无法读取 7z 引用漫画")
             try:
                 if archive_source_kind == "path":
                     with py7zr.SevenZipFile(str(archive_source), "r", password=(password or None)) as archive:
@@ -809,7 +809,7 @@ class SoftRefComicReader:
 
         if suffix == ".rar":
             if rarfile is None:
-                raise RuntimeError("缺少 rarfile 依赖，无法读取 RAR 软连接漫画")
+                raise RuntimeError("缺少 rarfile 依赖，无法读取 RAR 引用漫画")
             temp_path = None
             try:
                 rar_path = str(archive_source)
@@ -847,7 +847,7 @@ class SoftRefComicReader:
 
         if suffix == ".7z":
             if py7zr is None:
-                raise RuntimeError("缺少 py7zr 依赖，无法读取 7z 软连接漫画")
+                raise RuntimeError("缺少 py7zr 依赖，无法读取 7z 引用漫画")
             try:
                 with tempfile.TemporaryDirectory(prefix="softref_7z_") as temp_dir:
                     targeted_error: Optional[Exception] = None

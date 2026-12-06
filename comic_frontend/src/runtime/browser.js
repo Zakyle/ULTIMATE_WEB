@@ -206,8 +206,12 @@ export async function shareContent(payload) {
 export async function copyTextToClipboard(text) {
   const nav = getNavigator()
   if (nav?.clipboard?.writeText) {
-    await nav.clipboard.writeText(text)
-    return
+    try {
+      await nav.clipboard.writeText(text)
+      return
+    } catch (error) {
+      // 没有剪贴板权限（嵌入页面、权限策略拒绝等）时退回 execCommand
+    }
   }
 
   const doc = getDocument()

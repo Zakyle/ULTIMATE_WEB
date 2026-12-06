@@ -53,7 +53,7 @@ class SoftRefReaderRegistry:
     def require(self, content_type: str) -> SoftRefReaderProtocol:
         reader = self.get(content_type)
         if reader is None:
-            raise RuntimeError(f"没有为 content_type={content_type} 注册软引用读取器")
+            raise RuntimeError(f"没有为 content_type={content_type} 注册引用读取器")
         return reader
 
     def list_content_types(self) -> List[str]:

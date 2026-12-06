@@ -16,7 +16,7 @@
       <p>
         仅支持输入服务端本机“文件夹路径”。系统会递归扫描常见视频文件并导入到本地库。
         默认会把同一视频的分P（P1 / P2、第1集、上 / 下等）自动合并到一起，也可以改成逐文件或按叶子目录合并。
-        你可以选择软连接（保留源文件）或硬链接（移动源文件），系统会自动忽略压缩包与非视频文件。
+        你可以选择引用（文件保留在原位置）或托管（文件移入库目录），系统会自动忽略压缩包与非视频文件。
       </p>
       <div class="hero-steps">
         <span>1. 填写路径</span>
@@ -43,17 +43,17 @@
       </van-field>
 
       <div class="import-mode-switch">
-        <span class="switch-side" :class="{ active: importMode === 'hardlink_move' }">硬链接</span>
+        <span class="switch-side" :class="{ active: importMode === 'hardlink_move' }">托管</span>
         <van-switch
           v-model="isSoftlinkMode"
           size="20px"
         />
-        <span class="switch-side" :class="{ active: importMode === 'softlink_ref' }">软连接</span>
-        <span class="switch-desc">{{ importMode === 'softlink_ref' ? '软连接：保留源文件，直接引用源路径播放' : '硬链接：移动源文件到本地库目录' }}</span>
+        <span class="switch-side" :class="{ active: importMode === 'softlink_ref' }">引用</span>
+        <span class="switch-desc">{{ importMode === 'softlink_ref' ? '引用：文件保留在原位置，直接按原路径播放' : '托管：文件移入本地库目录，由库统一管理' }}</span>
       </div>
 
       <div class="picker-tip">
-        路径模式会递归扫描常见视频文件；用软连接导入后可以一键把这个目录设为同步文件夹，之后新放进去的视频会自动入库（也可以在上方「文件夹同步」里管理）。
+        路径模式会递归扫描常见视频文件；用引用导入后可以一键把这个目录设为同步文件夹，之后新放进去的视频会自动入库（也可以在上方「文件夹同步」里管理）。
       </div>
 
       <div class="grouping-mode-switch">
@@ -93,11 +93,11 @@
       </div>
 
       <div v-if="importMode === 'hardlink_move'" class="mode-tip danger-tip">
-        已启用硬链接导入（移动源文件）：将直接移动源目录中的视频文件，请先确认路径和备份。
+        已启用托管导入：会把源目录中的视频文件移入库目录，请先确认路径和备份。
       </div>
 
       <div v-else class="mode-tip">
-        已启用软连接导入：源文件会保留在原目录，系统只建立引用关系，适合已有整理好的媒体库。
+        已启用引用导入：源文件保留在原位置，库内只记录路径，适合已有整理好的媒体库。
       </div>
 
       <van-button
@@ -180,7 +180,7 @@ const emit = defineEmits(['watch-folder'])
 const sourcePath = ref('')
 const importing = ref(false)
 const result = ref(null)
-const importMode = ref('softlink_ref') // 默认软连接：不动源文件，直接引用源路径
+const importMode = ref('softlink_ref') // 默认引用导入：不动源文件，直接引用源路径
 const groupingMode = ref('smart')
 const groupingModeHints = {
   smart: '智能识别分P：同一目录里「xxx P1 / xxx P2」「第1集」「(1)」「上 / 下」这类文件合并成一个视频的多个分P，其余视频各自独立；已导入过的文件会自动跳过，新增的分P会追加到原视频。',
@@ -216,7 +216,7 @@ async function runImport() {
     try {
       await showConfirmDialog({
         title: '风险提示',
-        message: '硬链接导入会移动源文件，若路径填写错误可能导致源目录文件变化，是否继续？',
+        message: '托管导入会把源文件移入库目录，若路径填写错误可能导致源目录文件变化，是否继续？',
         confirmButtonText: '继续',
         cancelButtonText: '取消'
       })

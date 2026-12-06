@@ -40,6 +40,8 @@
             :content-type="props.contentType"
             :class="{ 'video-mode': isVideo }"
             @click="goToHomeItem" 
+            @play="goToHomeItem"
+            @direct-read="goToHomeItem"
           />
           <AppPagination
             v-if="homeItems.length > 0"

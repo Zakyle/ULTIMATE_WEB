@@ -543,7 +543,7 @@ def comic_images():
             except ValueError as exc:
                 return error_response(404, str(exc))
             relative_paths = [f"/api/v1/comic/image?comic_id={comic_id}&page_num={i+1}" for i in range(page_count)]
-            app_logger.info(f"获取软连接漫画图片列表成功: {comic_id}, 共 {len(relative_paths)} 张图片")
+            app_logger.info(f"获取引用漫画图片列表成功: {comic_id}, 共 {len(relative_paths)} 张图片")
             return success_response(relative_paths)
         
         image_paths = file_parser.parse_comic_images(comic_id)
@@ -562,7 +562,7 @@ def comic_images():
 def comic_page_dims():
     """返回每页图片的 [宽, 高]，供阅读器在图片加载前预留占位。
 
-    暂不支持的来源（TeleDrive、软链接压缩包）返回空列表，前端会退回原有逻辑。
+    暂不支持的来源（TeleDrive、引用导入的压缩包）返回空列表，前端会退回原有逻辑。
     """
     try:
         comic_id = request.args.get('comic_id')
@@ -661,7 +661,7 @@ def comic_softref_set_password():
     except ValueError as e:
         return error_response(400, str(e))
     except Exception as e:
-        error_logger.error(f"保存软连接压缩包密码失败: {e}")
+        error_logger.error(f"保存引用压缩包密码失败: {e}")
         return error_response(500, "服务器内部错误")
 
 
@@ -755,6 +755,7 @@ def edit_comic():
         meta = {
             'title': data.get('title'),
             'author': data.get('author'),
+            'author_alias': data.get('author_alias'),
             'desc': data.get('desc'),
             'cover_path': data.get('cover_path'),
             # 语义检索元数据：气质梗概（喂向量）与收录速览（喂关键词）

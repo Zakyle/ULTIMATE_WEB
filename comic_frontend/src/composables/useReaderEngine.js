@@ -26,7 +26,8 @@ import {
   clampPage,
   createVisiblePageTracker,
   nextAnimationFrame,
-  updateViewportHeightCssVar
+  updateViewportHeightCssVar,
+  withTimeout
 } from '@/composables/readerShared'
 import {
   addDocumentListener,
@@ -203,6 +204,9 @@ export function useReaderEngine(hooks) {
   const supportsTouch = ref(detectTouchSupport())
 
   const isSinglePageBrowsing = computed(() => Boolean(configStore.singlePageBrowsing))
+
+  // 点按 / 方向键 / 按钮 / 滚轮翻页的效果：none 即时切换（默认），fade 原地淡入，slide 滑动
+  const pageTurnEffect = computed(() => configStore.pageTurnEffect || 'none')
 
   const isLeftRightReadingReversed = computed(() =>
     pageMode.value === 'left_right' && Boolean(configStore.leftRightReadingReversed)
@@ -1027,11 +1031,48 @@ export function useReaderEngine(hooks) {
     }
   }
 
+  // 翻页前把目标页（以及前后几页）提前解码：已下载但没解码的大图切过去会先黑 / 白一帧
+  const PAGE_DECODE_WAIT_MS = 120
+  const PAGE_FADE_DURATION_MS = 160
+  let instantTurnToken = 0
+
+  const getPageImageElement = (container, page) => {
+    const element = getPageElementByNumber(container, page)
+    return element ? element.querySelector('img') : null
+  }
+
+  const decodePageImage = (container, page) => {
+    if (!container || totalPage.value <= 0) return Promise.resolve()
+    const img = getPageImageElement(container, clampPage(page, totalPage.value))
+    if (!img || !img.getAttribute('src') || typeof img.decode !== 'function') return Promise.resolve()
+    return img.decode().catch(() => {})
+  }
+
+  const predecodeNeighborPages = (page) => {
+    const container = activeContainer.value
+    if (!container || totalPage.value <= 0) return
+    for (const offset of [1, -1, 2]) {
+      const neighbor = page + offset
+      if (neighbor >= 1 && neighbor <= totalPage.value) void decodePageImage(container, neighbor)
+    }
+  }
+
+  const playPageFade = (container, page) => {
+    const element = getPageElementByNumber(container, page)
+    if (!element || typeof element.animate !== 'function') return
+    element.animate(
+      [{ opacity: 0.4 }, { opacity: 1 }],
+      { duration: PAGE_FADE_DURATION_MS, easing: 'ease-out' }
+    )
+  }
+
   const jumpToPage = async (page, smooth = true, options = {}) => {
     if (totalPage.value <= 0) return
     const reason = options.reason || 'navigation'
     const targetPage = clampPage(page, totalPage.value)
     const behavior = smooth ? 'smooth' : 'auto'
+    const useInstantTurn =
+      smooth && reason === 'step' && zoomLevel.value <= 1 && pageTurnEffect.value !== 'slide'
 
     if (reason !== 'restore' && pendingRestorePage.value != null) {
       pendingRestorePage.value = null
@@ -1045,6 +1086,27 @@ export function useReaderEngine(hooks) {
     if (!activeContainer.value) {
       await nextTick()
       await nextAnimationFrame()
+    }
+
+    if (useInstantTurn) {
+      const turnToken = ++instantTurnToken
+      const instantContainer = activeContainer.value
+      if (!instantContainer) return
+      clearProgrammaticScrollAnimation()
+      markProgrammaticScroll(PAGE_DECODE_WAIT_MS + 160)
+      await withTimeout(decodePageImage(instantContainer, targetPage), PAGE_DECODE_WAIT_MS)
+      // 连点时只执行最后一次，避免中间页一闪而过
+      if (turnToken !== instantTurnToken) return
+      const instantPosition = getPageElementByNumber(instantContainer, targetPage)
+        ? getPageScrollOffset(instantContainer, targetPage)
+        : (targetPage - 1) * getViewportExtent(instantContainer)
+      lastObservedScrollPosition = instantPosition
+      lastSinglePageDirection = 0
+      markProgrammaticScroll(120)
+      scrollToPosition(instantContainer, instantPosition, 'auto')
+      if (pageTurnEffect.value === 'fade') playPageFade(instantContainer, targetPage)
+      predecodeNeighborPages(targetPage)
+      return
     }
 
     const container = activeContainer.value
@@ -1073,6 +1135,7 @@ export function useReaderEngine(hooks) {
         clearProgrammaticScrollAnimation()
         scrollToPosition(container, scrollPosition, behavior)
       }
+      predecodeNeighborPages(targetPage)
     }
   }
 
@@ -1949,6 +2012,11 @@ export function useReaderEngine(hooks) {
       saveProgressTimer = null
     }
   }
+
+  // 滑动 / 滚动停下后也把前后页解码好，下一次点按翻页就不会闪
+  watch(currentPage, (page) => {
+    predecodeNeighborPages(page)
+  }, { flush: 'post' })
 
   watch(
     () => [displayedPageNumbers.value, pageMode.value, activeContainer.value],

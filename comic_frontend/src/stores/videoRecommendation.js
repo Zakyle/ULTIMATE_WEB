@@ -295,11 +295,18 @@ export const useVideoRecommendationStore = defineStore('videoRecommendation', ()
   async function editRecommendation(videoId, data) {
     const response = await videoApi.editVideoRecommendation(videoId, data)
     if (response.code === 200) {
+      const badgePatch = response.data?.name_badges
+        ? { version_badges: response.data.version_badges, name_badges: response.data.name_badges }
+        : {}
+      filteredRecommendations.value = filteredRecommendations.value.map((item) =>
+        item.id === videoId ? { ...item, series: data.series ?? item.series, ...badgePatch } : item
+      )
       recommendations.value = recommendations.value.map((item) =>
         item.id === videoId
           ? {
               ...item,
               ...data,
+              ...badgePatch,
               actors: Array.isArray(data.actors)
                 ? data.actors
                 : String(data.actors || '')

@@ -19,7 +19,7 @@
           <h1>{{ total.size_label || '0 B' }}</h1>
           <p class="overview-desc">
             共 {{ total.file_count || 0 }} 个文件：data 目录 {{ total.data_size_label || total.size_label || '0 B' }}，
-            软连接原文件 {{ total.soft_ref_size_label || '0 B' }}。软连接的原文件只统计，不会被存储管理删除。
+            引用的原文件 {{ total.soft_ref_size_label || '0 B' }}。引用的原文件只统计，不会被存储管理删除。
           </p>
         </div>
 
@@ -179,7 +179,7 @@
                     {{ item.file_count || 0 }} 文件
                   </template>
                   <template v-if="item.path_kind"> · {{ item.path_kind }}</template>
-                  <template v-if="item.is_soft_ref"> · 含软连接原文件</template>
+                  <template v-if="item.is_soft_ref"> · 含引用的原文件</template>
                 </small>
               </span>
               <span class="rank-size">{{ item.size_label }}</span>

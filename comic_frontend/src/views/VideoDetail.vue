@@ -47,6 +47,7 @@
             @change-quality="changeQuality"
             @prev="playAdjacentEpisode(-1)"
             @next="playAdjacentEpisode(1)"
+            @watch="recordWatchSeconds"
           />
         </div>
         <div v-if="primarySourceGroups.length > 1 || currentProviderGroups.length > 1" class="player-controls">
@@ -125,9 +126,15 @@
             </button>
           </span>
         </div>
+        <SegmentTabs
+          v-model="episodeSegment"
+          :segments="episodeSegments"
+          :aria-label="isLocalPartsList ? '分P分段' : '选集分段'"
+          class="episode-segments"
+        />
         <div class="episode-grid">
           <div
-            v-for="episode in detailEpisodeList"
+            v-for="episode in pagedEpisodeList"
             :key="episode.index"
             class="episode-card-wrap"
           >
@@ -164,6 +171,13 @@
           <h1 class="video-title">{{ video.title }}</h1>
           <div class="meta-chips">
             <span class="meta-chip meta-chip--mono" :title="'番号 ' + (video.code || '-')">{{ video.code || '-' }}</span>
+            <span
+              v-for="badge in (video.name_badges || [])"
+              :key="badge"
+              class="meta-chip meta-chip--badge"
+              :class="badge === '无码' ? 'is-uncensored' : 'is-ltx'"
+              :title="`本地文件名标记：${badge}`"
+            >{{ badge }}</span>
             <a
               v-if="video.source_page?.url"
               class="meta-chip meta-chip--link"
@@ -175,7 +189,6 @@
               在 {{ video.source_page.label }} 打开
               <van-icon name="share-o" />
             </a>
-            <span v-if="video.series" class="meta-chip">系列 · {{ video.series }}</span>
           </div>
           <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
         </header>
@@ -231,6 +244,18 @@
                 <button type="button" class="actor-chip" :title="'查看片商「' + video.creator + '」的全部视频'" @click="goToMaker(video.creator)">
                   <span class="actor-avatar">{{ String(video.creator).slice(0, 1) }}</span>
                   <span class="actor-name">{{ video.creator }}</span>
+                </button>
+              </div>
+            </dd>
+          </div>
+
+          <div v-if="video.series" class="info-row">
+            <dt class="label">系列</dt>
+            <dd class="actor-tags">
+              <div class="actor-item">
+                <button type="button" class="actor-chip" :title="'查看系列「' + video.series + '」的全部视频'" @click="goToSeries(video.series)">
+                  <span class="actor-avatar">{{ String(video.series).slice(0, 1) }}</span>
+                  <span class="actor-name">{{ video.series }}</span>
                 </button>
               </div>
             </dd>
@@ -554,6 +579,10 @@
           <van-field v-model="editForm.date" label="日期" placeholder="请输入发布日期" />
           <van-field v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
           <van-field v-model="editForm.maker" label="片商" placeholder="请输入片商（制作商）" />
+          <VersionBadgeEditor
+            v-model="editForm.versionBadges"
+            :auto-badges="video.name_badges_auto || []"
+          />
           <van-field
             v-model="editForm.actors"
             label="演员"
@@ -575,7 +604,7 @@
             :loading="refreshingLocalMetadata"
             @click="refreshLocalMetadata"
           >
-            按番号从远端更新详情信息
+            按番号更新信息
           </van-button>
           <p class="metadata-refresh-hint">会用远端数据覆盖标题、演员、标签，并重新下载封面、截图和预览视频。</p>
         </div>
@@ -637,6 +666,7 @@
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
+import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview, showLoadingToast, closeToast } from 'vant'
@@ -646,6 +676,8 @@ import { downloadApi } from '@/api/download'
 import { historyApi } from '@/api/history'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
+import SegmentTabs from '@/components/common/SegmentTabs.vue'
+import { useSegmentedList } from '@/composables/useSegmentedList'
 import { useDevice } from '@/composables/useDevice'
 import { copyTextToClipboard } from '@/runtime/browser'
 import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from '@/utils'
@@ -684,7 +716,8 @@ const editForm = ref({
   series: '',
   maker: '',
   actors: '',
-  desc: ''
+  desc: '',
+  versionBadges: { auto: true, badges: [] }
 })
 
 const assetRefreshTimer = ref(null)
@@ -735,6 +768,16 @@ const {
     return videoStore.getPlayUrls(videoId.value, params)
   },
   logContext: () => ({ videoId: videoId.value })
+})
+
+// 分P / 选集太多时按 40 个一段分页，默认停在正在播放的那一段
+const {
+  segments: episodeSegments,
+  activeSegment: episodeSegment,
+  pagedItems: pagedEpisodeList
+} = useSegmentedList(detailEpisodeList, {
+  pageSize: 40,
+  activeIndex: () => detailEpisodeList.value.findIndex(episode => episode.index === currentEpisodeIndex.value)
 })
 
 // 播放器：断点续播的键（视频 + 集数）与上一集 / 下一集
@@ -1149,7 +1192,11 @@ function syncEditFormFromVideo(detail) {
     series: detail.series || '',
     maker: detail.creator || '',
     actors: Array.isArray(detail.actors) ? detail.actors.join(', ') : '',
-    desc: detail.desc || ''
+    desc: detail.desc || '',
+    versionBadges: {
+      auto: !detail.name_badges_manual,
+      badges: Array.isArray(detail.version_badges) ? [...detail.version_badges] : [...(detail.name_badges || [])]
+    }
   }
 }
 
@@ -1285,6 +1332,26 @@ function recordReadingHistory(detail) {
   }).catch((error) => {
     console.warn('写入视频阅读记录失败:', error)
   })
+  recordOpenActivity(contentId)
+}
+
+// 首页综合评分用：每个视频每次进入详情页只记一次「点开」，播放器攒够的观看秒数随时上报
+let lastOpenedActivityId = ''
+
+function recordOpenActivity(contentId) {
+  if (!contentId || lastOpenedActivityId === contentId) return
+  lastOpenedActivityId = contentId
+  videoApi.recordActivity({ videoId: contentId, source: 'local', opened: true }).catch((error) => {
+    console.warn('记录点开次数失败:', error)
+  })
+}
+
+function recordWatchSeconds(seconds) {
+  const contentId = lastOpenedActivityId
+  if (!contentId || !(seconds > 0)) return
+  videoApi.recordActivity({ videoId: contentId, source: 'local', watchSeconds: seconds }).catch((error) => {
+    console.warn('记录观看时长失败:', error)
+  })
 }
 
 function isActorSubscribed(actorName) {
@@ -1413,6 +1480,12 @@ function goToMaker(makerName) {
   const maker = String(makerName || '').trim()
   if (!maker) return
   router.push({ name: video.value.source === 'preview' ? 'Preview' : 'Library', query: { maker } })
+}
+
+function goToSeries(seriesName) {
+  const series = String(seriesName || '').trim()
+  if (!series) return
+  router.push({ name: video.value.source === 'preview' ? 'Preview' : 'Library', query: { series } })
 }
 
 function filterByTag(tagId) {
@@ -1602,7 +1675,9 @@ async function saveEdit() {
       series: editForm.value.series?.trim(),
       actors: actorList,
       creator: editForm.value.maker?.trim() || '',
-      desc: editForm.value.desc?.trim()
+      desc: editForm.value.desc?.trim(),
+      // 'auto' = 按文件名自动识别；列表 = 手动设置（空列表 = 不显示）
+      version_badges: editForm.value.versionBadges.auto ? 'auto' : [...editForm.value.versionBadges.badges]
     }
 
     const response = await videoStore.editVideo(videoId.value, payload)

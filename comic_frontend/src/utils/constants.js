@@ -48,8 +48,12 @@ export const DEFAULT_CONFIG = {
   SHOW_FLOATING_MODE_SWITCH: true,
   LIST_PAGE_SIZE: 20,
   LEFT_RIGHT_READING_REVERSED: false,
+  PAGE_TURN_EFFECT: 'none',
   DEBUG_MODE: false
 }
+
+// 阅读页点按 / 按键翻页的效果
+export const PAGE_TURN_EFFECTS = ['none', 'fade', 'slide']
 
 export const LIST_PAGE_SIZE_OPTIONS = [20, 40, 60]
 

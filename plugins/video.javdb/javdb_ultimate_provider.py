@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import hashlib
 import json
 import re
 import os
@@ -76,6 +77,10 @@ DEFAULT_RETRY = 3
 DEFAULT_SLEEP = 0.8
 SESSION_COOKIE = "_jdb_session"
 LOGIN_HINT = "JavDB 需要登录才能查看该内容：请在插件配置里填入浏览器登录后的 Cookie（至少包含 _jdb_session）。"
+SESSION_EXPIRED_HINT = (
+    "JavDB 登录 Cookie 已失效（带着它访问会被跳到登录页）。普通影片已自动改为不登录查询；"
+    "需要登录的影片（如无码、FC2）请在浏览器重新登录 JavDB 后，把新的 Cookie 填到插件配置里。"
+)
 
 PLUGIN_ID = "video.javdb"
 # 这些站点的资源需要带 JavDB 的 Referer/Cookie 才能拿到（预览视频、封面、预览图）
@@ -86,6 +91,32 @@ JAVTRAILERS_MISS_TTL = 30 * 60
 M3U8_CONTENT_TYPES = ("mpegurl", "x-mpegurl")
 
 _THROTTLE_LOCK = threading.Lock()
+# 已确认失效的 _jdb_session（只存哈希）。JavDB 对过期会话连公开页面都跳登录页，
+# 确认失效后同一个会话不再带上，直接匿名请求，避免每次都多打一次登录页
+_EXPIRED_SESSIONS: set = set()
+_EXPIRED_SESSIONS_LOCK = threading.Lock()
+
+
+def _session_fingerprint(cookies: Dict[str, str]) -> str:
+    value = str((cookies or {}).get(SESSION_COOKIE) or "")
+    return hashlib.sha256(value.encode("utf-8")).hexdigest() if value else ""
+
+
+def _is_session_expired(cookies: Dict[str, str]) -> bool:
+    fingerprint = _session_fingerprint(cookies)
+    with _EXPIRED_SESSIONS_LOCK:
+        return bool(fingerprint) and fingerprint in _EXPIRED_SESSIONS
+
+
+def _mark_session_expired(cookies: Dict[str, str]) -> None:
+    fingerprint = _session_fingerprint(cookies)
+    if fingerprint:
+        with _EXPIRED_SESSIONS_LOCK:
+            _EXPIRED_SESSIONS.add(fingerprint)
+
+
+def _without_session(cookies: Dict[str, str]) -> Dict[str, str]:
+    return {key: value for key, value in (cookies or {}).items() if key != SESSION_COOKIE}
 _LAST_REQUEST_AT = [0.0]
 # 番号 -> (过期时间, 预览地址)；空地址表示 javtrailers 没有，短时间内不再重复查
 _JAVTRAILERS_CACHE: Dict[str, tuple] = {}
@@ -202,6 +233,8 @@ class JavdbProvider(ProtocolProvider):
             message = "JavDB 插件未启用。"
         elif not has_session:
             message = "未配置登录 Cookie：普通影片可正常查询，FC2 等需要登录的内容查不到。"
+        elif _is_session_expired(cookies):
+            message = SESSION_EXPIRED_HINT
         else:
             message = ""
         return {
@@ -209,6 +242,9 @@ class JavdbProvider(ProtocolProvider):
             "message": message,
             "missing_fields": [],
             "has_session_cookie": has_session,
+            "session_cookie_expired": has_session and _is_session_expired(cookies),
+            # 只给哈希前缀：前端据此记住「这个 Cookie 的失效提示已看过」，换了 Cookie 会重新提示
+            "session_fingerprint": _session_fingerprint(cookies)[:12],
             "cookie_keys": sorted(cookies.keys()),
             "domain": normalized.get("domain"),
         }
@@ -230,36 +266,44 @@ class JavdbProvider(ProtocolProvider):
         return [primary] + others
 
     def _fetch(self, config: Dict[str, Any], path: str) -> Dict[str, str]:
-        """GET 一个站内路径，返回 {html, url, base_url}；登录页、拦截页转成可读错误。"""
+        """GET 一个站内路径，返回 {html, url, base_url}；登录页、拦截页转成可读错误。
+
+        带着过期的 _jdb_session 时 JavDB 连公开页面也会跳登录页：这种情况去掉会话匿名重试一次，
+        匿名能打开就用匿名结果并记下该会话已失效；匿名也打不开说明这部片本身需要登录，提示重新填 Cookie。
+        """
         headers = {
             "User-Agent": str(config.get("user_agent") or DEFAULT_USER_AGENT),
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
             "Accept-Language": "zh-CN,zh;q=0.9,zh-TW;q=0.8,en;q=0.6",
         }
-        cookies = dict(config.get("cookies") or {})
+        configured_cookies = dict(config.get("cookies") or {})
+        session_expired = _is_session_expired(configured_cookies)
+        cookies = _without_session(configured_cookies) if session_expired else configured_cookies
         proxy = str(config.get("proxy") or "").strip()
         proxies = {"http": proxy, "https": proxy} if proxy else None
         timeout = int(config.get("timeout") or DEFAULT_TIMEOUT)
         retries = int(config.get("retry_times") or DEFAULT_RETRY)
         interval = float(config.get("sleep_time") if config.get("sleep_time") is not None else DEFAULT_SLEEP)
 
+        def get(url: str, request_cookies: Dict[str, str]):
+            self._throttle(interval)
+            if _curl_requests is not None:
+                return _curl_requests.get(
+                    url, headers=headers, cookies=request_cookies, proxies=proxies,
+                    timeout=timeout, impersonate="chrome", allow_redirects=True,
+                )
+            return _requests.get(
+                url, headers=headers, cookies=request_cookies, proxies=proxies,
+                timeout=timeout, allow_redirects=True,
+            )
+
         last_error = ""
         domains = self._domains(config)
         for attempt in range(retries):
             base_url = domains[min(attempt, len(domains) - 1)] if attempt else domains[0]
             url = f"{base_url}{path}"
-            self._throttle(interval)
             try:
-                if _curl_requests is not None:
-                    response = _curl_requests.get(
-                        url, headers=headers, cookies=cookies, proxies=proxies,
-                        timeout=timeout, impersonate="chrome", allow_redirects=True,
-                    )
-                else:
-                    response = _requests.get(
-                        url, headers=headers, cookies=cookies, proxies=proxies,
-                        timeout=timeout, allow_redirects=True,
-                    )
+                response = get(url, cookies)
             except Exception as exc:
                 last_error = f"网络错误：{exc}"
                 continue
@@ -277,10 +321,30 @@ class JavdbProvider(ProtocolProvider):
                 last_error = f"HTTP {status}"
                 continue
             if is_login_page(html, final_url):
-                raise JavdbLoginRequired(LOGIN_HINT)
+                if cookies.get(SESSION_COOKIE):
+                    anonymous = self._fetch_anonymously(get, url, base_url, _without_session(cookies))
+                    _mark_session_expired(configured_cookies)
+                    if anonymous is not None:
+                        return anonymous
+                    raise JavdbLoginRequired(SESSION_EXPIRED_HINT)
+                raise JavdbLoginRequired(SESSION_EXPIRED_HINT if session_expired else LOGIN_HINT)
             return {"html": html, "url": final_url, "base_url": base_url}
 
         raise RuntimeError(f"JavDB 请求失败：{last_error or '未知错误'}")
+
+    @staticmethod
+    def _fetch_anonymously(get, url: str, base_url: str, cookies: Dict[str, str]) -> Optional[Dict[str, str]]:
+        """去掉会话 Cookie 再请求一次；打得开（不是登录页）就返回页面，否则返回 None。"""
+        try:
+            response = get(url, cookies)
+        except Exception:
+            return None
+        status = int(getattr(response, "status_code", 0) or 0)
+        final_url = str(getattr(response, "url", "") or url)
+        html = response.text or ""
+        if status >= 400 or "cf-chl" in html[:4000] or is_login_page(html, final_url):
+            return None
+        return {"html": html, "url": final_url, "base_url": base_url}
 
     # ---------- 资源请求 / 代理 ----------
 
@@ -317,6 +381,8 @@ class JavdbProvider(ProtocolProvider):
             domain = str(config.get("domain") or f"https://{DOMAINS[0]}").rstrip("/")
             request_headers.setdefault("Referer", f"{domain}/")
             cookies = dict(config.get("cookies") or {})
+            if _is_session_expired(cookies):
+                cookies = _without_session(cookies)
         proxy = str(config.get("proxy") or "").strip()
         proxies = {"http": proxy, "https": proxy} if proxy else None
         request_timeout = int(timeout or config.get("timeout") or DEFAULT_TIMEOUT)

@@ -168,6 +168,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDevice } from '@/composables/useDevice'
+import { useJavdbCookieWatch } from '@/composables/useJavdbCookieWatch'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import FloatingModeSwitch from '@/components/common/FloatingModeSwitch.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
@@ -176,6 +177,7 @@ import { useConfigStore, useModeStore, useRuntimeStore } from '@/stores'
 import { APP_THEME } from '@/utils/constants'
 
 const { isDesktop, isMobile } = useDevice()
+useJavdbCookieWatch()
 const route = useRoute()
 const router = useRouter()
 const runtimeStore = useRuntimeStore()

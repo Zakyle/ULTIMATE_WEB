@@ -46,10 +46,17 @@ class DatabaseOrganizeService:
                     "implemented": True,
                 },
                 {
+                    "action": "normalize_names",
+                    "name": "整理作者名和标签",
+                    "description": "作者「[名字 (别名)]」拆成名字和别名；标签去掉「1. 」「2. 」序号，去掉后同名的标签会合并。",
+                    "confirm_message": "将改写本地库漫画的作者名，并重命名 / 合并带序号的标签，是否继续？",
+                    "implemented": True,
+                },
+                {
                     "action": "refresh_persisted_metadata",
-                    "name": "补全新版元数据",
-                    "description": "为本地库和预览库补全相对路径、平台信息与展示配置。",
-                    "confirm_message": "将把旧漫画数据库补全为新版元数据格式，是否继续？",
+                    "name": "修复存储信息（搬家 / 升级后用）",
+                    "description": "不联网、不改内容。为本地库和预览库补齐存储位置、来源平台和展示配置；搬过数据目录、从旧版本升级，或封面显示不对时跑一次。",
+                    "confirm_message": "将为本地库和预览库的漫画补齐存储位置、来源平台和展示配置。不联网，不会改动标题、作者、标签等内容，可以重复执行。是否继续？",
                     "implemented": True,
                 },
             ]
@@ -70,10 +77,22 @@ class DatabaseOrganizeService:
                     "implemented": True,
                 },
                 {
+                    "action": "refetch_local_metadata",
+                    "name": "按番号重新获取全部本地视频",
+                    "description": "已补全过的也重新获取：去掉男优、补 JavDB 评分，并更新标题、片商、标签和预览资源。",
+                    "confirm_message": (
+                        "将按番号逐个联网重新获取全部本地视频的信息（每个间隔约 1.5 秒，视频多时要几分钟）。\n\n"
+                        "会用远端数据覆盖标题、演员、片商、系列和标签，手动改过的这些字段会被覆盖；"
+                        "版本标签和自评不受影响。远端没获取到的视频保持原样。\n\n"
+                        "JavDB Cookie 失效时，需要登录才能看的影片（无码、FC2 等）会获取不到，建议先更新 Cookie。是否继续？"
+                    ),
+                    "implemented": True,
+                },
+                {
                     "action": "refresh_persisted_metadata",
-                    "name": "补全新版元数据",
-                    "description": "为本地库和预览库补全相对路径、平台信息与封面展示比例。",
-                    "confirm_message": "将把旧视频数据库补全为新版元数据格式，是否继续？",
+                    "name": "修复存储信息（搬家 / 升级后用）",
+                    "description": "不联网、不改内容。为本地库和预览库补齐存储位置、来源平台和封面比例；搬过数据目录、从旧版本升级，或封面比例显示不对时跑一次。",
+                    "confirm_message": "将为本地库和预览库的视频补齐存储位置、来源平台和封面比例。不联网，不会改动标题、演员、标签等内容，可以重复执行。是否继续？",
                     "implemented": True,
                 },
             ]
@@ -103,6 +122,8 @@ class DatabaseOrganizeService:
                 return self._video_service.organize_deduplicate_by_code()
             if normalized_action == "enrich_local_metadata":
                 return self._video_service.organize_enrich_local_metadata()
+            if normalized_action == "refetch_local_metadata":
+                return self._video_service.organize_enrich_local_metadata(force=True)
             if normalized_action == "refresh_persisted_metadata":
                 return self._video_service.organize_refresh_persisted_metadata()
             return ServiceResult.error(f"不支持的视频整理动作: {normalized_action}")
@@ -124,5 +145,8 @@ class DatabaseOrganizeService:
 
         if normalized_action == "refresh_persisted_metadata":
             return self._comic_service.organize_refresh_persisted_metadata()
+
+        if normalized_action == "normalize_names":
+            return self._comic_service.organize_normalize_names()
 
         return ServiceResult.error(f"不支持的整理动作: {normalized_action}")

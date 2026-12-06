@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from application.persisted_content_metadata import normalize_data_relative_path
 from core.constants import CACHE_ROOT_DIR, JSON_FILE, LOCAL_PICTURES_DIR, SUPPORTED_FORMATS, TAGS_JSON_FILE
+from core.name_parsing import split_author_alias, strip_tag_order_prefix
 from infrastructure.archive import ensure_rar_backend_configured
 from infrastructure.logger import app_logger
 from infrastructure.persistence.repositories import JsonDocumentRepository
@@ -1384,7 +1385,7 @@ class LocalComicImportService:
             current_node = node_map[current_id]
             parent_id = current_node["parent_id"]
             if parent_id is not None and parent_id in tag_assignments:
-                tag_name = str(current_node.get("real_name", "")).strip()
+                tag_name = strip_tag_order_prefix(current_node.get("real_name", ""))
                 if tag_name:
                     names.append(tag_name)
             current_id = parent_id
@@ -1437,9 +1438,13 @@ class LocalComicImportService:
         payload: List[Dict[str, Any]] = []
         for node_id in deepest_work_nodes:
             node = node_map[node_id]
+            author_name, author_alias = split_author_alias(
+                self._nearest_author_name(node_id, node_map, assignments)
+            )
             payload.append(
                 {
-                    "作者名称": self._nearest_author_name(node_id, node_map, assignments),
+                    "作者名称": author_name,
+                    "作者别名": author_alias,
                     "作品名称": node["real_name"],
                     "作品文件地址": node["abs_path"],
                     "图片数量": int(node.get("total_images", 0) or 0),
@@ -2116,7 +2121,8 @@ class LocalComicImportService:
         normalized: List[str] = []
         seen: set[str] = set()
         for item in values:
-            name = str(item or "").strip()
+            # 分类目录常带「1. 」「2. 」排序前缀，标签里不要
+            name = strip_tag_order_prefix(item)
             if not name or name in seen:
                 continue
             seen.add(name)
@@ -2298,7 +2304,7 @@ class LocalComicImportService:
                 return ""
             return f"/static/cover/{cover_prefix}/{original_id}{suffix}"
         except Exception as exc:
-            app_logger.error(f"异步生成软连接封面失败: {comic_id}, {exc}")
+            app_logger.error(f"异步生成引用漫画封面失败: {comic_id}, {exc}")
             return ""
         finally:
             try:
@@ -2312,7 +2318,7 @@ class LocalComicImportService:
         if not static_cover:
             return
         if self._update_softref_cover_path(comic_id, static_cover):
-            app_logger.info(f"软连接漫画封面已异步落地: {comic_id} -> {static_cover}")
+            app_logger.info(f"引用漫画封面已异步落地: {comic_id} -> {static_cover}")
 
     def _submit_softref_cover_generation(self, comic_id: str) -> None:
         comic_id = str(comic_id or "").strip()
@@ -2321,7 +2327,7 @@ class LocalComicImportService:
         try:
             self._softref_cover_executor.submit(self._generate_and_persist_softref_cover, comic_id)
         except Exception as exc:
-            app_logger.error(f"提交软连接封面异步任务失败: {comic_id}, {exc}")
+            app_logger.error(f"提交引用漫画封面异步任务失败: {comic_id}, {exc}")
 
     def _load_or_create_state(self, session_id: str, total_items: int) -> Dict[str, Any]:
         state_path = self._state_path(session_id)
@@ -2474,7 +2480,8 @@ class LocalComicImportService:
                 continue
 
             title = str(entry.get("作品名称") or "").strip() or Path(work_path).name
-            author = str(entry.get("作者名称") or "").strip()
+            author, parsed_alias = split_author_alias(entry.get("作者名称"))
+            author_alias = str(entry.get("作者别名") or "").strip() or parsed_alias
             tag_names = self._normalize_entry_tag_names(entry.get("标签名称列表"))
             selected_tag_ids = [tag_id_map[name] for name in tag_names if name in tag_id_map]
             target_tag_ids: List[str] = []
@@ -2488,6 +2495,7 @@ class LocalComicImportService:
                     "status": "running",
                     "title": title,
                     "author": author,
+                    "author_alias": author_alias,
                     "work_path": work_path,
                     "tag_names": tag_names,
                     "tag_ids": target_tag_ids,
@@ -2525,7 +2533,7 @@ class LocalComicImportService:
                 if effective_mode == IMPORT_MODE_SOFTLINK_REF:
                     if page_count <= 0:
                         raise RuntimeError("作品中没有可导入图片")
-                    # 软连接模式不拷贝数据，封面使用首图接口兜底，避免依赖缺失的默认封面文件。
+                    # 引用模式不拷贝数据，封面使用首图接口兜底，避免依赖缺失的默认封面文件。
                     cover_path = f"/api/v1/comic/image?comic_id={comic_id}&page_num=1"
                     record["data_moved"] = False
                     save_import_state()
@@ -2583,6 +2591,7 @@ class LocalComicImportService:
                     "title": title,
                     "title_jp": "",
                     "author": author,
+                    "author_alias": author_alias,
                     "desc": "",
                     "cover_path": cover_path,
                     "total_page": page_count,

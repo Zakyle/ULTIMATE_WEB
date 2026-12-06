@@ -933,8 +933,9 @@ class TaskManager:
                         if cover_url
                         else ""
                     )
-                    from domain.video.entity import video_maker_from_detail
+                    from domain.video.entity import video_maker_from_detail, video_source_rating_from_detail
 
+                    source_rating, source_rating_count = video_source_rating_from_detail(detail)
                     video_data = {
                         "id": video_id_full,
                         "title": detail.get("title", ""),
@@ -945,6 +946,8 @@ class TaskManager:
                         "actors": detail.get("actors", []),
                         "magnets": detail.get("magnets", []),
                         "source_page_url": sanitize_source_page_url(detail.get("source_url")),
+                        "source_rating": source_rating,
+                        "source_rating_count": source_rating_count,
                         "thumbnail_images": detail.get("thumbnail_images", []),
                         "preview_video": sanitize_preview_video_value(detail.get("preview_video", "")),
                         "cover_path": cover_path_fallback,

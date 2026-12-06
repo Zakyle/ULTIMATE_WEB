@@ -26,6 +26,7 @@ class CatalogQueryService:
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
         makers: Iterable[Any] | None = None,
+        series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
         page: int = 1,
@@ -45,6 +46,7 @@ class CatalogQueryService:
                 exclude_tags=exclude_tags,
                 authors=authors,
                 makers=makers,
+                series=series,
                 list_ids=list_ids,
                 unread_only=unread_only,
                 page=page,
@@ -87,6 +89,7 @@ class CatalogQueryService:
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
         makers: Iterable[Any] | None = None,
+        series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
     ) -> Dict[str, Any] | None:
@@ -103,6 +106,7 @@ class CatalogQueryService:
                 exclude_tags=exclude_tags,
                 authors=authors,
                 makers=makers,
+                series=series,
                 list_ids=list_ids,
                 unread_only=unread_only,
             )

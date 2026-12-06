@@ -91,13 +91,20 @@ function buildOrganizeResultMessage(action, payload) {
 
 function buildOrganizeResultDetail(action, payload) {
   const summary = buildOrganizeResultMessage(action, payload)
-  if (action === 'enrich_local_metadata') {
+  if (action === 'enrich_local_metadata' || action === 'refetch_local_metadata') {
     const lines = [
       summary,
       `处理候选: ${Number(payload?.processed_candidates || 0)}`,
-      `无匹配: ${Number(payload?.skipped_no_match || 0)}`,
-      `已补全跳过: ${Number(payload?.skipped_already_enriched || 0)}`
+      `无匹配: ${Number(payload?.skipped_no_match || 0)}`
     ]
+    if (action === 'enrich_local_metadata') {
+      lines.push(`已补全跳过: ${Number(payload?.skipped_already_enriched || 0)}`)
+    }
+    const noMatchCodes = Array.isArray(payload?.no_match_codes) ? payload.no_match_codes : []
+    if (noMatchCodes.length > 0) {
+      const shown = noMatchCodes.slice(0, 20).join('、')
+      lines.push(`没获取到的番号: ${shown}${noMatchCodes.length > 20 ? ` 等 ${noMatchCodes.length} 个` : ''}`)
+    }
     const matchedByPlatform = payload?.matched_by_platform
     const entries = matchedByPlatform && typeof matchedByPlatform === 'object'
       ? Object.entries(matchedByPlatform)

@@ -802,3 +802,54 @@ def test_video_recommendation_custom_order_persists_after_update(integration_run
         assert [persisted_map[item_id].get("custom_order") for item_id in expected_order] == [0, 1, 2]
     finally:
         save_json(rec_path, original)
+
+
+@pytest.mark.integration
+def test_video_list_series_filter_and_manual_version_badges(integration_runtime):
+    """
+    用例描述:
+    - 用例目的: 看护视频「系列」筛选（列表接口 `series=` 参数）以及详情页手动设置的版本标签
+      会同步到列表卡片（`name_badges`），并能恢复为按文件名自动识别。
+    - 测试步骤:
+      1. 通过编辑接口给一部视频设置唯一的系列名，并手动设置版本标签。
+      2. 用 `series=<系列>` 请求分页列表，只返回这部视频，且卡片带上手动设置的标签。
+      3. 把版本标签改回 `auto`，卡片标签恢复为按文件名识别的结果（测试数据没有文件名标记 → 空）。
+    """
+    base_url = integration_runtime["base_url"]
+    meta_dir = integration_runtime["meta_dir"]
+    videos = load_json(meta_dir / "videos_database.json").get("videos", [])
+    target = next(item for item in videos if not item.get("is_deleted", False))
+    series_name = "集成测试系列-唯一"
+
+    def edit(payload):
+        response = requests.put(
+            f"{base_url}/api/v1/video/edit",
+            json={"video_id": target["id"], **payload},
+            timeout=5,
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["code"] == 200, body
+        return body["data"]
+
+    def fetch_series():
+        response = requests.get(
+            f"{base_url}/api/v1/video/list",
+            params=[("paginate", "1"), ("summary", "1"), ("page_size", "100"), ("series", series_name)],
+            timeout=5,
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["code"] == 200
+        return payload["data"]["items"]
+
+    saved = edit({"series": series_name, "version_badges": ["无码", "普通去码"]})
+    assert saved["name_badges"] == ["普通去码", "无码"]
+
+    items = fetch_series()
+    assert [item["id"] for item in items] == [target["id"]]
+    assert items[0]["name_badges"] == ["普通去码", "无码"]
+
+    edit({"version_badges": "auto"})
+    items = fetch_series()
+    assert items[0]["name_badges"] == []

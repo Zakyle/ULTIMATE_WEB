@@ -77,6 +77,9 @@
               <span class="author-avatar">{{ String(comic.author).slice(0, 1) }}</span>
               <span class="author-name">{{ comic.author }}</span>
             </button>
+            <span v-if="comic.author && comic.author_alias" class="author-alias" :title="`别名：${comic.author_alias}`">
+              别名 {{ comic.author_alias }}
+            </span>
             <span v-else class="author-unknown">未知作者</span>
             <van-button
               v-if="!isThirdPartyMode && comic.author && !isSubscribed"
@@ -226,9 +229,15 @@
               <h2 class="section-title">章节</h2>
               <span class="section-hint">共 {{ chapterCards.length }} 个章节</span>
             </div>
+            <SegmentTabs
+              v-model="chapterSegment"
+              :segments="chapterSegments"
+              aria-label="章节分段"
+              class="chapter-segments"
+            />
             <div class="chapter-list">
               <button
-                v-for="chapter in chapterCards"
+                v-for="chapter in pagedChapterCards"
                 :key="chapter.key"
                 type="button"
                 class="chapter-card"
@@ -370,6 +379,7 @@
         <van-cell-group inset>
           <van-field v-model="editForm.title" label="标题" placeholder="请输入标题" />
           <van-field v-model="editForm.author" label="作者" placeholder="请输入作者" />
+          <van-field v-model="editForm.author_alias" label="作者别名" placeholder="没有可留空" />
           <van-field 
             v-model="editForm.desc" 
             label="简介" 
@@ -442,6 +452,8 @@
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
+import SegmentTabs from '@/components/common/SegmentTabs.vue'
+import { useSegmentedList } from '@/composables/useSegmentedList'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useComicStore, useTagStore, useListStore, useRuntimeStore } from '@/stores'
@@ -516,6 +528,7 @@ const thirdPartyError = ref('')
 const editForm = ref({
   title: '',
   author: '',
+  author_alias: '',
   desc: ''
 })
 
@@ -673,7 +686,7 @@ const heroStats = computed(() => {
   return stats
 })
 
-// 软引用漫画的文件在原位置，data 目录里统计为 0；详情接口会单独返回原位置的真实大小
+// 引用导入的漫画文件在原位置，data 目录里统计为 0；详情接口会单独返回原位置的真实大小
 const isSoftRefStorage = computed(() => Boolean(
   comic.value?.storage_is_soft_ref || comic.value?.storage_mode === 'soft_ref' || comic.value?.storage_size_scope === 'external'
 ))
@@ -700,7 +713,7 @@ const memberLists = computed(() => {
 
 const storageModeLabel = computed(() => {
   if (!comic.value) return ''
-  if (isSoftRefStorage.value) return '软引用（文件保留在原位置）'
+  if (isSoftRefStorage.value) return '引用（文件保留在原位置）'
   if (comic.value.source === 'preview') return '预览缓存'
   return '库内存储'
 })
@@ -801,6 +814,16 @@ const chapterCards = computed(() => {
   })
 })
 
+// 章节太多时按 20 个一段分页，默认停在正在读的那一段
+const {
+  segments: chapterSegments,
+  activeSegment: chapterSegment,
+  pagedItems: pagedChapterCards
+} = useSegmentedList(chapterCards, {
+  pageSize: 20,
+  activeIndex: () => chapterCards.value.findIndex(chapter => chapter.isCurrent)
+})
+
 // 方法
 function getImageUrl(comicId, pageNum) {
   return buildImageUrl(comicId, pageNum)
@@ -824,6 +847,7 @@ async function fetchComicDetail() {
       editForm.value = {
         title: detail.title,
         author: detail.author || '',
+        author_alias: detail.author_alias || '',
         desc: detail.desc || ''
       }
       await checkSubscriptionStatus()
@@ -1023,6 +1047,7 @@ function openEdit() {
   editForm.value = {
     title: comic.value.title || '',
     author: comic.value.author || '',
+    author_alias: comic.value.author_alias || '',
     desc: comic.value.desc || ''
   }
   showEditPopup.value = true
@@ -1119,6 +1144,7 @@ async function refreshLocalMetadata() {
     editForm.value = {
       title: response.data?.title || '',
       author: response.data?.author || '',
+      author_alias: response.data?.author_alias || '',
       desc: response.data?.desc || ''
     }
     await fetchAllTags()
@@ -1224,6 +1250,7 @@ async function saveEdit() {
     if (response.code === 200) {
       comic.value.title = editForm.value.title
       comic.value.author = editForm.value.author
+      comic.value.author_alias = editForm.value.author_alias
       comic.value.desc = editForm.value.desc
       showEditPopup.value = false
       showSuccessToast('保存成功')
@@ -1652,6 +1679,15 @@ html[data-theme='dark'] .hero-backdrop {
   flex-shrink: 0;
 }
 
+.author-alias {
+  max-width: 50%;
+  overflow: hidden;
+  color: var(--text-secondary, #888);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .author-name {
   overflow: hidden;
   font-size: 14px;
@@ -2007,6 +2043,10 @@ html[data-theme='dark'] .hero-backdrop {
 }
 
 /* ---------- 章节 ---------- */
+.chapter-segments {
+  margin-bottom: 10px;
+}
+
 .chapter-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -2221,6 +2261,24 @@ html[data-theme='dark'] .hero-backdrop {
   display: flex;
   flex-direction: column;
   height: 100%;
+}
+
+/* 编辑弹窗内容比弹窗高时整体滚动，标题栏固定，不让表单被压扁裁掉 */
+.edit-popup {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.edit-popup > * {
+  flex-shrink: 0;
+}
+
+.edit-popup > .van-nav-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--van-popup-background, var(--surface-1, #fff));
 }
 
 .list-count {

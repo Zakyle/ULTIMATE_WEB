@@ -38,6 +38,7 @@ from core.constants import COMIC_DIR, LOCAL_PICTURES_DIR, JSON_FILE, RECOMMENDAT
 from core.host_platform_fallback import infer_existing_host_comic_dir
 from core.utils import get_current_time, get_preview_pages, normalize_total_page
 from core.enums import ContentType
+from core.name_parsing import split_author_alias, strip_tag_order_prefix
 from application.tag_content_type_guard import validate_tag_ids_for_content_type
 from protocol.gateway import get_protocol_gateway
 from protocol.platform_meta import (
@@ -442,7 +443,7 @@ class ComicAppService:
             detail["source"] = "local"
             detail["storage_path"] = storage_path
             detail["storage_path_kind"] = storage_path_kind or str(detail.get("storage_path_kind", "")).strip()
-            # 软引用 / 外部来源的文件不在 data 目录里，存储统计记为 0；详情页单独统计原位置的真实大小
+            # 引用导入 / 外部来源的文件不在 data 目录里，存储统计记为 0；详情页单独统计原位置的真实大小
             if storage_path and (detail.get("storage_is_soft_ref") or detail.get("storage_size_scope") == "external"):
                 try:
                     source_usage = get_source_path_usage(storage_path)
@@ -2394,6 +2395,69 @@ class ComicAppService:
             error_logger.error(f"Organize database v2 failed: {e}")
             return ServiceResult.error("数据库整理失败")
 
+    def organize_normalize_names(self, tag_service=None) -> ServiceResult:
+        """把旧数据整理成导入时的规则：作者「[名字 (别名)]」拆出名字和别名；漫画标签去掉「1. 」序号。
+
+        标签去掉序号后和已有标签同名时合并（漫画 / 预览库里引用的标签 id 一起迁移）。
+        """
+        try:
+            stats = {
+                "authors_updated": 0,
+                "aliases_added": 0,
+                "tags_renamed": 0,
+                "tags_merged": 0,
+                "tag_failures": 0,
+            }
+
+            planned: Dict[str, Tuple[str, str]] = {}
+            for comic in self._comic_repo.get_all():
+                raw_author = str(comic.author or "")
+                name, alias = split_author_alias(raw_author)
+                if not name or name == raw_author.strip():
+                    continue
+                planned[str(comic.id)] = (name, alias)
+
+            if planned:
+                def apply_author(comic) -> bool:
+                    name, alias = planned[str(comic.id)]
+                    comic.author = name
+                    if alias and not str(getattr(comic, "author_alias", "") or "").strip():
+                        comic.author_alias = alias
+                        stats["aliases_added"] += 1
+                    return True
+
+                stats["authors_updated"] = int(self._comic_repo.update_many_by_ids(list(planned), apply_author) or 0)
+
+            if tag_service is None:
+                from application.tag_app_service import TagAppService
+
+                tag_service = TagAppService(tag_repo=self._tag_repo, comic_repo=self._comic_repo)
+            numbered_tags = [
+                tag for tag in self._tag_repo.get_all()
+                if tag.content_type == ContentType.COMIC and strip_tag_order_prefix(tag.name) != str(tag.name or "").strip()
+            ]
+            for tag in numbered_tags:
+                result = tag_service.update_tag(tag.id, strip_tag_order_prefix(tag.name))
+                if not result.success:
+                    stats["tag_failures"] += 1
+                elif (result.data or {}).get("merged"):
+                    stats["tags_merged"] += 1
+                else:
+                    stats["tags_renamed"] += 1
+
+            summary = (
+                f"整理完成：作者名 {stats['authors_updated']} 本（新提取别名 {stats['aliases_added']} 个），"
+                f"标签改名 {stats['tags_renamed']} 个、合并 {stats['tags_merged']} 个"
+            )
+            if stats["tag_failures"]:
+                summary += f"，失败 {stats['tag_failures']} 个"
+            stats["summary"] = summary
+            app_logger.info(summary)
+            return ServiceResult.ok(stats, summary)
+        except Exception as e:
+            error_logger.error(f"Organize normalize names failed: {e}")
+            return ServiceResult.error("整理作者名和标签失败")
+
     def organize_refresh_persisted_metadata(self) -> ServiceResult:
         try:
             from infrastructure.persistence.repositories import RecommendationJsonRepository
@@ -2446,7 +2510,7 @@ class ComicAppService:
                     )
 
             summary = (
-                f"漫画新版元数据补全完成：本地库更新 {home_stats['updated_records']} 条，"
+                f"修复存储信息完成（漫画）：本地库更新 {home_stats['updated_records']} 条，"
                 f"预览库更新 {recommendation_stats['updated_records']} 条"
             )
             return ServiceResult.ok(

@@ -14,53 +14,103 @@
       @click="$emit('click', item)"
     >
       <template v-if="!isListMode">
-        <div class="media-cover" :class="{ 'is-loaded': isCoverLoaded(item) }" :style="getCoverStyle(item)">
+        <div
+          class="media-cover"
+          :class="{ 'is-loaded': isCoverLoaded(item) || !hasCover(item), 'is-poster': isPosterCover(item) }"
+          :style="getGridCoverStyle(item)"
+        >
           <van-image
-            :src="getCoverUrl(item)"
+            v-if="hasCover(item)"
+            :src="getGridCoverUrl(item)"
             :fit="resolveCoverFit(item)"
+            :position="getCoverPosition(item)"
             class="cover-image"
             :show-loading="false"
             :lazy-load="shouldLazyLoadCover(renderStartIndex + index)"
             @load="markCoverLoaded(item)"
-            @error="markCoverLoaded(item)"
+            @error="markCoverFailed(item)"
           />
+          <div v-else class="cover-placeholder" aria-hidden="true">
+            <template v-if="splitCode(item)">
+              <span class="cover-placeholder__prefix">{{ splitCode(item).prefix }}</span>
+              <span class="cover-placeholder__number">{{ splitCode(item).number }}</span>
+            </template>
+            <AppIcon v-else class="cover-placeholder__icon" :name="isVideoItem(item) ? 'play' : 'book'" :size="34" :stroke-width="1.6" />
+            <span class="cover-placeholder__hint">暂无封面</span>
+          </div>
           <div class="cover-scrim" aria-hidden="true" />
 
-          <div v-if="shouldRenderPlatformBadge(item)" class="media-platform">{{ getPlatformBadgeLabel(item) }}</div>
-          <div v-if="item.score" class="media-score score-badge">{{ formatScore(item.score) }}</div>
-          <div v-if="item.code" class="media-code">{{ item.code }}</div>
-
           <button
-            v-if="!isVideoItem(item) && !selectable"
+            v-if="isVideoItem(item) && item.code"
             type="button"
-            class="read-now-btn"
-            :aria-label="hasProgress(item) ? '继续阅读' : '开始阅读'"
-            @click.stop="$emit('direct-read', item)"
-          >
-            <AppIcon name="play" :size="12" />
-            <span>{{ hasProgress(item) ? '继续' : '阅读' }}</span>
-          </button>
+            class="media-code"
+            title="复制番号"
+            @click.stop="copyCode(item)"
+          >{{ item.code }}</button>
+          <div v-else-if="shouldRenderPlatformBadge(item)" class="media-platform">{{ getPlatformBadgeLabel(item) }}</div>
 
-          <button
-            v-if="isVideoItem(item) && !selectable"
-            type="button"
-            class="play-btn"
-            aria-label="播放"
-            @click.stop="$emit('play', item)"
-          >
-            <AppIcon name="play" :size="20" />
-          </button>
+          <div v-if="getNameBadges(item).length" class="cover-badges">
+            <span
+              v-for="badge in getNameBadges(item)"
+              :key="badge"
+              class="cover-badge"
+              :class="badge === '无码' ? 'is-uncensored' : 'is-ltx'"
+              :title="`本地文件名标记：${badge}`"
+            >{{ badge }}</span>
+          </div>
 
-          <button
-            v-if="showFavorite && !selectable"
-            type="button"
-            class="favorite-btn"
-            :class="{ active: isFavorited(item) }"
-            :aria-label="isFavorited(item) ? '取消收藏' : '收藏'"
-            @click.stop="$emit('toggle-favorite', item)"
-          >
-            <van-icon :name="isFavorited(item) ? 'star' : 'star-o'" />
-          </button>
+          <div v-if="getCompositeScore(item) || (item.score && !isVideoItem(item))" class="cover-scores">
+            <!-- 视频封面只放综合评分，自评不上封面；漫画没有综合评分，仍显示评分 -->
+            <div
+              v-if="item.score && !isVideoItem(item)"
+              class="media-score is-own"
+              :title="`评分 ${formatScore(item.score)}`"
+            >
+              <span class="media-score__star">★</span>{{ formatScore(item.score) }}
+            </div>
+            <div
+              v-if="getCompositeScore(item)"
+              class="media-score is-composite"
+              :title="compositeScoreTitle(item)"
+            >
+              <span class="media-score__label">综合</span>
+              <span class="media-score__star">★</span>{{ getCompositeScore(item).score.toFixed(2) }}
+            </div>
+          </div>
+
+          <div v-if="!selectable" class="cover-tools">
+            <button
+              v-if="showFavorite"
+              type="button"
+              class="cover-tool favorite-btn"
+              :class="{ active: isFavorited(item) }"
+              :title="isFavorited(item) ? '取消收藏' : '收藏'"
+              :aria-label="isFavorited(item) ? '取消收藏' : '收藏'"
+              @click.stop="$emit('toggle-favorite', item)"
+            >
+              <van-icon :name="isFavorited(item) ? 'star' : 'star-o'" />
+            </button>
+            <button
+              v-if="isVideoItem(item)"
+              type="button"
+              class="cover-tool play-btn"
+              title="播放"
+              aria-label="播放"
+              @click.stop="$emit('play', item)"
+            >
+              <AppIcon name="play" :size="14" />
+            </button>
+            <button
+              v-else
+              type="button"
+              class="cover-tool read-now-btn"
+              :title="hasProgress(item) ? '继续阅读' : '开始阅读'"
+              :aria-label="hasProgress(item) ? '继续阅读' : '开始阅读'"
+              @click.stop="$emit('direct-read', item)"
+            >
+              <AppIcon name="play" :size="14" />
+            </button>
+          </div>
 
           <div v-if="showProgress && progressPercent(item) > 0" class="media-progress" aria-hidden="true">
             <div class="media-progress__bar" :style="{ width: `${progressPercent(item)}%` }" />
@@ -75,9 +125,97 @@
 
         <div class="media-info">
           <div class="media-title" :title="item.title">{{ item.title }}</div>
+
+          <div class="media-who">
+            <div class="media-people">
+              <template v-if="getPeople(item).names.length">
+                <button
+                  v-for="name in getPeople(item).names"
+                  :key="name"
+                  type="button"
+                  class="person-chip"
+                  :class="{ 'is-static': !personFilter || selectable }"
+                  :title="personChipTitle(item, name)"
+                  @click.stop="onPersonClick('author', name)"
+                >{{ name }}</button>
+              </template>
+              <span v-else class="media-muted">{{ isVideoItem(item) ? '未知演员' : '未知作者' }}</span>
+            </div>
+            <span v-if="getPeople(item).more > 0" class="person-more" :title="getPeople(item).all.join('、')">+{{ getPeople(item).more }}</span>
+            <span v-if="addedTimeText(item)" class="media-added" :title="`入库时间 ${item.create_time}`">
+              <AppIcon name="clock" :size="11" :stroke-width="2.2" />{{ addedTimeText(item) }}
+            </span>
+          </div>
+
           <div class="media-subline">
-            <span v-if="displaySubtitle(item)" class="media-subtitle">{{ displaySubtitle(item) }}</span>
-            <span v-if="displayMetaText(item)" class="media-meta">{{ displayMetaText(item) }}</span>
+            <template v-if="isVideoItem(item)">
+              <span v-if="item.date" class="media-date">{{ item.date }}</span>
+              <span v-if="item.date && item.creator" class="media-dot">·</span>
+              <button
+                v-if="item.creator"
+                type="button"
+                class="media-maker"
+                :class="{ 'is-static': !personFilter || selectable }"
+                :title="personFilter ? `只看 ${item.creator} 的作品` : item.creator"
+                @click.stop="onPersonClick('maker', item.creator)"
+              >{{ item.creator }}</button>
+              <span v-if="!item.date && !item.creator" class="media-muted">暂无发行信息</span>
+            </template>
+            <template v-else>
+              <span class="media-date">{{ comicPagesText(item) }}</span>
+              <template v-if="comicProgressText(item)">
+                <span class="media-dot">·</span>
+                <span class="media-progress-text">{{ comicProgressText(item) }}</span>
+              </template>
+            </template>
+            <a
+              v-if="getSourcePageUrl(item)"
+              class="media-source-link"
+              :href="getSourcePageUrl(item)"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="打开JavDB详情"
+              aria-label="打开JavDB详情"
+              @click.stop
+            >
+              <AppIcon name="external" :size="13" :stroke-width="2.2" />
+            </a>
+          </div>
+
+          <div v-if="showCardActions" class="media-actions">
+            <template v-if="isVideoItem(item)">
+              <button
+                type="button"
+                class="card-action"
+                :disabled="selectable || !getBestMagnet(item)"
+                :title="getBestMagnet(item) ? '复制磁力链接（优先中文字幕、高清、体积大的）' : '暂无磁力链接'"
+                @click.stop="copyMagnet(getBestMagnet(item))"
+              >
+                <AppIcon name="copy" :size="12" :stroke-width="2.2" />
+                <span class="card-action__label">{{ magnetButtonLabel(item) }}</span>
+              </button>
+              <button
+                type="button"
+                class="card-action is-primary"
+                :disabled="selectable || !getBestMagnet(item) || magnetSendingKey === item.id"
+                title="添加到下载"
+                @click.stop="sendToDownloader(getBestMagnet(item), { code: item.code, key: item.id })"
+              >
+                <van-loading v-if="magnetSendingKey === item.id" size="12" color="currentColor" />
+                <AppIcon v-else name="download" :size="13" :stroke-width="2.2" />
+                <span class="card-action__label">下载</span>
+              </button>
+            </template>
+            <button
+              v-else
+              type="button"
+              class="card-action is-primary is-wide"
+              :disabled="selectable"
+              @click.stop="$emit('direct-read', item)"
+            >
+              <AppIcon name="play" :size="11" />
+              <span class="card-action__label">{{ hasProgress(item) ? `继续阅读 ${item.current_page}/${item.total_page}` : '开始阅读' }}</span>
+            </button>
           </div>
         </div>
       </template>
@@ -119,12 +257,28 @@
         </div>
       </template>
     </div>
+
+    <van-action-sheet
+      v-model:show="showEnginePicker"
+      :actions="enginePickerActions"
+      cancel-text="取消"
+      title="选择下载引擎"
+      teleport="body"
+      @select="onEngineSelect"
+    />
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { showFailToast, showSuccessToast } from 'vant'
 import { useDevice } from '@/composables/useDevice'
+import {
+  formatMagnetSize,
+  pickBestMagnet,
+  useMagnetDownload
+} from '@/composables/useMagnetDownload'
+import { copyTextToClipboard } from '@/runtime/browser'
 import { useModeStore } from '@/stores'
 import AppIcon from '@/components/common/AppIcon.vue'
 import {
@@ -176,10 +330,23 @@ const props = defineProps({
   virtualThreshold: {
     type: Number,
     default: 80
+  },
+  // 卡片上的演员 / 作者 / 片商可点击筛选（触发 filter 事件，由页面决定怎么筛）
+  personFilter: {
+    type: Boolean,
+    default: false
   }
 })
 
-const emit = defineEmits(['click', 'toggle-favorite', 'select', 'play', 'direct-read'])
+const emit = defineEmits(['click', 'toggle-favorite', 'select', 'play', 'direct-read', 'filter'])
+const {
+  sendingKey: magnetSendingKey,
+  showEnginePicker,
+  enginePickerActions,
+  copyMagnet,
+  sendToDownloader,
+  onEngineSelect
+} = useMagnetDownload()
 const { isMobile, isDesktop } = useDevice()
 
 // 已加载完成的封面（用于淡入 + 去掉流光占位）
@@ -203,6 +370,206 @@ function isCoverLoaded(item) {
 function markCoverLoaded(item) {
   if (loadedCoverKeys.size > 2000) loadedCoverKeys.clear()
   loadedCoverKeys.add(coverKey(item))
+}
+
+// 封面加载失败的卡片改成番号 / 标题占位，而不是一块空白
+const failedCoverKeys = reactive(new Set())
+
+function markCoverFailed(item) {
+  if (failedCoverKeys.size > 2000) failedCoverKeys.clear()
+  failedCoverKeys.add(coverKey(item))
+}
+
+function hasCover(item) {
+  return Boolean(getCoverUrl(item)) && !failedCoverKeys.has(coverKey(item))
+}
+
+// ---------- 网格卡片：竖版海报 ----------
+// 视频统一用 7:10 竖版海报框。DMM / JavDB 的封面是横版「封底 + 书脊 + 封面」拼图，
+// 右半边才是正面封面，所以横版封面 + 有番号时裁右侧；其余（本地截帧等）居中裁。
+const POSTER_ASPECT_RATIO = '7 / 10'
+const POSTER_THUMBNAIL_WIDTH = 640
+
+function parseAspectRatio(value) {
+  const match = String(value || '').match(/^\s*([\d.]+)\s*\/\s*([\d.]+)\s*$/)
+  if (!match) return 0
+  const width = Number(match[1])
+  const height = Number(match[2])
+  return width > 0 && height > 0 ? width / height : 0
+}
+
+function sourceCoverRatio(item) {
+  const ratio = parseAspectRatio(item?.display?.cover?.aspect_ratio)
+  if (ratio) return ratio
+  return isVideoItem(item) ? 16 / 9 : 0
+}
+
+function isPosterCover(item) {
+  return isVideoItem(item)
+}
+
+function isJacketCover(item) {
+  return isVideoItem(item) && Boolean(String(item?.code || '').trim()) && sourceCoverRatio(item) > 1.2
+}
+
+function getCoverPosition(item) {
+  return isJacketCover(item) ? 'right' : 'center'
+}
+
+function getGridCoverStyle(item) {
+  if (!isPosterCover(item)) return getCoverStyle(item)
+  return {
+    '--media-cover-aspect-ratio': POSTER_ASPECT_RATIO,
+    '--media-cover-aspect-ratio-mobile': POSTER_ASPECT_RATIO
+  }
+}
+
+// 横版封面只显示右半边，360 宽的缩略图放大后会糊，换更宽的一档
+function getGridCoverUrl(item) {
+  const url = getCoverUrl(item)
+  if (!isJacketCover(item) || !item?.cover_thumbnail_url) return url
+  return url.replace(/([?&]w=)\d+/, (_, key) => `${key}${POSTER_THUMBNAIL_WIDTH}`)
+}
+
+function splitCode(item) {
+  const code = String(item?.code || '').trim()
+  if (!code) return null
+  const match = code.match(/^(.*?)[-_ ]?(\d+)$/)
+  if (!match || !match[1]) return { prefix: code, number: '' }
+  return { prefix: match[1].replace(/[-_ ]+$/, ''), number: match[2] }
+}
+
+async function copyCode(item) {
+  const code = String(item?.code || '').trim()
+  if (!code) return
+  try {
+    await copyTextToClipboard(code)
+    showSuccessToast(`已复制 ${code}`)
+  } catch (error) {
+    showFailToast('复制失败')
+  }
+}
+
+// ---------- 网格卡片：正文 ----------
+const MAX_PEOPLE = 2
+
+function getPeople(item) {
+  let names = []
+  if (isVideoItem(item)) {
+    names = Array.isArray(item?.actors) ? item.actors : []
+    if (!names.length && item?.actor) names = [item.actor]
+  } else {
+    names = [item?.author || item?.creator || '']
+  }
+  const cleaned = [...new Set(names.map(name => String(name || '').trim()).filter(Boolean))]
+  return { names: cleaned.slice(0, MAX_PEOPLE), more: Math.max(0, cleaned.length - MAX_PEOPLE), all: cleaned }
+}
+
+function personChipTitle(item, name) {
+  const alias = !isVideoItem(item) ? String(item?.author_alias || '').trim() : ''
+  const label = alias ? `${name}（别名 ${alias}）` : name
+  return props.personFilter ? `只看 ${label} 的作品` : label
+}
+
+function onPersonClick(field, value) {
+  const name = String(value || '').trim()
+  if (!props.personFilter || props.selectable || !name) return
+  emit('filter', { field, value: name })
+}
+
+// 入库时间：一周内显示相对时间（3分钟 / 5小时 / 2天），更早显示日期
+function addedTimeText(item) {
+  const raw = String(item?.create_time || '').trim()
+  if (!raw) return ''
+  const time = new Date(raw)
+  if (Number.isNaN(time.getTime())) return ''
+  const diff = Date.now() - time.getTime()
+  const minute = 60 * 1000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (diff < minute) return '刚刚'
+  if (diff < hour) return `${Math.floor(diff / minute)}分钟`
+  if (diff < day) return `${Math.floor(diff / hour)}小时`
+  if (diff < 7 * day) return `${Math.floor(diff / day)}天`
+  const sameYear = time.getFullYear() === new Date().getFullYear()
+  const pad = (value) => String(value).padStart(2, '0')
+  const monthDay = `${pad(time.getMonth() + 1)}-${pad(time.getDate())}`
+  return sameYear ? monthDay : `${time.getFullYear()}-${monthDay}`
+}
+
+function comicPagesText(item) {
+  const total = Number(item?.total_page) || 0
+  return total > 0 ? `${total} 页` : '页数未知'
+}
+
+function comicProgressText(item) {
+  const current = Number(item?.current_page) || 0
+  const total = Number(item?.total_page) || 0
+  if (current <= 1 || total <= 0) return ''
+  if (current >= total) return '已读完'
+  return `读到 ${current}`
+}
+
+// 列表接口给的是后端挑好的 card_magnet；详情类数据带完整 magnets 时前端自己挑
+function getBestMagnet(item) {
+  if (!isVideoItem(item)) return null
+  if (item?.card_magnet?.magnet) return item.card_magnet
+  return pickBestMagnet(item?.magnets)
+}
+
+// 卡片上的 JavDB 跳转：拿过详情的用记下的详情页；JAVDB 前缀 ID 按 /v/{id} 拼；
+// 本地导入只有番号的，退回到 JavDB 番号搜索
+const JAVDB_ORIGIN = 'https://javdb.com'
+
+function getSourcePageUrl(item) {
+  if (!isVideoItem(item)) return ''
+  const stored = String(item?.source_page_url || '').trim()
+  if (/^https?:\/\//i.test(stored)) return stored
+  const idMatch = String(item?.id || '').match(/^JAVDB(.+)$/i)
+  if (idMatch) return `${JAVDB_ORIGIN}/v/${encodeURIComponent(idMatch[1])}`
+  const code = String(item?.code || '').trim()
+  return code ? `${JAVDB_ORIGIN}/search?q=${encodeURIComponent(code)}&f=all` : ''
+}
+
+// 本地文件名里的 [AI去码&LTX] / [无码] 标记，后端识别好放在 name_badges 里
+function getNameBadges(item) {
+  return isVideoItem(item) && Array.isArray(item?.name_badges) ? item.name_badges : []
+}
+
+// 综合评分由后端按「JavDB 评分（贝叶斯修正）+ 我的点开次数 + 观看时长」算好，见 application/composite_score.py
+function getCompositeScore(item) {
+  const composite = isVideoItem(item) ? item?.composite_score : null
+  return composite && Number.isFinite(Number(composite.score)) ? composite : null
+}
+
+function formatWatchDuration(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  if (total < 60) return `${total} 秒`
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分钟` : `${hours} 小时`
+}
+
+function compositeScoreTitle(item) {
+  const composite = getCompositeScore(item)
+  if (!composite) return ''
+  const lines = [`综合评分 ${Number(composite.score).toFixed(2)} / 5`]
+  if (composite.source_rating) {
+    const votes = composite.source_rating_count ? `，${composite.source_rating_count} 人评价` : ''
+    lines.push(`JavDB ${Number(composite.source_rating).toFixed(2)}${votes}（按人数修正后 ${Number(composite.source_adjusted).toFixed(2)}）`)
+  } else {
+    lines.push('暂无 JavDB 评分，按 3.0 计')
+  }
+  lines.push(`点开 ${composite.view_count || 0} 次 · 观看 ${formatWatchDuration(composite.watch_seconds)}`)
+  return lines.join('\n')
+}
+
+function magnetButtonLabel(item) {
+  const magnet = getBestMagnet(item)
+  if (!magnet) return '暂无磁力'
+  const size = formatMagnetSize(magnet)
+  return size ? `磁力 · ${size}` : '复制磁力'
 }
 
 function hasProgress(item) {
@@ -271,9 +638,10 @@ const estimatedRowHeight = computed(() => {
   const config = isMobile.value ? getMobileGridConfig() : getDesktopGridConfig()
   const usableWidth = Math.max(1, gridWidth.value - config.padding * 2 - config.gap * Math.max(0, columns - 1))
   const cardWidth = Math.max(80, usableWidth / columns)
-  const coverHeight = cardWidth * 1.5
+  // 卡片有 1px 边框；视频是 7:10 竖版海报，漫画默认 2:3
+  const coverHeight = (cardWidth - 2) * (props.contentType === 'video' ? 10 / 7 : 1.5)
   const infoHeight = getInfoHeight()
-  return Math.ceil(coverHeight + infoHeight + (config.rowGap ?? config.gap))
+  return Math.ceil(coverHeight + infoHeight + 2 + (config.rowGap ?? config.gap))
 })
 
 const virtualWindow = computed(() => {
@@ -382,12 +750,19 @@ function displaySubtitle(item) {
   return item.author || item.creator || item.actor || ''
 }
 
+// 桌面 大/中 与 手机 大 图模式下显示底部操作按钮；小图只留标题、人名和信息行
+const showCardActions = computed(() => {
+  if (isListMode.value) return false
+  if (isMobile.value) return resolvedViewMode.value === 'large'
+  return resolvedViewMode.value !== 'small'
+})
+
 // 与样式中 .media-info 的固定高度保持一致，虚拟滚动据此估算行高
 function getInfoHeight() {
   if (isMobile.value) {
-    return resolvedViewMode.value === 'large' ? 62 : 52
+    return resolvedViewMode.value === 'large' ? 132 : 64
   }
-  return resolvedViewMode.value === 'small' ? 56 : 68
+  return resolvedViewMode.value === 'small' ? 94 : 146
 }
 
 function displayMetaText(item) {
@@ -412,19 +787,19 @@ function displayMeta(item) {
 
 function getDesktopGridConfig() {
   if (resolvedViewMode.value === 'small') {
-    return { minWidth: 128, gap: 12, rowGap: 18, padding: 12 }
+    return { minWidth: 136, gap: 10, rowGap: 12, padding: 12 }
   }
   if (resolvedViewMode.value === 'medium') {
-    return { minWidth: 156, gap: 16, rowGap: 24, padding: 16 }
+    return { minWidth: 172, gap: 14, rowGap: 16, padding: 16 }
   }
-  return { minWidth: 196, gap: 20, rowGap: 28, padding: 16 }
+  return { minWidth: 208, gap: 16, rowGap: 18, padding: 16 }
 }
 
 function getMobileGridConfig() {
   if (resolvedViewMode.value === 'large') {
-    return { minWidth: 0, gap: 10, rowGap: 18, padding: 12 }
+    return { minWidth: 0, gap: 10, rowGap: 12, padding: 12 }
   }
-  return { minWidth: 0, gap: 8, rowGap: 14, padding: 12 }
+  return { minWidth: 0, gap: 8, rowGap: 10, padding: 12 }
 }
 
 function updateViewportState() {
@@ -478,7 +853,7 @@ watch(
 <style scoped>
 .media-grid {
   display: grid;
-  gap: 22px 16px;
+  gap: 16px 14px;
   padding: 12px;
 }
 
@@ -501,20 +876,20 @@ watch(
 }
 
 .grid-desktop.mode-large {
-  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
-  gap: 28px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
+  gap: 18px 16px;
   padding: 16px;
 }
 
 .grid-desktop.mode-medium {
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-  gap: 24px 16px;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: 16px 14px;
   padding: 16px;
 }
 
 .grid-desktop.mode-small {
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-  gap: 18px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px 10px;
   padding: 12px;
 }
 
@@ -533,18 +908,30 @@ watch(
   -webkit-touch-callout: none;
 }
 
+/* 网格卡片：封面 + 信息区一体的面板 */
+.media-card:not(.list-mode-card) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: var(--surface-3);
+  box-shadow: var(--shadow-xs);
+  isolation: isolate;
+  transition:
+    transform 320ms var(--ease-out),
+    box-shadow 320ms var(--ease-out),
+    border-color var(--motion-base) var(--ease-standard);
+}
+
 .media-cover {
   position: relative;
+  flex-shrink: 0;
   overflow: hidden;
   aspect-ratio: var(--media-cover-aspect-ratio, 2 / 3);
-  border-radius: 12px;
   background: var(--surface-sunken);
-  box-shadow: var(--shadow-sm);
   isolation: isolate;
   transform: translateZ(0);
-  transition:
-    transform 420ms var(--ease-out),
-    box-shadow 420ms var(--ease-out);
 }
 
 /* 封面加载前的流光占位 */
@@ -564,21 +951,6 @@ html[data-theme='dark'] .media-cover::before {
 
 .media-cover.is-loaded::before {
   display: none;
-}
-
-/* 封面内描边，让浅色封面在浅色背景上也有清晰边界 */
-.media-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
-  pointer-events: none;
-}
-
-html[data-theme='dark'] .media-cover::after {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 @keyframes coverShimmer {
@@ -608,11 +980,61 @@ html[data-theme='dark'] .media-cover::after {
   background: var(--surface-sunken);
 }
 
+/* 没有封面：大号番号 / 标题占位 */
+.cover-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 12px;
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgb(var(--brand-rgb) / 0.14), transparent 70%),
+    var(--surface-sunken);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.cover-placeholder__prefix {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cover-placeholder__number {
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.cover-placeholder__icon {
+  color: var(--text-tertiary);
+  opacity: 0.8;
+}
+
+.cover-placeholder__hint {
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
 .cover-scrim {
   position: absolute;
-  inset: 45% 0 0;
+  inset: 0;
   z-index: 2;
-  background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.55) 100%);
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, transparent 26%),
+    linear-gradient(0deg, rgba(0, 0, 0, 0.42) 0%, transparent 30%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 320ms var(--ease-standard);
@@ -622,15 +1044,19 @@ html[data-theme='dark'] .media-cover::after {
 .media-platform,
 .media-code {
   position: absolute;
+  top: 8px;
+  left: 8px;
   z-index: 4;
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - 52px);
   overflow: hidden;
   padding: 2px 7px;
+  border: 0;
   border-radius: 6px;
-  background: rgba(10, 10, 14, 0.58);
-  color: rgba(255, 255, 255, 0.95);
+  background: rgba(10, 10, 14, 0.62);
+  color: rgba(255, 255, 255, 0.96);
+  font: inherit;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: 0.01em;
   line-height: 16px;
   text-overflow: ellipsis;
@@ -639,25 +1065,92 @@ html[data-theme='dark'] .media-cover::after {
   -webkit-backdrop-filter: blur(8px);
 }
 
-.media-platform {
-  top: 8px;
-  left: 8px;
-  max-width: calc(100% - 64px);
-}
-
 .media-code {
-  left: 8px;
-  bottom: 8px;
   font-family: var(--font-mono);
-  font-size: 10px;
-  transition: opacity 240ms var(--ease-standard);
+  font-size: 11px;
+  cursor: copy;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-.media-score {
+.media-code:hover {
+  background: var(--brand-600);
+}
+
+.cover-badges {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  left: 8px;
+  bottom: 9px;
   z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: calc(55% - 8px);
+  pointer-events: none;
+}
+
+.cover-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.cover-badge.is-ltx {
+  background: rgba(124, 58, 237, 0.92);
+}
+
+.cover-badge.is-uncensored {
+  background: rgba(220, 38, 38, 0.92);
+}
+
+.cover-scores {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  pointer-events: none;
+}
+
+.media-cover .media-score {
+  position: static;
+  gap: 3px;
+  height: 20px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 7px;
+  overflow: hidden;
+  background: rgba(10, 10, 14, 0.62);
+  box-shadow: none;
+  color: #fff;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.media-score__label {
+  margin-right: 1px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.media-score__star {
+  color: #ffc53d;
+  font-size: 11px;
 }
 
 /* ---------- 进度条 ---------- */
@@ -678,176 +1171,72 @@ html[data-theme='dark'] .media-cover::after {
   box-shadow: 0 0 8px rgb(var(--brand-rgb) / 0.6);
 }
 
-/* ---------- 悬停操作 ---------- */
-.read-now-btn,
-.favorite-btn,
-.play-btn {
+/* ---------- 悬停工具列（封面右上） ---------- */
+.cover-tools {
   position: absolute;
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  color: #fff;
-  font: inherit;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.read-now-btn {
-  left: 8px;
-  bottom: 10px;
-  gap: 5px;
-  height: 28px;
-  padding: 0 11px 0 9px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  color: #111;
-  font-size: 12px;
-  font-weight: 650;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
-  opacity: 0;
-  transform: translateY(6px);
-  transition:
-    opacity 240ms var(--ease-standard),
-    transform 320ms var(--ease-out),
-    background-color var(--motion-fast) var(--ease-standard);
-}
-
-.read-now-btn:hover {
-  background: #fff;
-}
-
-.read-now-btn:active {
-  transform: scale(0.95);
-}
-
-.favorite-btn {
+  top: 8px;
   right: 8px;
-  bottom: 8px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cover-tool {
+  display: grid;
+  place-items: center;
   width: 30px;
   height: 30px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: rgba(10, 10, 14, 0.5);
+  background: rgba(10, 10, 14, 0.58);
+  color: #fff;
+  font: inherit;
   font-size: 15px;
+  cursor: pointer;
   opacity: 0;
-  transform: scale(0.85);
+  transform: translateX(6px);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  -webkit-tap-highlight-color: transparent;
   transition:
-    opacity 240ms var(--ease-standard),
-    transform 320ms var(--ease-spring),
+    opacity 220ms var(--ease-standard),
+    transform 300ms var(--ease-out),
     background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cover-tool:nth-child(2) {
+  transition-delay: 30ms;
+}
+
+.cover-tool:hover {
+  background: var(--brand-600);
+}
+
+.cover-tool:active {
+  transform: scale(0.9);
+}
+
+.cover-tool.play-btn,
+.cover-tool.read-now-btn {
+  padding-left: 2px;
 }
 
 .favorite-btn.active {
   opacity: 1;
-  transform: scale(1);
+  transform: none;
   color: #ffb020;
 }
 
-.favorite-btn:hover {
-  background: rgba(10, 10, 14, 0.72);
-}
-
-.favorite-btn:active {
-  transform: scale(0.88);
-}
-
-.play-btn {
-  top: 50%;
-  left: 50%;
-  width: 46px;
-  height: 46px;
-  padding-left: 3px;
-  border-radius: 50%;
-  background: rgba(10, 10, 14, 0.45);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
-  transform: translate(-50%, -50%) scale(0.92);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  transition:
-    transform 360ms var(--ease-spring),
-    background-color var(--motion-fast) var(--ease-standard);
-}
-
-.play-btn:hover {
-  background: var(--brand-600);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .media-card:hover .media-cover {
-    transform: translateY(-4px);
-    box-shadow: var(--shadow-lg);
-  }
-
-  .media-card:hover .cover-image {
-    transform: scale(1.04);
-  }
-
-  .media-card:hover .cover-scrim {
-    opacity: 1;
-  }
-
-  .media-card:hover .read-now-btn {
-    opacity: 1;
-    transform: translateY(0);
-  }
-
-  .media-card:hover .favorite-btn {
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  .media-card:hover .media-code {
-    opacity: 0;
-  }
-
-  .media-card:hover .play-btn {
-    transform: translate(-50%, -50%) scale(1);
-  }
-
-  .media-card:hover .media-title {
-    color: var(--brand-600);
-  }
-}
-
-/* 触屏：常驻显示收藏状态，不依赖悬停 */
-@media (hover: none), (pointer: coarse) {
-  .favorite-btn {
-    width: 28px;
-    height: 28px;
-    font-size: 14px;
-    opacity: 1;
-    transform: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    background: rgba(10, 10, 14, 0.42);
-  }
-
-  .media-platform,
-  .media-code,
-  .play-btn {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-
-  .media-card:active .media-cover {
-    transform: scale(0.97);
-    transition-duration: 160ms;
-  }
-}
-
-/* ---------- 文本 ---------- */
+/* ---------- 信息区 ---------- */
 .media-info {
-  height: 68px;
-  padding: 10px 2px 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 146px;
+  padding: 10px;
   overflow: hidden;
-}
-
-.mode-small .media-info {
-  height: 56px;
-  padding-top: 8px;
 }
 
 .media-title {
@@ -863,8 +1252,93 @@ html[data-theme='dark'] .media-cover::after {
   transition: color var(--motion-base) var(--ease-standard);
 }
 
-.mode-small .media-title {
-  font-size: 12px;
+.media-info .media-title {
+  flex-shrink: 0;
+  height: 36px;
+  line-height: 18px;
+}
+
+.media-who {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.media-people {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 第一个人名尽量完整显示，后面的用剩余空间省略；剩余空间太窄就整体被裁掉 */
+.person-chip {
+  flex: 0 1 auto;
+  min-width: 3.2em;
+  max-width: 100%;
+  height: 22px;
+  overflow: hidden;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--brand-softer);
+  color: var(--brand-600);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.person-chip:first-child {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.person-chip:hover {
+  background: var(--brand-600);
+  color: #fff;
+}
+
+.person-chip.is-static {
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  cursor: inherit;
+}
+
+.person-more {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.media-added {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.media-muted {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .media-subline {
@@ -878,11 +1352,78 @@ html[data-theme='dark'] .media-cover::after {
   line-height: 17px;
 }
 
-.mode-small .media-subline {
-  font-size: 10.5px;
-  line-height: 15px;
+.media-info .media-subline {
+  flex-shrink: 0;
+  gap: 4px;
+  height: 18px;
+  margin-top: 4px;
+  overflow: hidden;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
+.media-date,
+.media-progress-text {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-progress-text {
+  color: var(--brand-600);
+}
+
+.media-dot {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.media-maker {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.media-maker:hover {
+  color: var(--brand-600);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.media-maker.is-static {
+  cursor: inherit;
+}
+
+.media-maker.is-static:hover {
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.media-source-link {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 20px;
+  height: 18px;
+  margin-left: auto;
+  border-radius: 5px;
+  color: var(--text-tertiary);
+  text-decoration: none;
+  transition: color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+}
+
+.media-source-link:hover {
+  background: var(--brand-soft);
+  color: var(--brand-600);
+}
+
+/* 列表模式沿用的副标题 / 元信息 */
 .media-subtitle {
   min-width: 0;
   overflow: hidden;
@@ -898,6 +1439,158 @@ html[data-theme='dark'] .media-cover::after {
   white-space: nowrap;
 }
 
+/* ---------- 底部操作 ---------- */
+.media-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  height: 30px;
+  margin-top: auto;
+}
+
+.card-action {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.card-action:first-child:not(:last-child) {
+  flex: 1.5;
+}
+
+.card-action__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-action:hover:not(:disabled) {
+  border-color: var(--brand-500);
+  color: var(--brand-600);
+}
+
+.card-action.is-primary {
+  border-color: transparent;
+  background: var(--brand-soft);
+  color: var(--brand-600);
+}
+
+.card-action.is-primary:hover:not(:disabled) {
+  background: var(--brand-600);
+  color: #fff;
+}
+
+.card-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mode-small .media-info {
+  height: 94px;
+  padding: 8px;
+}
+
+.mode-small .media-info .media-title {
+  height: 32px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.mode-small .media-who {
+  height: 20px;
+  margin-top: 6px;
+}
+
+.mode-small .person-chip {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 20px;
+}
+
+.mode-small .media-info .media-subline {
+  height: 16px;
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .media-card:not(.list-mode-card):hover {
+    border-color: rgb(var(--brand-rgb) / 0.35);
+    box-shadow: var(--shadow-md);
+    transform: translateY(-3px);
+  }
+
+  .media-card:hover .cover-image {
+    transform: scale(1.04);
+  }
+
+  .media-card:hover .cover-scrim {
+    opacity: 1;
+  }
+
+  .media-card:hover .cover-tool {
+    opacity: 1;
+    transform: none;
+  }
+
+  .media-card:hover .media-title {
+    color: var(--brand-600);
+  }
+}
+
+/* 触屏：常驻显示收藏按钮，播放 / 阅读交给底部按钮和点卡片 */
+@media (hover: none), (pointer: coarse) {
+  .cover-tool {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(10, 10, 14, 0.45);
+  }
+
+  .cover-tool.favorite-btn {
+    opacity: 1;
+    transform: none;
+  }
+
+  .cover-tool.play-btn,
+  .cover-tool.read-now-btn {
+    display: none;
+  }
+
+  .media-platform,
+  .media-code,
+  .media-cover .media-score {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .media-card:not(.list-mode-card):active {
+    transform: scale(0.98);
+    transition-duration: 160ms;
+  }
+}
+
 /* ---------- 多选 ---------- */
 .select-overlay {
   position: absolute;
@@ -907,7 +1600,6 @@ html[data-theme='dark'] .media-cover::after {
   align-items: flex-start;
   justify-content: flex-end;
   padding: 8px;
-  border-radius: inherit;
   background: transparent;
   transition: background-color var(--motion-base) var(--ease-standard), box-shadow var(--motion-base) var(--ease-standard);
 }
@@ -941,12 +1633,8 @@ html[data-theme='dark'] .media-cover::after {
   transform: scale(1.08);
 }
 
-.media-card.is-selectable .media-cover {
-  transform: none;
-}
-
-.media-card.is-selected .media-cover {
-  transform: scale(0.96);
+.media-card.is-selected:not(.list-mode-card) {
+  border-color: var(--brand-600);
 }
 
 /* ============================== 列表模式 ============================== */
@@ -1040,51 +1728,127 @@ html[data-theme='dark'] .media-cover::after {
 
 @media (max-width: 767px) {
   .media-grid {
-    gap: 18px 10px;
+    gap: 12px 10px;
     padding: 10px 12px;
   }
 
   .grid-mobile.mode-small,
   .grid-mobile.mode-medium {
-    gap: 14px 8px;
+    gap: 10px 8px;
+  }
+
+  .media-card:not(.list-mode-card) {
+    border-radius: 10px;
   }
 
   .media-cover {
     aspect-ratio: var(--media-cover-aspect-ratio-mobile, var(--media-cover-aspect-ratio, 2 / 3));
-    border-radius: 10px;
   }
 
   .media-info {
-    height: 62px;
-    padding-top: 8px;
+    height: 132px;
+    padding: 8px;
   }
 
-  .mode-small .media-info,
-  .mode-medium .media-info {
-    height: 52px;
-    padding-top: 6px;
-  }
-
-  .media-title {
+  .media-info .media-title {
+    height: 34px;
     font-size: 13px;
+    line-height: 17px;
   }
 
-  .mode-small .media-title,
-  .mode-medium .media-title {
+  .media-who {
+    height: 20px;
+    margin-top: 6px;
+  }
+
+  .person-chip {
+    height: 20px;
+    padding: 0 7px;
+    font-size: 11px;
+    line-height: 20px;
+  }
+
+  .media-info .media-subline {
+    height: 16px;
+    margin-top: 3px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .media-actions {
+    height: 28px;
+  }
+
+  .card-action {
+    gap: 4px;
+    padding: 0 6px;
     font-size: 11.5px;
   }
 
-  .mode-small .media-subline,
-  .mode-medium .media-subline {
-    font-size: 10px;
-    line-height: 14px;
+  /* 三列小卡片：只留标题和人名 */
+  .mode-small .media-info,
+  .mode-medium .media-info {
+    height: 64px;
+    padding: 6px;
   }
 
-  .mode-small .media-score,
-  .mode-medium .media-score {
-    top: 5px;
+  .mode-small .media-info .media-title,
+  .mode-medium .media-info .media-title {
+    height: 30px;
+    font-size: 11.5px;
+    line-height: 15px;
+  }
+
+  .mode-small .media-who,
+  .mode-medium .media-who {
+    height: 18px;
+    margin-top: 4px;
+  }
+
+  .mode-small .person-chip,
+  .mode-medium .person-chip {
+    height: 18px;
+    padding: 0 6px;
+    font-size: 10px;
+    line-height: 18px;
+  }
+
+  .mode-small .media-added,
+  .mode-medium .media-added,
+  .mode-small .media-info .media-subline,
+  .mode-medium .media-info .media-subline {
+    display: none;
+  }
+
+  .mode-small .cover-badges,
+  .mode-medium .cover-badges {
+    left: 5px;
+    bottom: 6px;
+    gap: 3px;
+  }
+
+  .mode-small .cover-badge,
+  .mode-medium .cover-badge {
+    height: 17px;
+    padding: 0 5px;
+    font-size: 10px;
+    line-height: 17px;
+  }
+
+  .mode-small .cover-scores,
+  .mode-medium .cover-scores {
     right: 5px;
-    min-width: 22px;
+    bottom: 6px;
+    gap: 3px;
+  }
+
+  .mode-small .media-score__label,
+  .mode-medium .media-score__label {
+    display: none;
+  }
+
+  .mode-small .media-cover .media-score,
+  .mode-medium .media-cover .media-score {
     height: 17px;
     padding: 0 5px;
     font-size: 10px;
@@ -1094,17 +1858,23 @@ html[data-theme='dark'] .media-cover::after {
   .mode-medium .media-platform,
   .mode-small .media-code,
   .mode-medium .media-code {
+    top: 5px;
+    left: 5px;
     padding: 1px 5px;
     font-size: 9px;
     line-height: 14px;
   }
 
-  .mode-small .favorite-btn,
-  .mode-medium .favorite-btn {
+  .mode-small .cover-tools,
+  .mode-medium .cover-tools {
+    top: 5px;
+    right: 5px;
+  }
+
+  .mode-small .cover-tool,
+  .mode-medium .cover-tool {
     width: 24px;
     height: 24px;
-    right: 5px;
-    bottom: 5px;
     font-size: 12px;
   }
 }
@@ -1113,9 +1883,7 @@ html[data-theme='dark'] .media-cover::after {
   .media-card,
   .media-cover,
   .cover-image,
-  .read-now-btn,
-  .favorite-btn,
-  .play-btn {
+  .cover-tool {
     transition: none;
     animation: none;
   }

@@ -97,13 +97,13 @@
           placeholder="可选：用于解析加密压缩包目录"
         />
         <div class="import-mode-switch">
-          <span class="switch-side" :class="{ active: pathImportMode === 'hardlink_move' }">硬链接</span>
+          <span class="switch-side" :class="{ active: pathImportMode === 'hardlink_move' }">托管</span>
           <van-switch
             v-model="isSoftlinkMode"
             size="20px"
           />
-          <span class="switch-side" :class="{ active: pathImportMode === 'softlink_ref' }">软链接</span>
-          <span class="switch-desc">{{ pathImportMode === 'softlink_ref' ? '不移动源文件（软连接）' : '移动源文件（硬链接）' }}</span>
+          <span class="switch-side" :class="{ active: pathImportMode === 'softlink_ref' }">引用</span>
+          <span class="switch-desc">{{ pathImportMode === 'softlink_ref' ? '引用：文件保留在原位置，库内只记录路径' : '托管：文件移入库目录，由库统一管理' }}</span>
         </div>
         <div v-if="recoverableSessions.length" class="recover-row">
           <div class="hint">检测到未完成导入会话，可继续上一次任务。</div>
@@ -115,13 +115,13 @@
           路径模式仅支持手动输入服务端本机绝对路径（可填写压缩包或文件夹）。
         </div>
         <div v-if="pathImportMode === 'hardlink_move'" class="picker-tip danger-tip">
-          已启用硬链接导入（移动源文件）：将直接移动源目录内作品，若中断或断电可能导致数据损坏，请先备份重要数据。
+          已启用托管导入：会把源目录内的作品移入库目录，若中断或断电可能导致数据损坏，请先备份重要数据。
         </div>
         <div v-if="pathImportMode === 'softlink_ref'" class="picker-tip">
-          软连接导入会保持源文件不变：当前阶段会建立虚拟索引并入库，不会移动或删除源文件。
+          引用导入会保持源文件不变：只建立索引并入库，不会移动或删除源文件。
         </div>
         <div v-if="pathImportMode === 'softlink_ref'" class="picker-tip">
-          软连接导入当前仅支持单层压缩包，不支持继续解析压缩包内嵌套压缩包。
+          引用导入当前仅支持单层压缩包，不支持继续解析压缩包内嵌套压缩包。
         </div>
         <van-button
           type="primary"
@@ -308,7 +308,7 @@ const route = useRoute()
 const sourceMode = ref('path')
 const sourcePath = ref('')
 const archiveFiles = ref([])
-const pathImportMode = ref('softlink_ref') // 默认软链接：不动源文件，可配合文件夹同步
+const pathImportMode = ref('softlink_ref') // 默认引用导入：不动源文件，可配合文件夹同步
 // 最近一次按路径解析的来源，提交成功后用来询问是否设为同步文件夹
 const lastParsedSource = ref(null)
 const pathArchivePassword = ref('')
@@ -718,7 +718,7 @@ async function startPathParse() {
     try {
       await showConfirmDialog({
         title: '风险提示',
-        message: '硬链接导入（移动源文件）会直接移动源文件，若中断可能造成数据损坏。是否继续？'
+        message: '托管导入会把源文件移入库目录，若中断可能造成数据损坏。是否继续？'
       })
     } catch (_error) {
       return

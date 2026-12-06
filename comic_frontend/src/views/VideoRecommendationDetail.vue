@@ -47,6 +47,7 @@
             @change-quality="changeQuality"
             @prev="playAdjacentEpisode(-1)"
             @next="playAdjacentEpisode(1)"
+            @watch="recordWatchSeconds"
           />
         </div>
         <div v-if="primarySourceGroups.length > 1 || currentProviderGroups.length > 1" class="player-controls">
@@ -114,9 +115,15 @@
           <span>{{ activePrimarySourceLabel }}选集</span>
           <span>{{ detailEpisodeList.length }} 集</span>
         </div>
+        <SegmentTabs
+          v-model="episodeSegment"
+          :segments="episodeSegments"
+          aria-label="选集分段"
+          class="episode-segments"
+        />
         <div class="episode-grid">
           <button
-            v-for="episode in detailEpisodeList"
+            v-for="episode in pagedEpisodeList"
             :key="episode.index"
             type="button"
             class="episode-card"
@@ -150,7 +157,6 @@
               在 {{ recommendation.source_page.label }} 打开
               <van-icon name="share-o" />
             </a>
-            <span v-if="recommendation.series" class="meta-chip">系列 · {{ recommendation.series }}</span>
           </div>
           <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
         </header>
@@ -206,6 +212,18 @@
                 <button type="button" class="actor-chip" :title="'查看片商「' + recommendation.creator + '」的全部视频'" @click="goToMaker(recommendation.creator)">
                   <span class="actor-avatar">{{ String(recommendation.creator).slice(0, 1) }}</span>
                   <span class="actor-name">{{ recommendation.creator }}</span>
+                </button>
+              </div>
+            </dd>
+          </div>
+
+          <div v-if="recommendation.series" class="info-row">
+            <dt class="label">系列</dt>
+            <dd class="actor-tags">
+              <div class="actor-item">
+                <button type="button" class="actor-chip" :title="'查看系列「' + recommendation.series + '」的全部视频'" @click="goToSeries(recommendation.series)">
+                  <span class="actor-avatar">{{ String(recommendation.series).slice(0, 1) }}</span>
+                  <span class="actor-name">{{ recommendation.series }}</span>
                 </button>
               </div>
             </dd>
@@ -419,6 +437,11 @@
           <van-field v-model="editForm.code" label="番号" placeholder="请输入番号" />
           <van-field v-model="editForm.date" label="日期" placeholder="请输入发布日期" />
           <van-field v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
+          <VersionBadgeEditor
+            v-model="editForm.versionBadges"
+            :auto-badges="recommendation.name_badges_auto || []"
+            :has-auto-source="(recommendation.name_badges_auto || []).length > 0"
+          />
           <van-field
             v-model="editForm.actors"
             label="演员"
@@ -487,14 +510,18 @@
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
+import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview, showLoadingToast, closeToast } from 'vant'
 import { useVideoRecommendationStore, useListStore, useActorStore } from '@/stores'
 import { tagApi } from '@/api/tag'
 import { historyApi } from '@/api/history'
+import { videoApi } from '@/api/video'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
+import SegmentTabs from '@/components/common/SegmentTabs.vue'
+import { useSegmentedList } from '@/composables/useSegmentedList'
 import { useDevice } from '@/composables/useDevice'
 import { copyTextToClipboard } from '@/runtime/browser'
 import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from '@/utils'
@@ -537,7 +564,8 @@ const editForm = ref({
   date: '',
   series: '',
   actors: '',
-  desc: ''
+  desc: '',
+  versionBadges: { auto: false, badges: [] }
 })
 
 const actions = computed(() => {
@@ -613,6 +641,16 @@ function handleCoverPlayClick() {
     showToast(unavailablePlayHint.value)
   }
 }
+
+// 选集太多时按 40 个一段分页，默认停在正在播放的那一段
+const {
+  segments: episodeSegments,
+  activeSegment: episodeSegment,
+  pagedItems: pagedEpisodeList
+} = useSegmentedList(detailEpisodeList, {
+  pageSize: 40,
+  activeIndex: () => detailEpisodeList.value.findIndex(episode => episode.index === currentEpisodeIndex.value)
+})
 
 // 播放器：断点续播的键（视频 + 集数）与上一集 / 下一集
 const playerStorageKey = computed(() => `video-rec:${recommendationId.value}:${currentEpisodeIndex.value || 1}`)
@@ -796,6 +834,26 @@ function recordReadingHistory(detail) {
   }).catch((error) => {
     console.warn('写入预览视频阅读记录失败:', error)
   })
+  recordOpenActivity(contentId)
+}
+
+// 首页综合评分用：每个视频每次进入详情页只记一次「点开」，播放器攒够的观看秒数随时上报
+let lastOpenedActivityId = ''
+
+function recordOpenActivity(contentId) {
+  if (!contentId || lastOpenedActivityId === contentId) return
+  lastOpenedActivityId = contentId
+  videoApi.recordActivity({ videoId: contentId, source: 'preview', opened: true }).catch((error) => {
+    console.warn('记录点开次数失败:', error)
+  })
+}
+
+function recordWatchSeconds(seconds) {
+  const contentId = lastOpenedActivityId
+  if (!contentId || !(seconds > 0)) return
+  videoApi.recordActivity({ videoId: contentId, source: 'preview', watchSeconds: seconds }).catch((error) => {
+    console.warn('记录观看时长失败:', error)
+  })
 }
 
 function isActorSubscribed(actorName) {
@@ -922,6 +980,12 @@ function goToMaker(makerName) {
   router.push({ name: 'Preview', query: { maker } })
 }
 
+function goToSeries(seriesName) {
+  const series = String(seriesName || '').trim()
+  if (!series) return
+  router.push({ name: 'Preview', query: { series } })
+}
+
 function filterByTag(tagId) {
   router.push({ name: 'Preview', query: { tagId: tagId } })
 }
@@ -969,7 +1033,12 @@ async function openEdit() {
     date: recommendation.value.date || '',
     series: recommendation.value.series || '',
     actors: (recommendation.value.actors || []).join(', '),
-    desc: recommendation.value.desc || ''
+    desc: recommendation.value.desc || '',
+    versionBadges: {
+      // 预览库没有本地文件名可识别，只有手动设置
+      auto: !recommendation.value.name_badges_manual && (recommendation.value.name_badges_auto || []).length > 0,
+      badges: [...(recommendation.value.name_badges || [])]
+    }
   }
   showEditPopup.value = true
 }
@@ -1058,8 +1127,18 @@ function toggleTag(tagId) {
 
 async function saveEdit() {
   try {
-    const response = await videoRecommendationStore.editRecommendation(recommendationId.value, editForm.value)
+    const { versionBadges, ...fields } = editForm.value
+    const response = await videoRecommendationStore.editRecommendation(recommendationId.value, {
+      ...fields,
+      version_badges: versionBadges.auto ? 'auto' : [...versionBadges.badges]
+    })
     if (response.code === 200) {
+      Object.assign(recommendation.value, {
+        version_badges: response.data?.version_badges,
+        name_badges: response.data?.name_badges || [],
+        name_badges_auto: response.data?.name_badges_auto || [],
+        name_badges_manual: Boolean(response.data?.name_badges_manual)
+      })
       recommendation.value.title = editForm.value.title
       recommendation.value.code = editForm.value.code
       recommendation.value.date = editForm.value.date

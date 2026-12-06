@@ -159,9 +159,25 @@ export const useVideoStore = defineStore('video', () => {
     }
   }
 
+  // 详情页改了信息后同步到列表缓存（列表页是 keep-alive 的，返回时不会重新请求）
+  function patchCachedVideo(videoId, patch) {
+    if (!videoId || !patch) return
+    const apply = (list) => list.map(item => (item?.id === videoId ? { ...item, ...patch } : item))
+    videos.value = apply(videos.value)
+    filteredVideos.value = apply(filteredVideos.value)
+  }
+
   async function editVideo(videoId, data) {
     try {
       const response = await videoApi.editVideo(videoId, data)
+      if (response?.code === 200 && response.data) {
+        const saved = response.data
+        patchCachedVideo(videoId, {
+          series: saved.series,
+          version_badges: saved.version_badges,
+          name_badges: saved.name_badges
+        })
+      }
       return response
     } catch (e) {
       throw e
@@ -473,6 +489,7 @@ export const useVideoStore = defineStore('video', () => {
     updateProgress,
     bindTags,
     editVideo,
+    patchCachedVideo,
     moveToTrash,
     batchMoveToTrash,
     restoreFromTrash,

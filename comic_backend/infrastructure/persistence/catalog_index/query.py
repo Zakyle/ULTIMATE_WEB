@@ -283,6 +283,7 @@ class CatalogIndex:
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
         makers: Iterable[Any] | None = None,
+        series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
         page: int = 1,
@@ -302,6 +303,7 @@ class CatalogIndex:
             exclude_tags=exclude_tags,
             authors=authors,
             makers=makers,
+            series=series,
             list_ids=list_ids,
             unread_only=unread_only,
             page=page,
@@ -324,6 +326,7 @@ class CatalogIndex:
         exclude_tags: Iterable[Any] | None = None,
         authors: Iterable[Any] | None = None,
         makers: Iterable[Any] | None = None,
+        series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
     ) -> CatalogQueryResult | None:
@@ -341,6 +344,7 @@ class CatalogIndex:
             exclude_tags=exclude_tags,
             authors=authors,
             makers=makers,
+            series=series,
             list_ids=list_ids,
             unread_only=unread_only,
             page=None,
@@ -363,6 +367,7 @@ class CatalogIndex:
         exclude_tags: Iterable[Any] | None,
         authors: Iterable[Any] | None,
         makers: Iterable[Any] | None,
+        series: Iterable[Any] | None,
         list_ids: Iterable[Any] | None,
         unread_only: bool,
         page: int | None,
@@ -393,6 +398,7 @@ class CatalogIndex:
                 exclude_tags=exclude_tags,
                 authors=authors,
                 makers=makers,
+                series=series,
                 list_ids=list_ids,
                 unread_only=unread_only,
                 search_available=search_available,
@@ -436,6 +442,7 @@ class CatalogIndex:
                     exclude_tags=None,
                     authors=None,
                     makers=None,
+                    series=None,
                     list_ids=None,
                     unread_only=False,
                     search_available=False,
@@ -509,6 +516,7 @@ class CatalogIndex:
         exclude_tags: Iterable[Any] | None,
         authors: Iterable[Any] | None,
         makers: Iterable[Any] | None,
+        series: Iterable[Any] | None,
         list_ids: Iterable[Any] | None,
         unread_only: bool,
         search_available: bool,
@@ -560,6 +568,13 @@ class CatalogIndex:
             placeholders = ",".join("?" for _ in normalized_makers)
             clauses.append(f"i.creator IN ({placeholders})")
             params.extend(normalized_makers)
+
+        # 系列（视频 series）精确匹配；索引表没有单独的列，直接读原始记录里的字段
+        normalized_series = normalize_string_list(series)
+        if normalized_series:
+            placeholders = ",".join("?" for _ in normalized_series)
+            clauses.append(f"TRIM(COALESCE(json_extract(i.payload_json, '$.series'), '')) IN ({placeholders})")
+            params.extend(normalized_series)
 
         normalized_list_ids = normalize_string_list(list_ids)
         if normalized_list_ids:

@@ -98,12 +98,44 @@ def test_parse_detail_fields():
     assert detail["date"] == "2021-02-19"
     assert detail["series"] == "某系列"
     assert detail["actors"][0] == "女優A"  # 女优排前面
-    assert {ref["id"] if "id" in ref else ref.get("actor_id") for ref in detail["actor_refs"]} >= {"F1"}
+    assert "男優" not in detail["actors"]  # 男优不返回
+    ref_ids = {ref["id"] if "id" in ref else ref.get("actor_id") for ref in detail["actor_refs"]}
+    assert "F1" in ref_ids
+    assert "M1" not in ref_ids
     assert "中出" in detail["tags"]
     assert all("/login" not in url for url in detail["thumbnail_images"])
     assert detail["magnets"][0]["magnet"].startswith("magnet:")
     assert detail["magnets"][0]["size_text"] == "6.33GB"
     assert detail["score"] == pytest.approx(8.86, abs=0.05)
+
+
+def _actors_from(value_html):
+    html = DETAIL_HTML.split('<div class="panel-block"><strong>演員:</strong>')[0] + (
+        f'<div class="panel-block"><strong>演員:</strong>&nbsp;<span class="value">{value_html}</span></div></nav></body></html>'
+    )
+    return parser.parse_detail(html, BASE, video_id="BBB2", final_url=f"{BASE}/v/BBB2")
+
+
+def test_new_actor_markup_keeps_only_actor_female_links():
+    # JavDB 现在的写法：女优链接带 class="actor-female"，男优没有任何标记
+    detail = _actors_from(
+        '<a class="actor-female" href="/actors/kzx6">田中レモン</a>, <a href="/actors/9gAX">鮫島</a>'
+    )
+    assert detail["actors"] == ["田中レモン"]
+    assert [ref["id"] for ref in detail["actor_refs"]] == ["kzx6"]
+    assert detail["actor_refs"][0]["gender"] == "female"
+
+
+def test_actors_without_any_gender_marker_are_kept():
+    detail = _actors_from('<a href="/actors/A1">甲</a>, <a href="/actors/A2">乙</a>')
+    assert detail["actors"] == ["甲", "乙"]
+
+
+def test_old_symbol_markup_without_female_drops_only_explicit_males():
+    detail = _actors_from(
+        '<a href="/actors/M1">男優</a><strong class="symbol male">♂</strong> <a href="/actors/U1">不明</a>'
+    )
+    assert detail["actors"] == ["不明"]
 
 
 def test_login_page_is_detected_and_never_parsed_as_detail():
@@ -515,3 +547,67 @@ def test_javtrailers_requests_carry_javtrailers_referer(monkeypatch):
     JavdbProvider({}, "")._resource_request({"cookies": {"_jdb_session": "s"}}, JT_URL)
     assert captured["headers"]["Referer"] == "https://javtrailers.com/"
     assert not captured["cookies"]  # 不把 JavDB Cookie 发给别的站
+
+
+class _FakeResponse:
+    def __init__(self, url, html, status=200):
+        self.url = url
+        self.text = html
+        self.status_code = status
+
+
+def _patch_http(monkeypatch, handler):
+    import javdb_ultimate_provider as provider_module
+
+    calls = []
+
+    def fake_get(url, headers=None, cookies=None, **kwargs):
+        calls.append(dict(cookies or {}))
+        return handler(url, dict(cookies or {}))
+
+    monkeypatch.setattr(provider_module, "_curl_requests", None)
+    monkeypatch.setattr(provider_module._requests, "get", fake_get)
+    monkeypatch.setattr(provider_module, "_EXPIRED_SESSIONS", set())
+    return calls
+
+
+def _config(session="stale-session"):
+    return {"cookies": {"_jdb_session": session, "over18": "1"}, "sleep_time": 0, "retry_times": 1}
+
+
+def test_expired_session_falls_back_to_anonymous_and_is_remembered(monkeypatch):
+    def handler(url, cookies):
+        if cookies.get("_jdb_session"):
+            return _FakeResponse(f"{BASE}/login", LOGIN_HTML)
+        return _FakeResponse(url, SEARCH_HTML)
+
+    calls = _patch_http(monkeypatch, handler)
+    provider = JavdbProvider({}, "")
+    page = provider._fetch(_config(), "/search?q=ABC-123&f=all")
+    assert "ABC-123" in page["html"]
+    assert [bool(c.get("_jdb_session")) for c in calls] == [True, False]
+    # 记住失效后不再带过期会话
+    provider._fetch(_config(), "/search?q=ABC-123&f=all")
+    assert not calls[-1].get("_jdb_session")
+    assert calls[-1].get("over18") == "1"
+    status = provider.get_query_status({"enabled": True, **_config()})
+    assert status["session_cookie_expired"] is True
+    assert "已失效" in status["message"]
+    assert len(status["session_fingerprint"]) == 12
+    assert "stale-session" not in str(status)
+    # 换了新 Cookie 就重新带上
+    before = len(calls)
+    provider._fetch(_config("fresh-session"), "/search?q=ABC-123&f=all")
+    assert calls[before].get("_jdb_session") == "fresh-session"
+
+
+def test_login_only_content_with_expired_session_asks_for_new_cookie(monkeypatch):
+    _patch_http(monkeypatch, lambda url, cookies: _FakeResponse(f"{BASE}/login", LOGIN_HTML))
+    with pytest.raises(parser.JavdbLoginRequired, match="已失效"):
+        JavdbProvider({}, "")._fetch(_config(), "/v/BBB2")
+
+
+def test_login_page_without_session_keeps_login_hint(monkeypatch):
+    _patch_http(monkeypatch, lambda url, cookies: _FakeResponse(f"{BASE}/login", LOGIN_HTML))
+    with pytest.raises(parser.JavdbLoginRequired, match="至少包含 _jdb_session"):
+        JavdbProvider({}, "")._fetch({"cookies": {}, "sleep_time": 0, "retry_times": 1}, "/v/BBB2")

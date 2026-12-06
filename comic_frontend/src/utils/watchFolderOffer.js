@@ -7,7 +7,7 @@ function normalizePath(value) {
 
 /**
  * 手动「本地导入」成功后，询问是否把同一目录登记为同步文件夹。
- * 只在软连接导入时调用（同步文件夹只支持软连接）；目录已在同步列表里则不打扰。
+ * 只在引用导入时调用（同步文件夹只支持引用导入）；目录已在同步列表里则不打扰。
  * 返回 true 表示已登记。
  */
 export async function offerWatchFolder({ contentType, path, groupingMode }) {
@@ -29,7 +29,7 @@ export async function offerWatchFolder({ contentType, path, groupingMode }) {
   try {
     await showConfirmDialog({
       title: '设为同步文件夹？',
-      message: `以后放进「${sourcePath}」的新${label}会自动导入本地库（软连接，文件留在原处），文件被删除时也会提醒你清理。`,
+      message: `以后放进「${sourcePath}」的新${label}会自动以引用方式导入本地库（文件保留在原位置），文件被删除时也会提醒你清理。`,
       confirmButtonText: '设为同步',
       cancelButtonText: '不用了'
     })

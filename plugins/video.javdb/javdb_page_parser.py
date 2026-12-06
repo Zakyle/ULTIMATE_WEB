@@ -193,22 +193,43 @@ def _label_key(label: str) -> str:
     return ""
 
 
+def _actor_gender(link) -> str:
+    """演员链接的性别标记：female / male / 空（没标）。"""
+    link_classes = {str(name).lower() for name in (link.get("class") or [])}
+    if "actor-female" in link_classes or "female" in link_classes:
+        return "female"
+    if "actor-male" in link_classes or "male" in link_classes:
+        return "male"
+    symbol = link.find_next_sibling()
+    if symbol is not None and symbol.name == "strong":
+        symbol_classes = {str(name).lower() for name in (symbol.get("class") or [])}
+        if "female" in symbol_classes:
+            return "female"
+        if "male" in symbol_classes:
+            return "male"
+    return ""
+
+
 def _parse_actors(value_node, base_url: str) -> List[Dict[str, Any]]:
     actors: List[Dict[str, Any]] = []
     if value_node is None:
         return actors
+    parsed: List[tuple] = []
     for link in value_node.select("a[href*='/actors/']"):
         name = _text(link)
         actor_id = str(link.get("href") or "").rstrip("/").split("/actors/")[-1].split("?")[0]
         if not name or not actor_id:
             continue
-        gender = ""
-        symbol = link.find_next_sibling("strong")
-        classes = " ".join(symbol.get("class") or []) if symbol is not None else ""
-        if "female" in classes:
-            gender = "female"
-        elif "male" in classes:
-            gender = "male"
+        parsed.append((link, name, actor_id, _actor_gender(link)))
+
+    # 只要女优。JavDB 有两种标法：
+    # - 新版：女优链接带 class="actor-female"，男优什么都不带
+    # - 旧版：名字后面跟 <strong class="symbol female|male">♀/♂</strong>
+    # 只要这一栏里有人被明确标成女优，没标女优的就都是男优；一个都没标时只去掉明确标成男优的，避免误删
+    has_female_marker = any(gender == "female" for *_, gender in parsed)
+    for link, name, actor_id, gender in parsed:
+        if gender == "male" or (has_female_marker and gender != "female"):
+            continue
         actors.append(
             {
                 "actor_id": actor_id,
@@ -219,8 +240,8 @@ def _parse_actors(value_node, base_url: str) -> List[Dict[str, Any]]:
                 "url": _abs(f"/actors/{actor_id}", base_url),
             }
         )
-    # 女优排前面：宿主会把第一位演员当作「作者」
-    return sorted(actors, key=lambda actor: 0 if actor["gender"] == "female" else (2 if actor["gender"] == "male" else 1))
+    # 明确标为女优的排前面：宿主会把第一位演员当作「作者」
+    return sorted(actors, key=lambda actor: 0 if actor["gender"] == "female" else 1)
 
 
 def _parse_magnets(soup, base_url: str) -> List[Dict[str, Any]]:

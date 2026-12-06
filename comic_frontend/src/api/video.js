@@ -29,6 +29,16 @@ export const videoApi = {
     return request.put('/v1/video/score', { video_id: videoId, score })
   },
   
+  /** 详情页上报使用数据：opened=点开一次；watchSeconds=这段时间实际播放秒数（首页综合评分用） */
+  recordActivity({ videoId, source = 'local', opened = false, watchSeconds = 0 }) {
+    return request.post('/v1/video/activity', {
+      video_id: videoId,
+      source,
+      opened,
+      watch_seconds: watchSeconds
+    })
+  },
+
   updateProgress(videoId, unit) {
     return request.put('/v1/video/progress', { video_id: videoId, unit })
   },

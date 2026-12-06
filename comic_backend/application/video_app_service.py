@@ -41,7 +41,7 @@ from application.persisted_content_metadata import (
 from application.storage_usage_service import annotate_video_storage_usage
 
 from domain.video import Video, VideoRepository
-from domain.video.entity import video_maker_from_detail
+from domain.video.entity import apply_source_rating_from_detail, video_maker_from_detail
 from domain.video_recommendation import VideoRecommendationRepository, VideoRecommendation
 from domain.tag import Tag, TagRepository
 from domain.actor import ActorSubscription, ActorRepository
@@ -55,6 +55,9 @@ from infrastructure.persistence.cache import CacheManager
 from infrastructure.common.result import ServiceResult
 from infrastructure.logger import app_logger, error_logger
 from core.host_platform_fallback import infer_host_video_platform, merge_host_video_display
+from application.card_magnet import build_card_magnet
+from application.composite_score import build_composite_score
+from application.video_name_badges import normalize_version_badges, video_name_badges
 from core.utils import get_current_time, generate_id, generate_uuid
 from core.constants import (
     DATA_DIR,
@@ -426,6 +429,14 @@ class VideoAppService(BaseContentAppService):
             "cover_path": video.cover_path,
             "cover_path_local": video.cover_path_local,
             "actors": list(video.actors or []),
+            "card_magnet": build_card_magnet(video.magnets),
+            "source_page_url": video.source_page_url,
+            "source_rating": video.source_rating,
+            "source_rating_count": video.source_rating_count,
+            "view_count": video.view_count,
+            "watch_seconds": video.watch_seconds,
+            "composite_score": build_composite_score(video),
+            "name_badges": video_name_badges(video),
             "source": "local",
         }
         payload.update(cls._storage_fields_from_item(video))
@@ -566,6 +577,7 @@ class VideoAppService(BaseContentAppService):
         page_size: int = 24,
         paginate: bool = False,
         makers: List[str] = None,
+        series: List[str] = None,
         summary_only: bool = False,
         include_available_authors: bool = False,
         include_storage_usage: bool = False
@@ -599,6 +611,7 @@ class VideoAppService(BaseContentAppService):
                     exclude_tags=exclude_tags,
                     authors=authors,
                     makers=makers,
+                    series=series,
                     list_ids=list_ids,
                     page=page,
                     page_size=page_size,
@@ -620,6 +633,7 @@ class VideoAppService(BaseContentAppService):
             exclude_tag_ids = set(normalize_string_list(exclude_tags))
             author_set = set(normalize_string_list(authors))
             maker_set = set(normalize_string_list(makers))
+            series_set = set(normalize_string_list(series))
             list_id_set = set(normalize_string_list(list_ids))
 
             if not include_deleted:
@@ -644,6 +658,8 @@ class VideoAppService(BaseContentAppService):
                 ]
             if maker_set:
                 videos = [v for v in videos if str(v.creator or "").strip() in maker_set]
+            if series_set:
+                videos = [v for v in videos if str(v.series or "").strip() in series_set]
             if list_id_set:
                 videos = [v for v in videos if list_id_set.intersection(set(v.list_ids or []))]
             if keyword:
@@ -1020,6 +1036,53 @@ class VideoAppService(BaseContentAppService):
     
     def update_video_progress(self, video_id: str, unit: int) -> ServiceResult:
         return self._update_progress_impl(self._video_repo, video_id, unit)
+
+    # 单次上报的观看秒数上限：前端每 20 秒左右上报一次，超出的多半是挂机或时钟异常
+    MAX_WATCH_SECONDS_PER_REPORT = 600
+    _activity_lock = threading.Lock()
+
+    def record_video_activity(
+        self,
+        video_id: str,
+        *,
+        source: str = "local",
+        opened: bool = False,
+        watch_seconds: Any = 0,
+    ) -> ServiceResult:
+        """记录「点开详情」和「实际播放时长」，供首页综合评分使用。"""
+        video_id = str(video_id or "").strip()
+        if not video_id:
+            return ServiceResult.error("缺少视频 ID")
+        try:
+            seconds = int(float(watch_seconds or 0))
+        except (TypeError, ValueError):
+            seconds = 0
+        seconds = max(0, min(seconds, self.MAX_WATCH_SECONDS_PER_REPORT))
+        if not opened and not seconds:
+            return ServiceResult.ok({"changed": False})
+
+        repo = self._get_repo_by_source("preview" if source == "preview" else "local")
+        try:
+            with self._activity_lock:
+                video = repo.get_by_id(video_id)
+                if not video:
+                    return ServiceResult.error("视频不存在")
+                if opened:
+                    video.view_count = int(getattr(video, "view_count", 0) or 0) + 1
+                    video.last_view_time = get_current_time()
+                if seconds:
+                    video.watch_seconds = int(getattr(video, "watch_seconds", 0) or 0) + seconds
+                if not repo.save(video):
+                    return ServiceResult.error("保存失败")
+            return ServiceResult.ok({
+                "changed": True,
+                "view_count": video.view_count,
+                "watch_seconds": video.watch_seconds,
+                "composite_score": build_composite_score(video),
+            })
+        except Exception as e:
+            error_logger.error(f"记录视频使用数据失败: id={video_id}, error={e}")
+            return ServiceResult.error("记录失败")
     
     def move_to_trash(self, video_id: str) -> ServiceResult:
         return self._move_to_trash_impl(self._video_repo, video_id)
@@ -2300,7 +2363,7 @@ class VideoAppService(BaseContentAppService):
                 f"attached={attached_source_count}, elapsed_ms={sync_elapsed_ms:.2f}"
             )
 
-            mode_label = "软连接（保留源文件）" if normalized_mode == self.LOCAL_IMPORT_MODE_SOFTLINK_REF else "硬链接（移动源文件）"
+            mode_label = "引用（文件保留在原位置）" if normalized_mode == self.LOCAL_IMPORT_MODE_SOFTLINK_REF else "托管（文件移入库目录）"
             grouping_label = {
                 self.LOCAL_IMPORT_GROUPING_PER_FILE: "逐文件导入",
                 self.LOCAL_IMPORT_GROUPING_SMART: "智能识别分P",
@@ -3360,6 +3423,9 @@ class VideoAppService(BaseContentAppService):
             video.source_page_url = remote_page
             updated_fields += 1
 
+        if apply_source_rating_from_detail(video, detail):
+            updated_fields += 1
+
         created_tags, bound_tags = self._ensure_video_tags_for_record(video, detail.get("tags"), tag_name_to_id)
         if bound_tags > 0:
             updated_fields += 1
@@ -3422,11 +3488,23 @@ class VideoAppService(BaseContentAppService):
 
         return adapters
 
-    def organize_enrich_local_metadata(self) -> ServiceResult:
+    # 「按番号重新获取全部本地视频」时，两次远端查询之间的间隔，避免短时间请求太密被 JavDB 限流
+    REFETCH_INTERVAL_SECONDS = 1.5
+
+    def organize_enrich_local_metadata(self, force: bool = False) -> ServiceResult:
+        """按番号联网补全本地视频信息。
+
+        force=False：只处理还没补全过的（或标题是登录页等垃圾标题的）。
+        force=True：已补全过的也重新获取一遍，用远端数据覆盖标题、演员、片商、标签、评分和预览资源
+        （用来让旧数据用上新的解析规则，比如只保留女优、补 JavDB 评分）；版本标签和自评不受影响。
+        """
         try:
             from core.runtime_profile import is_third_party_enabled
 
+            action_label = "重新获取" if force else "LOCAL 补全"
             stats = {
+                "force": bool(force),
+                "no_match_codes": [],
                 "total_records": 0,
                 "total_local_candidates": 0,
                 "processed_candidates": 0,
@@ -3459,7 +3537,7 @@ class VideoAppService(BaseContentAppService):
                         stats["total_local_candidates"] += 1
                         stats["skipped_third_party_disabled"] += 1
                 stats["summary"] = (
-                    f"LOCAL 补全已跳过：当前运行配置关闭第三方能力，跳过 {stats['skipped_third_party_disabled']} 条"
+                    f"{action_label}已跳过：当前运行配置关闭第三方能力，跳过 {stats['skipped_third_party_disabled']} 条"
                 )
                 return ServiceResult.ok(stats, "本地视频详情补全已跳过")
 
@@ -3488,7 +3566,11 @@ class VideoAppService(BaseContentAppService):
 
                 stats["total_local_candidates"] += 1
 
-                if bool(getattr(video, "local_metadata_enriched", False)) and not self._is_junk_remote_title(video.title):
+                if (
+                    not force
+                    and bool(getattr(video, "local_metadata_enriched", False))
+                    and not self._is_junk_remote_title(video.title)
+                ):
                     stats["skipped_already_enriched"] += 1
                     continue
 
@@ -3497,6 +3579,8 @@ class VideoAppService(BaseContentAppService):
                     stats["skipped_no_code"] += 1
                     continue
 
+                if force and stats["processed_candidates"] > 0 and self.REFETCH_INTERVAL_SECONDS > 0:
+                    time.sleep(self.REFETCH_INTERVAL_SECONDS)
                 stats["processed_candidates"] += 1
                 matched_platform = ""
                 detail = {}
@@ -3516,6 +3600,7 @@ class VideoAppService(BaseContentAppService):
 
                 if not detail:
                     stats["skipped_no_match"] += 1
+                    stats["no_match_codes"].append(code)
                     continue
 
                 update_stats = self._apply_remote_detail_to_video(video, detail, tag_name_to_id)
@@ -3556,11 +3641,18 @@ class VideoAppService(BaseContentAppService):
                     f"{str(platform_name or '').upper()} 命中 {int(matched_by_platform.get(platform_name, 0))}"
                 )
             platform_summary = f"{'，'.join(platform_summary_parts)}，" if platform_summary_parts else ""
-            stats["summary"] = (
-                f"视频 LOCAL 补全完成：成功 {stats['updated_records']}，"
-                f"{platform_summary}"
-                f"无匹配 {stats['skipped_no_match']}"
-            )
+            if force:
+                stats["summary"] = (
+                    f"按番号重新获取完成：处理 {stats['processed_candidates']}，有变化 {stats['updated_records']}，"
+                    f"{platform_summary}"
+                    f"没获取到 {stats['skipped_no_match']}"
+                )
+            else:
+                stats["summary"] = (
+                    f"视频 LOCAL 补全完成：成功 {stats['updated_records']}，"
+                    f"{platform_summary}"
+                    f"无匹配 {stats['skipped_no_match']}"
+                )
             return ServiceResult.ok(stats, "本地视频详情补全完成")
         except Exception as e:
             error_logger.error(f"organize enrich local video metadata failed: {e}")
@@ -3615,7 +3707,7 @@ class VideoAppService(BaseContentAppService):
                     )
 
             summary = (
-                f"视频新版元数据补全完成：本地库更新 {home_stats['updated_records']} 条，"
+                f"修复存储信息完成（视频）：本地库更新 {home_stats['updated_records']} 条，"
                 f"预览库更新 {recommendation_stats['updated_records']} 条"
             )
             return ServiceResult.ok(
@@ -3658,6 +3750,7 @@ class VideoAppService(BaseContentAppService):
 
             matched_platform = ""
             detail: Dict[str, Any] = {}
+            search_errors: List[str] = []
             for platform_name, adapter in adapters.items():
                 if detail:
                     break
@@ -3667,11 +3760,16 @@ class VideoAppService(BaseContentAppService):
                     if detail:
                         matched_platform = platform_name
                 except Exception as search_error:
+                    search_errors.append(str(search_error).strip())
                     error_logger.error(
                         f"refresh local video metadata search on {platform_name} failed: code={code}, error={search_error}"
                     )
 
             if not detail:
+                # 远端是报错（如 Cookie 失效、被拦截）而不是真的没搜到时，把原因告诉用户
+                reasons = [reason for reason in dict.fromkeys(search_errors) if reason]
+                if reasons:
+                    return ServiceResult.error(f"从远端获取 {code} 失败：{'；'.join(reasons)}")
                 return ServiceResult.error("没有在远端找到与当前番号匹配的视频")
 
             video_tags = self._tag_repo.get_all(ContentType.VIDEO)
@@ -4417,6 +4515,11 @@ class VideoAppService(BaseContentAppService):
 
             if "series" in meta and meta.get("series") is not None:
                 video.series = str(meta.get("series")).strip()
+
+            # 版本标签：传列表 = 手动设置（空列表 = 不显示）；传 "auto" = 恢复按文件名自动识别
+            if "version_badges" in meta:
+                raw_badges = meta.get("version_badges")
+                video.version_badges = None if raw_badges in (None, "auto") else normalize_version_badges(raw_badges)
 
             if "desc" in meta and meta.get("desc") is not None:
                 video.desc = str(meta.get("desc")).strip()
