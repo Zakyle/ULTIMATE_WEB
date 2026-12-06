@@ -29,6 +29,9 @@ class CatalogQueryService:
         series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
+        badges: Iterable[Any] | None = None,
+        reading_status: Iterable[Any] | None = None,
+        unrated_only: bool = False,
         page: int = 1,
         page_size: int = 24,
         include_available_authors: bool = False,
@@ -49,6 +52,9 @@ class CatalogQueryService:
                 series=series,
                 list_ids=list_ids,
                 unread_only=unread_only,
+                badges=badges,
+                reading_status=reading_status,
+                unrated_only=unrated_only,
                 page=page,
                 page_size=page_size,
                 include_available_authors=include_available_authors,
@@ -63,6 +69,7 @@ class CatalogQueryService:
                 "total_pages": result.total_pages,
                 "available_authors": result.available_authors if include_available_authors else [],
                 "available_makers": result.available_makers if include_available_authors else [],
+                "filter_facets": result.filter_facets if include_available_authors else {},
                 "performance": {
                     "index": "sqlite",
                     "index_rebuilt": result.rebuilt,
@@ -92,6 +99,9 @@ class CatalogQueryService:
         series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
+        badges: Iterable[Any] | None = None,
+        reading_status: Iterable[Any] | None = None,
+        unrated_only: bool = False,
     ) -> Dict[str, Any] | None:
         try:
             result = self._index.query_matching_items(
@@ -109,6 +119,9 @@ class CatalogQueryService:
                 series=series,
                 list_ids=list_ids,
                 unread_only=unread_only,
+                badges=badges,
+                reading_status=reading_status,
+                unrated_only=unrated_only,
             )
             if result is None:
                 return None

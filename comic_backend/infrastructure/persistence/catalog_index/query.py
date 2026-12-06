@@ -12,6 +12,12 @@ from infrastructure.logger import app_logger, error_logger
 
 from .builder import INDEX_BUILDER_VERSION, document_stats, rebuild_index
 from .connection import catalog_index_connection, get_catalog_index_path
+from application.catalog_filters import (
+    build_filter_facets,
+    join_sql_list,
+    normalize_badge_filter,
+    normalize_reading_status_filter,
+)
 from .schema import catalog_search_available
 
 
@@ -50,6 +56,7 @@ class CatalogQueryResult:
     elapsed_ms: float
     search_index: str
     available_makers: List[str] = field(default_factory=list)
+    filter_facets: Dict[str, Any] = field(default_factory=dict)
 
 
 class CatalogIndex:
@@ -286,6 +293,9 @@ class CatalogIndex:
         series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
+        badges: Iterable[Any] | None = None,
+        reading_status: Iterable[Any] | None = None,
+        unrated_only: bool = False,
         page: int = 1,
         page_size: int = 24,
         include_available_authors: bool = False,
@@ -306,6 +316,9 @@ class CatalogIndex:
             series=series,
             list_ids=list_ids,
             unread_only=unread_only,
+            badges=badges,
+            reading_status=reading_status,
+            unrated_only=unrated_only,
             page=page,
             page_size=page_size,
             include_available_authors=include_available_authors,
@@ -329,6 +342,9 @@ class CatalogIndex:
         series: Iterable[Any] | None = None,
         list_ids: Iterable[Any] | None = None,
         unread_only: bool = False,
+        badges: Iterable[Any] | None = None,
+        reading_status: Iterable[Any] | None = None,
+        unrated_only: bool = False,
     ) -> CatalogQueryResult | None:
         """Return every matching row while still doing filtering/sorting in SQLite."""
         return self._query_items(
@@ -347,6 +363,9 @@ class CatalogIndex:
             series=series,
             list_ids=list_ids,
             unread_only=unread_only,
+            badges=badges,
+            reading_status=reading_status,
+            unrated_only=unrated_only,
             page=None,
             page_size=None,
             include_available_authors=False,
@@ -370,6 +389,9 @@ class CatalogIndex:
         series: Iterable[Any] | None,
         list_ids: Iterable[Any] | None,
         unread_only: bool,
+        badges: Iterable[Any] | None = None,
+        reading_status: Iterable[Any] | None = None,
+        unrated_only: bool = False,
         page: int | None,
         page_size: int | None,
         include_available_authors: bool,
@@ -401,6 +423,9 @@ class CatalogIndex:
                 series=series,
                 list_ids=list_ids,
                 unread_only=unread_only,
+                badges=badges,
+                reading_status=reading_status,
+                unrated_only=unrated_only,
                 search_available=search_available,
             )
             total = int(conn.execute(f"SELECT COUNT(*) FROM catalog_item i WHERE {where}", params).fetchone()[0])
@@ -428,6 +453,7 @@ class CatalogIndex:
             items = [json.loads(row["payload_json"]) for row in item_rows]
             available_authors = []
             available_makers = []
+            filter_facets: Dict[str, Any] = {}
             if include_available_authors:
                 # 可选作者/演员列表只按媒体类型、来源和回收站范围统计，不受当前筛选影响，
                 # 否则按某个演员筛选后列表只剩同片演员，高级筛选里就看不到其他人了
@@ -450,6 +476,7 @@ class CatalogIndex:
                 available_authors = self._load_available_authors(conn, author_where, author_params)
                 if media_type == "video":
                     available_makers = self._load_available_makers(conn, author_where, author_params)
+                filter_facets = self._load_filter_facets(conn, media_type, author_where, author_params)
 
         elapsed_ms = (time.perf_counter() - started) * 1000
         if rebuilt:
@@ -462,6 +489,7 @@ class CatalogIndex:
             total_pages=total_pages,
             available_authors=available_authors,
             available_makers=available_makers,
+            filter_facets=filter_facets,
             rebuilt=rebuilt,
             elapsed_ms=elapsed_ms,
             search_index=search_index,
@@ -519,6 +547,9 @@ class CatalogIndex:
         series: Iterable[Any] | None,
         list_ids: Iterable[Any] | None,
         unread_only: bool,
+        badges: Iterable[Any] | None = None,
+        reading_status: Iterable[Any] | None = None,
+        unrated_only: bool = False,
         search_available: bool,
     ) -> tuple[str, List[Any], str]:
         clauses: List[str] = ["i.media_type = ?", "i.source = ?"]
@@ -532,8 +563,23 @@ class CatalogIndex:
         if max_score is not None:
             clauses.append("i.score IS NOT NULL AND i.score <= ?")
             params.append(float(max_score))
-        if unread_only:
-            clauses.append("i.current_unit = 1")
+        if unrated_only:
+            clauses.append("(i.score IS NULL OR i.score <= 0)")
+
+        # 阅读状态 / 版本标签 / 生效系列都是按标题、进度算出来的，用注册的 SQL 函数（见 application.catalog_filters），
+        # 和卡片、详情页显示的结果保持一致
+        statuses = normalize_reading_status_filter(media_type, reading_status)
+        if unread_only and not statuses and media_type == "comic":
+            statuses = ["unread"]
+        if statuses:
+            placeholders = ",".join("?" for _ in statuses)
+            clauses.append(f"ulw_reading_status(i.media_type, i.payload_json) IN ({placeholders})")
+            params.extend(statuses)
+
+        wanted_badges = normalize_badge_filter(media_type, badges)
+        if wanted_badges:
+            clauses.append("ulw_has_badge(i.media_type, i.payload_json, ?) = 1")
+            params.append(join_sql_list(wanted_badges))
 
         normalized_include_tags = normalize_string_list(include_tags)
         if normalized_include_tags:
@@ -569,11 +615,11 @@ class CatalogIndex:
             clauses.append(f"i.creator IN ({placeholders})")
             params.extend(normalized_makers)
 
-        # 系列（视频 series）精确匹配；索引表没有单独的列，直接读原始记录里的字段
+        # 系列：漫画没填系列时按标题里的「(原作)」自动识别，和详情页显示的系列一致
         normalized_series = normalize_string_list(series)
         if normalized_series:
             placeholders = ",".join("?" for _ in normalized_series)
-            clauses.append(f"TRIM(COALESCE(json_extract(i.payload_json, '$.series'), '')) IN ({placeholders})")
+            clauses.append(f"ulw_series(i.media_type, i.payload_json) IN ({placeholders})")
             params.extend(normalized_series)
 
         normalized_list_ids = normalize_string_list(list_ids)
@@ -647,6 +693,10 @@ class CatalogIndex:
             list(params),
         ).fetchall()
         return [str(row["name"]).strip() for row in rows]
+
+    def _load_filter_facets(self, conn, media_type: str, where: str, params: Sequence[Any]) -> Dict[str, Any]:
+        rows = conn.execute(f"SELECT payload_json FROM catalog_item i WHERE {where}", list(params)).fetchall()
+        return build_filter_facets(media_type, (json.loads(row["payload_json"]) for row in rows))
 
     def _load_available_authors(self, conn, where: str, params: Sequence[Any]) -> List[str]:
         rows = conn.execute(

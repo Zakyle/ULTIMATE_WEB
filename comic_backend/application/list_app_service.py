@@ -1525,16 +1525,8 @@ class ListAppService:
                 except Exception as persisted_error:
                     app_logger.warning(f"刷新平台视频存储路径元数据失败: {prefixed_id}, {persisted_error}")
                 
-                score = 8.0
-                rating_text = str(work.get("rating", "") or "")
-                rating_match = re.search(r"\\d+(?:\\.\\d+)?", rating_text)
-                if rating_match:
-                    try:
-                        rating_num = float(rating_match.group(0))
-                        score = min(max(rating_num, 1.0), 12.0)
-                    except Exception:
-                        pass
-                video_data["score"] = score
+                # 「我的评分」默认不评分，不再拿平台评分充当
+                video_data["score"] = None
                 
                 if source == "local":
                     result = video_service.import_video(video_data)

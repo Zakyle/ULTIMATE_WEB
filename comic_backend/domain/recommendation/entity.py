@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.enums import ContentType
+from core.score_scale import SCORE_SCALE, SCORE_SCALE_KEY, normalize_score
 from core.utils import normalize_total_page
 from domain.base.entity import BaseContent
 
@@ -32,7 +33,7 @@ class Recommendation(BaseContent):
         title_jp: str = "",
         author: str = "",
         desc: str = "",
-        score: float = 8.0,
+        score: Optional[float] = None,
         tag_ids: List[str] = None,
         list_ids: List[str] = None,
         create_time: str = "",
@@ -58,7 +59,7 @@ class Recommendation(BaseContent):
             cover_path=cover_path,
             total_units=normalize_total_page(total_page or kwargs.get("total_units", 0)),
             current_unit=max(1, int(current_page or kwargs.get("current_unit", 1) or 1)),
-            score=score,
+            score=normalize_score(score),
             tag_ids=BaseContent._normalize_unique_values(tag_ids or []),
             list_ids=BaseContent._normalize_unique_values(list_ids or []),
             create_time=create_time,
@@ -134,7 +135,7 @@ class Recommendation(BaseContent):
             cover_path=data.get("cover_path", ""),
             total_page=total_page,
             current_page=current_page,
-            score=data.get("score") if data.get("score") is not None else 8.0,
+            score=normalize_score(data.get("score")),
             tag_ids=data.get("tag_ids") or [],
             list_ids=data.get("list_ids") or [],
             create_time=data.get("create_time", ""),
@@ -162,7 +163,8 @@ class Recommendation(BaseContent):
             "cover_path": self.cover_path,
             "total_page": self.total_units,
             "current_page": self.current_unit,
-            "score": self.score if self.score is not None else 8.0,
+            "score": normalize_score(self.score),
+            SCORE_SCALE_KEY: SCORE_SCALE,
             "tag_ids": list(self.tag_ids),
             "list_ids": list(self.list_ids),
             "create_time": self.create_time,

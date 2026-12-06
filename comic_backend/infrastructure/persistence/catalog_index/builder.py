@@ -85,7 +85,12 @@ def load_document(file_name: str) -> Dict[str, Any]:
     if not os.path.exists(path):
         return {}
     with open(path, "r", encoding="utf-8") as fp:
-        return json.load(fp)
+        data = json.load(fp)
+    # 还没迁移到 5 分制的旧数据：内存里按同样规则换算（JsonStorage 读取时会真正写回）
+    from core.score_scale import migrate_document_scores
+
+    migrate_document_scores(os.path.basename(path), data)
+    return data
 
 
 def _normalize_text(value: Any) -> str:
@@ -100,12 +105,9 @@ def _normalize_int(value: Any, default: int = 0) -> int:
 
 
 def _normalize_score(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
+    from core.score_scale import normalize_score
+
+    return normalize_score(value)
 
 
 def _normalize_custom_order(value: Any) -> int | None:
@@ -206,9 +208,8 @@ def _extract_item(media_type: str, source: str, index: int, raw: Dict[str, Any],
     # 视频的 creator 是片商，「演员」筛选只认 actors；漫画仍按作者
     author_names = _normalize_string_list(actors if media_type == "video" else [creator, *actors])
 
+    # 默认不评分：没评过的就是空，不再给漫画 / 预览库补 8 分
     score = _normalize_score(raw.get("score"))
-    if (media_type == "comic" or source == "preview") and score is None:
-        score = 8.0
 
     return {
         "item_key": f"{media_type}:{source}:{item_id}",

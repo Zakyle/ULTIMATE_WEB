@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 
 from core.enums import ContentType
+from core.score_scale import SCORE_SCALE, SCORE_SCALE_KEY, normalize_score
 from core.utils import validate_score
 
 
@@ -73,7 +74,8 @@ class BaseContent(BaseEntity):
             "cover_path": self.cover_path,
             "total_units": self.total_units,
             "current_unit": self.current_unit,
-            "score": self.score,
+            "score": normalize_score(self.score),
+            SCORE_SCALE_KEY: SCORE_SCALE,
             "tag_ids": self.tag_ids,
             "list_ids": self.list_ids,
             "create_time": self.create_time,
@@ -103,7 +105,7 @@ class BaseContent(BaseEntity):
             cover_path=data.get("cover_path", ""),
             total_units=data.get("total_units", data.get("total_page", 0)),
             current_unit=data.get("current_unit", data.get("current_page", 1)),
-            score=data.get("score"),
+            score=normalize_score(data.get("score")),
             tag_ids=cls._normalize_unique_values(data.get("tag_ids") or []),
             list_ids=cls._normalize_unique_values(data.get("list_ids") or []),
             create_time=data.get("create_time", ""),
@@ -129,7 +131,7 @@ class BaseContent(BaseEntity):
     def update_score(self, score: float) -> bool:
         valid, _ = validate_score(score)
         if valid:
-            self.score = score
+            self.score = normalize_score(score)
             return True
         return False
     

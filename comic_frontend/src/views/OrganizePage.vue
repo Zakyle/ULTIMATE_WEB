@@ -105,6 +105,20 @@ function buildOrganizeResultDetail(action, payload) {
       const shown = noMatchCodes.slice(0, 20).join('、')
       lines.push(`没获取到的番号: ${shown}${noMatchCodes.length > 20 ? ` 等 ${noMatchCodes.length} 个` : ''}`)
     }
+    // 漫画按标题匹配：列出对不上的标题（太长的截断）
+    const noMatchTitles = Array.isArray(payload?.no_match_titles) ? payload.no_match_titles : []
+    if (noMatchTitles.length > 0) {
+      const shown = noMatchTitles.slice(0, 10).map(title => {
+        const text = String(title || '')
+        return text.length > 40 ? `${text.slice(0, 40)}…` : text
+      })
+      lines.push(`没匹配到的漫画（${noMatchTitles.length} 本）:`)
+      shown.forEach(title => lines.push(`· ${title}`))
+      if (noMatchTitles.length > 10) lines.push(`…… 等 ${noMatchTitles.length} 本`)
+    }
+    if (Number(payload?.updated_ratings || 0) > 0) {
+      lines.push(`更新评分: ${Number(payload.updated_ratings)}`)
+    }
     const matchedByPlatform = payload?.matched_by_platform
     const entries = matchedByPlatform && typeof matchedByPlatform === 'object'
       ? Object.entries(matchedByPlatform)

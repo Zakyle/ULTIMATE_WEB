@@ -57,6 +57,7 @@ from infrastructure.logger import app_logger, error_logger
 from core.host_platform_fallback import infer_host_video_platform, merge_host_video_display
 from application.card_magnet import build_card_magnet
 from application.composite_score import build_composite_score
+from application.catalog_filters import build_filter_facets, matches_derived_filters, normalize_badge_filter
 from application.video_name_badges import normalize_version_badges, video_name_badges
 from core.utils import get_current_time, generate_id, generate_uuid
 from core.constants import (
@@ -580,7 +581,10 @@ class VideoAppService(BaseContentAppService):
         series: List[str] = None,
         summary_only: bool = False,
         include_available_authors: bool = False,
-        include_storage_usage: bool = False
+        include_storage_usage: bool = False,
+        badges: List[str] = None,
+        reading_status: List[str] = None,
+        unrated_only: bool = False,
     ) -> ServiceResult:
         try:
             if paginate and not include_storage_usage:
@@ -613,6 +617,9 @@ class VideoAppService(BaseContentAppService):
                     makers=makers,
                     series=series,
                     list_ids=list_ids,
+                    badges=badges,
+                    reading_status=reading_status,
+                    unrated_only=unrated_only,
                     page=page,
                     page_size=page_size,
                     include_available_authors=include_available_authors,
@@ -662,6 +669,12 @@ class VideoAppService(BaseContentAppService):
                 videos = [v for v in videos if str(v.series or "").strip() in series_set]
             if list_id_set:
                 videos = [v for v in videos if list_id_set.intersection(set(v.list_ids or []))]
+            wanted_badges = normalize_badge_filter("video", badges)
+            if wanted_badges or unrated_only:
+                videos = [
+                    v for v in videos
+                    if matches_derived_filters("video", v, badges=wanted_badges, unrated_only=unrated_only)
+                ]
             if keyword:
                 videos = [v for v in videos if matches_keyword(v, keyword, tag_map=tag_map)]
             if sort_type:
@@ -692,6 +705,7 @@ class VideoAppService(BaseContentAppService):
                     extra={
                         "available_authors": extract_available_actors(author_option_videos) if include_available_authors else [],
                         "available_makers": extract_available_makers(author_option_videos) if include_available_authors else [],
+                        "filter_facets": build_filter_facets("video", author_option_videos) if include_available_authors else {},
                     },
                 )
                 app_logger.info(

@@ -21,6 +21,8 @@ export const useComicStore = defineStore('comic', () => {
   const pageSizeState = ref(0)
   const totalPagesState = ref(1)
   const availableAuthors = ref([])
+  // 高级筛选各选项的数量（系列 / 版本 / 阅读状态 / 未评分），随可选作者一起返回
+  const filterFacets = ref({})
   
   // 当前选中的漫画
   const currentComic = ref(null)
@@ -81,7 +83,7 @@ export const useComicStore = defineStore('comic', () => {
    * 已读漫画数量
    */
   const readCount = computed(() => {
-    return comics.value.filter(comic => isReadByProgress(comic.current_page)).length
+    return comics.value.filter(comic => isReadByProgress(comic)).length
   })
   
   /**
@@ -144,6 +146,9 @@ export const useComicStore = defineStore('comic', () => {
         // 只有本次请求要了可选列表才覆盖，否则后端返回的空数组会把已有的全部列表清掉
         if (Array.isArray(payload.available_authors) && (params.include_available_authors || payload.available_authors.length > 0)) {
           availableAuthors.value = payload.available_authors
+          if (payload.filter_facets && typeof payload.filter_facets === 'object') {
+            filterFacets.value = payload.filter_facets
+          }
         } else if (availableAuthors.value.length === 0) {
           availableAuthors.value = extractAuthors(comics.value)
         }
@@ -708,6 +713,7 @@ export const useComicStore = defineStore('comic', () => {
     queryPageSize,
     queryTotalPages,
     availableAuthors,
+    filterFacets,
     displayCount,
     getComicById,
     readCount,

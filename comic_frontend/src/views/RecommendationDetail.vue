@@ -88,13 +88,7 @@
 
         <div class="score-section">
           <span class="score-label">评分</span>
-          <van-rate
-            v-model="scoreValue"
-            :count="12"
-            allow-half
-            @change="handleScoreChange"
-            class="score-rate"
-          />
+          <MyScoreRate v-model="scoreValue" class="score-rate" @change="handleScoreChange" />
         </div>
 
         <div class="action-section hero-actions">
@@ -290,6 +284,7 @@
 
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
+import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { ref, onMounted, computed, watch } from 'vue'
@@ -315,7 +310,7 @@ const showPreview = ref(false)
 const previewIndex = ref(0)
 const allTags = ref([])
 const selectedListIds = ref([])
-const scoreValue = ref(6)
+const scoreValue = ref(null)
 const favoriteLoading = ref(false)
 const isSubscribed = ref(false)
 const subscribing = ref(false)
@@ -413,7 +408,7 @@ async function fetchDetail() {
     if (detail) {
       recommendation.value = detail
       recordReadingHistory(detail)
-      scoreValue.value = detail.score || 6
+      scoreValue.value = detail.score ?? null
       await checkSubscriptionStatus()
     }
   } catch (error) {

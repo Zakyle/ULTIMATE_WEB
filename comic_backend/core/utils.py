@@ -35,7 +35,10 @@ def normalize_total_page(total_page, default: int = 0) -> int:
 
 
 def validate_score(score) -> tuple:
-    if not isinstance(score, (int, float)):
+    # 空 / 0 = 清除评分（默认不评分）
+    if score is None or (isinstance(score, (int, float)) and not isinstance(score, bool) and score == 0):
+        return True, "清除评分"
+    if not isinstance(score, (int, float)) or isinstance(score, bool):
         return False, "评分必须是数字"
     
     from core.constants import MIN_SCORE, MAX_SCORE, SCORE_PRECISION

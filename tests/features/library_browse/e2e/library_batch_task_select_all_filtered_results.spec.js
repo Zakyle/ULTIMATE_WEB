@@ -125,8 +125,8 @@ test("library batch task uses all filtered results instead of only current page"
   await page.goto("/library");
   await expect(page.getByText("Batch Comic 01")).toBeVisible();
 
-  await page.locator(".toolbar .toolbar-action-btn").last().click();
-  await page.getByText("批量管理").click();
+  // 批量管理已平铺在工具栏上，不再藏在「…」菜单里
+  await page.getByRole("button", { name: "批量管理" }).click();
 
   await page.locator(".manage-bar").getByText("全选").click();
   await expect(page.locator(".selection-info")).toContainText("已选 21 项");
@@ -217,8 +217,8 @@ test("library batch management keeps manual selections across pages", async ({ p
   await page.goto("/library");
   await expect(page.getByText("Paged Comic 01")).toBeVisible();
 
-  await page.locator(".toolbar .toolbar-action-btn").last().click();
-  await page.getByText("批量管理").click();
+  // 批量管理已平铺在工具栏上，不再藏在「…」菜单里
+  await page.getByRole("button", { name: "批量管理" }).click();
 
   await page.locator(".media-card", { hasText: "Paged Comic 01" }).click();
   await expect(page.locator(".selection-info")).toContainText("已选 1 项");

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 from domain.base.entity import BaseContent
 from core.enums import ContentType
+from core.score_scale import normalize_score
 
 
 @dataclass
@@ -64,7 +65,7 @@ class Video(BaseContent):
             cover_path=data.get("cover_path", ""),
             total_units=data.get("total_units", 0),
             current_unit=data.get("current_unit", 1),
-            score=data.get("score"),
+            score=normalize_score(data.get("score")),
             tag_ids=BaseContent._normalize_unique_values(data.get("tag_ids") or []),
             list_ids=BaseContent._normalize_unique_values(data.get("list_ids") or []),
             create_time=data.get("create_time", ""),

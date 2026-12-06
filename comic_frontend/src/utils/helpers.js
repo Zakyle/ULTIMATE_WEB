@@ -253,7 +253,7 @@ export function normalizeMinScore(minScore) {
   if (!Number.isFinite(score) || score <= 0) {
     return 0
   }
-  return score
+  return Math.min(score, 5) // 旧版存过 12 分制的筛选值，夹到 5 分制上限
 }
 
 export function filterItemsByMinScore(items = [], minScore = 0) {
@@ -276,12 +276,36 @@ export function normalizeReadPage(currentPage) {
   return page
 }
 
-export function isUnreadByProgress(currentPage) {
-  return normalizeReadPage(currentPage) === 1
+/**
+ * 漫画「已读 / 在读 / 未读」，和后端 application/comic_reading_status.py 同一套规则：
+ * - 已读：翻到最后一页；超过 10 页的读到 95% 也算（最后几页常是后记 / 广告）；
+ *   只有 1 页的漫画在阅读器里停留过就算已读
+ * - 在读：翻过第 1 页但还没读完
+ * - 未读：还在第 1 页（「标记为未读」就是把进度设回第 1 页）
+ * 后端算好的 reading_status 优先；预览库等没有这个字段的按同样规则现算。
+ */
+export const READING_STATUS_LABELS = { read: '已读', reading: '在读', unread: '未读' }
+
+export function comicReadingStatus(item) {
+  const stored = String(item?.reading_status || '')
+  if (stored in READING_STATUS_LABELS) return stored
+  const current = Math.max(1, Math.floor(normalizeReadPage(item?.current_page ?? item?.current_unit)))
+  const total = Math.max(0, Math.floor(Number(item?.total_page ?? item?.total_units) || 0))
+  const readSeconds = Math.max(0, Number(item?.read_seconds) || 0)
+  if (total <= 1) return total === 1 && readSeconds > 0 ? 'read' : 'unread'
+  if (current >= total || (total > 10 && current >= total * 0.95)) return 'read'
+  return current > 1 ? 'reading' : 'unread'
 }
 
-export function isReadByProgress(currentPage) {
-  return !isUnreadByProgress(currentPage)
+// 兼容旧调用：传页码时只能按「是否还在第 1 页」判断；传整条记录时按上面的三态规则
+export function isUnreadByProgress(itemOrPage) {
+  if (itemOrPage && typeof itemOrPage === 'object') return comicReadingStatus(itemOrPage) === 'unread'
+  return normalizeReadPage(itemOrPage) <= 1
+}
+
+export function isReadByProgress(itemOrPage) {
+  if (itemOrPage && typeof itemOrPage === 'object') return comicReadingStatus(itemOrPage) === 'read'
+  return !isUnreadByProgress(itemOrPage)
 }
 
 export function filterItemsByUnread(items = [], unreadOnly = false) {
@@ -289,7 +313,7 @@ export function filterItemsByUnread(items = [], unreadOnly = false) {
   if (!unreadOnly) {
     return [...safeItems]
   }
-  return safeItems.filter(item => isUnreadByProgress(item?.current_page))
+  return safeItems.filter(item => isUnreadByProgress(item || {}))
 }
 
 export function getFilterStorageKey(baseKey, isVideoMode) {

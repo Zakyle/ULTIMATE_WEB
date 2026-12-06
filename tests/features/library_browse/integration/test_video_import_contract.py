@@ -860,7 +860,7 @@ def test_video_score_update_persists(integration_runtime):
     assert original is not None
     original_score = original.get("score")
 
-    new_score = 9.5
+    new_score = 4.5
 
     try:
         response = requests.put(

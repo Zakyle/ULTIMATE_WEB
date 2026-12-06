@@ -110,6 +110,16 @@ export const comicApi = {
       current_page: currentPage
     })
   },
+
+
+  /** 详情 / 阅读器上报使用数据：opened=点开一次详情；readSeconds=这段时间在阅读器里实际停留的秒数（综合评分用） */
+  recordActivity: ({ comicId, opened = false, readSeconds = 0 }) => {
+    return request.post('/v1/comic/activity', {
+      comic_id: comicId,
+      opened,
+      read_seconds: readSeconds
+    })
+  },
   
   /**
    * 更新评分

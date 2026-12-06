@@ -592,6 +592,13 @@ class LocalLibraryWatchService:
             self._migrate_video_creator_to_maker()
         except Exception as exc:
             error_logger.error(f"视频片商迁移失败: {exc}")
+        try:
+            from application.comic_app_service import ComicAppService
+
+            # 一次性：已有漫画标题里的 [DL版] / [フルカラー] 转成普通标签（之后只处理新导入的）
+            ComicAppService().apply_title_marker_tags()
+        except Exception as exc:
+            error_logger.error(f"漫画标题标记转标签失败: {exc}")
         while not self._stop.is_set():
             try:
                 self._maybe_auto_sync()

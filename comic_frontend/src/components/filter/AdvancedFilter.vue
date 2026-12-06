@@ -1,127 +1,101 @@
 <template>
   <div class="advanced-filter">
-    <div class="filter-header">
-      <span class="filter-title">高级筛选</span>
-      <button v-if="hasSelection" class="btn-clear" @click="handleClear">
-        清除
+    <div class="af-header">
+      <div class="af-header__title">
+        <span class="filter-title">高级筛选</span>
+        <span v-if="summaryChips.length" class="af-header__count">已选 {{ summaryChips.length }} 项</span>
+      </div>
+      <button v-if="summaryChips.length" type="button" class="btn-clear" @click="handleClear">
+        全部清除
       </button>
     </div>
 
-    <div v-if="hasSelection" class="selected-items">
-      <div v-if="selectedIncludeTags.length" class="selected-section">
-        <span class="section-label">标签-包含:</span>
-        <div class="items-list">
-          <span
-            v-for="tag in selectedIncludeTags"
-            :key="tag.id"
-            class="selected-badge success"
+    <div v-if="summaryChips.length" class="selected-items">
+      <span
+        v-for="chip in summaryChips"
+        :key="chip.key"
+        class="selected-badge"
+        :class="chip.tone"
+      >
+        <span class="selected-badge__group">{{ chip.group }}</span>{{ chip.label }}
+        <button type="button" class="close-btn" :aria-label="`移除 ${chip.group}${chip.label}`" @click="chip.remove()">×</button>
+      </span>
+    </div>
+
+    <!-- 快速条件：阅读状态 / 版本 / 评分，选项少，直接平铺 -->
+    <div class="af-quick">
+      <div v-if="showReadingFilter" class="af-row">
+        <span class="af-row__label" title="已读：翻到最后（超过 10 页的读到 95% 也算）；在读：翻过第 1 页；未读：还在第 1 页">阅读状态</span>
+        <div class="af-row__chips">
+          <button
+            v-for="option in readingOptions"
+            :key="option.value"
+            type="button"
+            class="af-chip"
+            :class="[`is-${option.value}`, { active: currentReadingStatus.includes(option.value) }]"
+            :title="option.tip"
+            @click="toggleReadingStatus(option.value)"
           >
-            {{ tag.name }}
-            <span class="close-btn" @click="removeIncludeTag(tag.id)">×</span>
-          </span>
+            {{ option.label }}<span v-if="countOf('reading', option.value) !== null" class="count">{{ countOf('reading', option.value) }}</span>
+          </button>
         </div>
       </div>
 
-      <div v-if="selectedExcludeTags.length" class="selected-section">
-        <span class="section-label">标签-排除:</span>
-        <div class="items-list">
-          <span
-            v-for="tag in selectedExcludeTags"
-            :key="tag.id"
-            class="selected-badge danger"
+      <div v-if="enhanced" class="af-row">
+        <span class="af-row__label" :title="isVideoMode ? '按原始文件名识别，详情页手动改过以手动为准' : '按标题识别（[中国翻訳]、[無修正] 等），详情页手动改过以手动为准'">版本</span>
+        <div class="af-row__chips">
+          <button
+            v-for="option in badgeOptions"
+            :key="option.value"
+            type="button"
+            class="af-chip"
+            :class="{ active: currentBadges.includes(option.value) }"
+            :title="option.tip"
+            @click="toggleBadge(option.value)"
           >
-            {{ tag.name }}
-            <span class="close-btn" @click="removeExcludeTag(tag.id)">×</span>
-          </span>
+            {{ option.label }}<span v-if="countOf('badge', option.value) !== null" class="count">{{ countOf('badge', option.value) }}</span>
+          </button>
         </div>
       </div>
 
-      <div v-if="selectedAuthors.length" class="selected-section">
-        <span class="section-label">{{ authorLabel }}:</span>
-        <div class="items-list">
-          <span
-            v-for="author in selectedAuthors"
-            :key="author"
-            class="selected-badge primary"
+      <div class="af-row">
+        <span class="af-row__label" title="我的评分满分 5 分">我的评分</span>
+        <div class="af-row__chips">
+          <button
+            v-for="option in scoreOptions"
+            :key="option.key"
+            type="button"
+            class="af-chip"
+            :class="{ active: isScoreOptionActive(option) }"
+            :title="option.tip"
+            @click="selectScoreOption(option)"
           >
-            {{ author }}
-            <span class="close-btn" @click="removeAuthor(author)">×</span>
-          </span>
-        </div>
-      </div>
-
-      <div v-if="isVideoMode && selectedMakers.length" class="selected-section">
-        <span class="section-label">片商:</span>
-        <div class="items-list">
-          <span
-            v-for="maker in selectedMakers"
-            :key="maker"
-            class="selected-badge primary"
-          >
-            {{ maker }}
-            <span class="close-btn" @click="removeMaker(maker)">×</span>
-          </span>
-        </div>
-      </div>
-
-      <div v-if="selectedLists.length" class="selected-section">
-        <span class="section-label">清单:</span>
-        <div class="items-list">
-          <span
-            v-for="list in selectedLists"
-            :key="list.id"
-            class="selected-badge warning"
-          >
-            {{ list.name }}
-            <span class="close-btn" @click="removeList(list.id)">×</span>
-          </span>
-        </div>
-      </div>
-
-      <div v-if="normalizedMinScore > 0" class="selected-section">
-        <span class="section-label">最低评分:</span>
-        <div class="items-list">
-          <span class="selected-badge info">
-            {{ normalizedMinScore }}
-            <span class="close-btn" @click="removeMinScore">×</span>
-          </span>
-        </div>
-      </div>
-
-      <div v-if="showUnreadFilter && unreadOnly" class="selected-section">
-        <span class="section-label">阅读状态:</span>
-        <div class="items-list">
-          <span class="selected-badge danger">
-            仅未读
-            <span class="close-btn" @click="removeUnreadOnly">×</span>
-          </span>
+            {{ option.label }}<span v-if="option.key === 'unrated' && countOf('unrated') !== null" class="count">{{ countOf('unrated') }}</span>
+          </button>
         </div>
       </div>
     </div>
 
-    <div class="filter-tabs">
+    <!-- 选项多的条件：用页签切换 -->
+    <div class="filter-tabs" role="tablist">
       <button
         v-for="tab in tabs"
         :key="tab.id"
+        type="button"
+        role="tab"
         class="tab-btn"
         :class="{ active: activeTab === tab.id }"
+        :aria-selected="activeTab === tab.id"
         @click="activeTab = tab.id"
       >
-        {{ tab.name }}
+        {{ tab.name }}<span v-if="tab.selected" class="tab-btn__badge">{{ tab.selected }}</span>
       </button>
     </div>
 
     <div class="filter-content">
-      <div v-show="activeTab === 'tags'" class="tag-panel">
-        <div class="search-box">
-          <input
-            v-model="tagSearch"
-            type="text"
-            placeholder="搜索标签..."
-            class="search-input"
-          />
-        </div>
-        <div class="tags-grid">
+      <div v-show="activeTab === 'tags'" class="tab-panel">
+        <input v-model="tagSearch" type="search" placeholder="搜索标签..." class="search-input" />
+        <div class="chips-grid">
           <span
             v-for="tag in filteredSortedTags"
             :key="tag.id"
@@ -129,98 +103,80 @@
             :class="getTagType(tag.id)"
             @click="toggleTag(tag.id)"
           >
+            <span v-if="isIncludeTag(tag.id)" class="tag-mark">+</span>
+            <span v-else-if="isExcludeTag(tag.id)" class="tag-mark">−</span>
             {{ tag.name }}
-            <span v-if="showTagCount" class="count">({{ tag[tagCountKey] }})</span>
+            <span v-if="showTagCount" class="count">{{ tag[tagCountKey] || 0 }}</span>
           </span>
         </div>
-        <div v-if="filteredSortedTags.length === 0" class="empty-search-state">
-          没有匹配的标签
-        </div>
-        <div class="filter-hint">
-          <span class="hint-text">💡 单击添加，再次单击排除，第三次取消</span>
-        </div>
+        <div v-if="filteredSortedTags.length === 0" class="empty-hint">没有匹配的标签</div>
+        <div class="hint-text">单击「包含」，再次单击「排除」，第三次取消；包含的标签需同时具备</div>
       </div>
 
-      <div v-show="activeTab === 'authors'" class="author-panel">
-        <div class="search-box">
-          <input
-            v-model="authorSearch"
-            type="text"
-            :placeholder="`搜索${authorLabel}...`"
-            class="search-input"
-          />
-        </div>
-        <div class="authors-grid">
+      <div v-show="activeTab === 'authors'" class="tab-panel">
+        <input v-model="authorSearch" type="search" :placeholder="`搜索${authorLabel}...`" class="search-input" />
+        <div class="chips-grid">
           <span
             v-for="author in filteredAuthors"
             :key="author"
             class="author-item"
             :class="{ selected: selectedAuthors.includes(author) }"
-            @click="toggleAuthor(author)"
+            @click="toggleIn('selectedAuthors', author)"
           >
             {{ author }}
           </span>
         </div>
+        <div v-if="filteredAuthors.length === 0" class="empty-hint">暂无{{ authorLabel }}</div>
       </div>
 
-      <div v-if="isVideoMode" v-show="activeTab === 'makers'" class="author-panel">
-        <div class="search-box">
-          <input
-            v-model="makerSearch"
-            type="text"
-            placeholder="搜索片商..."
-            class="search-input"
-          />
-        </div>
-        <div class="authors-grid">
+      <div v-if="isVideoMode" v-show="activeTab === 'makers'" class="tab-panel">
+        <input v-model="makerSearch" type="search" placeholder="搜索片商..." class="search-input" />
+        <div class="chips-grid">
           <span
             v-for="maker in filteredMakers"
             :key="maker"
             class="author-item"
             :class="{ selected: selectedMakers.includes(maker) }"
-            @click="toggleMaker(maker)"
+            @click="toggleIn('selectedMakers', maker)"
           >
             {{ maker }}
           </span>
-          <span v-if="filteredMakers.length === 0" class="empty-hint">暂无片商</span>
         </div>
+        <div v-if="filteredMakers.length === 0" class="empty-hint">暂无片商</div>
       </div>
 
-      <div v-show="activeTab === 'lists'" class="list-panel">
-        <div class="lists-grid">
+      <div v-if="enhanced" v-show="activeTab === 'series'" class="tab-panel">
+        <input v-model="seriesSearch" type="search" placeholder="搜索系列..." class="search-input" />
+        <div class="chips-grid">
+          <span
+            v-for="option in filteredSeries"
+            :key="option.name"
+            class="author-item"
+            :class="{ selected: selectedSeries.includes(option.name) }"
+            @click="toggleIn('selectedSeries', option.name)"
+          >
+            {{ option.name }}<span v-if="option.count" class="count">{{ option.count }}</span>
+          </span>
+        </div>
+        <div v-if="filteredSeries.length === 0" class="empty-hint">暂无系列</div>
+        <div v-if="!isVideoMode" class="hint-text">没填系列的漫画按标题里的「(原作)」自动识别</div>
+      </div>
+
+      <div v-show="activeTab === 'lists'" class="tab-panel">
+        <div class="chips-grid">
           <span
             v-for="list in lists"
             :key="list.id"
             class="list-item"
             :class="{ selected: selectedListIds.includes(list.id) }"
-            @click="toggleList(list.id)"
+            @click="toggleIn('selectedListIds', list.id)"
           >
             {{ list.name }}
-            <span class="count">({{ list.item_count }})</span>
+            <span class="count">{{ list.item_count || 0 }}</span>
           </span>
         </div>
-      </div>
-
-      <div v-show="activeTab === 'score'" class="score-panel">
-        <div class="score-row">
-          <span class="score-label">最低评分</span>
-          <van-stepper
-            :model-value="normalizedMinScore"
-            :min="minScoreMin"
-            :max="minScoreMax"
-            :step="minScoreStep"
-            @update:model-value="updateMinScore"
-          />
-        </div>
-        <div class="score-hint">只显示评分不低于该值的内容</div>
-      </div>
-
-      <div v-if="showUnreadFilter" v-show="activeTab === 'unread'" class="unread-panel">
-        <div class="score-row">
-          <span class="score-label">仅显示未读漫画</span>
-          <van-switch :model-value="unreadOnly" @update:model-value="updateUnreadOnly" />
-        </div>
-        <div class="score-hint">阅读进度为 1 判定为未读</div>
+        <div v-if="lists.length === 0" class="empty-hint">暂无清单</div>
+        <div v-else class="hint-text">选多个清单时，在任一清单里即可</div>
       </div>
     </div>
   </div>
@@ -229,72 +185,43 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 
+/**
+ * 高级筛选面板（本地库 / 清单详情 / 预览库 / 标签管理共用）。
+ * 基础条件：标签（包含 / 排除）、作者或演员、片商（视频）、清单、最低评分、仅未读。
+ * 传 enhanced 后启用新条件：阅读状态三态（取代 unreadOnly）、版本标签、未评分、系列，并显示 facets 里的数量。
+ */
+const NO_BADGE = '__none__'
+const COMIC_BADGES = ['汉化', '无修正']
+const VIDEO_BADGES = ['LTX去码', '普通去码', '无码']
+const SCORE_STEPS = [2, 3, 3.5, 4, 4.5, 5]
+
 const props = defineProps({
-  tags: {
-    type: Array,
-    default: () => []
-  },
-  authors: {
-    type: Array,
-    default: () => []
-  },
-  lists: {
-    type: Array,
-    default: () => []
-  },
-  includeTags: {
-    type: Array,
-    default: () => []
-  },
-  excludeTags: {
-    type: Array,
-    default: () => []
-  },
-  selectedAuthors: {
-    type: Array,
-    default: () => []
-  },
+  tags: { type: Array, default: () => [] },
+  authors: { type: Array, default: () => [] },
+  lists: { type: Array, default: () => [] },
+  includeTags: { type: Array, default: () => [] },
+  excludeTags: { type: Array, default: () => [] },
+  selectedAuthors: { type: Array, default: () => [] },
   // 片商（仅视频）
-  makers: {
-    type: Array,
-    default: () => []
-  },
-  selectedMakers: {
-    type: Array,
-    default: () => []
-  },
-  selectedListIds: {
-    type: Array,
-    default: () => []
-  },
-  minScore: {
-    type: Number,
-    default: 0
-  },
-  minScoreMin: {
-    type: Number,
-    default: 0
-  },
-  minScoreMax: {
-    type: Number,
-    default: 10
-  },
-  minScoreStep: {
-    type: Number,
-    default: 0.5
-  },
-  unreadOnly: {
-    type: Boolean,
-    default: false
-  },
-  showTagCount: {
-    type: Boolean,
-    default: true
-  },
-  isVideoMode: {
-    type: Boolean,
-    default: false
-  }
+  makers: { type: Array, default: () => [] },
+  selectedMakers: { type: Array, default: () => [] },
+  selectedListIds: { type: Array, default: () => [] },
+  minScore: { type: Number, default: 0 },
+  // 以下三个保留给旧调用方，新面板用评分快捷项
+  minScoreMin: { type: Number, default: 0 },
+  minScoreMax: { type: Number, default: 5 },
+  minScoreStep: { type: Number, default: 0.5 },
+  unreadOnly: { type: Boolean, default: false },
+  showTagCount: { type: Boolean, default: true },
+  isVideoMode: { type: Boolean, default: false },
+  // ---- enhanced 模式 ----
+  enhanced: { type: Boolean, default: false },
+  readingStatus: { type: Array, default: () => [] },
+  badges: { type: Array, default: () => [] },
+  unratedOnly: { type: Boolean, default: false },
+  selectedSeries: { type: Array, default: () => [] },
+  // 后端 filter_facets：{ series: [{name,count}], badges: [{name,count}], reading_status: {unread,reading,read}, unrated }
+  facets: { type: Object, default: () => ({}) }
 })
 
 const emit = defineEmits([
@@ -305,6 +232,10 @@ const emit = defineEmits([
   'update:selectedListIds',
   'update:minScore',
   'update:unreadOnly',
+  'update:readingStatus',
+  'update:badges',
+  'update:unratedOnly',
+  'update:selectedSeries',
   'change'
 ])
 
@@ -312,49 +243,109 @@ const activeTab = ref('tags')
 const tagSearch = ref('')
 const authorSearch = ref('')
 const makerSearch = ref('')
+const seriesSearch = ref('')
 
-const showUnreadFilter = computed(() => !props.isVideoMode)
-// 视频按演员筛选（视频的 creator 表示片商，不参与这里的筛选）
 const authorLabel = computed(() => (props.isVideoMode ? '演员' : '作者'))
+const showReadingFilter = computed(() => !props.isVideoMode)
 
-const tabs = computed(() => {
-  const baseTabs = [
-    { id: 'tags', name: '标签' },
-    { id: 'authors', name: authorLabel.value },
-    ...(props.isVideoMode ? [{ id: 'makers', name: '片商' }] : []),
-    { id: 'lists', name: '清单' },
-    { id: 'score', name: '最低评分' }
+const READING_LABELS = { unread: '未读', reading: '在读', read: '已读' }
+const readingOptions = computed(() => {
+  const all = [
+    { value: 'unread', label: '未读', tip: '还停在第 1 页' },
+    { value: 'reading', label: '在读', tip: '翻过第 1 页但还没读完' },
+    { value: 'read', label: '已读', tip: '翻到最后一页（超过 10 页的读到 95% 也算）' }
   ]
-  if (showUnreadFilter.value) {
-    baseTabs.push({ id: 'unread', name: '未读' })
-  }
-  return baseTabs
+  return props.enhanced ? all : all.slice(0, 1)
 })
 
-watch(tabs, (value) => {
-  const hasActive = value.some(tab => tab.id === activeTab.value)
-  if (!hasActive) {
-    activeTab.value = 'tags'
-  }
+// 非 enhanced 模式下，阅读状态只有「未读」一项，对应 unreadOnly
+const currentReadingStatus = computed(() => {
+  if (props.enhanced) return props.readingStatus || []
+  return props.unreadOnly ? ['unread'] : []
 })
 
-const hasSelection = computed(() => {
-  return (
-    props.includeTags.length > 0 ||
-    props.excludeTags.length > 0 ||
-    props.selectedAuthors.length > 0 ||
-    (props.isVideoMode && props.selectedMakers.length > 0) ||
-    props.selectedListIds.length > 0 ||
-    normalizedMinScore.value > 0 ||
-    (showUnreadFilter.value && props.unreadOnly)
-  )
+const badgeOptions = computed(() => {
+  const names = props.isVideoMode ? VIDEO_BADGES : COMIC_BADGES
+  return [
+    ...names.map((name) => ({ value: name, label: name, tip: `带「${name}」标签` })),
+    { value: NO_BADGE, label: '无标记', tip: '没有任何版本标签' }
+  ]
+})
+const currentBadges = computed(() => props.badges || [])
+
+const scoreOptions = computed(() => {
+  const options = [{ key: 'any', label: '不限', tip: '不按评分筛选' }]
+  if (props.enhanced) options.push({ key: 'unrated', label: '未评分', tip: '还没打过分的' })
+  SCORE_STEPS.forEach((value) => {
+    options.push({
+      key: `min-${value}`,
+      value,
+      label: value >= 5 ? '5 分' : `≥ ${value}`,
+      tip: value >= 5 ? '只看满分' : `我的评分不低于 ${value} 分`
+    })
+  })
+  // 旧状态里的最低分不在快捷项里时也显示出来，免得看不到当前条件
+  const current = normalizedMinScore.value
+  if (current > 0 && !SCORE_STEPS.includes(current)) {
+    options.push({ key: `min-${current}`, value: current, label: `≥ ${current}`, tip: `我的评分不低于 ${current} 分` })
+  }
+  return options
 })
 
 const normalizedMinScore = computed(() => normalizeMinScoreValue(props.minScore))
 
-const tagCountKey = computed(() => {
-  return props.isVideoMode ? 'video_count' : 'comic_count'
+function isScoreOptionActive(option) {
+  if (option.key === 'unrated') return props.enhanced && props.unratedOnly
+  if (option.key === 'any') return normalizedMinScore.value <= 0 && !(props.enhanced && props.unratedOnly)
+  return normalizedMinScore.value === option.value
+}
+
+function facetCount(list, name) {
+  const row = (Array.isArray(list) ? list : []).find((item) => item?.name === name)
+  return row ? Number(row.count) || 0 : null
+}
+
+function countOf(kind, value) {
+  const facets = props.facets || {}
+  if (!props.enhanced) return null
+  if (kind === 'reading') {
+    const counts = facets.reading_status
+    return counts && value in counts ? Number(counts[value]) || 0 : null
+  }
+  if (kind === 'badge') return facetCount(facets.badges, value)
+  if (kind === 'unrated') return Number.isFinite(Number(facets.unrated)) && facets.unrated !== undefined ? Number(facets.unrated) : null
+  return null
+}
+
+const seriesOptions = computed(() => {
+  const rows = Array.isArray(props.facets?.series) ? props.facets.series : []
+  const known = new Set(rows.map((row) => row.name))
+  // 从详情页跳过来的系列可能不在列表里（例如统计还没刷新），补上
+  const extra = (props.selectedSeries || []).filter((name) => !known.has(name)).map((name) => ({ name, count: 0 }))
+  return [...extra, ...rows]
 })
+
+const filteredSeries = computed(() => {
+  const keyword = seriesSearch.value.trim().toLowerCase()
+  if (!keyword) return seriesOptions.value
+  return seriesOptions.value.filter((row) => String(row.name).toLowerCase().includes(keyword))
+})
+
+const tabs = computed(() => [
+  { id: 'tags', name: '标签', selected: props.includeTags.length + props.excludeTags.length },
+  { id: 'authors', name: authorLabel.value, selected: props.selectedAuthors.length },
+  ...(props.isVideoMode ? [{ id: 'makers', name: '片商', selected: props.selectedMakers.length }] : []),
+  ...(props.enhanced ? [{ id: 'series', name: '系列', selected: props.selectedSeries.length }] : []),
+  { id: 'lists', name: '清单', selected: props.selectedListIds.length }
+])
+
+watch(tabs, (value) => {
+  if (!value.some((tab) => tab.id === activeTab.value)) {
+    activeTab.value = 'tags'
+  }
+})
+
+const tagCountKey = computed(() => (props.isVideoMode ? 'video_count' : 'comic_count'))
 
 function isRecentImportTag(tag) {
   const tagId = String(tag?.id || '').toLowerCase()
@@ -366,25 +357,17 @@ const sortedTags = computed(() => {
   return [...props.tags].sort((a, b) => {
     const recentA = isRecentImportTag(a) ? 1 : 0
     const recentB = isRecentImportTag(b) ? 1 : 0
-    if (recentA !== recentB) {
-      return recentB - recentA
-    }
-
+    if (recentA !== recentB) return recentB - recentA
     const countA = a[tagCountKey.value] || 0
     const countB = b[tagCountKey.value] || 0
-    if (countA !== countB) {
-      return countB - countA
-    }
-
+    if (countA !== countB) return countB - countA
     return String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-CN')
   })
 })
 
 const filteredSortedTags = computed(() => {
   const keyword = String(tagSearch.value || '').trim().toLowerCase()
-  if (!keyword) {
-    return sortedTags.value
-  }
+  if (!keyword) return sortedTags.value
   return sortedTags.value.filter((tag) => {
     const name = String(tag?.name || '').toLowerCase()
     const id = String(tag?.id || '').toLowerCase()
@@ -392,35 +375,69 @@ const filteredSortedTags = computed(() => {
   })
 })
 
-const selectedIncludeTags = computed(() => {
-  return props.includeTags
-    .map(id => props.tags.find(tag => tag.id === id))
-    .filter(Boolean)
-})
-
-const selectedExcludeTags = computed(() => {
-  return props.excludeTags
-    .map(id => props.tags.find(tag => tag.id === id))
-    .filter(Boolean)
-})
-
-const selectedLists = computed(() => {
-  return props.selectedListIds
-    .map(id => props.lists.find(list => list.id === id))
-    .filter(Boolean)
-})
-
 const filteredAuthors = computed(() => {
-  if (!authorSearch.value) return props.authors
-  return props.authors.filter(author =>
-    author.toLowerCase().includes(authorSearch.value.toLowerCase())
-  )
+  const keyword = authorSearch.value.trim().toLowerCase()
+  if (!keyword) return props.authors
+  return props.authors.filter((author) => String(author).toLowerCase().includes(keyword))
 })
 
 const filteredMakers = computed(() => {
   const keyword = makerSearch.value.trim().toLowerCase()
   if (!keyword) return props.makers
-  return props.makers.filter(maker => maker.toLowerCase().includes(keyword))
+  return props.makers.filter((maker) => String(maker).toLowerCase().includes(keyword))
+})
+
+function tagName(id) {
+  return props.tags.find((tag) => tag.id === id)?.name || id
+}
+
+function listName(id) {
+  return props.lists.find((list) => list.id === id)?.name || id
+}
+
+function badgeLabel(value) {
+  return value === NO_BADGE ? '无标记' : value
+}
+
+const summaryChips = computed(() => {
+  const chips = []
+  currentReadingStatus.value.forEach((value) => {
+    chips.push({ key: `rs-${value}`, group: '阅读：', label: READING_LABELS[value] || value, tone: 'danger', remove: () => toggleReadingStatus(value) })
+  })
+  if (props.enhanced) {
+    currentBadges.value.forEach((value) => {
+      chips.push({ key: `badge-${value}`, group: '版本：', label: badgeLabel(value), tone: 'info', remove: () => toggleBadge(value) })
+    })
+    if (props.unratedOnly) {
+      chips.push({ key: 'unrated', group: '评分：', label: '未评分', tone: 'info', remove: () => commit({ unratedOnly: false }) })
+    }
+  }
+  if (normalizedMinScore.value > 0) {
+    chips.push({ key: 'min-score', group: '评分：', label: `≥ ${normalizedMinScore.value}`, tone: 'info', remove: () => commit({ minScore: 0 }) })
+  }
+  props.includeTags.forEach((id) => {
+    chips.push({ key: `in-${id}`, group: '包含：', label: tagName(id), tone: 'success', remove: () => commit({ includeTags: props.includeTags.filter((item) => item !== id) }) })
+  })
+  props.excludeTags.forEach((id) => {
+    chips.push({ key: `ex-${id}`, group: '排除：', label: tagName(id), tone: 'danger', remove: () => commit({ excludeTags: props.excludeTags.filter((item) => item !== id) }) })
+  })
+  props.selectedAuthors.forEach((name) => {
+    chips.push({ key: `au-${name}`, group: `${authorLabel.value}：`, label: name, tone: 'primary', remove: () => toggleIn('selectedAuthors', name) })
+  })
+  if (props.isVideoMode) {
+    props.selectedMakers.forEach((name) => {
+      chips.push({ key: `mk-${name}`, group: '片商：', label: name, tone: 'primary', remove: () => toggleIn('selectedMakers', name) })
+    })
+  }
+  if (props.enhanced) {
+    props.selectedSeries.forEach((name) => {
+      chips.push({ key: `se-${name}`, group: '系列：', label: name, tone: 'primary', remove: () => toggleIn('selectedSeries', name) })
+    })
+  }
+  props.selectedListIds.forEach((id) => {
+    chips.push({ key: `li-${id}`, group: '清单：', label: listName(id), tone: 'warning', remove: () => toggleIn('selectedListIds', id) })
+  })
+  return chips
 })
 
 function isIncludeTag(tagId) {
@@ -437,174 +454,146 @@ function getTagType(tagId) {
   return ''
 }
 
+function snapshot() {
+  return {
+    includeTags: props.includeTags,
+    excludeTags: props.excludeTags,
+    selectedAuthors: props.selectedAuthors,
+    selectedMakers: props.selectedMakers,
+    selectedListIds: props.selectedListIds,
+    selectedSeries: props.selectedSeries,
+    minScore: normalizedMinScore.value,
+    unreadOnly: props.unreadOnly,
+    readingStatus: props.readingStatus,
+    badges: props.badges,
+    unratedOnly: props.unratedOnly
+  }
+}
+
+// 统一出口：逐项发 update:xxx，再发一次带完整状态的 change
+function commit(patch) {
+  Object.entries(patch).forEach(([key, value]) => emit(`update:${key}`, value))
+  const state = { ...snapshot(), ...patch }
+  emit('change', {
+    includeTags: state.includeTags,
+    excludeTags: state.excludeTags,
+    authors: state.selectedAuthors,
+    makers: state.selectedMakers,
+    listIds: state.selectedListIds,
+    series: state.selectedSeries,
+    minScore: normalizeMinScoreValue(state.minScore),
+    unreadOnly: Boolean(state.unreadOnly),
+    readingStatus: state.readingStatus,
+    badges: state.badges,
+    unratedOnly: Boolean(state.unratedOnly)
+  })
+}
+
+function toggleIn(key, value) {
+  const current = props[key] || []
+  commit({ [key]: current.includes(value) ? current.filter((item) => item !== value) : [...current, value] })
+}
+
 function toggleTag(tagId) {
-  let newIncludeTags = [...props.includeTags]
-  let newExcludeTags = [...props.excludeTags]
-
+  let nextInclude = [...props.includeTags]
+  let nextExclude = [...props.excludeTags]
   if (isIncludeTag(tagId)) {
-    newIncludeTags = newIncludeTags.filter(id => id !== tagId)
-    newExcludeTags.push(tagId)
+    nextInclude = nextInclude.filter((id) => id !== tagId)
+    nextExclude.push(tagId)
   } else if (isExcludeTag(tagId)) {
-    newExcludeTags = newExcludeTags.filter(id => id !== tagId)
+    nextExclude = nextExclude.filter((id) => id !== tagId)
   } else {
-    newIncludeTags.push(tagId)
+    nextInclude.push(tagId)
   }
-
-  emit('update:includeTags', newIncludeTags)
-  emit('update:excludeTags', newExcludeTags)
-  emitChange(newIncludeTags, newExcludeTags)
+  commit({ includeTags: nextInclude, excludeTags: nextExclude })
 }
 
-function removeIncludeTag(tagId) {
-  const newIncludeTags = props.includeTags.filter(id => id !== tagId)
-  emit('update:includeTags', newIncludeTags)
-  emitChange(newIncludeTags, props.excludeTags)
+function toggleReadingStatus(value) {
+  if (!props.enhanced) {
+    commit({ unreadOnly: !props.unreadOnly })
+    return
+  }
+  const current = props.readingStatus || []
+  let next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
+  // 三种全选等于不筛
+  if (next.length === readingOptions.value.length) next = []
+  next = readingOptions.value.map((option) => option.value).filter((item) => next.includes(item))
+  commit({ readingStatus: next, unreadOnly: false })
 }
 
-function removeExcludeTag(tagId) {
-  const newExcludeTags = props.excludeTags.filter(id => id !== tagId)
-  emit('update:excludeTags', newExcludeTags)
-  emitChange(props.includeTags, newExcludeTags)
+function toggleBadge(value) {
+  const current = currentBadges.value
+  const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
+  commit({ badges: badgeOptions.value.map((option) => option.value).filter((item) => next.includes(item)) })
 }
 
-function toggleAuthor(author) {
-  let newAuthors
-  if (props.selectedAuthors.includes(author)) {
-    newAuthors = props.selectedAuthors.filter(a => a !== author)
+function selectScoreOption(option) {
+  if (option.key === 'any') {
+    commit(props.enhanced ? { minScore: 0, unratedOnly: false } : { minScore: 0 })
+  } else if (option.key === 'unrated') {
+    commit({ minScore: 0, unratedOnly: !props.unratedOnly })
   } else {
-    newAuthors = [...props.selectedAuthors, author]
+    const next = normalizedMinScore.value === option.value ? 0 : option.value
+    commit(props.enhanced ? { minScore: next, unratedOnly: false } : { minScore: next })
   }
-  emit('update:selectedAuthors', newAuthors)
-  emitChange(props.includeTags, props.excludeTags, newAuthors)
-}
-
-function removeAuthor(author) {
-  const newAuthors = props.selectedAuthors.filter(a => a !== author)
-  emit('update:selectedAuthors', newAuthors)
-  emitChange(props.includeTags, props.excludeTags, newAuthors)
-}
-
-function toggleMaker(maker) {
-  const newMakers = props.selectedMakers.includes(maker)
-    ? props.selectedMakers.filter(m => m !== maker)
-    : [...props.selectedMakers, maker]
-  emit('update:selectedMakers', newMakers)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, props.minScore, props.unreadOnly, newMakers)
-}
-
-function removeMaker(maker) {
-  const newMakers = props.selectedMakers.filter(m => m !== maker)
-  emit('update:selectedMakers', newMakers)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, props.minScore, props.unreadOnly, newMakers)
-}
-
-function toggleList(listId) {
-  let newListIds
-  if (props.selectedListIds.includes(listId)) {
-    newListIds = props.selectedListIds.filter(id => id !== listId)
-  } else {
-    newListIds = [...props.selectedListIds, listId]
-  }
-  emit('update:selectedListIds', newListIds)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, newListIds)
-}
-
-function removeList(listId) {
-  const newListIds = props.selectedListIds.filter(id => id !== listId)
-  emit('update:selectedListIds', newListIds)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, newListIds)
 }
 
 function normalizeMinScoreValue(value) {
   const score = Number(value)
-  if (!Number.isFinite(score) || score <= 0) {
-    return 0
-  }
-  return score
-}
-
-function updateMinScore(value) {
-  const nextScore = normalizeMinScoreValue(value)
-  emit('update:minScore', nextScore)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, nextScore)
-}
-
-function removeMinScore() {
-  emit('update:minScore', 0)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, 0)
-}
-
-function updateUnreadOnly(value) {
-  const unreadOnly = Boolean(value)
-  emit('update:unreadOnly', unreadOnly)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, props.minScore, unreadOnly)
-}
-
-function removeUnreadOnly() {
-  emit('update:unreadOnly', false)
-  emitChange(props.includeTags, props.excludeTags, props.selectedAuthors, props.selectedListIds, props.minScore, false)
-}
-
-function emitChange(
-  includeTags,
-  excludeTags,
-  authors = props.selectedAuthors,
-  listIds = props.selectedListIds,
-  minScore = props.minScore,
-  unreadOnly = props.unreadOnly,
-  makers = props.selectedMakers
-) {
-  emit('change', {
-    includeTags,
-    excludeTags,
-    authors,
-    makers,
-    listIds,
-    minScore: normalizeMinScoreValue(minScore),
-    unreadOnly: Boolean(unreadOnly)
-  })
+  if (!Number.isFinite(score) || score <= 0) return 0
+  return Math.min(props.minScoreMax || 5, score)
 }
 
 function handleClear() {
-  emit('update:includeTags', [])
-  emit('update:excludeTags', [])
-  emit('update:selectedAuthors', [])
-  emit('update:selectedMakers', [])
-  emit('update:selectedListIds', [])
-  emit('update:minScore', 0)
-  emit('update:unreadOnly', false)
-  emit('change', {
+  const patch = {
     includeTags: [],
     excludeTags: [],
-    authors: [],
-    makers: [],
-    listIds: [],
+    selectedAuthors: [],
+    selectedMakers: [],
+    selectedListIds: [],
     minScore: 0,
     unreadOnly: false
-  })
+  }
+  if (props.enhanced) {
+    Object.assign(patch, { readingStatus: [], badges: [], unratedOnly: false, selectedSeries: [] })
+  }
+  commit(patch)
 }
 </script>
 
 <style scoped>
 .advanced-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   background: var(--surface-2);
   border-radius: 12px;
   padding: 16px;
   border: 1px solid var(--border-soft);
-  box-shadow: 0 8px 20px rgba(2, 8, 18, 0.32);
 }
 
-.filter-header {
+.af-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
+}
+
+.af-header__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .filter-title {
   font-size: 16px;
   font-weight: 600;
   color: var(--text-strong);
+}
+
+.af-header__count {
+  font-size: 12px;
+  color: var(--brand-600);
+  font-weight: 600;
 }
 
 .btn-clear {
@@ -615,7 +604,6 @@ function handleClear() {
   color: var(--text-secondary);
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.2s;
 }
 
 .btn-clear:hover {
@@ -624,87 +612,119 @@ function handleClear() {
 }
 
 .selected-items {
-  margin-bottom: 16px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.selected-section {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.selected-section:last-child {
-  margin-bottom: 0;
-}
-
-.section-label {
-  font-size: 13px;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  padding-top: 4px;
-}
-
-.items-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  flex: 1;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .selected-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 16px;
-  font-size: 13px;
+  gap: 2px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
   background: var(--surface-3);
   color: var(--text-primary);
 }
 
-.selected-badge.success {
-  background: rgb(var(--brand-rgb) / 0.18);
-  color: #8fc3ff;
+.selected-badge__group {
+  opacity: 0.7;
 }
 
-.selected-badge.danger {
-  background: rgba(222, 91, 109, 0.2);
-  color: #ff4d4f;
-}
-
-.selected-badge.primary {
-  background: rgba(82, 196, 26, 0.2);
-  color: #52c41a;
-}
-
-.selected-badge.warning {
-  background: rgba(250, 173, 20, 0.22);
-  color: #faad14;
-}
-
-.selected-badge.info {
-  background: rgba(82, 196, 26, 0.2);
-  color: #52c41a;
-}
+.selected-badge.success { background: rgb(var(--brand-rgb) / 0.16); color: var(--brand-600); }
+.selected-badge.danger { background: rgba(222, 91, 109, 0.16); color: #e5484d; }
+.selected-badge.primary { background: rgba(82, 196, 26, 0.16); color: #3f9b14; }
+.selected-badge.warning { background: rgba(250, 173, 20, 0.18); color: #c98200; }
+.selected-badge.info { background: rgba(114, 92, 255, 0.14); color: #6a55e6; }
 
 .close-btn {
-  cursor: pointer;
-  font-size: 16px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
   line-height: 1;
+  cursor: pointer;
+}
+
+.close-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.af-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.af-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.af-row__label {
+  flex: 0 0 64px;
+  padding-top: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: help;
+}
+
+.af-row__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.af-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.af-chip:hover {
+  background: var(--action-hover-bg);
+}
+
+.af-chip.active {
+  border-color: var(--brand-500);
+  background: var(--brand-500);
+  color: #fff;
+}
+
+.af-chip.active .count {
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .filter-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--border-soft);
-  padding-bottom: 12px;
 }
 
 .tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 16px;
   border: 1px solid var(--border-soft);
   border-radius: 20px;
@@ -712,7 +732,6 @@ function handleClear() {
   color: var(--text-secondary);
   font-size: 14px;
   cursor: pointer;
-  transition: all 0.2s;
 }
 
 .tab-btn:hover {
@@ -725,57 +744,55 @@ function handleClear() {
   color: #fff;
 }
 
-.filter-content {
-  min-height: 200px;
+.tab-btn__badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--brand-600);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
 }
 
-.tag-panel,
-.author-panel,
-.list-panel,
-.score-panel,
-.unread-panel {
+.tab-btn:not(.active) .tab-btn__badge {
+  background: var(--brand-500);
+  color: #fff;
+}
+
+.filter-content {
+  min-height: 180px;
+}
+
+.tab-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
-.score-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-
-.score-label {
-  font-size: 14px;
-  color: var(--text-primary);
-}
-
-.score-hint {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.tags-grid,
-.authors-grid,
-.lists-grid {
+.chips-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  max-height: 280px;
+  max-height: 300px;
   overflow-y: auto;
 }
 
 .tag-item,
 .author-item,
 .list-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 6px 14px;
   border-radius: 16px;
   font-size: 13px;
   cursor: pointer;
   background: var(--surface-3);
   color: var(--text-primary);
-  transition: all 0.2s;
+  transition: background-color 0.15s;
 }
 
 .tag-item:hover,
@@ -786,34 +803,34 @@ function handleClear() {
 
 .tag-item.success {
   background: rgb(var(--brand-rgb) / 0.18);
-  color: #8fc3ff;
+  color: var(--brand-600);
 }
 
 .tag-item.danger {
-  background: rgba(222, 91, 109, 0.2);
-  color: #ff4d4f;
+  background: rgba(222, 91, 109, 0.18);
+  color: #e5484d;
+  text-decoration: line-through;
 }
 
-.empty-hint {
-  color: var(--text-tertiary, #999);
-  font-size: 13px;
+.tag-mark {
+  font-weight: 800;
 }
 
 .author-item.selected,
 .list-item.selected {
-  border-color: var(--brand-500);
   background: var(--brand-500);
   color: #fff;
+}
+
+.author-item.selected .count,
+.list-item.selected .count {
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .count {
   font-size: 11px;
   color: var(--text-tertiary);
-  margin-left: 4px;
-}
-
-.search-box {
-  margin-bottom: 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 .search-input {
@@ -825,7 +842,6 @@ function handleClear() {
   border-radius: 8px;
   font-size: 14px;
   outline: none;
-  transition: all 0.2s;
 }
 
 .search-input:focus {
@@ -833,37 +849,17 @@ function handleClear() {
   box-shadow: 0 0 0 2px rgb(var(--brand-rgb) / 0.2);
 }
 
-.filter-hint {
-  padding-top: 12px;
-  border-top: 1px solid var(--border-soft);
-}
-
-.empty-search-state {
-  padding: 8px 0 2px;
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
+.empty-hint,
 .hint-text {
   font-size: 12px;
   color: var(--text-tertiary);
 }
 
-.tags-grid::-webkit-scrollbar,
-.authors-grid::-webkit-scrollbar,
-.lists-grid::-webkit-scrollbar {
+.chips-grid::-webkit-scrollbar {
   width: 4px;
 }
 
-.tags-grid::-webkit-scrollbar-track,
-.authors-grid::-webkit-scrollbar-track,
-.lists-grid::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.tags-grid::-webkit-scrollbar-thumb,
-.authors-grid::-webkit-scrollbar-thumb,
-.lists-grid::-webkit-scrollbar-thumb {
+.chips-grid::-webkit-scrollbar-thumb {
   background: rgba(122, 148, 205, 0.4);
   border-radius: 2px;
 }
@@ -871,6 +867,16 @@ function handleClear() {
 @media (max-width: 768px) {
   .advanced-filter {
     padding: 12px;
+  }
+
+  .af-row {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .af-row__label {
+    flex-basis: auto;
+    padding-top: 0;
   }
 }
 </style>

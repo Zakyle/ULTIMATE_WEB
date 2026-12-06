@@ -2596,7 +2596,7 @@ class LocalComicImportService:
                     "cover_path": cover_path,
                     "total_page": page_count,
                     "current_page": 1,
-                    "score": 8.0,
+                    "score": None,
                     "tag_ids": target_tag_ids,
                     "list_ids": [],
                     "create_time": now,
@@ -2681,6 +2681,12 @@ class LocalComicImportService:
                     )
                 except Exception as recent_error:
                     app_logger.warning(f"本地漫画最近导入标签更新失败: {recent_error}")
+                try:
+                    from application.comic_app_service import ComicAppService
+
+                    ComicAppService().apply_title_marker_tags(imported_ids)
+                except Exception as marker_error:
+                    app_logger.warning(f"本地漫画标题标记转标签失败: {marker_error}")
 
         summary = self._summarize_state(state)
         has_failed = summary["failed_count"] > 0

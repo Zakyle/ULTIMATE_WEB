@@ -64,8 +64,29 @@
         <div class="hero-body">
           <div class="hero-eyebrow">
             <span v-if="platformLabel" class="eyebrow-chip">{{ platformLabel }}</span>
-            <span v-if="!isThirdPartyMode && isRead" class="eyebrow-chip eyebrow-chip--ok">已读完</span>
-            <span v-else-if="!isThirdPartyMode && progressPercent === 0" class="eyebrow-chip eyebrow-chip--muted">未读</span>
+            <span
+              v-for="badge in nameBadges"
+              :key="badge"
+              class="eyebrow-chip eyebrow-chip--badge"
+              :class="nameBadgeClass(badge)"
+              :title="Array.isArray(comic.version_badges) ? `版本标签（手动设置）：${badge}` : `标题标记：${badge}`"
+            >{{ badge }}</span>
+            <a
+              v-if="sourcePageUrl"
+              class="eyebrow-chip eyebrow-chip--link"
+              :href="sourcePageUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`打开${sourceSiteLabel}详情`"
+            >
+              {{ sourceSiteLabel }}<template v-if="sourceRatingText"> ★ {{ sourceRatingText }}</template>
+              <AppIcon name="external" :size="12" :stroke-width="2.2" />
+            </a>
+            <span
+              v-if="!isThirdPartyMode"
+              class="eyebrow-chip"
+              :class="`eyebrow-chip--${readingStatus}`"
+            >{{ READING_STATUS_LABELS[readingStatus] }}</span>
             <van-icon v-if="!isThirdPartyMode" name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
           </div>
 
@@ -298,15 +319,8 @@
           <section v-if="!isThirdPartyMode" class="panel score-panel">
             <div class="section-heading">
               <h2 class="section-title">我的评分</h2>
-              <span class="score-number">{{ scoreText }}</span>
             </div>
-            <van-rate
-              v-model="scoreValue"
-              :count="12"
-              allow-half
-              class="score-rate"
-              @change="handleScoreChange"
-            />
+            <MyScoreRate v-model="scoreValue" :clearable="true" class="score-rate" @change="handleScoreChange" />
           </section>
 
           <section class="panel">
@@ -315,7 +329,18 @@
               <div v-for="row in infoRows" :key="row.label" class="info-row">
                 <dt class="info-label">{{ row.label }}</dt>
                 <dd class="info-value" :class="{ 'info-value--mono': row.mono }">
-                  <template v-if="row.kind === 'lists'">
+                  <template v-if="row.kind === 'series'">
+                    <button
+                      type="button"
+                      class="list-chip"
+                      :title="`查看系列「${row.value}」的全部漫画`"
+                      @click="goToSeries(row.value)"
+                    >
+                      {{ row.value }}
+                    </button>
+                    <span v-if="row.hint" class="info-hint">{{ row.hint }}</span>
+                  </template>
+                  <template v-else-if="row.kind === 'lists'">
                     <span class="list-chips">
                       <button
                         v-for="list in row.lists"
@@ -380,6 +405,17 @@
           <van-field v-model="editForm.title" label="标题" placeholder="请输入标题" />
           <van-field v-model="editForm.author" label="作者" placeholder="请输入作者" />
           <van-field v-model="editForm.author_alias" label="作者别名" placeholder="没有可留空" />
+          <van-field
+            v-model="editForm.series"
+            label="系列"
+            :placeholder="comic.series_auto ? `留空按标题识别：${comic.series_auto}` : '原作 / 系列名，没有可留空'"
+          />
+          <VersionBadgeEditor
+            v-model="editForm.versionBadges"
+            :badges="COMIC_VERSION_BADGES"
+            :auto-badges="comic.name_badges_auto || []"
+            auto-label="按标题自动识别"
+          />
           <van-field 
             v-model="editForm.desc" 
             label="简介" 
@@ -396,7 +432,7 @@
             :loading="refreshingLocalMetadata"
             @click="refreshLocalMetadata"
           >
-            更新详情信息
+            按标题更新信息
           </van-button>
         </div>
       </div>
@@ -452,6 +488,8 @@
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
+import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
+import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
 import { useSegmentedList } from '@/composables/useSegmentedList'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
@@ -461,7 +499,7 @@ import { buildCoverUrl, buildImageUrl } from '@/api/image'
 import { authorApi, comicApi, historyApi, semanticApi } from '@/api'
 import { tagApi } from '@/api/tag'
 import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
-import { applyListMembershipChanges, buildListChangeMessage, isReadByProgress, formatDateTime, formatRelativeTime } from '@/utils'
+import { applyListMembershipChanges, buildListChangeMessage, comicReadingStatus, READING_STATUS_LABELS, formatDateTime, formatRelativeTime } from '@/utils'
 import { copyTextToClipboard } from '@/runtime/browser'
 
 const route = useRoute()
@@ -507,7 +545,7 @@ const previewLimit = ref(0)
 const previewColumns = ref(2)
 const allTags = ref([])
 const selectedListIds = ref([])
-const scoreValue = ref(6)
+const scoreValue = ref(null)
 const favoriteLoading = ref(false)
 const downloadLoading = ref(false)
 const subscribing = ref(false)
@@ -525,11 +563,56 @@ const isLocalImportedComic = computed(() => {
 const importing = ref(false)
 const thirdPartyError = ref('')
 
-const editForm = ref({
-  title: '',
-  author: '',
-  author_alias: '',
-  desc: ''
+// [DL版] / [フルカラー] 不算版本标签，后端把它们绑定成普通标签「DL版」「全彩」
+const COMIC_VERSION_BADGES = ['汉化', '无修正']
+
+function buildEditForm(detail) {
+  const item = detail || {}
+  return {
+    title: item.title || '',
+    author: item.author || '',
+    author_alias: item.author_alias || '',
+    desc: item.desc || '',
+    // 手动填过的系列才放进输入框；留空 = 按标题里的「(原作)」自动识别
+    series: String(item.series_stored || '').trim(),
+    versionBadges: {
+      auto: !Array.isArray(item.version_badges),
+      badges: Array.isArray(item.version_badges) ? [...item.version_badges] : [...(item.name_badges || [])]
+    }
+  }
+}
+
+const editForm = ref(buildEditForm(null))
+
+const nameBadges = computed(() => (Array.isArray(comic.value?.name_badges) ? comic.value.name_badges : []))
+
+const NAME_BADGE_CLASSES = { 汉化: 'is-chinese', 无修正: 'is-uncensored', DL版: 'is-dl', 全彩: 'is-color' }
+function nameBadgeClass(badge) {
+  return NAME_BADGE_CLASSES[badge] || ''
+}
+
+const sourcePageUrl = computed(() => {
+  const url = String(comic.value?.source_page_url || '').trim()
+  return /^https?:\/\//i.test(url) ? url : ''
+})
+const sourceSiteLabel = computed(() => (sourcePageUrl.value.toLowerCase().includes('exhentai.org') ? 'ExHentai' : 'E-Hentai'))
+const sourceRatingText = computed(() => {
+  const rating = Number(comic.value?.source_rating || 0)
+  return rating > 0 ? rating.toFixed(2) : ''
+})
+
+function formatReadDuration(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  if (total < 60) return `${total} 秒`
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分钟` : `${hours} 小时`
+}
+
+const compositeScore = computed(() => {
+  const composite = comic.value?.composite_score
+  return composite && Number.isFinite(Number(composite.score)) ? composite : null
 })
 
 const actions = computed(() => {
@@ -540,7 +623,7 @@ const actions = computed(() => {
   ]
   if (isLocalImportedComic.value) {
     menuActions.push({
-      name: '补全信息',
+      name: '按标题更新信息',
       value: 'refresh_local_metadata',
       loading: refreshingLocalMetadata.value
     })
@@ -624,10 +707,8 @@ const isFavorited = computed(() => {
 
 const customLists = computed(() => listStore.lists || [])
 
-const isRead = computed(() => {
-  if (!comic.value) return false
-  return isReadByProgress(comic.value.current_page)
-})
+const readingStatus = computed(() => (comic.value ? comicReadingStatus(comic.value) : 'unread'))
+const isRead = computed(() => readingStatus.value === 'read')
 
 const comicStoragePath = computed(() => {
   const path = String(comic.value?.storage_path || comic.value?.import_source || '').trim()
@@ -657,10 +738,6 @@ const subTitle = computed(() => {
 
 const chapterCount = computed(() => (Array.isArray(comic.value?.chapters) ? comic.value.chapters.length : 0))
 
-const scoreText = computed(() => {
-  const score = Number(comic.value?.score || 0)
-  return score > 0 ? `${Number.isInteger(score) ? score : score.toFixed(1)} / 12` : '未评分'
-})
 
 const thirdPartyTagNames = computed(() => {
   if (!isThirdPartyMode.value) return []
@@ -675,6 +752,7 @@ const heroStats = computed(() => {
   const stats = [{ label: '页数', value: comic.value.total_page || 0 }]
   if (chapterCount.value > 1) stats.push({ label: '章节', value: chapterCount.value })
   if (!isThirdPartyMode.value) {
+    if (compositeScore.value) stats.push({ label: '综合', value: Number(compositeScore.value.score).toFixed(2) })
     const score = Number(comic.value.score || 0)
     stats.push({ label: '评分', value: score > 0 ? (Number.isInteger(score) ? score : score.toFixed(1)) : '—' })
     if (sizeLabel.value) stats.push({ label: '大小', value: sizeLabel.value })
@@ -734,6 +812,24 @@ const infoRows = computed(() => {
     return rows
   }
   push({ label: '来源', value: platformLabel.value || (item.source === 'preview' ? '预览库' : '本地库') })
+  push({
+    label: '系列',
+    kind: 'series',
+    value: item.series,
+    hint: item.series && !String(item.series_stored || '').trim() ? '按标题识别' : ''
+  })
+  if (compositeScore.value) {
+    const composite = compositeScore.value
+    push({
+      label: '综合评分',
+      value: `${Number(composite.score).toFixed(2)} / 5`,
+      hint: [
+        composite.source_rating ? `${sourceSiteLabel.value} ${Number(composite.source_rating).toFixed(2)}` : `暂无${sourceSiteLabel.value}评分`,
+        `点开 ${composite.view_count || 0} 次`,
+        `阅读 ${formatReadDuration(composite.watch_seconds)}`
+      ].join(' · ')
+    })
+  }
   push({
     label: '页数',
     value: item.total_page ? `${item.total_page} 页` : '',
@@ -843,13 +939,9 @@ async function fetchComicDetail() {
     if (detail) {
       comic.value = detail
       recordReadingHistory(detail)
-      scoreValue.value = detail.score || 6
-      editForm.value = {
-        title: detail.title,
-        author: detail.author || '',
-        author_alias: detail.author_alias || '',
-        desc: detail.desc || ''
-      }
+      recordOpenActivity(detail)
+      scoreValue.value = detail.score ?? null
+      editForm.value = buildEditForm(detail)
       await checkSubscriptionStatus()
     }
   } catch (error) {
@@ -857,6 +949,24 @@ async function fetchComicDetail() {
   } finally {
     isLoading.value = false
   }
+}
+
+// 首页综合评分用：每本漫画每次进入详情页只记一次「点开」（改标签等操作会重新拉详情，不能重复记）
+let lastOpenedActivityId = ''
+
+function recordOpenActivity(detail) {
+  const contentId = String(detail?.id || '').trim()
+  if (!contentId || detail?.source === 'preview' || lastOpenedActivityId === contentId) return
+  lastOpenedActivityId = contentId
+  comicApi.recordActivity({ comicId: contentId, opened: true }).catch((error) => {
+    console.warn('记录点开次数失败:', error)
+  })
+}
+
+function goToSeries(seriesName) {
+  const series = String(seriesName || '').trim()
+  if (!series) return
+  router.push({ name: 'Library', query: { series } })
 }
 
 function recordReadingHistory(detail) {
@@ -1036,7 +1146,7 @@ async function handleScoreChange(value) {
   try {
     await comicStore.updateScore(comic.value.id, value)
     comic.value.score = value
-    showSuccessToast('评分保存成功')
+    showSuccessToast(value ? '评分保存成功' : '已清除评分')
   } catch (error) {
     console.error('保存评分失败:', error)
     showFailToast('评分保存失败')
@@ -1044,12 +1154,7 @@ async function handleScoreChange(value) {
 }
 
 function openEdit() {
-  editForm.value = {
-    title: comic.value.title || '',
-    author: comic.value.author || '',
-    author_alias: comic.value.author_alias || '',
-    desc: comic.value.desc || ''
-  }
+  editForm.value = buildEditForm(comic.value)
   showEditPopup.value = true
 }
 
@@ -1141,15 +1246,11 @@ async function refreshLocalMetadata() {
     comicStore.clearCache('detail', comic.value.id)
     comicStore.clearCache('list')
     comic.value = response.data
-    editForm.value = {
-      title: response.data?.title || '',
-      author: response.data?.author || '',
-      author_alias: response.data?.author_alias || '',
-      desc: response.data?.desc || ''
-    }
+    editForm.value = buildEditForm(response.data)
     await fetchAllTags()
     await checkSubscriptionStatus()
-    showSuccessToast(response?.msg || '详情信息已更新')
+    const matched = response.data?.metadata_refresh?.matched_title
+    showSuccessToast(matched ? `已匹配：${String(matched).slice(0, 40)}` : (response?.msg || '详情信息已更新'))
   } catch (error) {
     console.error('更新详情信息失败:', error)
     showFailToast(error?.message || '更新详情信息失败')
@@ -1246,12 +1347,26 @@ async function handleMoveToTrash() {
 
 async function saveEdit() {
   try {
-    const response = await comicStore.editComic(comic.value.id, editForm.value)
+    const form = editForm.value
+    const payload = {
+      title: form.title,
+      author: form.author,
+      author_alias: form.author_alias,
+      desc: form.desc,
+      series: String(form.series || '').trim(),
+      version_badges: form.versionBadges?.auto ? 'auto' : [...(form.versionBadges?.badges || [])]
+    }
+    const response = await comicStore.editComic(comic.value.id, payload)
     if (response.code === 200) {
-      comic.value.title = editForm.value.title
-      comic.value.author = editForm.value.author
-      comic.value.author_alias = editForm.value.author_alias
-      comic.value.desc = editForm.value.desc
+      const saved = response.data && typeof response.data === 'object' ? response.data : {}
+      comic.value.title = form.title
+      comic.value.author = form.author
+      comic.value.author_alias = form.author_alias
+      comic.value.desc = form.desc
+      // 系列 / 版本标签以后端算好的为准（含自动识别结果），卡片列表缓存在 store 里已清掉
+      for (const key of ['series', 'series_stored', 'series_auto', 'version_badges', 'name_badges', 'name_badges_auto', 'name_badges_manual', 'composite_score']) {
+        if (key in saved) comic.value[key] = saved[key]
+      }
       showEditPopup.value = false
       showSuccessToast('保存成功')
     } else {
@@ -1592,14 +1707,53 @@ html[data-theme='dark'] .hero-backdrop {
   font-weight: 600;
 }
 
-.eyebrow-chip--ok {
+.eyebrow-chip--ok,
+.eyebrow-chip--read {
   background: rgba(22, 163, 74, 0.12);
   color: #16a34a;
 }
 
-.eyebrow-chip--muted {
+.eyebrow-chip--reading {
+  background: rgba(234, 88, 12, 0.12);
+  color: #ea580c;
+}
+
+.eyebrow-chip--muted,
+.eyebrow-chip--unread {
   background: var(--surface-2);
   color: var(--text-tertiary);
+}
+
+.eyebrow-chip--badge {
+  color: #fff;
+  background: rgba(124, 58, 237, 0.92);
+}
+
+.eyebrow-chip--badge.is-chinese {
+  background: rgba(37, 99, 235, 0.92);
+}
+
+.eyebrow-chip--badge.is-uncensored {
+  background: rgba(220, 38, 38, 0.92);
+}
+
+.eyebrow-chip--badge.is-dl {
+  background: rgba(13, 148, 136, 0.92);
+}
+
+.eyebrow-chip--badge.is-color {
+  background: rgba(217, 119, 6, 0.92);
+}
+
+.eyebrow-chip--link {
+  gap: 4px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.eyebrow-chip--link:hover {
+  background: rgb(var(--brand-rgb) / 0.18);
 }
 
 .info-edit-btn {

@@ -60,7 +60,7 @@ export const LIST_PAGE_SIZE_OPTIONS = [20, 40, 60]
 // 评分范围
 export const SCORE_RANGE = {
   MIN: 0,
-  MAX: 10
+  MAX: 5
 }
 
 // 缓存过期时间（毫秒）

@@ -732,6 +732,9 @@ def video_list():
         makers = request.args.getlist('makers')
         series = request.args.getlist('series')
         list_ids = request.args.getlist('list_ids')
+        badges = request.args.getlist('badges')
+        reading_status = request.args.getlist('reading_status')
+        unrated_only = _parse_bool_arg('unrated_only')
         paginate = _parse_bool_arg('paginate')
         summary_only = _parse_bool_arg('summary')
         include_available_authors = _parse_bool_arg('include_available_authors')
@@ -751,6 +754,9 @@ def video_list():
             makers=makers,
             series=series,
             list_ids=list_ids,
+            badges=badges,
+            reading_status=reading_status,
+            unrated_only=unrated_only,
             page=page,
             page_size=page_size,
             paginate=paginate,
@@ -975,7 +981,8 @@ def update_score():
         video_id = data.get('video_id')
         score = data.get('score')
         
-        if not video_id or score is None:
+        # score 传 null / 0 表示清除评分
+        if not video_id or 'score' not in data:
             return error_response(400, "缺少参数")
         
         result = video_service.update_video_score(video_id, score)
@@ -3611,7 +3618,8 @@ def update_video_recommendation_score():
         video_id = data.get('video_id')
         score = data.get('score')
         
-        if not video_id or score is None:
+        # score 传 null / 0 表示清除评分
+        if not video_id or 'score' not in data:
             return error_response(400, "缺少参数")
         
         document_repo = _get_video_recommendation_document_repository()
@@ -3619,9 +3627,14 @@ def update_video_recommendation_score():
         videos = db_data.get('video_recommendations', [])
         
         found = False
+        from core.utils import validate_score
+        from core.score_scale import stamp_score
+
+        if not validate_score(score)[0]:
+            return error_response(400, "评分必须在 0.5-5 之间，0.5 一档")
         for video in videos:
             if video.get('id') == video_id:
-                video['score'] = score
+                stamp_score(video, score)
                 found = True
                 break
         

@@ -41,8 +41,19 @@ class DatabaseOrganizeService:
                 {
                     "action": "enrich_local_metadata",
                     "name": "LOCAL补全信息",
-                    "description": "为 LOCAL 漫画按协议声明的搜索平台顺序补全作者与标签。",
-                    "confirm_message": "将联网补全 LOCAL 漫画信息，是否继续？",
+                    "description": "为还没补全过的本地漫画按标题联网（E-Hentai 等）匹配，补来源链接、评分、作者和分类 / 语言标签；对不上的跳过。",
+                    "confirm_message": "将按标题联网补全还没补全过的本地漫画信息，是否继续？",
+                    "implemented": True,
+                },
+                {
+                    "action": "refetch_local_metadata",
+                    "name": "按标题重新获取全部本地漫画",
+                    "description": "已补全过的也重新匹配：更新来源链接和评分，补空着的作者、日文标题和系列。",
+                    "confirm_message": (
+                        "将按标题逐本联网重新匹配全部本地漫画（每本间隔约 0.5 秒，漫画多时要几分钟）。\n\n"
+                        "来源链接和评分会被更新；作者、日文标题、系列只在本地为空时补，不覆盖已有内容。"
+                        "标题对不上的漫画保持原样，不会补错。是否继续？"
+                    ),
                     "implemented": True,
                 },
                 {
@@ -142,6 +153,9 @@ class DatabaseOrganizeService:
 
         if normalized_action == "enrich_local_metadata":
             return self._comic_service.organize_enrich_local_metadata()
+
+        if normalized_action == "refetch_local_metadata":
+            return self._comic_service.organize_enrich_local_metadata(force=True)
 
         if normalized_action == "refresh_persisted_metadata":
             return self._comic_service.organize_refresh_persisted_metadata()

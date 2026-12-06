@@ -10,7 +10,7 @@
           class="auto-toggle"
           @update:model-value="setAuto"
         >
-          按文件名自动识别<span class="auto-hint">（{{ autoText }}）</span>
+          {{ autoLabel }}<span class="auto-hint">（{{ autoText }}）</span>
         </van-checkbox>
         <van-checkbox-group
           :model-value="shownBadges"
@@ -19,7 +19,7 @@
           @update:model-value="setBadges"
         >
           <van-checkbox
-            v-for="badge in VERSION_BADGES"
+            v-for="badge in badgeOptions"
             :key="badge"
             :name="badge"
             shape="square"
@@ -35,19 +35,22 @@
 import { computed } from 'vue'
 
 /**
- * 视频「版本标签」编辑：modelValue = { auto: Boolean, badges: String[] }。
+ * 「版本标签」编辑（视频 / 漫画共用，漫画传 badges / auto-label）：modelValue = { auto: Boolean, badges: String[] }。
  * auto 为 true 时按本地文件名识别（显示识别结果，不可勾选）；关掉后以手动勾选为准，可以全不勾 = 不显示。
  * 没有本地文件名可识别的视频（预览库）不显示「自动」选项，只能手动设置。
  */
-const VERSION_BADGES = ['LTX去码', '普通去码', '无码']
+const VIDEO_VERSION_BADGES = ['LTX去码', '普通去码', '无码']
 
 const props = defineProps({
   modelValue: { type: Object, default: () => ({ auto: true, badges: [] }) },
   autoBadges: { type: Array, default: () => [] },
-  hasAutoSource: { type: Boolean, default: true }
+  hasAutoSource: { type: Boolean, default: true },
+  badges: { type: Array, default: () => [] },
+  autoLabel: { type: String, default: '按文件名自动识别' }
 })
 const emit = defineEmits(['update:modelValue'])
 
+const badgeOptions = computed(() => (props.badges.length ? props.badges : VIDEO_VERSION_BADGES))
 const autoText = computed(() => (props.autoBadges.length ? props.autoBadges.join('、') : '无'))
 const shownBadges = computed(() => (props.modelValue.auto ? props.autoBadges : props.modelValue.badges))
 
@@ -57,7 +60,7 @@ function setAuto(auto) {
 }
 
 function setBadges(badges) {
-  emit('update:modelValue', { auto: false, badges: VERSION_BADGES.filter(badge => badges.includes(badge)) })
+  emit('update:modelValue', { auto: false, badges: badgeOptions.value.filter(badge => badges.includes(badge)) })
 }
 </script>
 

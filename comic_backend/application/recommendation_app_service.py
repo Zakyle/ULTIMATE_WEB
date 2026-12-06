@@ -292,7 +292,9 @@ class RecommendationAppService:
             if list_id_set:
                 recommendations = [r for r in recommendations if list_id_set.intersection(set(r.list_ids or []))]
             if unread_only:
-                recommendations = [r for r in recommendations if normalize_total_page(r.current_page, default=1) == 1]
+                from application.comic_reading_status import is_comic_unread
+
+                recommendations = [r for r in recommendations if is_comic_unread(r)]
             if keyword:
                 recommendations = [r for r in recommendations if matches_keyword(r, keyword, tag_map=tag_map)]
 
@@ -1030,14 +1032,13 @@ class RecommendationAppService:
     def update_score(self, recommendation_id: str, score: float) -> ServiceResult:
         """更新评分"""
         try:
-            from core.constants import MIN_SCORE, MAX_SCORE, SCORE_PRECISION
-            
-            if not (MIN_SCORE <= score <= MAX_SCORE):
-                return ServiceResult.error(f"评分必须在 {MIN_SCORE}-{MAX_SCORE} 之间")
-            
-            # 检查评分精度
-            if score % SCORE_PRECISION != 0:
-                return ServiceResult.error(f"评分必须是 {SCORE_PRECISION} 的倍数")
+            from core.score_scale import normalize_score
+            from core.utils import validate_score
+
+            valid, message = validate_score(score)
+            if not valid:
+                return ServiceResult.error(message)
+            score = normalize_score(score)
             
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:

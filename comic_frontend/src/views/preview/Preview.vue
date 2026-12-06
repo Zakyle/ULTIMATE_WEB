@@ -1081,9 +1081,21 @@ async function initializePage(force = false) {
 }
 
 // Lifecycle
+// 从详情页 / 卡片跳过来的一次性筛选（?author= / ?maker= / ?series= / ?tagId=）只属于当时的漫画或视频，
+// 切换漫画 / 视频时要从地址栏去掉，否则会被带到另一边去筛选，结果为空
+const MODE_SCOPED_JUMP_KEYS = ['author', 'maker', 'series', 'tagId']
+
+async function dropModeScopedJumpQuery() {
+  if (!MODE_SCOPED_JUMP_KEYS.some((key) => key in route.query)) return
+  const query = { ...route.query }
+  MODE_SCOPED_JUMP_KEYS.forEach((key) => delete query[key])
+  await router.replace({ path: route.path, query })
+}
+
 watch(() => modeStore.currentMode, async () => {
   clearSelection()
   isManageMode.value = false
+  await dropModeScopedJumpQuery()
   await initializePage(false)
 })
 

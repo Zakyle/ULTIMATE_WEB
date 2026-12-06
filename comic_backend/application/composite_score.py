@@ -46,26 +46,43 @@ def adjusted_source_rating(rating: Any, votes: Any) -> float:
     return (vote_count * rating_value + PRIOR_VOTES * PRIOR_RATING) / (vote_count + PRIOR_VOTES)
 
 
-def engagement_level(view_count: Any, watch_seconds: Any) -> float:
+def engagement_level(view_count: Any, watch_seconds: Any, watch_scale_minutes: float = WATCH_SCALE_MINUTES) -> float:
     clicks = 1 - math.exp(-_number(view_count) / CLICK_SCALE)
-    watch = 1 - math.exp(-(_number(watch_seconds) / 60.0) / WATCH_SCALE_MINUTES)
+    watch = 1 - math.exp(-(_number(watch_seconds) / 60.0) / max(1.0, float(watch_scale_minutes)))
     return CLICK_WEIGHT * clicks + WATCH_WEIGHT * watch
 
 
-def build_composite_score(item: Any) -> Optional[Dict[str, Any]]:
-    """item 可以是实体或 dict；没有 JavDB 评分、也没点开 / 看过时返回 None（不显示）。"""
+# 漫画一本读完通常十几分钟，阅读时长的饱和刻度比视频短
+COMIC_READ_SCALE_MINUTES = 15.0
+
+
+def build_composite_score(
+    item: Any,
+    *,
+    time_key: str = "watch_seconds",
+    time_scale_minutes: float = WATCH_SCALE_MINUTES,
+) -> Optional[Dict[str, Any]]:
+    """item 可以是实体或 dict；没有来源评分、也没点开 / 看过时返回 None（不显示）。
+
+    评分人数未知（None，如 E-Hentai 只给平均分）时直接用原始评分，不做贝叶斯修正；
+    time_key / time_scale_minutes：视频用观看秒数，漫画用阅读秒数（read_seconds）和更短的刻度。
+    """
     def get(key: str) -> Any:
         return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
 
     rating = _number(get("source_rating"))
-    votes = int(_number(get("source_rating_count")))
+    raw_votes = get("source_rating_count")
+    votes = int(_number(raw_votes))
     views = int(_number(get("view_count")))
-    watched = int(_number(get("watch_seconds")))
+    watched = int(_number(get(time_key)))
     if not rating and not views and not watched:
         return None
 
-    base = adjusted_source_rating(rating, votes) or NEUTRAL_RATING
-    engagement = engagement_level(views, watched)
+    if rating and raw_votes in (None, "") and 0 < rating <= MAX_SCORE:
+        base = rating
+    else:
+        base = adjusted_source_rating(rating, votes) or NEUTRAL_RATING
+    engagement = engagement_level(views, watched, time_scale_minutes)
     weight = MAX_ENGAGEMENT_WEIGHT * engagement
     score = base * (1 - weight) + MAX_SCORE * weight
     return {

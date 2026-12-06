@@ -76,16 +76,9 @@ def _numeric_key(item: Any, *field_names: str) -> int:
 
 
 def _read_status_key(item: Any) -> Tuple[int, float]:
-    try:
-        current_unit = int(_read_value(item, "current_page", "current_unit") or 0)
-    except (TypeError, ValueError):
-        current_unit = 0
-    try:
-        total_units = int(_read_value(item, "total_page", "total_units") or 0)
-    except (TypeError, ValueError):
-        total_units = 0
+    from application.comic_reading_status import is_comic_finished
 
-    is_read = 1 if total_units > 0 and current_unit >= total_units else 0
+    is_read = 1 if is_comic_finished(item) else 0
     return is_read, -_score_key(item)
 
 

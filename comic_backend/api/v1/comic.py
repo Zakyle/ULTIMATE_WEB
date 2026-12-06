@@ -395,8 +395,12 @@ def comic_list():
         include_tag_ids = request.args.getlist('include_tag_ids')
         exclude_tag_ids = request.args.getlist('exclude_tag_ids')
         authors = request.args.getlist('authors')
+        series = request.args.getlist('series')
         list_ids = request.args.getlist('list_ids')
         unread_only = _parse_bool_arg('unread_only')
+        badges = request.args.getlist('badges')
+        reading_status = request.args.getlist('reading_status')
+        unrated_only = _parse_bool_arg('unrated_only')
         paginate = _parse_bool_arg('paginate')
         summary_only = _parse_bool_arg('summary')
         include_available_authors = _parse_bool_arg('include_available_authors')
@@ -413,8 +417,12 @@ def comic_list():
             include_tags=include_tag_ids,
             exclude_tags=exclude_tag_ids,
             authors=authors,
+            series=series,
             list_ids=list_ids,
             unread_only=unread_only,
+            badges=badges,
+            reading_status=reading_status,
+            unrated_only=unrated_only,
             page=page,
             page_size=page_size,
             paginate=paginate,
@@ -685,6 +693,24 @@ def comic_progress():
         return error_response(500, "服务器内部错误")
 
 
+@comic_bp.route('/activity', methods=['POST'])
+def record_comic_activity():
+    """详情 / 阅读器上报：opened=点开了一次详情；read_seconds=这段时间在阅读器里实际停留的秒数。"""
+    try:
+        data = request.get_json(silent=True) or {}
+        result = comic_service.record_comic_activity(
+            str(data.get('comic_id') or '').strip(),
+            opened=bool(data.get('opened')),
+            read_seconds=data.get('read_seconds'),
+        )
+        if result.success:
+            return success_response(result.data)
+        return error_response(400, result.message)
+    except Exception as e:
+        error_logger.error(f"记录漫画使用数据失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
 @comic_bp.route('/tags', methods=['GET'])
 def get_tags():
     try:
@@ -763,7 +789,12 @@ def edit_comic():
             'catalog': data.get('catalog'),
         }
         meta = {k: v for k, v in meta.items() if v is not None}
-        
+        # 系列可以清空成空串；版本标签传 "auto" / null 表示回到按标题自动识别，传列表表示手动设置
+        if 'series' in data:
+            meta['series'] = data.get('series') or ''
+        if 'version_badges' in data:
+            meta['version_badges'] = data.get('version_badges')
+
         result = comic_service.update_meta(comic_id, meta)
         if result.success:
             if ('vibe' in meta) or ('catalog' in meta):
@@ -1287,7 +1318,7 @@ def upload_comic():
                 "cover_path": cover_path,
                 "total_page": image_count,
                 "current_page": 1,
-                "score": 8.0,
+                "score": None,
                 "tag_ids": [],
                 "list_ids": [],
                 "create_time": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -1401,7 +1432,7 @@ def batch_upload_comics():
                     "cover_path": cover_path,
                     "total_page": image_count,
                     "current_page": 1,
-                    "score": 8.0,
+                    "score": None,
                     "tag_ids": [],
                     "list_ids": [],
                     "create_time": time.strftime("%Y-%m-%dT%H:%M:%S"),

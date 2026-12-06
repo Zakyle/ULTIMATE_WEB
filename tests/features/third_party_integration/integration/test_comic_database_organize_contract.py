@@ -10,6 +10,7 @@ from tests.shared.runtime_data import find_by_id, load_json, save_json
 
 @pytest.mark.integration
 def test_comic_organize_enrich_local_metadata_prefers_ca_then_fallback_cb_and_is_idempotent(fake_third_party_client, monkeypatch):
+    """按标题匹配：CA 优先、CA 出错时回退 CB；标题对不上的远端结果（「完全不同标题」）不采用，宁可不补也不补错。"""
     client = fake_third_party_client["client"]
     meta_dir: Path = fake_third_party_client["meta_dir"]
     platform_service_module = importlib.import_module("protocol.platform_service")
@@ -24,7 +25,8 @@ def test_comic_organize_enrich_local_metadata_prefers_ca_then_fallback_cb_and_is
     class FakePlatformService:
         def search_albums(self, platform, keyword, max_pages=1, fast_mode=False):
             platform_name = str(getattr(platform, "value", platform))
-            calls.append(("search", platform_name, str(keyword), bool(fast_mode)))
+            keyword = str(keyword).replace(" ", "")
+            calls.append(("search", platform_name, keyword, bool(fast_mode)))
 
             if keyword == "少女冒险第1话":
                 if platform_name == "CA":
@@ -99,11 +101,11 @@ def test_comic_organize_enrich_local_metadata_prefers_ca_then_fallback_cb_and_is
                 "total_comics": 7,
                 "last_updated": "2026-04-01",
                 "comics": [
-                    {"id": "LOCAL1001", "title": "少女冒险【汉化】第1话", "author": "", "tag_ids": [], "is_deleted": False},
+                    {"id": "LOCAL1001", "title": "少女冒险 第1话 【汉化】", "author": "", "tag_ids": [], "is_deleted": False},
                     {"id": "LOCAL1002", "title": "神秘岛 第2话", "author": "", "tag_ids": [], "is_deleted": False},
                     {"id": "LOCAL1003", "title": "少女冒险 第1话", "author": "", "tag_ids": [], "is_deleted": False, "local_metadata_enriched": True},
                     {"id": "LOCAL1004", "title": "回退测试 第1话", "author": "", "tag_ids": [], "is_deleted": False},
-                    {"id": "LOCAL1005", "title": "少女冒险（修订）第1话", "author": "", "tag_ids": [], "is_deleted": False},
+                    {"id": "LOCAL1005", "title": "少女冒险 第1话（修订）", "author": "", "tag_ids": [], "is_deleted": False},
                     {"id": "LOCAL1006", "title": "无结果作品 第1话", "author": "", "tag_ids": [], "is_deleted": False},
                     {"id": "CA100001", "title": "普通在线漫画", "author": "A", "tag_ids": [], "is_deleted": False},
                 ],
@@ -132,13 +134,15 @@ def test_comic_organize_enrich_local_metadata_prefers_ca_then_fallback_cb_and_is
 
         first_data = first_payload["data"] or {}
         assert first_data["matched_by_platform"]["CA"] == 2
-        assert first_data["matched_by_platform"]["CB"] == 2
+        assert first_data["matched_by_platform"]["CB"] == 1
         assert first_data["search_platform_order"][:2] == ["CA", "CB"]
-        assert first_data["updated_records"] == 4
-        assert first_data["updated_authors"] == 4
-        assert first_data["created_tags"] == 3
-        assert first_data["updated_tag_bindings"] == 6
-        assert first_data["skipped_no_match"] == 1
+        assert first_data["updated_records"] == 3
+        assert first_data["updated_authors"] == 3
+        assert first_data["created_tags"] == 2
+        assert first_data["updated_tag_bindings"] == 5
+        # 神秘岛：CB 只搜到标题完全不同的作品，不采用；无结果作品：都搜不到
+        assert first_data["skipped_no_match"] == 2
+        assert set(first_data["no_match_titles"]) == {"神秘岛 第2话", "无结果作品 第1话"}
         assert first_data["skipped_already_enriched"] == 1
 
         first_run_calls = list(calls)
@@ -147,7 +151,8 @@ def test_comic_organize_enrich_local_metadata_prefers_ca_then_fallback_cb_and_is
         assert ("search", "CA", "回退测试第1话", True) in first_run_calls
         assert ("search", "CB", "回退测试第1话", True) in first_run_calls
         assert all(item[3] is True for item in first_run_calls if item[0] == "search")
-        assert sum(1 for item in first_run_calls if item == ("search", "CA", "少女冒险第1话", True)) == 1
+        assert ("search", "CA", "少女冒险第1话", True) in first_run_calls
+        assert ("detail", "CB", "cb_2") not in first_run_calls
 
         refreshed_comics = load_json(comics_path).get("comics") or []
         refreshed_tags = load_json(tags_path).get("tags") or []
@@ -165,18 +170,18 @@ def test_comic_organize_enrich_local_metadata_prefers_ca_then_fallback_cb_and_is
         assert local_1006 is not None
 
         assert local_1001["author"] == "作者CA"
-        assert local_1002["author"] == "作者CB"
+        assert local_1002["author"] == ""
         assert local_1004["author"] == "作者CB回退"
         assert local_1005["author"] == "作者CA"
         assert local_1001["local_metadata_enriched"] is True
-        assert local_1002["local_metadata_enriched"] is True
+        assert bool(local_1002.get("local_metadata_enriched", False)) is False
         assert local_1004["local_metadata_enriched"] is True
         assert local_1005["local_metadata_enriched"] is True
         assert bool(local_1006.get("local_metadata_enriched", False)) is False
 
         assert refreshed_tag_names.count("冒险") == 1
         assert "奇幻" in refreshed_tag_names
-        assert "悬疑" in refreshed_tag_names
+        assert "悬疑" not in refreshed_tag_names
         assert "科幻" in refreshed_tag_names
 
         second_resp = client.post(
@@ -188,7 +193,7 @@ def test_comic_organize_enrich_local_metadata_prefers_ca_then_fallback_cb_and_is
         assert second_payload["code"] == 200
         second_data = second_payload["data"] or {}
         assert second_data["updated_records"] == 0
-        assert second_data["skipped_already_enriched"] >= 5
+        assert second_data["skipped_already_enriched"] >= 4
     finally:
         save_json(comics_path, original_comics)
         save_json(tags_path, original_tags)
@@ -213,7 +218,7 @@ def test_comic_local_metadata_refresh_updates_author_and_tags_without_overwritin
             platform_name = str(getattr(platform, "value", platform))
             normalized_keyword = str(keyword or "").strip().lower()
             if platform_name == "CA" and normalized_keyword.replace(" ", "") in {"mylocalcomicchapter1", "mylocalcomic"}:
-                return {"albums": [{"album_id": "ca_1", "title": "Remote changed title"}]}
+                return {"albums": [{"album_id": "ca_1", "title": "My Local Comic"}]}
             return {"albums": []}
 
         def get_album_by_id(self, platform, album_id):
@@ -223,7 +228,7 @@ def test_comic_local_metadata_refresh_updates_author_and_tags_without_overwritin
                 "albums": [
                     {
                         "album_id": "ca_1",
-                        "title": "Remote changed title",
+                        "title": "My Local Comic",
                         "author": "Remote Author",
                         "tags": ["ManualComicTag", "NewComicTag"],
                     }
@@ -330,7 +335,7 @@ def test_comic_local_metadata_refresh_ca_uses_first_search_payload_without_detai
                 "albums": [
                     {
                         "album_id": "ca_533565",
-                        "title": "Remote Title",
+                        "title": "Any Comic Title",
                         "author": "Search Author",
                         "tags": ["SearchTagA", "SearchTagB"],
                     }

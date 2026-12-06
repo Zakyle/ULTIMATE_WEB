@@ -607,7 +607,7 @@ const filteredComics = computed(() => {
   }
 
   if (unreadOnly.value) {
-    result = result.filter(c => isUnreadByProgress(c.current_page))
+    result = result.filter(c => isUnreadByProgress(c))
   }
 
   result = result.filter(c => hasAnySelectedAuthor(c) && belongsToSelectedLists(c))
@@ -625,8 +625,8 @@ const filteredComics = computed(() => {
         break
       case 'read_status':
         result.sort((a, b) => {
-          const aRead = isReadByProgress(a.current_page)
-          const bRead = isReadByProgress(b.current_page)
+          const aRead = isReadByProgress(a)
+          const bRead = isReadByProgress(b)
           if (aRead !== bRead) return aRead ? 1 : -1
           return (b.score || 0) - (a.score || 0)
         })

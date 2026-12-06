@@ -435,7 +435,7 @@ const filteredContentList = computed(() => contentList.value.filter((item) => {
   if (batchExcludeTags.value.length > 0 && batchExcludeTags.value.some((id) => tagIds.includes(id))) {
     return false
   }
-  if (!isVideo.value && batchUnreadOnly.value && !isUnreadByProgress(item.current_page)) {
+  if (!isVideo.value && batchUnreadOnly.value && !isUnreadByProgress(item)) {
     return false
   }
   return itemMatchesBatchAuthors(item) && itemMatchesBatchLists(item)

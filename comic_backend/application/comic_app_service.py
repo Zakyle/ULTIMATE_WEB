@@ -3,6 +3,8 @@ import base64
 import json
 import os
 import re
+import threading
+import time
 from application.content_sorting import (
     normalize_custom_order_records,
     sort_content_items,
@@ -12,6 +14,19 @@ from application.semantic_search_app_service import get_semantic_search_service
 from application.comic_online_update import build_update_check_payload, extract_remote_total_page
 from application.cover_thumbnail_service import warm_cover_thumbnails_for_items
 from application.cover_versioning import annotate_cover_url
+from application.comic_remote_metadata import (
+    apply_remote_album,
+    decorate_comic_payload,
+    pick_best_remote_album,
+)
+from application.comic_name_badges import title_marker_tag_names
+from application.catalog_filters import (
+    build_filter_facets,
+    matches_derived_filters,
+    normalize_badge_filter,
+    normalize_reading_status_filter,
+)
+from application.comic_title_parts import search_keyword as comic_search_keyword
 from application.list_query_support import (
     build_paginated_payload,
     extract_available_authors,
@@ -54,6 +69,11 @@ FAVORITES_LIST_ID = "list_favorites_comic"
 
 
 class ComicAppService:
+    # 阅读器单次上报的阅读秒数上限（前端约 20 秒报一次），防止异常值把综合评分刷满
+    MAX_READ_SECONDS_PER_REPORT = 600
+    # 点开 / 阅读计数是「读-改-写」，多个请求同时来要串行，避免互相覆盖
+    _activity_lock = threading.Lock()
+
     @staticmethod
     def _debug_cover_file_state(path: str) -> dict:
         """Collect cover diagnostics without allowing logging to affect repair."""
@@ -188,6 +208,7 @@ class ComicAppService:
         payload.update(ComicAppService._storage_fields_from_item(comic))
         payload["tags"] = [{"id": tid, "name": tag_map.get(tid, tid)} for tid in comic.tag_ids]
         annotate_cover_url(payload, preferred_keys=("cover_path",))
+        decorate_comic_payload(payload)
         if not include_progress:
             payload.pop("current_page", None)
             payload.pop("last_read_time", None)
@@ -230,9 +251,17 @@ class ComicAppService:
             "plugin_name": comic.plugin_name,
             "display": dict(comic.display or {}),
             "custom_order": comic.custom_order,
+            "series": comic.series,
+            "source_page_url": comic.source_page_url,
+            "source_rating": comic.source_rating,
+            "source_rating_count": comic.source_rating_count,
+            "version_badges": comic.version_badges,
+            "view_count": comic.view_count,
+            "read_seconds": comic.read_seconds,
         }
         payload.update(ComicAppService._storage_fields_from_item(comic))
         annotate_cover_url(payload, preferred_keys=("cover_path",))
+        decorate_comic_payload(payload)
         return payload
 
     @staticmethod
@@ -270,6 +299,10 @@ class ComicAppService:
         summary_only: bool = False,
         include_available_authors: bool = False,
         include_storage_usage: bool = False,
+        series: List[str] = None,
+        badges: List[str] = None,
+        reading_status: List[str] = None,
+        unrated_only: bool = False,
     ) -> ServiceResult:
         try:
             app_logger.info(
@@ -299,8 +332,12 @@ class ComicAppService:
                     include_tags=include_tags,
                     exclude_tags=exclude_tags,
                     authors=authors,
+                    series=series,
                     list_ids=list_ids,
                     unread_only=unread_only,
+                    badges=badges,
+                    reading_status=reading_status,
+                    unrated_only=unrated_only,
                     page=page,
                     page_size=page_size,
                     include_available_authors=include_available_authors,
@@ -323,6 +360,8 @@ class ComicAppService:
             list_id_set = set(normalize_string_list(list_ids))
 
             comics = [c for c in comics if not c.is_deleted]
+            # 高级筛选的可选项（作者、系列、版本等的数量）不受当前筛选影响
+            facet_comics = list(comics)
 
             if min_score is not None:
                 comics = [c for c in comics if c.score is not None and c.score >= min_score]
@@ -334,10 +373,21 @@ class ComicAppService:
                 comics = [c for c in comics if not exclude_tag_ids.intersection(set(c.tag_ids or []))]
             if author_set:
                 comics = [c for c in comics if str(c.author or "").strip() in author_set]
+            series_set = set(normalize_string_list(series))
             if list_id_set:
                 comics = [c for c in comics if list_id_set.intersection(set(c.list_ids or []))]
-            if unread_only:
-                comics = [c for c in comics if normalize_total_page(c.current_page, default=1) == 1]
+            wanted_statuses = normalize_reading_status_filter("comic", reading_status)
+            if unread_only and not wanted_statuses:
+                wanted_statuses = ["unread"]
+            wanted_badges = normalize_badge_filter("comic", badges)
+            if series_set or wanted_statuses or wanted_badges or unrated_only:
+                comics = [
+                    c for c in comics
+                    if matches_derived_filters(
+                        "comic", c, badges=wanted_badges, reading_status=wanted_statuses,
+                        series=series_set, unrated_only=unrated_only,
+                    )
+                ]
             semantic_applied = False
             if keyword:
                 if semantic_order is not None:
@@ -370,7 +420,8 @@ class ComicAppService:
                     page_size=normalize_page_size(page_size),
                     serializer=serializer,
                     extra={
-                        "available_authors": extract_available_authors(comics) if include_available_authors else [],
+                        "available_authors": extract_available_authors(facet_comics) if include_available_authors else [],
+                        "filter_facets": build_filter_facets("comic", facet_comics) if include_available_authors else {},
                         **({"performance": {"index": "semantic", "keyword": keyword}} if semantic_applied else {}),
                     },
                 )
@@ -440,6 +491,7 @@ class ComicAppService:
             detail["preview_images"] = [f"/api/v1/comic/image?comic_id={comic_id}&page_num={p}" for p in preview_pages]
             detail["preview_pages"] = preview_pages
             detail["is_favorited"] = is_favorited
+            decorate_comic_payload(detail)
             detail["source"] = "local"
             detail["storage_path"] = storage_path
             detail["storage_path_kind"] = storage_path_kind or str(detail.get("storage_path_kind", "")).strip()
@@ -535,7 +587,7 @@ class ComicAppService:
                 return ServiceResult.error("更新元数据失败")
             
             app_logger.info(f"更新漫画元数据成功: {comic_id}")
-            return ServiceResult.ok(comic.to_dict(), "更新成功")
+            return ServiceResult.ok(decorate_comic_payload(comic.to_dict()), "更新成功")
         except Exception as e:
             error_logger.error(f"更新漫画元数据失败: {e}")
             return ServiceResult.error("更新元数据失败")
@@ -1824,48 +1876,110 @@ class ComicAppService:
         comic_data["tag_ids"] = merged_tag_ids
         return created_count, bound_count
 
-    def _match_first_search_result(self, platform_service, platform, clean_title: str, chapter_key: str) -> Dict[str, Any]:
-        if not clean_title:
+    # 「重新获取全部本地漫画」时，两本之间的额外间隔（插件自己也会节流）
+    REFETCH_INTERVAL_SECONDS = 0.5
+
+    def _match_remote_album(self, platform_service, platform, title: str) -> Dict[str, Any]:
+        """按标题搜索远端，用标题相似度 + 语言 + 作者挑出最像的一本；都不像就返回空（宁可不补也不补错）。"""
+        keyword = comic_search_keyword(title)
+        if not keyword:
+            return {}
+        search_result = platform_service.search_albums(platform, keyword, max_pages=1, fast_mode=True) or {}
+        albums = [album for album in (search_result.get("albums") or []) if isinstance(album, dict)]
+        best, score = pick_best_remote_album(title, albums)
+        if not best:
+            app_logger.info(f"local comic metadata no confident match: platform={platform}, keyword={keyword[:60]}, best_score={score}")
             return {}
 
-        # Use lightweight search and only inspect the first candidate, then fetch detail for that one item.
-        search_result = platform_service.search_albums(platform, clean_title, max_pages=1, fast_mode=True) or {}
-        albums = search_result.get("albums") or []
-        if not albums or not isinstance(albums[0], dict):
-            return {}
-
-        first_album = albums[0]
-        remote_album_id = str(first_album.get("album_id") or first_album.get("id") or "").strip()
-        if not remote_album_id:
-            return {}
-
+        remote_album_id = str(best.get("album_id") or best.get("id") or "").strip()
         platform_value = str(getattr(platform, "value", platform) or "").strip().upper()
         manifest = resolve_platform_manifest(platform_value, media_type="comic") if platform_value else None
-        detail = first_album
-        skip_remote_detail = self._should_skip_remote_detail(manifest, first_album)
-        app_logger.info(
-            f"local metadata first hit: platform={platform_value}, album_id={remote_album_id}, "
-            f"title={str(first_album.get('title') or '')[:80]}, skip_remote_detail={skip_remote_detail}"
-        )
-
-        try:
-            if not skip_remote_detail:
+        detail = best
+        if remote_album_id and not self._should_skip_remote_detail(manifest, best):
+            try:
                 detail_result = platform_service.get_album_by_id(platform, remote_album_id) or {}
                 detail_albums = detail_result.get("albums") or []
                 if detail_albums and isinstance(detail_albums[0], dict):
-                    detail = detail_albums[0]
-        except Exception as detail_error:
-            error_logger.error(
-                f"Fetch remote detail failed: platform={getattr(platform, 'value', platform)}, album_id={remote_album_id}, error={detail_error}"
+                    detail = {**best, **detail_albums[0]}
+            except Exception as detail_error:
+                error_logger.error(
+                    f"Fetch remote detail failed: platform={platform_value}, album_id={remote_album_id}, error={detail_error}"
+                )
+        app_logger.info(
+            f"local comic metadata matched: platform={platform_value}, album_id={remote_album_id}, score={score}, "
+            f"title={str(detail.get('title') or '')[:80]}"
+        )
+        return {"platform": platform_value, "album_id": remote_album_id, "detail": detail, "score": score}
+
+    def _find_remote_album(self, platform_service, search_platforms: List[str], title: str, errors: List[str]) -> Dict[str, Any]:
+        for platform_key in search_platforms:
+            try:
+                matched = self._match_remote_album(platform_service, platform_key, title)
+                if matched:
+                    return matched
+            except Exception as match_error:
+                errors.append(str(match_error).strip() or platform_key)
+                error_logger.error(f"Match on comic platform failed: platform={platform_key}, title={title[:60]}, error={match_error}")
+        return {}
+
+    def apply_title_marker_tags(self, comic_ids: Optional[List[str]] = None) -> Dict[str, int]:
+        """标题里的 [DL版] / [フルカラー] → 绑定普通标签「DL版」「全彩」。
+
+        不传 comic_ids：处理所有还没转过的本地库漫画（启动时跑一次，之后只处理新的）；
+        传 comic_ids：只处理这些（导入完成后）。每本只转一次，用户删掉标签后不会再加回来。
+        """
+        stats = {"checked": 0, "updated": 0, "created_tags": 0, "bound_tags": 0}
+        target_ids = {str(item or "").strip() for item in (comic_ids or []) if str(item or "").strip()}
+        home_records = self._comic_document_repo.read_items()
+        pending = []
+        for comic in home_records:
+            if not isinstance(comic, dict) or bool(comic.get("is_deleted", False)):
+                continue
+            comic_id = str(comic.get("id") or "").strip()
+            if target_ids:
+                if comic_id not in target_ids:
+                    continue
+            elif bool(comic.get("title_marker_tags_applied", False)):
+                continue
+            pending.append(comic)
+        if not pending:
+            return stats
+
+        tags_data = self._tag_document_repo.read_document()
+        tag_name_to_id, max_tag_num = self._build_comic_tag_lookup(tags_data)
+        max_tag_num_holder = [max_tag_num]
+        records_changed = False
+        for comic in pending:
+            stats["checked"] += 1
+            created, bound = self._ensure_comic_tags_for_record(
+                comic,
+                title_marker_tag_names(comic.get("title")),
+                tags_data,
+                tag_name_to_id,
+                max_tag_num_holder,
             )
+            stats["created_tags"] += created
+            stats["bound_tags"] += bound
+            if bound:
+                stats["updated"] += 1
+            if not comic.get("title_marker_tags_applied"):
+                comic["title_marker_tags_applied"] = True
+                records_changed = True
+            records_changed = records_changed or bool(bound)
 
-        return {
-            "platform": platform_value or getattr(platform, "value", str(platform)),
-            "album_id": remote_album_id,
-            "detail": detail,
-        }
+        if stats["created_tags"] and not self._tag_document_repo.write_items(tags_data.get("tags", [])):
+            raise RuntimeError("写入标签数据库失败")
+        if records_changed and not self._comic_document_repo.write_items(home_records):
+            raise RuntimeError("写入本地库数据库失败")
+        if stats["updated"]:
+            app_logger.info(f"标题标记转标签完成: {stats}")
+        return stats
 
-    def organize_enrich_local_metadata(self) -> ServiceResult:
+    def organize_enrich_local_metadata(self, force: bool = False) -> ServiceResult:
+        """按标题联网补全本地漫画：来源页、来源评分、系列、日文标题、作者（空时）和分类 / 语言标签。
+
+        force=False 只处理没补全过的；force=True 已补全过的也重新获取一遍（「重新获取全部本地漫画」）。
+        """
         try:
             from core.runtime_profile import is_third_party_enabled
 
@@ -1873,6 +1987,7 @@ class ComicAppService:
 
             search_platforms = self._list_comic_search_platforms()
             stats = {
+                "force": bool(force),
                 "total_records": len(home_records),
                 "total_local_candidates": 0,
                 "processed_candidates": 0,
@@ -1885,27 +2000,28 @@ class ComicAppService:
                 "matched_by_platform": {},
                 "updated_records": 0,
                 "updated_authors": 0,
+                "updated_ratings": 0,
                 "updated_tag_bindings": 0,
                 "created_tags": 0,
                 "failed_records": 0,
                 "updated_ids": [],
+                "no_match_titles": [],
             }
+            action_label = "重新获取" if force else "LOCAL 补全"
 
             if not is_third_party_enabled():
                 for comic in home_records:
-                    if not isinstance(comic, dict):
+                    if not isinstance(comic, dict) or bool(comic.get("is_deleted", False)):
                         continue
-                    if bool(comic.get("is_deleted", False)):
-                        continue
-                    comic_id = str(comic.get("id") or "").strip()
-                    if not self._is_local_import_comic_id(comic_id):
+                    if not self._is_local_import_comic_id(str(comic.get("id") or "").strip()):
                         continue
                     stats["total_local_candidates"] += 1
                     stats["skipped_third_party_disabled"] += 1
-
-                summary = f"LOCAL 补全跳过：当前运行配置关闭第三方能力，跳过 {stats['skipped_third_party_disabled']} 项"
-                stats["summary"] = summary
+                stats["summary"] = f"{action_label}已跳过：当前运行配置关闭第三方能力，跳过 {stats['skipped_third_party_disabled']} 项"
                 return ServiceResult.ok(stats, "本地详情补全已跳过")
+
+            if not search_platforms:
+                return ServiceResult.error("没有可用的漫画信息来源插件（需要支持搜索，例如 E-Hentai）")
 
             from protocol.platform_service import get_platform_service
 
@@ -1914,80 +2030,67 @@ class ComicAppService:
             tag_name_to_id, max_tag_num = self._build_comic_tag_lookup(tags_data)
             max_tag_num_holder = [max_tag_num]
             tag_changed = False
-            match_cache: Dict[Tuple[str, str], Optional[Dict[str, Any]]] = {}
+            match_cache: Dict[str, Optional[Dict[str, Any]]] = {}
 
             for comic in home_records:
                 if not isinstance(comic, dict):
                     continue
-
                 if bool(comic.get("is_deleted", False)):
                     stats["skipped_deleted"] += 1
                     continue
-
                 comic_id = str(comic.get("id") or "").strip()
                 if not self._is_local_import_comic_id(comic_id):
                     continue
-
                 stats["total_local_candidates"] += 1
 
-                if bool(comic.get("local_metadata_enriched", False)):
+                if not force and bool(comic.get("local_metadata_enriched", False)):
                     stats["skipped_already_enriched"] += 1
                     continue
 
-                clean_title, chapter_key = self._build_dedupe_key(comic.get("title", ""))
-                if not clean_title:
+                title = str(comic.get("title") or "").strip()
+                if not comic_search_keyword(title):
                     stats["skipped_invalid_title"] += 1
                     continue
 
-                stats["processed_candidates"] += 1
-                matched = {}
-                cache_key = (clean_title, chapter_key)
-                if cache_key in match_cache:
-                    cached = match_cache.get(cache_key)
-                    matched = dict(cached) if isinstance(cached, dict) else {}
+                if title in match_cache:
+                    matched = dict(match_cache[title] or {})
                 else:
-                    platform_errors = []
-                    for platform_key in search_platforms:
-                        try:
-                            matched = self._match_first_search_result(platform_service, platform_key, clean_title, chapter_key)
-                            if matched:
-                                break
-                        except Exception as match_error:
-                            platform_errors.append(platform_key)
-                            error_logger.error(
-                                f"Match on comic platform failed: comic_id={comic_id}, "
-                                f"platform={platform_key}, error={match_error}"
-                            )
-
-                    if not matched and platform_errors:
+                    if force and stats["processed_candidates"] > 0 and self.REFETCH_INTERVAL_SECONDS > 0:
+                        time.sleep(self.REFETCH_INTERVAL_SECONDS)
+                    errors: List[str] = []
+                    matched = self._find_remote_album(platform_service, search_platforms, title, errors)
+                    if not matched and errors:
                         stats["failed_records"] += 1
-
-                    match_cache[cache_key] = dict(matched) if isinstance(matched, dict) and matched else None
+                    match_cache[title] = dict(matched) if matched else None
+                stats["processed_candidates"] += 1
 
                 if not matched:
                     stats["skipped_no_match"] += 1
+                    stats["no_match_titles"].append(title)
                     continue
 
                 matched_platform = str(matched.get("platform") or "").strip().upper()
                 self._count_platform_match(stats["matched_by_platform"], matched_platform)
-
                 detail = matched.get("detail") if isinstance(matched.get("detail"), dict) else {}
-                updated = False
 
-                remote_author = str(detail.get("author") or "").strip()
-                if remote_author and remote_author != str(comic.get("author") or "").strip():
-                    comic["author"] = remote_author
+                previous_author = str(comic.get("author") or "").strip()
+                changed_fields = apply_remote_album(comic, detail)
+                updated = bool(changed_fields)
+                if "author" in changed_fields and not previous_author:
                     stats["updated_authors"] += 1
-                    updated = True
+                if "source_rating" in changed_fields:
+                    stats["updated_ratings"] += 1
 
-                remote_tags = detail.get("tags") if isinstance(detail.get("tags"), list) else []
+                remote_tag_names = detail.get("tags") if isinstance(detail.get("tags"), list) else []
+                marker_tag_names = [] if comic.get("title_marker_tags_applied") else title_marker_tag_names(title)
                 created_count, bound_count = self._ensure_comic_tags_for_record(
                     comic,
-                    remote_tags,
+                    [*remote_tag_names, *marker_tag_names],
                     tags_data,
                     tag_name_to_id,
                     max_tag_num_holder,
                 )
+                comic["title_marker_tags_applied"] = True
                 if created_count > 0:
                     stats["created_tags"] += created_count
                     tag_changed = True
@@ -1996,23 +2099,18 @@ class ComicAppService:
                     stats["updated_tag_bindings"] += bound_count
                     updated = True
 
-                persisted_updated = self._apply_persisted_fields(
+                comic_entity = Comic.from_dict(comic)
+                storage_path, storage_kind = self._resolve_comic_storage_path(comic_entity)
+                if self._apply_persisted_fields(
                     comic,
-                    self._build_comic_persisted_metadata(
-                        comic,
-                        storage_path=self._resolve_comic_storage_path(Comic.from_dict(comic))[0],
-                        storage_kind=self._resolve_comic_storage_path(Comic.from_dict(comic))[1],
-                        platform_name=matched_platform,
-                    ),
-                )
-                if persisted_updated:
+                    self._build_comic_persisted_metadata(comic, storage_path=storage_path, storage_kind=storage_kind),
+                ):
                     updated = True
 
                 comic["local_metadata_enriched"] = True
                 if updated:
                     stats["updated_records"] += 1
-                    if comic_id:
-                        stats["updated_ids"].append(comic_id)
+                    stats["updated_ids"].append(comic_id)
 
             if tag_changed:
                 if not self._tag_document_repo.write_items(tags_data.get("tags", [])):
@@ -2021,14 +2119,21 @@ class ComicAppService:
             if not self._comic_document_repo.write_items(home_records):
                 return ServiceResult.error("写入本地库数据库失败")
 
-            summary = (
-                f"LOCAL 补全完成：成功 {stats['updated_records']}，"
-                f"无匹配 {stats['skipped_no_match']}，"
-                f"已补全跳过 {stats['skipped_already_enriched']}，"
-                f"新增标签 {stats['created_tags']}"
+            platform_summary = "，".join(
+                f"{platform} 命中 {int(stats['matched_by_platform'].get(platform, 0))}" for platform in search_platforms
             )
-            stats["summary"] = summary
-
+            if force:
+                stats["summary"] = (
+                    f"按标题重新获取完成：处理 {stats['processed_candidates']}，有变化 {stats['updated_records']}，"
+                    f"{platform_summary + '，' if platform_summary else ''}没匹配到 {stats['skipped_no_match']}"
+                )
+            else:
+                stats["summary"] = (
+                    f"LOCAL 补全完成：成功 {stats['updated_records']}，"
+                    f"{platform_summary + '，' if platform_summary else ''}"
+                    f"无匹配 {stats['skipped_no_match']}，已补全跳过 {stats['skipped_already_enriched']}，"
+                    f"新增标签 {stats['created_tags']}"
+                )
             return ServiceResult.ok(stats, "本地详情补全完成")
         except Exception as e:
             error_logger.error(f"Organize enrich local metadata failed: {e}")
@@ -2096,6 +2201,7 @@ class ComicAppService:
         return created_count, bound_count
 
     def refresh_local_comic_metadata(self, comic_id: str) -> ServiceResult:
+        """详情页「按标题更新信息」：和整理里的补全用同一套匹配，只处理这一本。"""
         try:
             from core.runtime_profile import is_third_party_enabled
 
@@ -2114,38 +2220,34 @@ class ComicAppService:
             if not is_third_party_enabled():
                 return ServiceResult.error("当前运行模式未启用第三方集成")
 
-            clean_title, chapter_key = self._build_dedupe_key(comic.title or "")
-            if not clean_title:
+            title = str(comic.title or "").strip()
+            if not comic_search_keyword(title):
                 return ServiceResult.error("漫画标题无法用于匹配详情")
 
-            from protocol.platform_service import get_platform_service
-            platform_service = get_platform_service()
             search_platforms = self._list_comic_search_platforms()
+            if not search_platforms:
+                return ServiceResult.error("没有可用的漫画信息来源插件（需要支持搜索，例如 E-Hentai）")
 
-            matched = {}
-            matched_platform = ""
-            for platform_key in search_platforms:
-                try:
-                    matched = self._match_first_search_result(platform_service, platform_key, clean_title, chapter_key)
-                    if matched:
-                        matched_platform = str(matched.get("platform") or platform_key).strip().upper()
-                        break
-                except Exception as match_error:
-                    error_logger.error(
-                        f"refresh local comic metadata match failed: comic_id={target_comic_id}, "
-                        f"platform={platform_key}, error={match_error}"
-                    )
+            from protocol.platform_service import get_platform_service
 
+            errors: List[str] = []
+            matched = self._find_remote_album(get_platform_service(), search_platforms, title, errors)
             if not matched:
-                return ServiceResult.error("没有在远端找到与当前漫画匹配的内容")
+                reasons = [reason for reason in dict.fromkeys(errors) if reason]
+                if reasons:
+                    return ServiceResult.error(f"从远端获取失败：{'；'.join(reasons)}")
+                return ServiceResult.error("没有在远端找到和这本漫画标题对得上的作品")
 
+            matched_platform = str(matched.get("platform") or "").strip().upper()
             detail = matched.get("detail") if isinstance(matched.get("detail"), dict) else {}
 
-            updated_fields = 0
-            remote_author = str(detail.get("author") or "").strip()
-            if remote_author and remote_author != str(comic.author or "").strip():
-                comic.author = remote_author
-                updated_fields += 1
+            record = comic.to_dict()
+            changed_fields = apply_remote_album(record, detail)
+            updated_fields = len(changed_fields)
+            if changed_fields:
+                tag_ids, list_ids = list(comic.tag_ids or []), list(comic.list_ids or [])
+                comic = Comic.from_dict(record)
+                comic.tag_ids, comic.list_ids = tag_ids, list_ids
 
             comic_tags = self._tag_repo.get_all(ContentType.COMIC)
             tag_name_to_id = {
@@ -2161,24 +2263,25 @@ class ComicAppService:
                 comic.local_metadata_enriched = True
                 updated_fields += 1
 
-            persisted_updates = self._build_comic_persisted_metadata(
-                comic.to_dict(),
-                storage_path=self._resolve_comic_storage_path(comic)[0],
-                storage_kind=self._resolve_comic_storage_path(comic)[1],
-                platform_name=matched_platform,
-            )
-            if self._apply_persisted_fields(comic, persisted_updates):
+            storage_path, storage_kind = self._resolve_comic_storage_path(comic)
+            if self._apply_persisted_fields(
+                comic,
+                self._build_comic_persisted_metadata(comic.to_dict(), storage_path=storage_path, storage_kind=storage_kind),
+            ):
                 updated_fields += 1
 
             if not self._comic_repo.save(comic):
                 return ServiceResult.error("保存漫画详情失败")
 
             detail_result = self.get_comic_detail(comic.id)
-            detail_payload = detail_result.data if detail_result.success else (comic.to_dict() if hasattr(comic, "to_dict") else {})
+            detail_payload = detail_result.data if detail_result.success else comic.to_dict()
             if isinstance(detail_payload, dict):
                 detail_payload["metadata_refresh"] = {
                     "matched_platform": matched_platform,
+                    "matched_title": str(detail.get("title") or ""),
+                    "source_page_url": str(detail.get("source_url") or ""),
                     "updated_fields": updated_fields,
+                    "changed_fields": changed_fields,
                     "created_tags": created_tags,
                     "bound_tags": bound_tags,
                 }
@@ -2186,6 +2289,37 @@ class ComicAppService:
         except Exception as e:
             error_logger.error(f"refresh local comic metadata failed: {comic_id}, {e}")
             return ServiceResult.error("更新本地漫画详情失败")
+
+    def record_comic_activity(self, comic_id: str, *, opened: bool = False, read_seconds: Any = 0) -> ServiceResult:
+        """首页综合评分用：记一次点开详情 / 累加阅读器里实际停留的秒数（单次最多记 MAX_READ_SECONDS_PER_REPORT）。"""
+        try:
+            target_id = str(comic_id or "").strip()
+            if not target_id:
+                return ServiceResult.error("缺少参数: comic_id")
+            try:
+                seconds = int(float(read_seconds or 0))
+            except (TypeError, ValueError):
+                seconds = 0
+            seconds = max(0, min(seconds, self.MAX_READ_SECONDS_PER_REPORT))
+            if not opened and seconds <= 0:
+                return ServiceResult.ok({"comic_id": target_id, "recorded": False})
+            with self._activity_lock:
+                comic = self._comic_repo.get_by_id(target_id)
+                if not comic or bool(comic.is_deleted):
+                    return ServiceResult.error("漫画不存在")
+                if opened:
+                    comic.view_count = int(comic.view_count or 0) + 1
+                    comic.last_view_time = get_current_time()
+                if seconds:
+                    comic.read_seconds = int(comic.read_seconds or 0) + seconds
+                if not self._comic_repo.save(comic):
+                    return ServiceResult.error("保存阅读记录失败")
+            payload = {"comic_id": target_id, "recorded": True, "view_count": comic.view_count, "read_seconds": comic.read_seconds}
+            payload["composite_score"] = decorate_comic_payload(comic.to_dict()).get("composite_score")
+            return ServiceResult.ok(payload)
+        except Exception as e:
+            error_logger.error(f"record comic activity failed: {comic_id}, {e}")
+            return ServiceResult.error("记录阅读失败")
 
     def check_comic_update(self, comic_id: str) -> ServiceResult:
         """Check whether remote comic has more pages than local files."""

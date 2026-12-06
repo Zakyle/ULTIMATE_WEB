@@ -11,6 +11,7 @@ export const useVideoStore = defineStore('video', () => {
   const totalPagesState = ref(1)
   const availableAuthors = ref([])
   const availableMakers = ref([])
+  const filterFacets = ref({})
   const currentVideo = ref(null)
   const trashList = ref([])
   const loading = ref(false)
@@ -60,6 +61,9 @@ export const useVideoStore = defineStore('video', () => {
             availableAuthors.value = payload.available_authors
             if (Array.isArray(payload.available_makers)) {
               availableMakers.value = payload.available_makers
+            }
+            if (payload.filter_facets && typeof payload.filter_facets === 'object') {
+              filterFacets.value = payload.filter_facets
             }
           } else if (availableAuthors.value.length === 0) {
             availableAuthors.value = extractAuthors(videos.value)
@@ -479,6 +483,7 @@ export const useVideoStore = defineStore('video', () => {
     queryTotalPages,
     availableAuthors,
     availableMakers,
+    filterFacets,
     trashCount,
     videoList,
     fetchList,

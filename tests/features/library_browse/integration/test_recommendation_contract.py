@@ -283,7 +283,7 @@ def test_recommendation_score_update_persists(integration_runtime):
         timeout=5,
     )
 
-    new_score = 8.5
+    new_score = 4.5
 
     response = requests.put(
         f"{base_url}/api/v1/recommendation/score",

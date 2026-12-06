@@ -209,7 +209,18 @@ class JsonStorage:
         if not os.path.exists(json_file):
             return self._create_empty_data()
         with open(json_file, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        self._migrate_scores_unlocked(data)
+        return data
+
+    def _migrate_scores_unlocked(self, data: Any) -> None:
+        """「我的评分」改 5 分制：旧记录在内存里按规则换算（见 core.score_scale），下次正常保存时随文档写回。"""
+        try:
+            from core.score_scale import migrate_document_scores
+
+            migrate_document_scores(self._file_name, data)
+        except Exception as e:
+            error_logger.error(f"评分迁移失败: {self._file_name}, {e}")
 
     # ------------------------------------------------------------------
     # 只读快照

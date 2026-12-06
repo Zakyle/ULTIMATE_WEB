@@ -232,13 +232,7 @@
           <div class="info-row score-row">
             <dt class="label">评分</dt>
             <dd class="score-controls">
-              <van-rate
-                v-model="scoreValue"
-                :count="12"
-                allow-half
-                @change="updateScore"
-              />
-              <span class="score-value">{{ scoreValue ? Number(scoreValue).toFixed(1) : '未评分' }}</span>
+              <MyScoreRate v-model="scoreValue" @change="updateScore" />
             </dd>
           </div>
 
@@ -509,6 +503,7 @@
 
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
+import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'

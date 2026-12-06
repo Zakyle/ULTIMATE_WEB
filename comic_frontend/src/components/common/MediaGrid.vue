@@ -47,24 +47,36 @@
             title="复制番号"
             @click.stop="copyCode(item)"
           >{{ item.code }}</button>
-          <div v-else-if="shouldRenderPlatformBadge(item)" class="media-platform">{{ getPlatformBadgeLabel(item) }}</div>
+          <div v-else-if="isVideoItem(item) && shouldRenderPlatformBadge(item)" class="media-platform">{{ getPlatformBadgeLabel(item) }}</div>
+          <div
+            v-else-if="!isVideoItem(item) && (showProgress || shouldRenderPlatformBadge(item))"
+            class="cover-topleft"
+          >
+            <span
+              v-if="showProgress"
+              class="read-status"
+              :class="`is-${readingStatus(item)}`"
+              :title="readingStatusTitle(item)"
+            >{{ READING_STATUS_LABELS[readingStatus(item)] }}</span>
+            <span v-if="shouldRenderPlatformBadge(item)" class="media-platform is-inline">{{ getPlatformBadgeLabel(item) }}</span>
+          </div>
 
           <div v-if="getNameBadges(item).length" class="cover-badges">
             <span
               v-for="badge in getNameBadges(item)"
               :key="badge"
               class="cover-badge"
-              :class="badge === '无码' ? 'is-uncensored' : 'is-ltx'"
-              :title="`本地文件名标记：${badge}`"
+              :class="nameBadgeClass(badge)"
+              :title="nameBadgeTitle(item, badge)"
             >{{ badge }}</span>
           </div>
 
           <div v-if="getCompositeScore(item) || (item.score && !isVideoItem(item))" class="cover-scores">
-            <!-- 视频封面只放综合评分，自评不上封面；漫画没有综合评分，仍显示评分 -->
+            <!-- 封面只放综合评分，自评不上封面；没有综合评分的旧数据仍显示评分 -->
             <div
-              v-if="item.score && !isVideoItem(item)"
+              v-if="item.score && !isVideoItem(item) && !getCompositeScore(item)"
               class="media-score is-own"
-              :title="`评分 ${formatScore(item.score)}`"
+              :title="`我的评分 ${formatScore(item.score)} / 5`"
             >
               <span class="media-score__star">★</span>{{ formatScore(item.score) }}
             </div>
@@ -174,8 +186,8 @@
               :href="getSourcePageUrl(item)"
               target="_blank"
               rel="noopener noreferrer"
-              title="打开JavDB详情"
-              aria-label="打开JavDB详情"
+              :title="sourceLinkLabel(item)"
+              :aria-label="sourceLinkLabel(item)"
               @click.stop
             >
               <AppIcon name="external" :size="13" :stroke-width="2.2" />
@@ -287,6 +299,8 @@ import {
   resolveDisplayCoverFit,
   resolvePlatformBadgeLabel,
   shouldShowPlatformBadge,
+  comicReadingStatus,
+  READING_STATUS_LABELS,
 } from '@/utils'
 
 const props = defineProps({
@@ -502,11 +516,25 @@ function comicPagesText(item) {
   return total > 0 ? `${total} 页` : '页数未知'
 }
 
+function readingStatus(item) {
+  return comicReadingStatus(item)
+}
+
+function readingStatusTitle(item) {
+  const status = readingStatus(item)
+  const current = Number(item?.current_page) || 1
+  const total = Number(item?.total_page) || 0
+  if (status === 'read') return total > 1 ? `已读完（${Math.min(current, total)} / ${total} 页）` : '已读完'
+  if (status === 'reading') return `在读：第 ${current} / ${total} 页`
+  return '未读'
+}
+
 function comicProgressText(item) {
   const current = Number(item?.current_page) || 0
   const total = Number(item?.total_page) || 0
-  if (current <= 1 || total <= 0) return ''
-  if (current >= total) return '已读完'
+  const status = readingStatus(item)
+  if (status === 'read') return total > 1 ? '已读完' : ''
+  if (status !== 'reading' || total <= 0) return ''
   return `读到 ${current}`
 }
 
@@ -522,23 +550,53 @@ function getBestMagnet(item) {
 const JAVDB_ORIGIN = 'https://javdb.com'
 
 function getSourcePageUrl(item) {
-  if (!isVideoItem(item)) return ''
   const stored = String(item?.source_page_url || '').trim()
   if (/^https?:\/\//i.test(stored)) return stored
+  if (!isVideoItem(item)) return ''
   const idMatch = String(item?.id || '').match(/^JAVDB(.+)$/i)
   if (idMatch) return `${JAVDB_ORIGIN}/v/${encodeURIComponent(idMatch[1])}`
   const code = String(item?.code || '').trim()
   return code ? `${JAVDB_ORIGIN}/search?q=${encodeURIComponent(code)}&f=all` : ''
 }
 
-// 本地文件名里的 [AI去码&LTX] / [无码] 标记，后端识别好放在 name_badges 里
-function getNameBadges(item) {
-  return isVideoItem(item) && Array.isArray(item?.name_badges) ? item.name_badges : []
+function sourceSiteLabel(item) {
+  if (isVideoItem(item)) return 'JavDB'
+  const url = String(item?.source_page_url || '').toLowerCase()
+  return url.includes('exhentai.org') ? 'ExHentai' : 'E-Hentai'
 }
 
-// 综合评分由后端按「JavDB 评分（贝叶斯修正）+ 我的点开次数 + 观看时长」算好，见 application/composite_score.py
+function sourceLinkLabel(item) {
+  return `打开${sourceSiteLabel(item)}详情`
+}
+
+// 版本标签：视频是文件名里的 [AI去码&LTX] / [无码]；漫画是标题里的 [中国翻訳] / [無修正] / [DL版] / [フルカラー]。
+// 后端识别好（或按手动设置）放在 name_badges 里
+function getNameBadges(item) {
+  return Array.isArray(item?.name_badges) ? item.name_badges : []
+}
+
+const NAME_BADGE_CLASSES = {
+  无码: 'is-uncensored',
+  无修正: 'is-uncensored',
+  汉化: 'is-chinese',
+  DL版: 'is-dl',
+  全彩: 'is-color'
+}
+
+function nameBadgeClass(badge) {
+  return NAME_BADGE_CLASSES[badge] || 'is-ltx'
+}
+
+function nameBadgeTitle(item, badge) {
+  const manual = Array.isArray(item?.version_badges)
+  if (isVideoItem(item)) return manual ? `版本标签（手动设置）：${badge}` : `本地文件名标记：${badge}`
+  return manual ? `版本标签（手动设置）：${badge}` : `标题标记：${badge}`
+}
+
+// 综合评分由后端按「来源评分（JavDB 按人数修正 / E-Hentai 原样）+ 我的点开次数 + 观看 / 阅读时长」算好，
+// 见 application/composite_score.py
 function getCompositeScore(item) {
-  const composite = isVideoItem(item) ? item?.composite_score : null
+  const composite = item?.composite_score
   return composite && Number.isFinite(Number(composite.score)) ? composite : null
 }
 
@@ -555,13 +613,18 @@ function compositeScoreTitle(item) {
   const composite = getCompositeScore(item)
   if (!composite) return ''
   const lines = [`综合评分 ${Number(composite.score).toFixed(2)} / 5`]
+  const site = sourceSiteLabel(item)
   if (composite.source_rating) {
     const votes = composite.source_rating_count ? `，${composite.source_rating_count} 人评价` : ''
-    lines.push(`JavDB ${Number(composite.source_rating).toFixed(2)}${votes}（按人数修正后 ${Number(composite.source_adjusted).toFixed(2)}）`)
+    const adjusted = composite.source_rating_count
+      ? `（按人数修正后 ${Number(composite.source_adjusted).toFixed(2)}）`
+      : ''
+    lines.push(`${site} ${Number(composite.source_rating).toFixed(2)}${votes}${adjusted}`)
   } else {
-    lines.push('暂无 JavDB 评分，按 3.0 计')
+    lines.push(`暂无 ${site} 评分，按 3.0 计`)
   }
-  lines.push(`点开 ${composite.view_count || 0} 次 · 观看 ${formatWatchDuration(composite.watch_seconds)}`)
+  const timeLabel = isVideoItem(item) ? '观看' : '阅读'
+  lines.push(`点开 ${composite.view_count || 0} 次 · ${timeLabel} ${formatWatchDuration(composite.watch_seconds)}`)
   return lines.join('\n')
 }
 
@@ -1065,6 +1128,50 @@ html[data-theme='dark'] .media-cover::before {
   -webkit-backdrop-filter: blur(8px);
 }
 
+.cover-topleft {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 52px);
+  pointer-events: none;
+}
+
+.media-platform.is-inline {
+  position: static;
+  min-width: 0;
+}
+
+.read-status {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  pointer-events: auto;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.read-status.is-read {
+  background: rgba(22, 163, 74, 0.92);
+}
+
+.read-status.is-reading {
+  background: rgba(234, 88, 12, 0.92);
+}
+
+.read-status.is-unread {
+  background: rgba(10, 10, 14, 0.62);
+}
+
 .media-code {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1108,6 +1215,18 @@ html[data-theme='dark'] .media-cover::before {
 
 .cover-badge.is-uncensored {
   background: rgba(220, 38, 38, 0.92);
+}
+
+.cover-badge.is-chinese {
+  background: rgba(37, 99, 235, 0.92);
+}
+
+.cover-badge.is-dl {
+  background: rgba(13, 148, 136, 0.92);
+}
+
+.cover-badge.is-color {
+  background: rgba(217, 119, 6, 0.92);
 }
 
 .cover-scores {

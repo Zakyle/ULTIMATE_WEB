@@ -22,28 +22,86 @@
         </template>
       </van-search>
       
-      <div class="actions">
-        <van-button size="small" plain class="toolbar-action-btn" @click="showSortPanel = true">
-          <van-icon name="sort" />
-        </van-button>
-        <van-button size="small" plain class="toolbar-action-btn" @click="showFilterPanel = true">
-          <van-icon name="filter-o" />
-        </van-button>
-        <van-button size="small" plain class="toolbar-action-btn" @click="showViewModeSheet = true">
-          <van-icon name="apps-o" />
-        </van-button>
-        <van-popover
-          v-model:show="showMenu"
-          :actions="menuActions"
-          placement="bottom-end"
-          @select="onMenuSelect"
-        >
-          <template #reference>
-            <van-button size="small" plain class="toolbar-action-btn">
-              <van-icon name="ellipsis" />
-            </van-button>
-          </template>
-        </van-popover>
+      <div class="actions" role="toolbar" aria-label="本地库工具">
+        <div class="actions-group">
+          <ToolbarIconButton
+            label="排序"
+            :tip="sortTip"
+            icon="sort"
+            :active="Boolean(currentSortField)"
+            @click="showSortPanel = true"
+          />
+          <ToolbarIconButton
+            label="高级筛选"
+            :tip="filterTip"
+            icon="filter-o"
+            :active="activeFilters.length > 0"
+            :badge="activeFilters.length || ''"
+            @click="showFilterPanel = true"
+          />
+        </div>
+        <div class="actions-group actions-group--views" role="group" aria-label="显示模式">
+          <ToolbarIconButton
+            v-for="option in viewModeOptions"
+            :key="option.value"
+            :label="option.label"
+            :tip="option.tip"
+            :active="mediaViewMode === option.value"
+            pressable
+            @click="setViewMode(option.value)"
+          >
+            <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <template v-if="option.value === 'large'">
+                <rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.4" /><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.4" />
+                <rect x="2.5" y="11" width="6.5" height="6.5" rx="1.4" /><rect x="11" y="11" width="6.5" height="6.5" rx="1.4" />
+              </template>
+              <template v-else-if="option.value === 'medium'">
+                <rect v-for="cell in 9" :key="cell" :x="2 + ((cell - 1) % 3) * 5.6" :y="2 + Math.floor((cell - 1) / 3) * 5.6" width="4.4" height="4.4" rx="1" />
+              </template>
+              <template v-else-if="option.value === 'small'">
+                <rect v-for="cell in 16" :key="cell" :x="2 + ((cell - 1) % 4) * 4.2" :y="2 + Math.floor((cell - 1) / 4) * 4.2" width="3.2" height="3.2" rx="0.7" />
+              </template>
+              <template v-else>
+                <rect x="2.5" y="3" width="4" height="4" rx="1" /><rect x="8" y="4.2" width="9.5" height="1.6" rx="0.8" />
+                <rect x="2.5" y="8" width="4" height="4" rx="1" /><rect x="8" y="9.2" width="9.5" height="1.6" rx="0.8" />
+                <rect x="2.5" y="13" width="4" height="4" rx="1" /><rect x="8" y="14.2" width="9.5" height="1.6" rx="0.8" />
+              </template>
+            </svg>
+          </ToolbarIconButton>
+        </div>
+        <div class="actions-group">
+          <ToolbarIconButton
+            label="全网搜索"
+            :tip="isVideoMode ? '全网搜索：去第三方站点（JavDB 等）搜索视频并导入' : '全网搜索：去第三方站点（E-Hentai 等）搜索漫画并导入'"
+            @click="goToSearch"
+          >
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.2" />
+              <path d="M2.8 10h14.4M10 2.8c2 2 3 4.4 3 7.2s-1 5.2-3 7.2c-2-2-3-4.4-3-7.2s1-5.2 3-7.2Z" />
+            </svg>
+          </ToolbarIconButton>
+          <ToolbarIconButton
+            label="批量管理"
+            tip-align="end"
+            :tip="isManageMode ? '退出批量管理' : '批量管理：多选后批量加清单、改标签、整理或删除'"
+            :active="isManageMode"
+            pressable
+            @click="toggleManageMode"
+          >
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.6" y="2.6" width="6" height="6" rx="1.4" /><path d="m4.2 5.7 1.2 1.2 2-2.3" />
+              <rect x="2.6" y="11.4" width="6" height="6" rx="1.4" /><path d="m4.2 14.5 1.2 1.2 2-2.3" />
+              <path d="M11.4 5.6h6M11.4 14.4h6" />
+            </svg>
+          </ToolbarIconButton>
+          <ToolbarIconButton
+            label="刷新列表"
+            tip-align="end"
+            tip="刷新列表：重新加载当前列表、标签和清单"
+            icon="replay"
+            @click="initializePage(true)"
+          />
+        </div>
       </div>
     </div>
 
@@ -148,22 +206,6 @@
       @confirm="onSortConfirm"
     />
 
-    <van-action-sheet v-model:show="showViewModeSheet" title="显示模式">
-      <div class="view-mode-sheet">
-        <van-cell
-          v-for="option in viewModeOptions"
-          :key="option.value"
-          :title="option.label"
-          clickable
-          @click="setViewMode(option.value)"
-        >
-          <template #right-icon>
-            <van-icon v-if="mediaViewMode === option.value" name="success" color="var(--brand-600)" />
-          </template>
-        </van-cell>
-      </div>
-    </van-action-sheet>
-
     <van-action-sheet
       v-model:show="showBatchTaskSheet"
       title="批量处理"
@@ -194,7 +236,12 @@
           v-model:selected-makers="selectedMakers"
           v-model:selected-list-ids="selectedListIds"
           v-model:min-score="minScore"
-          v-model:unread-only="unreadOnly"
+          v-model:reading-status="readingStatus"
+          v-model:badges="selectedBadges"
+          v-model:unrated-only="unratedOnly"
+          v-model:selected-series="selectedSeries"
+          enhanced
+          :facets="filterFacets"
           :tags="availableTags"
           :authors="availableAuthors"
           :makers="availableMakers"
@@ -269,6 +316,7 @@ import { uiStateApi } from '@/api'
 import MediaGrid from '@/components/common/MediaGrid.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import AdvancedFilter from '@/components/filter/AdvancedFilter.vue'
+import ToolbarIconButton from '@/components/common/ToolbarIconButton.vue'
 import ContentOrderEditor from '@/components/common/ContentOrderEditor.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MediaGridSkeleton from '@/components/common/MediaGridSkeleton.vue'
@@ -309,8 +357,6 @@ const { isDesktop } = useDevice()
 // State
 const showSortPanel = ref(false)
 const showFilterPanel = ref(false)
-const showMenu = ref(false)
-const showViewModeSheet = ref(false)
 const showBatchTaskSheet = ref(false)
 const showMissingDialog = ref(false)
 const missingCount = ref(0)
@@ -327,11 +373,16 @@ const excludeTags = ref([])
 const selectedAuthors = ref([])
 // 片商筛选（仅视频，来自详情页点击片商跳转）
 const selectedMakers = ref([])
-// 系列筛选（仅视频，来自详情页点击系列跳转）
+// 系列筛选（漫画 / 视频，高级筛选里选，或从详情页点击系列跳转）
 const selectedSeries = ref([])
 const selectedListIds = ref([])
 const minScore = ref(0)
-const unreadOnly = ref(false)
+// 阅读状态（仅漫画）：unread / reading / read，多选；旧版的「仅未读」恢复成 ['unread']
+const readingStatus = ref([])
+// 版本标签：漫画 汉化 / 无修正，视频 LTX去码 / 普通去码 / 无码；'__none__' = 无标记
+const selectedBadges = ref([])
+const unratedOnly = ref(false)
+const READING_STATUS_TEXT = { unread: '未读', reading: '在读', read: '已读' }
 const currentSortField = ref('')
 const currentSortOrder = ref('desc')
 const suppressSearchStateWatch = ref(false)
@@ -343,10 +394,10 @@ const mediaViewMode = computed(() => modeStore.mediaViewMode)
 const initVersion = ref(0)
 const uiStateClientId = getOrCreateUiStateClientId()
 const viewModeOptions = [
-  { value: 'large', label: '大图' },
-  { value: 'medium', label: '中图' },
-  { value: 'small', label: '小图' },
-  { value: 'list', label: '列表' }
+  { value: 'large', label: '大图', tip: '大图：封面最大，每行最少' },
+  { value: 'medium', label: '中图', tip: '中图：封面和信息兼顾' },
+  { value: 'small', label: '小图', tip: '小图：一屏看更多封面' },
+  { value: 'list', label: '列表', tip: '列表：小封面 + 完整信息，按行排列' }
 ]
 
 function getUiStateScope() {
@@ -377,7 +428,9 @@ function buildPersistedStatePayload() {
     selectedSeries: selectedSeries.value,
     selectedListIds: selectedListIds.value,
     minScore: minScore.value,
-    unreadOnly: unreadOnly.value
+    readingStatus: readingStatus.value,
+    badges: selectedBadges.value,
+    unratedOnly: unratedOnly.value
   }
   if (!isDefaultSortState(currentSortField.value, currentSortOrder.value)) {
     payload.sortField = currentSortField.value
@@ -391,7 +444,9 @@ function buildPersistedStatePayload() {
     payload.selectedSeries.length === 0 &&
     payload.selectedListIds.length === 0 &&
     Number(payload.minScore) <= 0 &&
-    !payload.unreadOnly &&
+    payload.readingStatus.length === 0 &&
+    payload.badges.length === 0 &&
+    !payload.unratedOnly &&
     !payload.searchKeyword &&
     !payload.sortField
   ) {
@@ -443,7 +498,9 @@ async function restoreViewState() {
     selectedSeries.value = []
     selectedListIds.value = []
     minScore.value = 0
-    unreadOnly.value = false
+    readingStatus.value = []
+    selectedBadges.value = []
+    unratedOnly.value = false
     currentSortField.value = ''
     currentSortOrder.value = 'desc'
     currentStore.value.setSortState?.(null, currentSortOrder.value)
@@ -458,7 +515,11 @@ async function restoreViewState() {
   selectedSeries.value = Array.isArray(parsed.selectedSeries) ? parsed.selectedSeries : []
   selectedListIds.value = parsed.selectedListIds || []
   minScore.value = Number(parsed.minScore) > 0 ? Number(parsed.minScore) : 0
-  unreadOnly.value = Boolean(parsed.unreadOnly)
+  readingStatus.value = Array.isArray(parsed.readingStatus)
+    ? parsed.readingStatus
+    : (parsed.unreadOnly ? ['unread'] : [])
+  selectedBadges.value = Array.isArray(parsed.badges) ? parsed.badges : []
+  unratedOnly.value = Boolean(parsed.unratedOnly)
   currentSortField.value = isSortFieldSupported(parsed.sortField) ? String(parsed.sortField || '').trim() : ''
   currentSortOrder.value = normalizeSortOrder(parsed.sortOrder)
   if (Number(parsed.currentPage) >= 1) {
@@ -505,7 +566,7 @@ function buildListQueryParams(options = {}) {
   if (isVideoMode.value && selectedMakers.value.length > 0) {
     params.makers = [...selectedMakers.value]
   }
-  if (isVideoMode.value && selectedSeries.value.length > 0) {
+  if (selectedSeries.value.length > 0) {
     params.series = [...selectedSeries.value]
   }
   if (selectedListIds.value.length > 0) {
@@ -514,8 +575,14 @@ function buildListQueryParams(options = {}) {
   if (Number(minScore.value) > 0) {
     params.min_score = Number(minScore.value)
   }
-  if (unreadOnly.value && !isVideoMode.value) {
-    params.unread_only = 1
+  if (readingStatus.value.length > 0 && !isVideoMode.value) {
+    params.reading_status = [...readingStatus.value]
+  }
+  if (selectedBadges.value.length > 0) {
+    params.badges = [...selectedBadges.value]
+  }
+  if (unratedOnly.value) {
+    params.unrated_only = 1
   }
   return params
 }
@@ -620,11 +687,6 @@ const emptyDescription = computed(() => {
     : '快去导入一些内容吧'
 })
 
-const menuActions = [
-  { text: '全网搜索', icon: 'search' },
-  { text: '批量管理', icon: 'setting-o' },
-  { text: '刷新列表', icon: 'replay' }
-]
 
 const selectedItems = computed(() => {
   const selectedIdSet = new Set(selectedIds.value)
@@ -727,6 +789,7 @@ const availableTags = computed(() => {
 })
 
 const availableMakers = computed(() => (isVideoMode.value ? (videoStore.availableMakers || []) : []))
+const filterFacets = computed(() => (isVideoMode.value ? videoStore.filterFacets : comicStore.filterFacets) || {})
 
 const availableAuthors = computed(() => {
   return isVideoMode.value ? videoStore.availableAuthors : comicStore.availableAuthors
@@ -783,15 +846,15 @@ const activeFilters = computed(() => {
         label: `片商: ${maker}`
       })
     })
-    selectedSeries.value.forEach(series => {
-      filters.push({
-        id: `series-${series}`,
-        type: 'series',
-        value: series,
-        label: `系列: ${series}`
-      })
-    })
   }
+  selectedSeries.value.forEach(series => {
+    filters.push({
+      id: `series-${series}`,
+      type: 'series',
+      value: series,
+      label: `系列: ${series}`
+    })
+  })
 
   selectedListIds.value.forEach(listId => {
     const list = availableLists.value.find(item => item.id === listId)
@@ -808,16 +871,36 @@ const activeFilters = computed(() => {
       id: 'min-score',
       type: 'minScore',
       value: minScore.value,
-      label: `评分 >= ${minScore.value}`
+      label: `评分 ≥ ${minScore.value}`
     })
   }
 
-  if (!isVideoMode.value && unreadOnly.value) {
+  if (!isVideoMode.value) {
+    readingStatus.value.forEach(status => {
+      filters.push({
+        id: `reading-${status}`,
+        type: 'readingStatus',
+        value: status,
+        label: `阅读: ${READING_STATUS_TEXT[status] || status}`
+      })
+    })
+  }
+
+  selectedBadges.value.forEach(badge => {
     filters.push({
-      id: 'unread-only',
-      type: 'unreadOnly',
+      id: `badge-${badge}`,
+      type: 'badge',
+      value: badge,
+      label: `版本: ${badge === '__none__' ? '无标记' : badge}`
+    })
+  })
+
+  if (unratedOnly.value) {
+    filters.push({
+      id: 'unrated-only',
+      type: 'unratedOnly',
       value: true,
-      label: '仅未读'
+      label: '未评分'
     })
   }
 
@@ -836,16 +919,25 @@ function goToSearch() {
   router.push('/search')
 }
 
-async function onMenuSelect(action) {
-  if (action.text === '全网搜索') {
-    goToSearch()
-    return
-  }
-  if (action.text === '批量管理') isManageMode.value = true
-  if (action.text === '刷新列表') {
-    await initializePage(true)
+function toggleManageMode() {
+  if (isManageMode.value) {
+    exitManageMode()
+  } else {
+    isManageMode.value = true
   }
 }
+
+const sortTip = computed(() => {
+  const current = sortOptions.value.find((option) => option.value === encodeSortSelection(currentSortField.value, currentSortOrder.value))
+  return current ? `排序：当前「${current.text || current.label}」，点击更换` : '排序：按导入时间、评分、阅读进度等重新排列'
+})
+
+const filterTip = computed(() => {
+  const people = isVideoMode.value ? '演员、片商' : '作者'
+  const status = isVideoMode.value ? '' : '、阅读状态'
+  const base = `高级筛选：按标签、${people}、系列、版本${status}、评分、清单组合筛选`
+  return activeFilters.value.length ? `${base}（已生效 ${activeFilters.value.length} 项）` : base
+})
 
 // 卡片上点演员 / 作者 / 片商：只按这个人筛选（复用详情页跳转过来的 ?author= / ?maker= 逻辑）
 function onCardFilter({ field, value } = {}) {
@@ -990,7 +1082,6 @@ async function handleBatchTaskAction(action) {
 
 function setViewMode(mode) {
   modeStore.setMediaViewMode(mode)
-  showViewModeSheet.value = false
 }
 
 function isFavorited(item) {
@@ -1094,7 +1185,9 @@ async function clearAllFilters() {
   selectedSeries.value = []
   selectedListIds.value = []
   minScore.value = 0
-  unreadOnly.value = false
+  readingStatus.value = []
+  selectedBadges.value = []
+  unratedOnly.value = false
   clearSelection()
   skipNextPageFetch.value = currentPage.value !== 1
   goFirst()
@@ -1122,8 +1215,12 @@ async function removeFilter(filter) {
     selectedListIds.value = selectedListIds.value.filter(id => id !== filter.value)
   } else if (filter.type === 'minScore') {
     minScore.value = 0
-  } else if (filter.type === 'unreadOnly') {
-    unreadOnly.value = false
+  } else if (filter.type === 'readingStatus') {
+    readingStatus.value = readingStatus.value.filter(status => status !== filter.value)
+  } else if (filter.type === 'badge') {
+    selectedBadges.value = selectedBadges.value.filter(badge => badge !== filter.value)
+  } else if (filter.type === 'unratedOnly') {
+    unratedOnly.value = false
   }
 
   await applyFilters()
@@ -1184,10 +1281,22 @@ async function initializePage(force = false) {
 }
 
 // Lifecycle
+// 从详情页 / 卡片跳过来的一次性筛选（?author= / ?maker= / ?series= / ?tagId=）只属于当时的漫画或视频，
+// 切换漫画 / 视频时要从地址栏去掉，否则会被带到另一边去筛选，结果为空
+const MODE_SCOPED_JUMP_KEYS = ['author', 'maker', 'series', 'tagId']
+
+async function dropModeScopedJumpQuery() {
+  if (!MODE_SCOPED_JUMP_KEYS.some((key) => key in route.query)) return
+  const query = { ...route.query }
+  MODE_SCOPED_JUMP_KEYS.forEach((key) => delete query[key])
+  await router.replace({ path: route.path, query })
+}
+
 watch(() => modeStore.currentMode, async () => {
   clearSelection()
   isManageMode.value = false
   missingCount.value = 0
+  await dropModeScopedJumpQuery()
   await initializePage(false)
   void refreshMissingCount()
 })
@@ -1277,7 +1386,9 @@ async function applyPersonJumpFromRoute() {
   excludeTags.value = []
   selectedListIds.value = []
   minScore.value = 0
-  unreadOnly.value = false
+  readingStatus.value = []
+  selectedBadges.value = []
+  unratedOnly.value = false
   selectedAuthors.value = author ? [author] : []
   selectedMakers.value = maker ? [maker] : []
   selectedSeries.value = series ? [series] : []
@@ -1478,7 +1589,22 @@ onMounted(async () => {
 }
 
 .actions {
+  display: flex;
+  align-items: center;
   flex-shrink: 0;
+  gap: 2px;
+}
+
+.actions-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.actions-group + .actions-group {
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-soft, rgba(127, 127, 127, 0.18));
 }
 
 .active-filters {
@@ -1605,6 +1731,21 @@ onMounted(async () => {
 
   .toolbar-search :deep(.van-search__content) {
     height: 34px;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .toolbar-search {
+    flex-basis: 100%;
+  }
+
+  .actions {
+    width: 100%;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .custom-sort-banner {

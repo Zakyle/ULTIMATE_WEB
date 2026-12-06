@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.enums import ContentType
+from core.score_scale import normalize_score
 from domain.base.entity import BaseContent
 from domain.video.entity import _normalize_version_badges, normalize_source_rating, normalize_source_rating_count
 
@@ -47,7 +48,7 @@ class VideoRecommendation(BaseContent):
             cover_path=data.get("cover_path", ""),
             total_units=int(data.get("total_units", 0) or 0),
             current_unit=int(data.get("current_unit", 1) or 1),
-            score=data.get("score") if data.get("score") is not None else 8.0,
+            score=normalize_score(data.get("score")),
             tag_ids=BaseContent._normalize_unique_values(data.get("tag_ids") or []),
             list_ids=BaseContent._normalize_unique_values(data.get("list_ids") or []),
             create_time=data.get("create_time", ""),

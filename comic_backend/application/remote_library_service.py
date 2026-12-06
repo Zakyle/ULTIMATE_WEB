@@ -134,7 +134,7 @@ class RemoteLibraryService:
             "id": record_id,
             "title": str(item.get("title") or folder_id),
             "desc": f"{label}: {path}" if path else label,
-            "score": 8.0,
+            "score": None,
             "tag_ids": [],
             "list_ids": [],
             "is_deleted": False,

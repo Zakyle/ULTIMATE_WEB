@@ -90,19 +90,16 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useComicStore, useVideoStore, useCacheStore, useTagStore, useListStore, useModeStore, useImportTaskStore, useAppUpdateStore } from '@/stores'
+import { useTagStore, useListStore, useModeStore, useImportTaskStore, useAppUpdateStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { showFailToast, showConfirmDialog, showSuccessToast } from 'vant'
 import { openReleasePage } from '@/services/appUpdate'
 import { useDevice } from '@/composables/useDevice'
-import { comicApi, videoApi } from '@/api'
+import { comicApi, videoApi, historyApi } from '@/api'
 
 const router = useRouter()
 const modeStore = useModeStore()
 const authStore = useAuthStore()
-const comicStore = useComicStore()
-const videoStore = useVideoStore()
-const cacheStore = useCacheStore()
 const tagStore = useTagStore()
 const listStore = useListStore()
 const importTaskStore = useImportTaskStore()
@@ -115,24 +112,47 @@ const currentModeText = computed(() => authStore.mode === 'normal' ? '正常模�
 
 // State
 
-// Stats
-const stats = computed(() => {
-  if (isVideoMode.value) {
-    return {
-      count: videoStore.videoList.length,
-      read: 0, // Video read count logic if exists
-      tags: tagStore.videoTags.length,
-      lists: listStore.lists.length
-    }
-  } else {
-    return {
-      count: comicStore.comics.length,
-      read: comicStore.comics.filter(c => c.current_page > 1).length,
-      tags: tagStore.tags.length,
-      lists: listStore.lists.length
-    }
+// Stats：全部是整个库的总数，不跟本地库当前页 / 筛选走。
+// 内容数、历史数单独向后端要总数，不去读也不去改本地库的列表 store（那里只有当前页）。
+const contentTotal = ref(null)
+const historyTotal = ref(null)
+
+const stats = computed(() => ({
+  count: contentTotal.value === null ? '—' : contentTotal.value,
+  read: historyTotal.value === null ? '—' : historyTotal.value,
+  tags: isVideoMode.value ? tagStore.videoTags.length : tagStore.tags.length,
+  lists: listStore.lists.length
+}))
+
+async function loadContentTotal() {
+  const api = isVideoMode.value ? videoApi : comicApi
+  try {
+    const response = await api.getList({ paginate: true, page: 1, page_size: 1 })
+    const data = response?.data
+    const total = Array.isArray(data) ? data.length : Number(data?.total)
+    contentTotal.value = Number.isFinite(total) ? total : null
+  } catch (_) {
+    contentTotal.value = null
   }
-})
+}
+
+async function loadHistoryTotal() {
+  try {
+    const response = await historyApi.list(isVideoMode.value ? 'video' : 'comic')
+    const data = response?.data
+    const total = Number(data?.total ?? (Array.isArray(data?.items) ? data.items.length : NaN))
+    historyTotal.value = Number.isFinite(total) ? total : null
+  } catch (_) {
+    historyTotal.value = null
+  }
+}
+
+function loadGlobalStats() {
+  loadContentTotal()
+  loadHistoryTotal()
+  loadTrashCount()
+  tagStore.fetchTags(isVideoMode.value ? 'video' : 'comic')
+}
 
 const tagManagePath = '/tags'
 
@@ -228,22 +248,14 @@ async function handleLogout() {
 }
 
 // Init
-onMounted(async () => {
-  // Initial data fetch based on mode
-  if (isVideoMode.value) {
-    await videoStore.fetchList()
-    await tagStore.fetchTags('video')
-  } else {
-    await comicStore.fetchComics()
-    await tagStore.fetchTags('comic')
-  }
-  await listStore.fetchLists()
-  await importTaskStore.fetchTasks()
-  loadTrashCount()
+onMounted(() => {
+  loadGlobalStats()
+  listStore.fetchLists()
+  importTaskStore.fetchTasks()
 })
 
-watch(() => modeStore.currentMode, async () => {
-  loadTrashCount()
+watch(() => modeStore.currentMode, () => {
+  loadGlobalStats()
 })
 </script>
 

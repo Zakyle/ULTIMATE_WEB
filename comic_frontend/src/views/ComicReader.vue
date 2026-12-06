@@ -164,7 +164,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useComicStore } from '@/stores'
 import { comicApi } from '@/api'
 import { buildImageUrl } from '@/api/image'
@@ -576,8 +576,55 @@ const handleVisibilityChange = () => {
   if (isThirdPartyMode.value) return
   if (getVisibilityState() === 'hidden') {
     flushProgressBeforeLeave()
+    flushReadTime()
   }
 }
+
+// 阅读时长（首页综合评分用）：页面可见时每 TICK 秒记一次，攒够 1 分钟或离开阅读器时上报。
+// 超过 IDLE_LIMIT 秒没翻页 / 没操作就不再计时，免得开着不看也算时长
+const READ_TICK_SECONDS = 10
+const READ_FLUSH_SECONDS = 60
+const READ_IDLE_LIMIT_SECONDS = 300
+let readSecondsBuffer = 0
+let readTimer = null
+let lastReadActivityAt = Date.now()
+
+function markReadActivity() {
+  lastReadActivityAt = Date.now()
+}
+
+function flushReadTime() {
+  const seconds = readSecondsBuffer
+  readSecondsBuffer = 0
+  if (seconds <= 0 || isThirdPartyMode.value || !comicId.value) return
+  comicApi.recordActivity({ comicId: comicId.value, readSeconds: seconds }).catch((err) => {
+    console.warn('记录阅读时长失败:', err)
+  })
+}
+
+function tickReadTime() {
+  if (isThirdPartyMode.value || loading.value || error.value) return
+  if (getVisibilityState() === 'hidden') return
+  if (Date.now() - lastReadActivityAt > READ_IDLE_LIMIT_SECONDS * 1000) return
+  readSecondsBuffer += READ_TICK_SECONDS
+  if (readSecondsBuffer >= READ_FLUSH_SECONDS) flushReadTime()
+}
+
+const READ_ACTIVITY_EVENTS = ['pointerdown', 'wheel', 'keydown', 'touchstart', 'scroll']
+
+onMounted(() => {
+  const win = getWindow()
+  READ_ACTIVITY_EVENTS.forEach((name) => win?.addEventListener(name, markReadActivity, { passive: true, capture: true }))
+  readTimer = setInterval(tickReadTime, READ_TICK_SECONDS * 1000)
+})
+
+onBeforeUnmount(() => {
+  const win = getWindow()
+  READ_ACTIVITY_EVENTS.forEach((name) => win?.removeEventListener(name, markReadActivity, { capture: true }))
+  if (readTimer) clearInterval(readTimer)
+  readTimer = null
+  flushReadTime()
+})
 </script>
 
 <style scoped src="@/styles/comic-reader.css"></style>

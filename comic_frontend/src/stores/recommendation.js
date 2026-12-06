@@ -82,7 +82,7 @@ export const useRecommendationStore = defineStore('recommendation', () => {
    * 已读推荐漫画数量
    */
   const readCount = computed(() => {
-    return recommendations.value.filter(rec => isReadByProgress(rec.current_page)).length
+    return recommendations.value.filter(rec => isReadByProgress(rec)).length
   })
 
   /**

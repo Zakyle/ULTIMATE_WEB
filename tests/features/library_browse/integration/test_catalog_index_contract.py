@@ -109,7 +109,7 @@ def test_comic_score_update_incrementally_refreshes_catalog_index(integration_ru
     try:
         score_response = requests.put(
             f"{base_url}/api/v1/comic/score",
-            json={"comic_id": PRIMARY_COMIC_ID, "score": 12},
+            json={"comic_id": PRIMARY_COMIC_ID, "score": 5},
             timeout=5,
         )
         assert score_response.status_code == 200
@@ -141,7 +141,7 @@ def test_comic_score_update_incrementally_refreshes_catalog_index(integration_ru
         assert payload["data"]["performance"]["index"] == "sqlite"
         assert payload["data"]["performance"]["index_rebuilt"] is False
         assert payload["data"]["items"][0]["id"] == PRIMARY_COMIC_ID
-        assert payload["data"]["items"][0]["score"] == 12
+        assert payload["data"]["items"][0]["score"] == 5
 
         search_response = requests.get(
             f"{base_url}/api/v1/comic/list",
@@ -169,6 +169,7 @@ def test_comic_score_update_incrementally_refreshes_catalog_index(integration_ru
 
 @pytest.mark.integration
 def test_comic_paginated_index_preserves_default_score_semantics(integration_runtime):
+    """「我的评分」默认不评分：没评过的漫画索引里是空分，不会被当成 8 分，评分下限筛选也筛不到它。"""
     base_url = integration_runtime["base_url"]
     meta_dir = integration_runtime["meta_dir"]
     comics_path = meta_dir / "comics_database.json"
@@ -201,8 +202,6 @@ def test_comic_paginated_index_preserves_default_score_semantics(integration_run
                 "sort_type": "score",
                 "sort_order": "desc",
                 "include_tag_ids": "tag_action",
-                "min_score": 8,
-                "max_score": 8,
             },
             timeout=5,
         )
@@ -211,7 +210,22 @@ def test_comic_paginated_index_preserves_default_score_semantics(integration_run
         payload = response.json()
         assert payload["code"] == 200
         returned = {item["id"]: item for item in payload["data"]["items"]}
-        assert returned["PERF_INDEX_DEFAULT_SCORE_COMIC"]["score"] == 8.0
+        assert returned["PERF_INDEX_DEFAULT_SCORE_COMIC"]["score"] is None
+
+        filtered = requests.get(
+            f"{base_url}/api/v1/comic/list",
+            params={
+                "paginate": "1",
+                "summary": "1",
+                "page": 1,
+                "page_size": 100,
+                "include_tag_ids": "tag_action",
+                "min_score": 0.5,
+            },
+            timeout=5,
+        ).json()
+        assert filtered["code"] == 200
+        assert "PERF_INDEX_DEFAULT_SCORE_COMIC" not in {item["id"] for item in filtered["data"]["items"]}
     finally:
         save_json(comics_path, original)
 
