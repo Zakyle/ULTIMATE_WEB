@@ -475,8 +475,8 @@ img {
   border-radius: var(--radius-lg);
   background: var(--nav-bg);
   box-shadow: var(--shadow-sm);
-  backdrop-filter: saturate(1.6) blur(18px);
   -webkit-backdrop-filter: saturate(1.6) blur(18px);
+  backdrop-filter: saturate(1.6) blur(18px);
   transition:
     box-shadow var(--motion-base) var(--ease-standard),
     border-color var(--motion-base) var(--ease-standard),
@@ -485,8 +485,8 @@ img {
 
 .search-header,
 .van-nav-bar {
-  backdrop-filter: saturate(1.6) blur(18px);
   -webkit-backdrop-filter: saturate(1.6) blur(18px);
+  backdrop-filter: saturate(1.6) blur(18px);
 }
 
 .search-trigger {
@@ -857,8 +857,8 @@ html[data-theme='dark'] .van-dialog__confirm {
   background: var(--toast-bg);
   color: var(--toast-text);
   box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   font-weight: 500;
 }
 
@@ -1295,8 +1295,8 @@ html .comic-reader .reader-nav {
   --van-nav-bar-text-color: #fff;
   padding-top: env(safe-area-inset-top, 0px);
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.28) 60%, transparent 100%) !important;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   animation: readerTopIn 280ms var(--ease-out) both;
 }
 
@@ -1318,8 +1318,8 @@ html .comic-reader .mode-switch {
   color: #fff;
   font-size: 13px;
   font-weight: 600;
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   transition: background-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
 }
 
@@ -1344,8 +1344,8 @@ html .comic-reader .control-bar {
   background: rgba(18, 18, 22, 0.78);
   box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.7);
   color: #f4f4f6;
-  backdrop-filter: saturate(1.6) blur(24px);
   -webkit-backdrop-filter: saturate(1.6) blur(24px);
+  backdrop-filter: saturate(1.6) blur(24px);
   animation: readerBarIn 340ms var(--ease-out) both;
 }
 

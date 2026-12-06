@@ -13,6 +13,13 @@ const routes = [
     meta: { title: '登录', requiresAuth: false }
   },
   {
+    // 桌面端置顶小窗：不带侧边栏 / 顶栏的纯播放器
+    path: '/mini-player',
+    name: 'MiniPlayer',
+    component: () => import('@/views/MiniPlayer.vue'),
+    meta: { title: '小窗播放' }
+  },
+  {
     path: '/',
     component: MainLayout,
     redirect: '/library',
@@ -163,6 +170,12 @@ const routes = [
         // 文件夹同步已并入「导入」页的选项卡，旧入口/深链统一跳过去
         redirect: { name: 'ImportCenter', query: { tab: 'sync' } },
         meta: { title: '导入' }
+      },
+      {
+        path: 'service-settings',
+        name: 'ServiceSettings',
+        component: () => import('@/views/ServiceSettings.vue'),
+        meta: { title: '服务设置' }
       },
       {
         path: 'storage',

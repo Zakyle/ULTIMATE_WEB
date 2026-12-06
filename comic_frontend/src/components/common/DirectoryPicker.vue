@@ -1,7 +1,7 @@
 <template>
   <span
     class="directory-picker-trigger"
-    title="浏览服务端目录..."
+    :title="desktopReady ? '选择文件夹…' : '浏览服务端目录...'"
     @click="openBrowser"
   >
     <van-icon name="folder-o" class="picker-icon" />
@@ -80,6 +80,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { listDirectory } from '@/api/comic'
 import { useDevice } from '@/composables/useDevice'
+import { desktopReady, pickDesktopFolder } from '@/runtime/desktopShell'
 
 const props = defineProps({
   modelValue: {
@@ -268,6 +269,13 @@ async function loadDirectory(path) {
 
 async function openBrowser() {
   console.log('[DirPicker] openBrowser called')
+
+  // 桌面端：服务和窗口在同一台电脑上，直接用系统的「选择文件夹」对话框
+  if (desktopReady.value) {
+    const picked = await pickDesktopFolder()
+    if (picked) emit('update:modelValue', picked)
+    return
+  }
 
   // Android APK: try native SAF directory picker first
   const bridgeAvailable = checkNativeBridgeNow()

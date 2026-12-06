@@ -158,10 +158,10 @@
         </div>
       </div>
       <div class="actions">
-        <van-button size="small" @click="prevPage">上一页</van-button>
         <van-button size="small" @click="togglePageMode" class="mode-btn">
           {{ pageMode === 'left_right' ? '左右' : '上下' }}
         </van-button>
+        <van-button size="small" @click="prevPage">上一页</van-button>
         <van-button size="small" @click="nextPage">下一页</van-button>
         <van-button size="small" @click="toggleFullscreen">全屏</van-button>
       </div>

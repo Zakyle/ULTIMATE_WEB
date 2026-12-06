@@ -2832,6 +2832,7 @@ def write_desktop_bundle_scripts(
     runtime_env: Dict[str, str],
     frontend_binary_name: str = "",
     launcher_binary_name: str = "",
+    desktop_binary_name: str = "",
 ) -> None:
     runtime_profile = runtime_env.get("BACKEND_RUNTIME_PROFILE", "full")
     third_party_enabled = runtime_env.get("BACKEND_ENABLE_THIRD_PARTY", "true")
@@ -3079,7 +3080,15 @@ def write_desktop_bundle_scripts(
                 "setlocal\n"
                 "set SCRIPT_DIR=%~dp0\n"
                 f"set {PLUGIN_PACKAGE_EXCLUDES_ENV}={','.join(get_third_party_exclude_names())}\n"
-                f"if exist \"%SCRIPT_DIR%bin\\{launcher_binary_name}.exe\" (\n"
+                # 桌面端（原生窗口 + 托盘）优先；没打出来时退回控制中心
+                + (
+                    f"if exist \"%SCRIPT_DIR%{desktop_binary_name}.exe\" (\n"
+                    f"  start \"\" \"%SCRIPT_DIR%{desktop_binary_name}.exe\" --root \"%SCRIPT_DIR%.\" --mode packaged\n"
+                    "  exit /b 0\n"
+                    ")\n"
+                    if desktop_binary_name else ""
+                )
+                + f"if exist \"%SCRIPT_DIR%bin\\{launcher_binary_name}.exe\" (\n"
                 f"  \"%SCRIPT_DIR%bin\\{launcher_binary_name}.exe\" --root \"%SCRIPT_DIR%\" --mode packaged "
                 f"--backend-exe \"{binary_name}.exe\" --frontend-exe \"{frontend_binary_name}.exe\" --open-browser\n"
                 "  exit /b %ERRORLEVEL%\n"
@@ -3107,7 +3116,15 @@ def write_desktop_bundle_scripts(
                 "$ErrorActionPreference = 'Stop'\n"
                 "$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path\n"
                 f"$env:{PLUGIN_PACKAGE_EXCLUDES_ENV} = \"{','.join(get_third_party_exclude_names())}\"\n"
-                f"$launcherPath = Join-Path $scriptDir 'bin/{launcher_binary_name}.exe'\n"
+                + (
+                    f"$desktopPath = Join-Path $scriptDir '{desktop_binary_name}.exe'\n"
+                    "if (Test-Path -LiteralPath $desktopPath) {\n"
+                    "    Start-Process -FilePath $desktopPath -ArgumentList @('--root', $scriptDir, '--mode', 'packaged')\n"
+                    "    exit 0\n"
+                    "}\n"
+                    if desktop_binary_name else ""
+                )
+                + f"$launcherPath = Join-Path $scriptDir 'bin/{launcher_binary_name}.exe'\n"
                 "if (Test-Path -LiteralPath $launcherPath) {\n"
                 f"    & $launcherPath --root $scriptDir --mode packaged --backend-exe '{binary_name}.exe' --frontend-exe '{frontend_binary_name}.exe' --open-browser\n"
                 "    exit $LASTEXITCODE\n"
@@ -3285,6 +3302,7 @@ def prepare_desktop_release_bundle(
     frontend_binary_name: str = "",
     frontend_entry: str = "",
     launcher_binary_name: str = "",
+    desktop_binary_name: str = "",
 ) -> Path:
     plugin_mode = normalize_plugin_package_mode(plugin_package_mode)
     bundle_dir = target_out_dir / "release_bundle"
@@ -3375,6 +3393,7 @@ def prepare_desktop_release_bundle(
         runtime_env=runtime_env,
         frontend_binary_name=frontend_binary_name,
         launcher_binary_name=launcher_binary_name,
+        desktop_binary_name=desktop_binary_name,
     )
     tidy_desktop_bundle_launchers(bundle_dir)
     return bundle_dir
@@ -4119,6 +4138,7 @@ def package_pyinstaller(
     frontend_binary_name = str(packager_cfg.get("frontend_binary_name", "")).strip()
     frontend_entry = str(packager_cfg.get("frontend_entry", "")).strip()
     launcher_binary_name = str(packager_cfg.get("launcher_binary_name", "")).strip() if target == "windows" else ""
+    desktop_binary_name = str(packager_cfg.get("desktop_binary_name", "")).strip() if target == "windows" else ""
 
     cmd = write_pyinstaller_scripts(
         out_dir=target_out_dir,
@@ -4139,6 +4159,7 @@ def package_pyinstaller(
         frontend_binary_name=frontend_binary_name,
         frontend_entry=frontend_entry,
         launcher_binary_name=launcher_binary_name,
+        desktop_binary_name=desktop_binary_name,
     )
     staged_backend = staged_target_dir / "comic_backend"
     external_plugin_roots = collect_desktop_dependency_plugin_roots(staged_backend)
@@ -4265,6 +4286,23 @@ def package_pyinstaller(
             shutil.copy2(launcher_built_binary, bundle_dir / "bin" / launcher_built_binary.name)
             launcher_built = True
 
+    # 桌面端（原生窗口 + 托盘）：独立的可执行文件，失败不影响控制中心和服务本身
+    desktop_built = False
+    if desktop_binary_name:
+        desktop_out_dir = target_out_dir / "desktop_pyinstaller"
+        desktop_cmd = _write_desktop_pyinstaller_script(
+            out_dir=desktop_out_dir,
+            target=target,
+            binary_name=desktop_binary_name,
+        )
+        desktop_code, desktop_output = run_cmd(desktop_cmd, cwd=ROOT_DIR, env=runtime_env)
+        write_text(target_out_dir / "pyinstaller_desktop.log", desktop_output)
+        desktop_binary = (desktop_out_dir / "dist" / desktop_binary_name).with_suffix(".exe")
+        if desktop_code == 0 and desktop_binary.exists():
+            # 桌面端是用户直接双击的入口，放在包根目录
+            shutil.copy2(desktop_binary, bundle_dir / desktop_binary.name)
+            desktop_built = True
+
     # Copy frontend dist if available
     frontend_source_dir = staged_target_dir / frontend_dist_dir
     if frontend_source_dir.exists():
@@ -4278,6 +4316,8 @@ def package_pyinstaller(
         status_msg += f"; frontend={'built' if frontend_built else 'failed'}"
     if launcher_binary_name:
         status_msg += f"; launcher={'built' if launcher_built else 'failed'}"
+    if desktop_binary_name:
+        status_msg += f"; desktop={'built' if desktop_built else 'failed'}"
     status_msg += ")"
 
     return PackageResult(
@@ -4339,6 +4379,73 @@ def _write_launcher_pyinstaller_script(
         + "\n"
     )
     write_text(out_dir / "run_pyinstaller.ps1", ps1)
+    return cmd
+
+
+def _write_desktop_pyinstaller_script(
+    out_dir: Path,
+    target: str,
+    binary_name: str,
+) -> List[str]:
+    """Windows 桌面端：pywebview（WebView2）窗口 + 托盘，复用控制中心的服务启动逻辑。"""
+    dist_dir = out_dir / "dist"
+    work_dir = out_dir / "build"
+    spec_dir = out_dir / "spec"
+    source = ROOT_DIR / "scripts" / "windows_desktop.py"
+    brand_image = ROOT_DIR / "comic_frontend" / "public" / "app-icon.png"
+    app_icon = ROOT_DIR / "comic_frontend" / "public" / "ultimate_web.ico"
+    sep = ";" if target == "windows" else ":"
+    cmd = [
+        sys.executable or "python",
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onefile",
+        "--windowed",
+        "--icon",
+        str(app_icon),
+        "--name",
+        binary_name,
+        "--distpath",
+        str(dist_dir),
+        "--workpath",
+        str(work_dir),
+        "--specpath",
+        str(spec_dir),
+        "--paths",
+        str(ROOT_DIR / "scripts"),
+        "--hidden-import",
+        "windows_launcher",
+        "--hidden-import",
+        "desktop_settings",
+        "--collect-all",
+        "webview",
+        "--collect-all",
+        "clr_loader",
+        "--collect-all",
+        "pythonnet",
+        "--hidden-import",
+        "clr",
+        "--hidden-import",
+        "pystray._win32",
+        "--collect-submodules",
+        "segno",
+        "--exclude-module",
+        "tkinter",
+        "--add-data",
+        f"{brand_image}{sep}assets",
+        "--add-data",
+        f"{app_icon}{sep}assets",
+        str(source),
+    ]
+    write_text(
+        out_dir / "run_pyinstaller.ps1",
+        "$ErrorActionPreference = 'Stop'\n"
+        + "Set-Location '" + str(ROOT_DIR).replace("'", "''") + "'\n"
+        + " ".join([f'"{part}"' if " " in part else part for part in cmd])
+        + "\n",
+    )
     return cmd
 
 

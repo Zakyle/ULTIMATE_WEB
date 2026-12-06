@@ -41,6 +41,15 @@
 
     <van-cell-group class="mine-menu" inset>
       <van-cell title="系统设置" icon="setting-o" to="/config" is-link />
+      <!-- 原控制中心的服务配置，只有桌面端能改（要读写本机配置文件、重启服务） -->
+      <van-cell
+        v-if="desktopReady"
+        title="服务设置"
+        icon="cluster-o"
+        to="/service-settings"
+        is-link
+        label="端口 · 手机 / 局域网访问 · 数据目录"
+      />
     </van-cell-group>
 
     <van-cell-group v-if="authEnabled" class="mine-menu" inset>
@@ -60,8 +69,10 @@
           <p class="mmmtttt link-wrap">持续更新开源链接 https://github.com/Mmmtttt/ULTIMATE_WEB</p>
         </div>
         <div class="update-card">
-          <div class="update-status">{{ updateStatusText }}</div>
-          <div class="update-meta">上次检查：{{ updateCheckedAtText }}</div>
+          <div class="update-text">
+            <span class="update-status">{{ updateStatusText }}</span>
+            <span class="update-meta">上次检查：{{ updateCheckedAtText }}</span>
+          </div>
           <div class="update-actions">
             <van-button
               size="small"
@@ -96,6 +107,7 @@ import { showFailToast, showConfirmDialog, showSuccessToast } from 'vant'
 import { openReleasePage } from '@/services/appUpdate'
 import { useDevice } from '@/composables/useDevice'
 import { comicApi, videoApi, historyApi } from '@/api'
+import { desktopReady } from '@/runtime/desktopShell'
 
 const router = useRouter()
 const modeStore = useModeStore()
@@ -426,30 +438,43 @@ watch(() => modeStore.currentMode, () => {
 
 .update-card {
   margin-top: 14px;
-  padding: 12px;
+  padding: 8px 10px 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   background: var(--surface-1);
   border: 1px solid var(--border-soft);
   border-radius: 12px;
   text-align: left;
 }
 
+.update-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 .update-status {
   font-size: 13px;
   color: var(--text-primary);
-  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .update-meta {
-  margin-top: 4px;
   font-size: 12px;
   color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .update-actions {
-  margin-top: 10px;
+  flex: none;
   display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -522,12 +547,8 @@ watch(() => modeStore.currentMode, () => {
     padding: 12px 10px;
   }
 
-  .update-actions {
-    justify-content: flex-start;
-  }
-
-  .update-actions .van-button {
-    flex: 1;
+  .update-meta {
+    display: none;
   }
 
 }

@@ -1447,53 +1447,41 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* 设置类页面统一版式：标题栏贴着页面面板顶部，分组卡片左右各缩进 12px，
+   分组标题用小号粗体放在卡片上方（和数据同步、第三方配置等页面一致）。 */
 .system-config {
-  width: min(100%, 1080px);
   min-height: 95vh;
   min-height: 95dvh;
-  margin: 0 auto;
   background: transparent;
-  padding: 0 var(--page-gutter) calc(28px + env(safe-area-inset-bottom, 0px));
+  padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
 .settings-section {
-  margin: 0 0 22px;
-}
-
-.settings-section--compact {
-  margin-bottom: 24px;
-}
-
-.settings-section--advanced {
-  margin-top: 28px;
+  margin: 16px 12px 0;
 }
 
 .section-heading {
   display: flex;
-  align-items: end;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
-  margin: 0 4px 10px;
+  gap: 12px;
+  padding: 0 12px 8px;
 }
 
 .section-heading h2 {
-  margin: 3px 0 0;
-  color: var(--text-strong);
-  font-size: 18px;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
 }
 
 .section-kicker {
-  display: block;
-  color: var(--brand-600);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
+  display: none;
 }
 
 .section-note {
-  padding-bottom: 2px;
   color: var(--text-tertiary);
   font-size: 12px;
   white-space: nowrap;
@@ -1951,7 +1939,7 @@ details[open] .disclosure-chevron {
 }
 
 .action-area {
-  padding: 16px 0 10px;
+  padding: 16px 12px 10px;
 }
 
 .settings-mode-switch {
@@ -1959,23 +1947,9 @@ details[open] .disclosure-chevron {
   transform-origin: right center;
 }
 
-@media (min-width: 1024px) {
-  .system-config {
-    padding-inline: 24px;
-  }
-}
-
 @media (max-width: 767px) {
-  .system-config {
-    padding-inline: 10px;
-  }
-
-  .section-heading {
-    margin-inline: 2px;
-  }
-
-  .section-heading h2 {
-    font-size: 17px;
+  .settings-section {
+    margin-inline: 10px;
   }
 
   .section-note {

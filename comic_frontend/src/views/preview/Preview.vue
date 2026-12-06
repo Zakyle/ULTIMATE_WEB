@@ -1448,8 +1448,8 @@ onMounted(async () => {
   align-items: center;
   gap: 14px;
   box-shadow: var(--shadow-lg);
-  backdrop-filter: saturate(1.8) blur(24px);
   -webkit-backdrop-filter: saturate(1.8) blur(24px);
+  backdrop-filter: saturate(1.8) blur(24px);
   z-index: 101;
 }
 

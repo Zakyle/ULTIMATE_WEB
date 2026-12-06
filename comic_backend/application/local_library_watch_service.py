@@ -545,12 +545,25 @@ class LocalLibraryWatchService:
                     self._process_stats["enriched"] += 1 if result.get("enriched") else 0
                     self._process_stats["thumbnails"] += 1 if result.get("thumbnail") else 0
                     self._process_stats["last_finished_at"] = _now()
+                self._schedule_storyboard(service, video_id)
             except Exception as exc:
                 error_logger.error(f"本地视频导入后处理失败: id={video_id}, error={exc}")
             finally:
                 with self._process_lock:
                     self._process_pending.discard(video_id)
                     self._process_running_id = ""
+
+    @staticmethod
+    def _schedule_storyboard(service, video_id: str) -> None:
+        """顺带排队生成进度条预览图，第一次打开视频悬停进度条就是即时的（独立队列，不拖慢这里）。"""
+        try:
+            from application.video_storyboard_service import video_storyboard_service
+
+            path = service.resolve_local_video_file_path(video_id)
+            if path:
+                video_storyboard_service.get_or_schedule(path)
+        except Exception as exc:  # noqa: BLE001
+            error_logger.warning(f"排队生成进度条预览图失败: id={video_id}, error={exc}")
 
     # ---------- 后台 ----------
 

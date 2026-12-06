@@ -2,7 +2,6 @@
   <div
     class="main-layout"
     :class="{
-      dragging: isDragging,
       'mobile-chrome-hidden': mobileChromeHidden,
       'mobile-chrome-disabled': !mobileChromeEnabled,
       'mobile-header-off': isMobile && !mobileHeaderVisible
@@ -12,7 +11,7 @@
     <aside
       v-if="isDesktop"
       class="sidebar"
-      :class="{ collapsed: sidebarCollapsed, hidden: sidebarHidden, dragging: isDragging }"
+      :class="{ collapsed: sidebarCollapsed }"
       :style="{ width: sidebarWidthPx }"
     >
       <div class="sidebar-inner">
@@ -27,8 +26,8 @@
           <kbd class="command-kbd">Ctrl K</kbd>
         </button>
 
-        <div class="mode-switch-wrap" :class="{ hidden: sidebarCollapsed }">
-          <ModeSwitch class="sidebar-mode-switch" />
+        <div class="mode-switch-wrap" :class="{ compact: sidebarCollapsed }">
+          <ModeSwitch class="sidebar-mode-switch" :compact="sidebarCollapsed" />
         </div>
 
         <nav class="sidebar-nav" aria-label="主导航">
@@ -49,7 +48,7 @@
               :ref="(el) => setNavEl('sidebar', item.path, el)"
               :href="href"
               class="nav-item"
-              :class="{ active: activeNavPath === item.path }"
+              :class="{ active: activeNavPath === item.path, 'nav-item-bottom': item.pinBottom }"
               :title="sidebarCollapsed ? item.label : undefined"
               :aria-current="activeNavPath === item.path ? 'page' : undefined"
               @click="navigate"
@@ -62,6 +61,16 @@
 
         <div class="sidebar-footer">
           <button
+            v-if="inDesktopShell"
+            type="button"
+            class="footer-btn"
+            title="手机 / 平板访问：显示局域网地址和二维码，在同一 Wi-Fi 下用手机浏览器打开"
+            @click="openDesktopMobileAccess"
+          >
+            <AppIcon name="phone" :size="17" />
+            <span class="footer-label">手机访问</span>
+          </button>
+          <button
             type="button"
             class="footer-btn theme-btn"
             :title="`界面主题：${themeMeta.label}（点击切换）`"
@@ -72,23 +81,18 @@
             </transition>
             <span class="footer-label">{{ themeMeta.label }}</span>
           </button>
-          <a
-            class="footer-credit"
-            href="https://github.com/Mmmtttt/ULTIMATE_WEB"
-            target="_blank"
-            rel="noopener noreferrer"
-          >github@Mmmtttt</a>
         </div>
       </div>
 
       <button
         class="sidebar-toggle"
         type="button"
-        :title="sidebarHidden ? '展开菜单（可拖拽）' : '收起菜单（可拖拽）'"
-        @mousedown.prevent="startDrag"
-        @click.prevent
+        :title="sidebarCollapsed ? '展开菜单' : '收起菜单（只显示图标）'"
+        :aria-label="sidebarCollapsed ? '展开菜单' : '收起菜单'"
+        :aria-expanded="!sidebarCollapsed"
+        @click="toggleSidebar"
       >
-        <van-icon :name="sidebarHidden ? 'arrow' : 'arrow-left'" />
+        <van-icon :name="sidebarCollapsed ? 'arrow' : 'arrow-left'" />
       </button>
     </aside>
 
@@ -108,7 +112,6 @@
       :class="{
         'with-sidebar': isDesktop,
         'sidebar-collapsed-layout': isDesktop && sidebarCollapsed,
-        'sidebar-hidden-layout': isDesktop && sidebarHidden,
         'with-header': mobileHeaderVisible,
         'with-tabbar': isMobile && mobileChromeEnabled,
         'mobile-safe-content': isMobile && !mobileHeaderVisible && !isReaderRoute,
@@ -172,6 +175,7 @@ import { useJavdbCookieWatch } from '@/composables/useJavdbCookieWatch'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import FloatingModeSwitch from '@/components/common/FloatingModeSwitch.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
+import { isDesktopShell, onDesktopNavigate, openDesktopMobileAccess } from '@/runtime/desktopShell'
 import { comicApi } from '@/api/comic'
 import { useConfigStore, useModeStore, useRuntimeStore } from '@/stores'
 import { APP_THEME } from '@/utils/constants'
@@ -194,7 +198,7 @@ const NAV_ITEMS = [
   { path: '/random-feed', label: '随机流', icon: 'shuffle' },
   { path: '/teledrive-import', label: 'TeleDrive', shortLabel: '云盘', icon: 'cloud', teledrive: true },
   { path: '/subscribe', label: '订阅', icon: 'bell' },
-  { path: '/mine', label: '管理', icon: 'sliders' }
+  { path: '/mine', label: '管理', icon: 'sliders', pinBottom: true }
 ]
 
 const visibleNavItems = computed(() => NAV_ITEMS.filter((item) => !item.teledrive || showTeleDriveNav.value))
@@ -203,7 +207,7 @@ const visibleNavItems = computed(() => NAV_ITEMS.filter((item) => !item.teledriv
 const MINE_CHILD_ROUTES = new Set([
   'TagManage', 'VideoTagManage', 'TagDetail', 'VideoTagDetail', 'ListManage', 'ReadingHistory', 'ListDetail',
   'SystemConfig', 'ThirdPartyConfig', 'ThirdPartyPluginConfig', 'SyncCenter', 'Trash', 'ImportTasks',
-  'ImportCenter', 'ComicLocalImport', 'VideoLocalImport', 'StorageManage', 'OrganizePage'
+  'ImportCenter', 'ComicLocalImport', 'VideoLocalImport', 'StorageManage', 'OrganizePage', 'ServiceSettings'
 ])
 
 const lastNavPath = ref('/library')
@@ -265,27 +269,29 @@ function scheduleIndicatorUpdate() {
   nextTick(() => requestAnimationFrame(updateIndicators))
 }
 
-// ---------- 侧边栏宽度（拖拽 / 点击切换） ----------
-const sidebarState = ref(0) // 0=展开, 1=仅图标, 2=隐藏
-const SIDEBAR_WIDTHS = [232, 68, 0]
+// ---------- 侧边栏：点箭头在「展开」和「只显示图标」之间切换，记住上次的选择 ----------
+const SIDEBAR_STORAGE_KEY = 'ulw.sidebar.collapsed'
+const SIDEBAR_WIDTHS = { expanded: 232, collapsed: 68 }
 
-const dragWidth = ref(null)
-const isDragging = ref(false)
-const dragStartX = ref(0)
-const dragStartWidth = ref(0)
-const dragMoved = ref(false)
+function readSidebarCollapsed() {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1'
+  } catch (_) {
+    return false
+  }
+}
 
-const sidebarWidthPx = computed(() => {
-  if (dragWidth.value !== null) return dragWidth.value + 'px'
-  return SIDEBAR_WIDTHS[sidebarState.value] + 'px'
-})
+const sidebarCollapsed = ref(readSidebarCollapsed())
+const sidebarWidthPx = computed(() => `${sidebarCollapsed.value ? SIDEBAR_WIDTHS.collapsed : SIDEBAR_WIDTHS.expanded}px`)
 
-const sidebarCurrentWidth = computed(() =>
-  dragWidth.value !== null ? dragWidth.value : SIDEBAR_WIDTHS[sidebarState.value]
-)
-
-const sidebarCollapsed = computed(() => sidebarCurrentWidth.value <= SIDEBAR_WIDTHS[0] * 0.7)
-const sidebarHidden = computed(() => sidebarCurrentWidth.value <= SIDEBAR_WIDTHS[1] * 0.35)
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed.value ? '1' : '0')
+  } catch (_) {
+    // 隐私模式等写不进去就算了
+  }
+}
 const isRandomFeedRoute = computed(() => route.path === '/random-feed')
 const isReaderRoute = computed(() => ['ComicReader', 'RecommendationReader'].includes(String(route.name || '')))
 const mobileChromeHidden = ref(false)
@@ -307,6 +313,12 @@ const THEME_META = {
   [APP_THEME.SEPIA]: { icon: 'leaf', label: '护眼' }
 }
 const themeMeta = computed(() => THEME_META[configStore.appTheme] || THEME_META[APP_THEME.SYSTEM])
+
+// 桌面端外壳的接口在页面加载后才注入，所以既看当下也监听注入完成
+const inDesktopShell = ref(isDesktopShell())
+if (typeof window !== 'undefined') {
+  window.addEventListener('pywebviewready', () => { inDesktopShell.value = true })
+}
 
 function cycleTheme() {
   const index = THEME_CYCLE.indexOf(configStore.appTheme)
@@ -344,13 +356,14 @@ function onGlobalKeydown(event) {
   }
 }
 
+let stopDesktopNavigate = () => {}
+
 onMounted(() => {
   loadTeleDriveNavState()
-  window.addEventListener('mousemove', onDragMove)
-  window.addEventListener('mouseup', onDragEnd)
   window.addEventListener('scroll', onMobileScroll, { passive: true })
   window.addEventListener('resize', scheduleIndicatorUpdate, { passive: true })
   window.addEventListener('keydown', onGlobalKeydown)
+  stopDesktopNavigate = onDesktopNavigate((path) => router.push(path))
   scheduleIndicatorUpdate()
 })
 
@@ -401,53 +414,11 @@ watch([activeNavPath, visibleNavItems, isMobile, isDesktop, mobileChromeEnabled,
 watch(isMobile, () => resetMobileChrome())
 
 onUnmounted(() => {
-  window.removeEventListener('mousemove', onDragMove)
-  window.removeEventListener('mouseup', onDragEnd)
   window.removeEventListener('scroll', onMobileScroll)
   window.removeEventListener('resize', scheduleIndicatorUpdate)
   window.removeEventListener('keydown', onGlobalKeydown)
+  stopDesktopNavigate()
 })
-
-function snapToNearest(width) {
-  let best = 0
-  let bestDist = Infinity
-  for (let i = 0; i < SIDEBAR_WIDTHS.length; i++) {
-    const dist = Math.abs(width - SIDEBAR_WIDTHS[i])
-    if (dist < bestDist) {
-      bestDist = dist
-      best = i
-    }
-  }
-  sidebarState.value = best
-}
-
-function startDrag(e) {
-  isDragging.value = true
-  dragMoved.value = false
-  dragStartX.value = e.clientX
-  dragStartWidth.value = SIDEBAR_WIDTHS[sidebarState.value]
-  dragWidth.value = dragStartWidth.value
-}
-
-function onDragMove(e) {
-  if (!isDragging.value) return
-  const delta = e.clientX - dragStartX.value
-  dragWidth.value = Math.max(0, Math.min(SIDEBAR_WIDTHS[0], dragStartWidth.value + delta))
-  if (Math.abs(delta) > 4) dragMoved.value = true
-}
-
-function onDragEnd() {
-  if (!isDragging.value) return
-  isDragging.value = false
-  if (!dragMoved.value) {
-    // 点击：展开 ↔ 隐藏
-    sidebarState.value = sidebarState.value === 0 ? 2 : 0
-  } else {
-    snapToNearest(dragWidth.value)
-  }
-  dragWidth.value = null
-  scheduleIndicatorUpdate()
-}
 
 function getScrollTop() {
   return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0
@@ -523,13 +494,9 @@ async function loadTeleDriveNavState() {
   height: 100vh;
   background: var(--layout-sidebar-bg);
   border-right: 1px solid var(--border-soft);
-  backdrop-filter: saturate(1.5) blur(20px);
   -webkit-backdrop-filter: saturate(1.5) blur(20px);
+  backdrop-filter: saturate(1.5) blur(20px);
   transition: width 320ms var(--ease-out);
-}
-
-.sidebar.dragging {
-  transition: none;
 }
 
 .sidebar-inner {
@@ -633,10 +600,8 @@ async function loadTeleDriveNavState() {
   transition: max-height 220ms var(--ease-standard), opacity 180ms var(--ease-standard), padding 220ms var(--ease-standard);
 }
 
-.mode-switch-wrap.hidden {
-  max-height: 0;
-  padding: 0;
-  opacity: 0;
+.mode-switch-wrap.compact {
+  max-height: 90px;
 }
 
 .sidebar-nav {
@@ -666,6 +631,11 @@ async function loadTeleDriveNavState() {
 
 .nav-indicator.visible {
   opacity: 1;
+}
+
+/* 「管理」固定在导航最下面，紧挨底部的手机访问 / 主题按钮 */
+.nav-item.nav-item-bottom {
+  margin-top: auto;
 }
 
 .nav-item {
@@ -705,7 +675,6 @@ async function loadTeleDriveNavState() {
 
 .nav-label,
 .footer-label,
-.footer-credit,
 .command-label,
 .command-kbd {
   white-space: nowrap;
@@ -714,7 +683,6 @@ async function loadTeleDriveNavState() {
 
 .sidebar.collapsed .nav-label,
 .sidebar.collapsed .footer-label,
-.sidebar.collapsed .footer-credit,
 .sidebar.collapsed .brand-name,
 .sidebar.collapsed .command-label,
 .sidebar.collapsed .command-kbd {
@@ -762,17 +730,6 @@ async function loadTeleDriveNavState() {
   color: var(--text-strong);
 }
 
-.footer-credit {
-  padding: 0 11px;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  letter-spacing: 0.01em;
-}
-
-.footer-credit:hover {
-  color: var(--text-secondary);
-}
-
 .sidebar-toggle {
   position: absolute;
   top: 50%;
@@ -788,7 +745,7 @@ async function loadTeleDriveNavState() {
   background: var(--surface-3);
   color: var(--text-tertiary);
   box-shadow: var(--shadow-sm);
-  cursor: ew-resize;
+  cursor: pointer;
   opacity: 0;
   transform: translateY(-50%) scale(0.85);
   user-select: none;
@@ -799,14 +756,9 @@ async function loadTeleDriveNavState() {
 }
 
 .sidebar:hover .sidebar-toggle,
-.sidebar.hidden .sidebar-toggle,
-.sidebar.dragging .sidebar-toggle {
+.sidebar-toggle:focus-visible {
   opacity: 1;
   transform: translateY(-50%) scale(1);
-}
-
-.sidebar.hidden .sidebar-toggle {
-  right: -30px;
 }
 
 .sidebar-toggle:hover {
@@ -815,11 +767,6 @@ async function loadTeleDriveNavState() {
 
 .sidebar-toggle .van-icon {
   font-size: 12px;
-}
-
-.main-layout.dragging {
-  user-select: none;
-  cursor: ew-resize;
 }
 
 /* ============================== 移动端顶栏 ============================== */
@@ -833,8 +780,8 @@ async function loadTeleDriveNavState() {
   padding-top: var(--mobile-safe-top);
   background: var(--layout-header-bg);
   border-bottom: 1px solid var(--border-soft);
-  backdrop-filter: saturate(1.6) blur(20px);
   -webkit-backdrop-filter: saturate(1.6) blur(20px);
+  backdrop-filter: saturate(1.6) blur(20px);
   transition: transform 320ms var(--ease-out), opacity 220ms var(--ease-standard);
   will-change: transform;
 }
@@ -884,18 +831,9 @@ async function loadTeleDriveNavState() {
   transition: margin-left 320ms var(--ease-out), width 320ms var(--ease-out);
 }
 
-.main-layout.dragging .with-sidebar {
-  transition: none;
-}
-
 .sidebar-collapsed-layout {
   margin-left: var(--sidebar-collapsed-width);
   width: calc(100% - var(--sidebar-collapsed-width));
-}
-
-.sidebar-hidden-layout {
-  margin-left: 0;
-  width: 100%;
 }
 
 .with-sidebar .desktop-page-shell {
@@ -986,8 +924,8 @@ async function loadTeleDriveNavState() {
   border-radius: 22px;
   background: var(--layout-tabbar-bg);
   box-shadow: var(--shadow-lg);
-  backdrop-filter: saturate(1.8) blur(24px);
   -webkit-backdrop-filter: saturate(1.8) blur(24px);
+  backdrop-filter: saturate(1.8) blur(24px);
 }
 
 .tabbar-indicator {

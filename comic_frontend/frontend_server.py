@@ -187,11 +187,19 @@ def _resolve_frontend_dist_dir() -> str:
     return ""
 
 
+def _backend_ssl_enabled() -> bool:
+    # 和后端一样，环境变量优先：桌面端会让后端在 127.0.0.1 上走明文 http
+    env_ssl = os.environ.get("BACKEND_SSL_ENABLED")
+    if env_ssl is not None:
+        return _as_bool(env_ssl, default=False)
+    return _as_bool(SERVER_CONFIG.get("backend", {}).get("ssl_enabled", True), default=True)
+
+
 def _resolve_normal_backend_base() -> str:
     """Base URL for the normal (auth-required) backend."""
     host = "127.0.0.1"
     port = int(SERVER_CONFIG.get("auth", {}).get("normal_port", 5001))
-    ssl = _as_bool(SERVER_CONFIG.get("backend", {}).get("ssl_enabled", True), default=True)
+    ssl = _backend_ssl_enabled()
     protocol = "https" if ssl else "http"
     return f"{protocol}://{host}:{port}"
 
@@ -200,7 +208,7 @@ def _resolve_private_backend_base() -> str:
     """Base URL for the private (no auth) backend."""
     host = "127.0.0.1"
     port = int(SERVER_CONFIG.get("auth", {}).get("private_port", 5000))
-    ssl = _as_bool(SERVER_CONFIG.get("backend", {}).get("ssl_enabled", True), default=True)
+    ssl = _backend_ssl_enabled()
     protocol = "https" if ssl else "http"
     return f"{protocol}://{host}:{port}"
 
@@ -209,7 +217,7 @@ def _resolve_single_backend_base() -> str:
     """Base URL for legacy/single-backend mode."""
     host = "127.0.0.1"
     port = int(SERVER_CONFIG.get("backend", {}).get("port", 5000))
-    ssl = _as_bool(SERVER_CONFIG.get("backend", {}).get("ssl_enabled", True), default=True)
+    ssl = _backend_ssl_enabled()
     protocol = "https" if ssl else "http"
     return f"{protocol}://{host}:{port}"
 
@@ -232,6 +240,7 @@ _PROXY_HEADERS_PASS = (
     "range",
     "x-sync-token",
     "x-ultimate-normal-token",
+    "x-ultimate-desktop-token",
 )
 
 _RESPONSE_HEADERS_PASS = (

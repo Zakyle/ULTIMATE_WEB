@@ -42,6 +42,9 @@
             :current-quality="currentQuality"
             :has-prev="adjacentEpisode(-1) !== null"
             :has-next="adjacentEpisode(1) !== null"
+            :media-title="video?.title || ''"
+            :media-artist="(video?.actors || []).join(' / ')"
+            :media-artwork="preferredCoverUrl || ''"
             @element="videoPlayer = $event"
             @error="handlePlayerElementError"
             @change-quality="changeQuality"
@@ -207,6 +210,27 @@
           <van-button size="small" plain icon="records-o" @click="openListManager">
             加入清单
           </van-button>
+          <template v-if="desktopLocalFiles && isLocalVideo">
+            <van-button
+              size="small"
+              plain
+              icon="play-circle-o"
+              :title="`用${externalPlayerName}播放（mkv、HEVC 等网页放不了的格式也能看）`"
+              @click="openLocally('play')"
+            >
+              外部播放
+            </van-button>
+            <van-popover
+              v-model:show="showPlayerMenu"
+              :actions="playerMenuActions"
+              placement="bottom-end"
+              @select="onPlayerMenuSelect"
+            >
+              <template #reference>
+                <van-button size="small" plain icon="arrow-down" class="player-menu-btn" title="选择外部播放器" />
+              </template>
+            </van-popover>
+          </template>
           <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
             删除
           </van-button>
@@ -304,7 +328,18 @@
 
           <div v-if="videoStoragePath" class="info-row">
             <dt class="label">路径</dt>
-            <dd class="value path-value" :title="videoStoragePath">{{ videoStoragePath }}</dd>
+            <dd class="value path-value">
+              <button
+                v-if="desktopLocalFiles && isLocalVideo"
+                type="button"
+                class="path-link"
+                :title="`在资源管理器中打开：${videoStoragePath}`"
+                @click="openLocally('reveal')"
+              >
+                {{ videoStoragePath }}
+              </button>
+              <template v-else><span :title="videoStoragePath">{{ videoStoragePath }}</span></template>
+            </dd>
           </div>
         </dl>
 
@@ -654,6 +689,15 @@
       :bind="bindTagToCurrent"
     />
 
+    <CoverCropEditor
+      v-model:show="showCoverCrop"
+      :src="preferredCoverUrl"
+      :aspect="cardCoverAspect(video, true)"
+      :crop="video?.display?.cover_crop || null"
+      :default-align="video?.code ? 'right' : 'center'"
+      :saving="coverCropSaving"
+      @save="saveCoverCrop"
+    />
   </div>
 </template>
 
@@ -671,6 +715,8 @@ import { downloadApi } from '@/api/download'
 import { historyApi } from '@/api/history'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
+import CoverCropEditor from '@/components/common/CoverCropEditor.vue'
+import { cardCoverAspect } from '@/utils/coverCrop'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
 import { useSegmentedList } from '@/composables/useSegmentedList'
 import { useDevice } from '@/composables/useDevice'
@@ -679,6 +725,8 @@ import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from 
 import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 import { isLocalPreviewAssetPath } from '@/utils/videoStream'
+import { desktopCaps, openLocalItem, chooseExternalPlayer, resetExternalPlayer } from '@/runtime/desktopShell'
+import { DESKTOP_MAGNET_ENGINE, handOffMagnetToDesktop, withDesktopMagnetEngine } from '@/composables/useMagnetDownload'
 
 const route = useRoute()
 const router = useRouter()
@@ -727,6 +775,30 @@ const ASSET_REFRESH_DELAY_MS = 2500
 
 const videoId = computed(() => route.params.id)
 const isLocalVideo = computed(() => video.value?.source !== 'preview')
+
+// ---------- 桌面端：外部播放器 / 在资源管理器中显示
+const desktopLocalFiles = computed(() => Boolean(desktopCaps.value?.local_files))
+const externalPlayerName = computed(() => desktopCaps.value?.external_player || '系统默认播放器')
+const showPlayerMenu = ref(false)
+const playerMenuActions = computed(() => [
+  { text: '选择播放器程序…', key: 'choose' },
+  { text: '改回系统默认播放器', key: 'reset', disabled: !desktopCaps.value?.external_player }
+])
+
+async function openLocally(action) {
+  const result = await openLocalItem('video', videoId.value, { episode: currentEpisodeIndex.value || 0, action })
+  if (!result?.ok) showFailToast(result?.message || '打开失败')
+}
+
+async function onPlayerMenuSelect(item) {
+  if (item.key === 'choose') {
+    const name = await chooseExternalPlayer()
+    if (name) showSuccessToast(`外部播放器：${name}`)
+  } else if (item.key === 'reset') {
+    await resetExternalPlayer()
+    showSuccessToast('已改回系统默认播放器')
+  }
+}
 const isThirdParty = computed(() => Boolean(route.query.platform))
 
 // 主播放器与预览视频（与推荐视频详情共用）
@@ -814,6 +886,9 @@ const actions = computed(() => {
     if (localThumbnailCapability.value.can_select_cover) {
       menuActions.push({ name: '选择封面', value: 'select_local_thumbnail_cover' })
     }
+  }
+  if (preferredCoverUrl.value) {
+    menuActions.push({ name: '调整封面显示区域', value: 'cover_crop' })
   }
   menuActions.push(
     { name: '移入回收站', value: 'trash', color: '#ee0a24' }
@@ -1548,18 +1623,18 @@ function goToDownloadTasks() {
 
 async function ensureDownloadEngines() {
   if (downloadEngines.value.length > 0) {
-    availableEngines.value = downloadEngines.value.filter(
+    availableEngines.value = withDesktopMagnetEngine(downloadEngines.value.filter(
       engine => engine.status?.configured !== false
-    )
+    ))
     return downloadEngines.value
   }
   try {
     const res = await downloadApi.listEngines()
     const engines = res?.data?.engines || []
     downloadEngines.value = engines
-    availableEngines.value = engines.filter(
+    availableEngines.value = withDesktopMagnetEngine(engines.filter(
       engine => engine.status?.configured !== false
-    )
+    ))
     return engines
   } catch (error) {
     console.error('获取下载引擎失败:', error)
@@ -1602,6 +1677,10 @@ async function onEngineSelect(action) {
 }
 
 async function dispatchMagnet(text, engine, index) {
+  if (engine?.plugin_id === DESKTOP_MAGNET_ENGINE.plugin_id) {
+    await handOffMagnetToDesktop(text)
+    return
+  }
   magnetSendingIndex.value = index
   try {
     // 有番号时自动下载到 下载根目录\<番号> 子文件夹，无需下载完再归集。
@@ -1713,11 +1792,37 @@ async function openEdit() {
   showEditPopup.value = true
 }
 
+// ---------- 封面显示区域：卡片上显示原图的哪一块
+const showCoverCrop = ref(false)
+const coverCropSaving = ref(false)
+
+async function saveCoverCrop(crop) {
+  if (!videoId.value || coverCropSaving.value) return
+  coverCropSaving.value = true
+  try {
+    const response = await videoStore.editVideo(videoId.value, { cover_crop: crop })
+    if (response?.code !== 200) {
+      showFailToast(response?.msg || '保存失败')
+      return
+    }
+    if (video.value) video.value.display = response.data?.display || { ...(video.value.display || {}) }
+    showCoverCrop.value = false
+    showSuccessToast(crop ? '封面显示区域已保存' : '已恢复默认显示')
+  } catch (error) {
+    console.error('保存封面显示区域失败:', error)
+    showFailToast('保存失败')
+  } finally {
+    coverCropSaving.value = false
+  }
+}
+
 async function handleAction(action) {
   showActions.value = false
   
   if (action.value === 'select_local_thumbnail_cover') {
     openThumbnailPicker()
+  } else if (action.value === 'cover_crop') {
+    showCoverCrop.value = true
   } else if (action.value === 'trash') {
     await handleMoveToTrash()
   } else if (action.value === 'delete') {
@@ -1802,4 +1907,30 @@ onUnmounted(() => {
 </script>
 
 <style scoped src="@/styles/video-detail.css"></style>
+
+<style scoped>
+.player-menu-btn {
+  margin-left: -6px;
+  padding: 0 6px;
+}
+
+/* 桌面端：点路径在资源管理器中打开 */
+.path-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  word-break: break-all;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.path-link:hover {
+  color: var(--brand-600);
+  text-decoration-style: solid;
+}
+</style>
 

@@ -353,6 +353,16 @@
                       </button>
                     </span>
                   </template>
+                  <template v-else-if="row.reveal && desktopLocalFiles && !isThirdPartyMode && comic.source !== 'preview'">
+                    <button
+                      type="button"
+                      class="info-text path-link"
+                      :title="`在资源管理器中打开：${row.value}`"
+                      @click="revealComicFolder"
+                    >
+                      {{ row.value }}
+                    </button>
+                  </template>
                   <template v-else>
                     <span class="info-text" :title="row.value">{{ row.value }}</span>
                     <span v-if="row.hint" class="info-hint">{{ row.hint }}</span>
@@ -482,12 +492,22 @@
       :bind="bindTagToCurrent"
     />
 
+    <CoverCropEditor
+      v-model:show="showCoverCrop"
+      :src="coverUrl"
+      :aspect="cardCoverAspect(comic, false)"
+      :crop="comic?.display?.cover_crop || null"
+      :saving="coverCropSaving"
+      @save="saveCoverCrop"
+    />
   </div>
 </template>
 
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
+import CoverCropEditor from '@/components/common/CoverCropEditor.vue'
+import { cardCoverAspect, patchItemDisplay } from '@/utils/coverCrop'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
@@ -499,6 +519,7 @@ import { buildCoverUrl, buildImageUrl } from '@/api/image'
 import { authorApi, comicApi, historyApi, semanticApi } from '@/api'
 import { tagApi } from '@/api/tag'
 import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
+import { desktopCaps, openLocalItem } from '@/runtime/desktopShell'
 import { applyListMembershipChanges, buildListChangeMessage, comicReadingStatus, READING_STATUS_LABELS, formatDateTime, formatRelativeTime } from '@/utils'
 import { copyTextToClipboard } from '@/runtime/browser'
 
@@ -556,6 +577,13 @@ const repairCoverLoading = ref(false)
 const isThirdPartyMode = computed(() => {
   return Boolean(route.query.platform)
 })
+
+// 桌面端：在资源管理器中显示
+const desktopLocalFiles = computed(() => Boolean(desktopCaps.value?.local_files))
+async function revealComicFolder() {
+  const result = await openLocalItem('comic', comic.value?.id || route.params.id, { action: 'reveal' })
+  if (!result?.ok) showFailToast(result?.message || '打开失败')
+}
 const isLocalImportedComic = computed(() => {
   const id = String(comic.value?.id || '').trim().toUpperCase()
   return !isThirdPartyMode.value && id.startsWith('LOCAL') && comic.value?.source !== 'preview'
@@ -621,6 +649,7 @@ const actions = computed(() => {
     { name: '检查更新', value: 'check_update' },
     { name: '修复封面', value: 'repair_cover', loading: repairCoverLoading.value }
   ]
+  if (coverUrl.value) menuActions.push({ name: '调整封面显示区域', value: 'cover_crop' })
   if (isLocalImportedComic.value) {
     menuActions.push({
       name: '按标题更新信息',
@@ -854,7 +883,7 @@ const infoRows = computed(() => {
     value: item.last_read_time ? formatDateTime(item.last_read_time) : '从未阅读'
   })
   push({ label: '清单', kind: 'lists', lists: memberLists.value })
-  push({ label: '路径', value: comicStoragePath.value, mono: true, copy: comicStoragePath.value })
+  push({ label: '路径', value: comicStoragePath.value, mono: true, copy: comicStoragePath.value, reveal: true })
   const importSource = String(item.import_source || '').trim()
   if (importSource && importSource !== comicStoragePath.value) {
     push({ label: '导入自', value: importSource, mono: true, copy: importSource })
@@ -1166,10 +1195,38 @@ function onActionSelect(action) {
     handleCheckAndDownloadUpdate()
   } else if (action.value === 'repair_cover') {
     handleRepairCover()
+  } else if (action.value === 'cover_crop') {
+    showCoverCrop.value = true
   } else if (action.value === 'refresh_local_metadata') {
     refreshLocalMetadata()
   } else if (action.value === 'trash') {
     handleMoveToTrash()
+  }
+}
+
+// ---------- 封面显示区域：卡片上显示原图的哪一块
+const showCoverCrop = ref(false)
+const coverCropSaving = ref(false)
+
+async function saveCoverCrop(crop) {
+  if (!comic.value?.id || coverCropSaving.value) return
+  coverCropSaving.value = true
+  try {
+    const response = await comicStore.editComic(comic.value.id, { cover_crop: crop })
+    if (response.code !== 200) {
+      showFailToast(response.msg || '保存失败')
+      return
+    }
+    const display = response.data?.display || { ...(comic.value.display || {}) }
+    comic.value.display = display
+    patchItemDisplay([comicStore.comics, comicStore.filteredComics], comic.value.id, display)
+    showCoverCrop.value = false
+    showSuccessToast(crop ? '封面显示区域已保存' : '已恢复默认显示')
+  } catch (error) {
+    console.error('保存封面显示区域失败:', error)
+    showFailToast('保存失败')
+  } finally {
+    coverCropSaving.value = false
   }
 }
 
@@ -2168,6 +2225,24 @@ html[data-theme='dark'] .hero-backdrop {
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
+}
+
+.path-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  word-break: break-all;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.path-link:hover {
+  color: var(--brand-600);
+  text-decoration-style: solid;
 }
 
 .info-copy:hover {

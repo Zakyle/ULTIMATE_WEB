@@ -1,7 +1,7 @@
 <template>
   <div
     class="mode-switch"
-    :class="{ 'is-video': mode === 'video' }"
+    :class="{ 'is-video': mode === 'video', compact }"
     role="group"
     aria-label="内容类型"
   >
@@ -12,6 +12,7 @@
         class="switch-option option-comic"
         :class="{ active: mode === 'comic' }"
         :aria-pressed="mode === 'comic'"
+        :title="compact ? '漫画' : undefined"
         @click="select('comic')"
       >
         <AppIcon name="book" :size="15" />
@@ -22,6 +23,7 @@
         class="switch-option option-video"
         :class="{ active: mode === 'video' }"
         :aria-pressed="mode === 'video'"
+        :title="compact ? '视频' : undefined"
         @click="select('video')"
       >
         <AppIcon name="play" :size="13" />
@@ -35,6 +37,9 @@
 import { computed } from 'vue'
 import { useModeStore } from '@/stores/mode'
 import AppIcon from '@/components/common/AppIcon.vue'
+
+// compact：侧边栏收起成图标栏时用，两个图标上下排列
+defineProps({ compact: { type: Boolean, default: false } })
 
 const modeStore = useModeStore()
 const mode = computed(() => modeStore.currentMode)
@@ -114,5 +119,28 @@ html[data-theme='dark'] .switch-indicator {
 
 .option-video.active :deep(.app-icon) {
   color: var(--brand-600);
+}
+
+.mode-switch.compact .switch-track {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 1fr;
+  min-width: 0;
+  width: 40px;
+  height: 72px;
+}
+
+.mode-switch.compact .switch-indicator {
+  right: 3px;
+  width: auto;
+  height: calc(50% - 3px);
+  bottom: auto;
+}
+
+.mode-switch.compact.is-video .switch-indicator {
+  transform: translateY(100%);
+}
+
+.mode-switch.compact .text {
+  display: none;
 }
 </style>

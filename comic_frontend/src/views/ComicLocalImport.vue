@@ -283,7 +283,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onDesktopDrop } from '@/runtime/desktopShell'
 import { useRoute } from 'vue-router'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
@@ -306,6 +307,14 @@ const tagStore = useTagStore()
 const route = useRoute()
 
 const sourceMode = ref('path')
+
+// 桌面端：从资源管理器拖进窗口的文件夹 / 压缩包直接填进路径
+const stopDesktopDrop = onDesktopDrop((paths) => {
+  sourceMode.value = 'path'
+  sourcePath.value = paths[0]
+  showSuccessToast(paths.length > 1 ? '已填入第一个路径' : '已填入拖入的路径')
+})
+onBeforeUnmount(stopDesktopDrop)
 const sourcePath = ref('')
 const archiveFiles = ref([])
 const pathImportMode = ref('softlink_ref') // 默认引用导入：不动源文件，可配合文件夹同步

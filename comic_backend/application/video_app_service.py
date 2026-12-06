@@ -1155,8 +1155,10 @@ class VideoAppService(BaseContentAppService):
             if not os.path.exists(video_dir):
                 continue
             try:
-                shutil.rmtree(video_dir)
-                app_logger.info(f"已删除视频目录: {video_dir}")
+                from core.recycle_bin import remove_path
+
+                outcome = remove_path(video_dir)
+                app_logger.info(f"已删除视频目录（{'移到回收站' if outcome == 'recycled' else '直接删除'}）: {video_dir}")
             except Exception as e:
                 error_logger.error(f"删除视频目录失败: {e}")
 
@@ -4540,6 +4542,9 @@ class VideoAppService(BaseContentAppService):
 
             if "cover_path" in meta and meta.get("cover_path"):
                 video.cover_path = meta.get("cover_path")
+
+            if "cover_crop" in meta:
+                video.set_cover_crop(meta.get("cover_crop"))
 
             actors = meta.get("actors")
             if actors is not None:

@@ -794,6 +794,9 @@ def edit_comic():
             meta['series'] = data.get('series') or ''
         if 'version_badges' in data:
             meta['version_badges'] = data.get('version_badges')
+        # 封面显示区域：传 null 表示恢复默认
+        if 'cover_crop' in data:
+            meta['cover_crop'] = data.get('cover_crop')
 
         result = comic_service.update_meta(comic_id, meta)
         if result.success:

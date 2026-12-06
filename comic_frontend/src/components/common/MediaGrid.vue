@@ -24,6 +24,7 @@
             :src="getGridCoverUrl(item)"
             :fit="resolveCoverFit(item)"
             :position="getCoverPosition(item)"
+            v-cover-crop="item.display?.cover_crop"
             class="cover-image"
             :show-loading="false"
             :lazy-load="shouldLazyLoadCover(renderStartIndex + index)"
@@ -235,7 +236,13 @@
       <template v-else>
         <div class="list-content">
           <div class="list-thumb" :style="getCoverStyle(item)">
-            <van-image :src="getCoverUrl(item)" fit="cover" :show-loading="false" :lazy-load="true" />
+            <van-image
+              v-cover-crop="item.display?.cover_crop"
+              :src="getCoverUrl(item)"
+              fit="cover"
+              :show-loading="false"
+              :lazy-load="true"
+            />
           </div>
           <div class="list-main">
             <div class="media-title">{{ item.title }}</div>
@@ -293,6 +300,7 @@ import {
 import { copyTextToClipboard } from '@/runtime/browser'
 import { useModeStore } from '@/stores'
 import AppIcon from '@/components/common/AppIcon.vue'
+import { getCoverCrop } from '@/utils/coverCrop'
 import {
   buildDisplayCoverStyle,
   getCoverUrl as resolveCoverUrl,
@@ -441,7 +449,15 @@ function getGridCoverStyle(item) {
 // 横版封面只显示右半边，360 宽的缩略图放大后会糊，换更宽的一档
 function getGridCoverUrl(item) {
   const url = getCoverUrl(item)
-  if (!isJacketCover(item) || !item?.cover_thumbnail_url) return url
+  if (!item?.cover_thumbnail_url) return url
+  // 框选了显示区域时只显示原图的一部分，缩略图按放大倍数要宽一些，不然会糊
+  const crop = getCoverCrop(item)
+  if (crop) {
+    // 缩略图最宽 640；放大得多（框小于原图一半宽）就直接用原图
+    if (crop.w < 0.5) return resolveCoverUrl(item)
+    return url.replace(/([?&]w=)\d+/, (_, key) => `${key}${POSTER_THUMBNAIL_WIDTH}`)
+  }
+  if (!isJacketCover(item)) return url
   return url.replace(/([?&]w=)\d+/, (_, key) => `${key}${POSTER_THUMBNAIL_WIDTH}`)
 }
 
@@ -1124,8 +1140,8 @@ html[data-theme='dark'] .media-cover::before {
   line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .cover-topleft {
@@ -1256,8 +1272,8 @@ html[data-theme='dark'] .media-cover::before {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .media-score__label {
@@ -1316,8 +1332,8 @@ html[data-theme='dark'] .media-cover::before {
   cursor: pointer;
   opacity: 0;
   transform: translateX(6px);
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   -webkit-tap-highlight-color: transparent;
   transition:
     opacity 220ms var(--ease-standard),
@@ -1682,8 +1698,8 @@ html[data-theme='dark'] .media-cover::before {
     width: 28px;
     height: 28px;
     font-size: 14px;
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     background: rgba(10, 10, 14, 0.45);
   }
 
@@ -1700,8 +1716,8 @@ html[data-theme='dark'] .media-cover::before {
   .media-platform,
   .media-code,
   .media-cover .media-score {
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .media-card:not(.list-mode-card):active {

@@ -2,6 +2,29 @@ import { computed, ref } from 'vue'
 import { showFailToast, showSuccessToast, showToast } from 'vant'
 import { downloadApi } from '@/api/download'
 import { copyTextToClipboard } from '@/runtime/browser'
+import { desktopReady, openDesktopMagnet } from '@/runtime/desktopShell'
+
+// 桌面端额外提供的「下载引擎」：把磁力交给 Windows 里关联了 magnet: 的程序（qBittorrent、迅雷等）
+export const DESKTOP_MAGNET_ENGINE = Object.freeze({
+  name: '本机下载工具（qBittorrent 等）',
+  plugin_id: '__desktop_magnet__',
+  features: { target_dir: false }
+})
+
+export function withDesktopMagnetEngine(engines) {
+  return desktopReady.value ? [...engines, DESKTOP_MAGNET_ENGINE] : engines
+}
+
+/** 交给本机下载工具；返回是否成功。 */
+export async function handOffMagnetToDesktop(text) {
+  const result = await openDesktopMagnet(text)
+  if (result?.ok) {
+    showToast('已交给本机下载工具，请在它里面确认后开始下载')
+    return true
+  }
+  showFailToast(result?.message || '打开失败')
+  return false
+}
 
 /**
  * 首页卡片上的「复制磁力 / 添加到下载」。
@@ -70,7 +93,9 @@ export function useMagnetDownload() {
   const showEnginePicker = ref(false)
   const pending = ref(null)
 
-  const availableEngines = computed(() => engines.value.filter(engine => engine.status?.configured !== false))
+  const availableEngines = computed(() =>
+    withDesktopMagnetEngine(engines.value.filter(engine => engine.status?.configured !== false))
+  )
   const enginePickerActions = computed(() =>
     availableEngines.value.map(engine => ({ name: engine.name, plugin_id: engine.plugin_id }))
   )
@@ -103,6 +128,10 @@ export function useMagnetDownload() {
   }
 
   async function dispatch(text, engine, { code = '', key = '' } = {}) {
+    if (engine?.plugin_id === DESKTOP_MAGNET_ENGINE.plugin_id) {
+      await handOffMagnetToDesktop(text)
+      return
+    }
     sendingKey.value = key || text
     try {
       // 与详情页一致：引擎支持指定目录时下载到 下载根目录\<番号>

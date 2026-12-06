@@ -8,6 +8,28 @@ from core.score_scale import SCORE_SCALE, SCORE_SCALE_KEY, normalize_score
 from core.utils import validate_score
 
 
+COVER_CROP_KEY = "cover_crop"
+
+
+def normalize_cover_crop(value: Any) -> Optional[Dict[str, float]]:
+    """封面显示区域：{x, y, w, h}，都是相对原图宽高的比例（0~1）。不合法或等于整张图时返回 None。"""
+    if not isinstance(value, dict):
+        return None
+    try:
+        x, y, w, h = (float(value.get(key)) for key in ("x", "y", "w", "h"))
+    except (TypeError, ValueError):
+        return None
+    if not all(v == v and abs(v) != float("inf") for v in (x, y, w, h)):
+        return None
+    w = min(max(w, 0.02), 1.0)
+    h = min(max(h, 0.02), 1.0)
+    x = min(max(x, 0.0), 1.0 - w)
+    y = min(max(y, 0.0), 1.0 - h)
+    if w >= 0.999 and h >= 0.999:
+        return None
+    return {"x": round(x, 5), "y": round(y, 5), "w": round(w, 5), "h": round(h, 5)}
+
+
 @dataclass
 class BaseEntity(ABC):
     id: str
@@ -159,6 +181,18 @@ class BaseContent(BaseEntity):
         cover_path = str(meta.get("cover_path") or "").strip()
         if cover_path:
             self.cover_path = cover_path
+        if COVER_CROP_KEY in meta:
+            self.set_cover_crop(meta.get(COVER_CROP_KEY))
+
+    def set_cover_crop(self, value: Any) -> None:
+        """设置 / 清除（传 None 或整张图）卡片封面显示区域，存在 display.cover_crop。"""
+        display = dict(self.display or {})
+        crop = normalize_cover_crop(value)
+        if crop:
+            display[COVER_CROP_KEY] = crop
+        else:
+            display.pop(COVER_CROP_KEY, None)
+        self.display = display
     
     def add_to_list(self, list_id: str):
         if list_id not in self.list_ids:

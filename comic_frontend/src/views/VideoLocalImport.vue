@@ -28,7 +28,7 @@
     <section class="card-surface form-card">
       <div class="section-title">
         <h3>导入源</h3>
-        <span class="hint">仅支持服务端本机绝对路径</span>
+        <span class="hint">{{ desktopReady ? '点「浏览」选择文件夹，或直接把文件夹拖进窗口' : '仅支持服务端本机绝对路径' }}</span>
       </div>
 
       <van-field
@@ -161,7 +161,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { desktopReady, onDesktopDrop } from '@/runtime/desktopShell'
 import { offerWatchFolder } from '@/utils/watchFolderOffer'
 import { closeToast, showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
@@ -178,6 +179,13 @@ defineProps({
 const emit = defineEmits(['watch-folder'])
 
 const sourcePath = ref('')
+
+// 桌面端：从资源管理器拖进窗口的文件夹直接填进路径
+const stopDesktopDrop = onDesktopDrop((paths) => {
+  sourcePath.value = paths[0]
+  showSuccessToast(paths.length > 1 ? '已填入第一个路径' : '已填入拖入的路径')
+})
+onBeforeUnmount(stopDesktopDrop)
 const importing = ref(false)
 const result = ref(null)
 const importMode = ref('softlink_ref') // 默认引用导入：不动源文件，直接引用源路径

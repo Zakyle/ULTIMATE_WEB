@@ -80,14 +80,20 @@
           <div class="vp-progress-played" :style="{ width: `${playedRatio * 100}%` }"></div>
           <div class="vp-progress-thumb" :style="{ left: `${playedRatio * 100}%` }"></div>
         </div>
-        <!-- 悬停缩略图：隐藏的第二个 video 跳到悬停时间点显示该帧（只对直链源启用，hls 源只显示时间） -->
+        <!-- 悬停缩略图：本地视频优先用后端预生成的雪碧图（即时切换）；还没生成好时退回第二个 video 跳帧 -->
         <div
           v-show="previewVisible"
           class="vp-preview"
           :style="{ left: `${previewLeft}px` }"
           aria-hidden="true"
         >
+          <div
+            v-if="storyboardReady"
+            class="vp-preview-sprite"
+            :style="storyboardStyle"
+          ></div>
           <video
+            v-show="!storyboardReady"
             ref="previewRef"
             class="vp-preview-video"
             :class="{ 'vp-preview-video--ready': previewReady }"
@@ -243,6 +249,14 @@
             </svg>
           </button>
 
+          <button v-if="miniAvailable" type="button" class="vp-btn" title="置顶小窗：在单独的置顶窗口里接着播放" @click="openMiniWindow">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="13" height="10" rx="2" />
+              <path d="M13 19h6a2 2 0 0 0 2-2v-5" />
+              <path d="M18 3.5l2.5 2.5M20.5 3.5L18 6" />
+            </svg>
+          </button>
+
           <button type="button" class="vp-btn" :title="fullscreen ? '退出全屏 (F)' : '全屏 (F)'" @click="toggleFullscreen">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <template v-if="fullscreen">
@@ -270,6 +284,7 @@
  * 截图、画中画、全屏、快捷键、断点续播（按 storageKey 记忆）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { desktopReady, openDesktopMiniPlayer } from '@/runtime/desktopShell'
 
 const props = defineProps({
   /** 断点续播的存储键（区分视频与集数）；为空则不记忆进度 */
@@ -277,7 +292,13 @@ const props = defineProps({
   qualityOptions: { type: Array, default: () => [] },
   currentQuality: { type: Number, default: 0 },
   hasPrev: { type: Boolean, default: false },
-  hasNext: { type: Boolean, default: false }
+  hasNext: { type: Boolean, default: false },
+  /** 系统媒体控制（媒体键、Win11 音量弹窗）里显示的标题 / 演员 / 封面 */
+  mediaTitle: { type: String, default: '' },
+  mediaArtist: { type: String, default: '' },
+  mediaArtwork: { type: String, default: '' },
+  /** 桌面端置顶小窗里使用：不再显示「置顶小窗」按钮 */
+  miniMode: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['element', 'error', 'change-quality', 'prev', 'next', 'watch'])
@@ -536,6 +557,8 @@ function toggleHoverPreview() {
   hoverPreview.value = !hoverPreview.value
   writePrefs()
   flash(hoverPreview.value ? '进度条预览图：开' : '进度条预览图：关')
+  if (hoverPreview.value) loadStoryboard(previewSrc.value)
+  else resetStoryboard()
   if (!hoverPreview.value && previewRef.value && previewLoadedSrc) {
     // 关掉时顺便停止已加载的预览视频，下次打开再重新加载
     previewRef.value.removeAttribute('src')
@@ -643,7 +666,8 @@ let previewPending = -1
 
 const previewVisible = computed(() => (
   hoverPreview.value && previewByMouse.value &&
-  hoverRatio.value >= 0 && duration.value > 0 && !!previewSrc.value && !previewFailed.value
+  hoverRatio.value >= 0 && duration.value > 0 && !!previewSrc.value &&
+  (storyboardReady.value || !previewFailed.value)
 ))
 
 // 缩略图框居中对准悬停位置，但不超出进度条两端
@@ -662,6 +686,7 @@ function syncPreviewSource() {
   const next = usable ? src : ''
   if (next !== previewSrc.value) {
     previewSrc.value = next
+    loadStoryboard(next)
     previewReady.value = false
     previewFailed.value = false
     previewLoadedSrc = ''
@@ -676,7 +701,9 @@ function syncPreviewSource() {
 }
 
 function requestPreview(time) {
-  if (!hoverPreview.value || !previewSrc.value || previewFailed.value || !(time >= 0)) return
+  if (!hoverPreview.value || !previewSrc.value || !(time >= 0)) return
+  if (storyboardReady.value) return
+  if (previewFailed.value) return
   const el = previewRef.value
   if (!el) return
   // 粒度：长视频按 1/400 总时长取整，短视频按 1 秒，减少无意义的 seek
@@ -716,6 +743,183 @@ function onPreviewSeeked() {
   previewReady.value = true
   // 鼠标移动期间只保留最新的目标时间，上一次 seek 完成后再跳过去
   if (previewPending >= 0) runPreviewSeek()
+}
+
+// ---------- 进度条预览雪碧图（本地视频）
+
+const storyboard = ref(null)
+const storyboardReady = ref(false)
+let storyboardToken = 0
+let storyboardTimer = 0
+let storyboardImages = []
+
+function storyboardEndpoint(src) {
+  try {
+    const url = new URL(src, window.location.href)
+    const match = url.pathname.match(/^(.*\/video)\/local-stream\/([^/]+)$/)
+    if (!match) return null
+    const episode = url.searchParams.get('episode')
+    const query = episode ? `?episode=${encodeURIComponent(episode)}` : ''
+    return { url: `${url.origin}${match[1]}/local-storyboard/${match[2]}${query}`, origin: url.origin }
+  } catch (_) {
+    return null
+  }
+}
+
+function resetStoryboard() {
+  storyboardToken += 1
+  clearTimeout(storyboardTimer)
+  storyboard.value = null
+  storyboardReady.value = false
+  storyboardImages = []
+}
+
+async function loadStoryboard(src, attempt = 0) {
+  if (attempt === 0) resetStoryboard()
+  const endpoint = src && hoverPreview.value ? storyboardEndpoint(src) : null
+  if (!endpoint) return
+  const token = storyboardToken
+  let data = null
+  try {
+    const resp = await fetch(endpoint.url, { credentials: 'include' })
+    data = resp.ok ? (await resp.json())?.data : null
+  } catch (_) {
+    data = null
+  }
+  if (token !== storyboardToken || !data) return
+  if (data.status === 'pending') {
+    // 后台生成中：长片要读完整个文件，逐步放慢轮询，最多等几分钟
+    if (attempt < 40) storyboardTimer = setTimeout(() => loadStoryboard(src, attempt + 1), Math.min(2000 + attempt * 500, 8000))
+    return
+  }
+  if (data.status !== 'ready' || !data.sheet_urls?.length || !data.tile_width || !data.tile_height) return
+  const urls = data.sheet_urls.map((path) => new URL(path, endpoint.origin).href)
+  // 先把每一页都下好再切换，悬停时不会闪白
+  const loaded = await Promise.all(urls.map((url) => new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve(true)
+    img.onerror = () => resolve(false)
+    img.src = url
+    storyboardImages.push(img)
+  })))
+  if (token !== storyboardToken || loaded.some((ok) => !ok)) return
+  storyboard.value = { ...data, urls }
+  storyboardReady.value = true
+}
+
+const storyboardStyle = computed(() => {
+  const sb = storyboard.value
+  if (!sb) return {}
+  const width = PREVIEW_WIDTH - 6
+  const height = width * sb.tile_height / sb.tile_width
+  const perSheet = sb.columns * sb.rows
+  const time = Math.max(0, hoverRatio.value * duration.value)
+  const index = Math.min(sb.count - 1, Math.floor(time / sb.interval))
+  const sheet = Math.min(sb.urls.length - 1, Math.floor(index / perSheet))
+  const cell = index - sheet * perSheet
+  const col = cell % sb.columns
+  const row = Math.floor(cell / sb.columns)
+  return {
+    height: `${height}px`,
+    backgroundImage: `url("${sb.urls[sheet]}")`,
+    backgroundSize: `${width * sb.columns}px ${height * sb.rows}px`,
+    backgroundPosition: `${-col * width}px ${-row * height}px`
+  }
+})
+
+// ---------- 系统媒体控制（媒体键 / Win11 音量弹窗 / 浏览器媒体中心）
+
+const mediaSession = typeof navigator !== 'undefined' && 'mediaSession' in navigator ? navigator.mediaSession : null
+
+function absoluteUrl(url) {
+  try {
+    return url ? new URL(url, window.location.href).href : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+function updateMediaMetadata() {
+  if (!mediaSession || typeof MediaMetadata === 'undefined' || !props.mediaTitle) return
+  const artwork = absoluteUrl(props.mediaArtwork)
+  mediaSession.metadata = new MediaMetadata({
+    title: props.mediaTitle,
+    artist: props.mediaArtist || '',
+    artwork: artwork ? [{ src: artwork }] : []
+  })
+}
+
+function setMediaAction(action, handler) {
+  try {
+    mediaSession.setActionHandler(action, handler)
+  } catch (_) {
+    // 旧内核不支持某个动作
+  }
+}
+
+function bindMediaSession() {
+  if (!mediaSession) return
+  updateMediaMetadata()
+  setMediaAction('play', () => { if (videoRef.value?.paused) togglePlay() })
+  setMediaAction('pause', () => { if (videoRef.value && !videoRef.value.paused) togglePlay() })
+  setMediaAction('stop', () => videoRef.value?.pause())
+  setMediaAction('seekbackward', (details) => seekBy(-(details?.seekOffset || 10)))
+  setMediaAction('seekforward', (details) => seekBy(details?.seekOffset || 10))
+  setMediaAction('seekto', (details) => { if (Number.isFinite(details?.seekTime)) seekTo(details.seekTime) })
+  bindTrackActions()
+}
+
+function bindTrackActions() {
+  if (!mediaSession) return
+  setMediaAction('previoustrack', props.hasPrev ? () => emit('prev') : null)
+  setMediaAction('nexttrack', props.hasNext ? () => emit('next') : null)
+}
+
+function unbindMediaSession() {
+  if (!mediaSession) return
+  for (const action of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack']) {
+    setMediaAction(action, null)
+  }
+  mediaSession.metadata = null
+}
+
+watch(() => [props.mediaTitle, props.mediaArtist, props.mediaArtwork], updateMediaMetadata)
+watch(() => [props.hasPrev, props.hasNext], bindTrackActions)
+
+// ---------- 桌面端置顶小窗
+
+// 只给能被另一个窗口直接打开的源用（站内直链）；hls.js 的 blob 源不行
+const miniSourcePath = computed(() => {
+  if (!previewSrc.value) return ''
+  try {
+    const url = new URL(previewSrc.value, window.location.href)
+    return url.origin === window.location.origin ? `${url.pathname}${url.search}` : ''
+  } catch (_) {
+    return ''
+  }
+})
+const miniAvailable = computed(() => desktopReady.value && !props.miniMode && Boolean(miniSourcePath.value))
+
+function openMiniWindow() {
+  const el = videoRef.value
+  if (!el || !miniSourcePath.value) return
+  const time = Math.floor(el.currentTime || 0)
+  el.pause()
+  saveProgress(true)
+  const query = new URLSearchParams({
+    src: miniSourcePath.value,
+    key: props.storageKey || '',
+    t: String(time),
+    title: props.mediaTitle || ''
+  })
+  openDesktopMiniPlayer(`/mini-player?${query}`, props.mediaTitle)
+}
+
+// 小窗关掉后，主窗口的播放器按小窗最后的进度接着放（进度存在同源的 localStorage 里）
+function onMiniPlayerClosed() {
+  if (props.miniMode) return
+  const resumeAt = readProgress()
+  if (resumeAt > 0 && duration.value) seekTo(resumeAt)
 }
 
 function onPreviewError() {
@@ -901,6 +1105,10 @@ watch(() => props.storageKey, (next, prev) => {
 })
 
 onMounted(() => {
+  bindMediaSession()
+  window.addEventListener('ulw-mini-player-closed', onMiniPlayerClosed)
+  // 小窗直接关窗口时组件来不及卸载，靠 pagehide 存进度
+  window.addEventListener('pagehide', onPageHide)
   const prefs = readPrefs()
   const el = videoRef.value
   if (Number.isFinite(prefs.volume)) volume.value = Math.max(0, Math.min(1, prefs.volume))
@@ -920,12 +1128,20 @@ onMounted(() => {
   wake()
 })
 
+function onPageHide() {
+  saveProgress(true)
+}
+
 onBeforeUnmount(() => {
   saveProgress(true)
+  unbindMediaSession()
+  window.removeEventListener('ulw-mini-player-closed', onMiniPlayerClosed)
+  window.removeEventListener('pagehide', onPageHide)
   tickWatch()
   flushWatch()
   clearTimeout(idleTimer)
   clearTimeout(feedbackTimer)
+  resetStoryboard()
   // 停掉缩略图用的第二个 video 的下载
   if (previewRef.value) {
     previewRef.value.removeAttribute('src')
@@ -1097,6 +1313,13 @@ onBeforeUnmount(() => {
   background: #000;
   opacity: 0;
   transition: opacity 0.12s ease;
+}
+
+.vp-preview-sprite {
+  width: 100%;
+  border-radius: 5px;
+  background-color: #000;
+  background-repeat: no-repeat;
 }
 
 .vp-preview-video--ready {

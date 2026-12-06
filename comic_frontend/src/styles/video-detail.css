@@ -1050,8 +1050,8 @@ html[data-theme='dark'] .video-stage .hero-backdrop {
   background: rgba(255, 255, 255, 0.16);
   color: #fff;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
   transition: transform 420ms var(--ease-spring), background-color 240ms var(--ease-standard);
 }
 

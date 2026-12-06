@@ -40,6 +40,7 @@ if (-not (Test-Path $venvPython)) {
 Write-Info "Install Python build dependencies into venv"
 & $venvPython -m pip install --upgrade pip setuptools wheel
 & $venvPython -m pip install -r "comic_backend/requirements.txt" pyinstaller
+& $venvPython -m pip install -r "scripts/desktop_requirements.txt"
 $pluginPackagingReqFile = Join-Path $repoRoot ".plugin_packaging_requirements.txt"
 Set-Content -Path $pluginPackagingReqFile -Value "" -Encoding UTF8
 if ((Test-Path $pluginPackagingReqFile) -and ((Get-Item $pluginPackagingReqFile).Length -gt 0)) {

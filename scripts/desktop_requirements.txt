@@ -1,0 +1,4 @@
+# Windows 桌面端（scripts/windows_desktop.py）额外依赖：原生窗口（WebView2）、托盘图标、二维码
+pywebview>=6.2,<7
+pystray>=0.19
+segno>=1.6

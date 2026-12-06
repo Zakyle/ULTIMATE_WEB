@@ -1197,8 +1197,10 @@ class ComicAppService:
         
         if pictures_dir and os.path.exists(pictures_dir):
             try:
-                shutil.rmtree(pictures_dir)
-                app_logger.info(f"已删除漫画图片目录: {pictures_dir}")
+                from core.recycle_bin import remove_path
+
+                outcome = remove_path(pictures_dir)
+                app_logger.info(f"已删除漫画图片目录（{'移到回收站' if outcome == 'recycled' else '直接删除'}）: {pictures_dir}")
             except Exception as e:
                 error_logger.error(f"删除漫画图片目录失败: {e}")
         

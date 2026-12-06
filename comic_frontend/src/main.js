@@ -9,6 +9,7 @@ import { Lazyload } from 'vant'
 // 样式整体引入，放在 style.css 之前，保持原有的覆盖顺序
 import 'vant/lib/index.css'
 import './style.css'
+import { vCoverCrop } from '@/utils/coverCrop'
 
 const ARCHIVE_INTENT_SESSION_KEY = 'ultimate_android_open_archive_path'
 
@@ -72,6 +73,8 @@ app.use(pinia)
 const configStore = useConfigStore(pinia)
 configStore.applyAppTheme()
 app.use(Lazyload)
+// 封面显示区域（详情页「调整封面显示区域」里框选的部分）
+app.directive('cover-crop', vCoverCrop)
 app.mount('#app')
 
 // 启动时不再自动检查版本更新（也不再访问 GitHub API），需要时在「管理」页手动检查。

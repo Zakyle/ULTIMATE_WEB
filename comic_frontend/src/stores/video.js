@@ -179,7 +179,8 @@ export const useVideoStore = defineStore('video', () => {
         patchCachedVideo(videoId, {
           series: saved.series,
           version_badges: saved.version_badges,
-          name_badges: saved.name_badges
+          name_badges: saved.name_badges,
+          ...(saved.display ? { display: saved.display } : {})
         })
       }
       return response

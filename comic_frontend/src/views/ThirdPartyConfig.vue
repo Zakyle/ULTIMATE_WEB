@@ -281,7 +281,7 @@ onMounted(() => {
 }
 
 .panel :deep(.van-cell-group) {
-  margin: 0 16px;
+  margin: 0 12px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
   border-radius: 18px;

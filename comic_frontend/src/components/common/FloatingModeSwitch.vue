@@ -240,8 +240,8 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: var(--layout-tabbar-bg);
   box-shadow: var(--shadow-lg);
-  backdrop-filter: saturate(1.8) blur(20px);
   -webkit-backdrop-filter: saturate(1.8) blur(20px);
+  backdrop-filter: saturate(1.8) blur(20px);
   color: var(--text-strong);
   touch-action: none;
   user-select: none;

@@ -1379,6 +1379,37 @@ def stream_local_video(video_id):
         return make_response("Internal Server Error", 500)
 
 
+@video_bp.route('/local-storyboard/<video_id>', methods=['GET'])
+def get_local_video_storyboard(video_id):
+    """进度条预览雪碧图的清单；还没生成就在后台排队，前端稍后再取。"""
+    try:
+        from application.video_storyboard_service import video_storyboard_service
+
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        result = video_storyboard_service.get_or_schedule(resolved or "")
+        if result.get("status") == "ready":
+            base = f"/api/v1/video/local-storyboard/{quote(str(video_id), safe='')}/{result['key']}"
+            result["sheet_urls"] = [f"{base}/{index}.jpg" for index in range(int(result.get("sheets") or 0))]
+        return success_response(result)
+    except Exception as e:
+        error_logger.error(f"获取进度条预览图失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/local-storyboard/<video_id>/<key>/<int:index>.jpg', methods=['GET'])
+def get_local_video_storyboard_sheet(video_id, key, index):
+    from application.video_storyboard_service import video_storyboard_service
+
+    path = video_storyboard_service.sheet_path(str(key or ""), index)
+    if not path:
+        return make_response("Not Found", 404)
+    resp = send_file(path, mimetype="image/jpeg", conditional=True)
+    # 缓存键里带了文件大小和修改时间，内容不会变
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
+
+
 @video_bp.route('/tag/<tag_id>', methods=['GET'])
 def get_by_tag(tag_id):
     try:
@@ -1452,6 +1483,9 @@ def edit_video():
         meta = {k: v for k, v in meta.items() if v is not None}
         if 'version_badges' in data:
             meta['version_badges'] = data.get('version_badges')
+        # 封面显示区域：传 null 表示恢复默认
+        if 'cover_crop' in data:
+            meta['cover_crop'] = data.get('cover_crop')
 
         result = video_service.update_meta(video_id, meta)
         if result.success:
