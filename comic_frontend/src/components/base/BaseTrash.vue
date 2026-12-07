@@ -329,7 +329,7 @@ async function deleteItem(key, id) {
   try {
     await showConfirmDialog({
       title: '永久删除',
-      message: '确定要永久删除此内容吗？此操作不可恢复！'
+      message: '确定永久删除此内容吗？此操作不可恢复！'
     })
     
     let success = false
@@ -393,7 +393,7 @@ async function batchDelete(key) {
   try {
     await showConfirmDialog({
       title: '永久删除',
-      message: `确定要永久删除 ${ids.length} 个内容吗？此操作不可恢复！`
+      message: `确定永久删除 ${ids.length} 个内容吗？此操作不可恢复！`
     })
     
     let success = false
@@ -466,7 +466,7 @@ watch(activeTab, () => {
   padding: 12px 14px;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 
@@ -514,7 +514,7 @@ watch(activeTab, () => {
 .media-item {
   position: relative;
   background: var(--surface-2);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border-soft);
   box-shadow: var(--shadow-xs);

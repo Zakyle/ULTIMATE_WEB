@@ -820,7 +820,7 @@ def build_mobile_html(info: dict) -> str:
     notes = []
     if not info["password_on"]:
         notes.append('<div class="note warn"><b>未设置访问密码：</b>同一网络里的任何设备都能打开你的库。'
-                     '建议在网页「系统配置」里设置「项目密码」。</div>')
+                     '建议在网页「系统设置」里设置「项目密码」。</div>')
     if info["https"]:
         notes.append('<div class="note"><b>首次打开会提示「连接不是私密连接」：</b>这是电脑自己生成的证书，'
                      'iPhone 点「显示详细信息 → 访问此网站」，安卓 Chrome 点「高级 → 继续前往」即可。</div>')

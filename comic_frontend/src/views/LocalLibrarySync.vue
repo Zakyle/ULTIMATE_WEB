@@ -1,6 +1,6 @@
 <template>
   <div class="local-sync-page" :class="{ 'desktop-page-shell': !embedded, embedded }">
-    <van-nav-bar v-if="!embedded" title="本地文件夹同步" left-arrow @click-left="$router.back()">
+    <van-nav-bar v-if="!embedded" title="本地文件夹同步" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
         <van-button
           size="small"
@@ -456,7 +456,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .local-sync-page.embedded .sync-shell {
-  padding: 16px 0 0;
+  padding: 16px 12px 0;
 }
 
 .sync-shell {
@@ -470,7 +470,7 @@ onBeforeUnmount(() => {
 .sync-card {
   padding: 18px 20px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   box-shadow: var(--shadow-sm, none);
 }
@@ -559,7 +559,7 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2, var(--surface-1));
   color: var(--text-primary);
   font: inherit;
@@ -587,6 +587,10 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
 }
 
+.section-header > .van-button {
+  flex-shrink: 0;
+}
+
 .section-header h3 {
   margin: 0 0 4px;
   font-size: 16px;
@@ -597,8 +601,8 @@ onBeforeUnmount(() => {
   margin-left: 6px;
   min-width: 18px;
   padding: 0 5px;
-  border-radius: 999px;
-  background: #ee0a24;
+  border-radius: var(--radius-full);
+  background: var(--danger-500);
   color: #fff;
   font-size: 11px;
   line-height: 18px;
@@ -615,7 +619,7 @@ onBeforeUnmount(() => {
   flex: 1;
   padding: 6px 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-2, var(--surface-1));
 }
 
@@ -640,7 +644,7 @@ onBeforeUnmount(() => {
   gap: 16px;
   padding: 12px 14px;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-2, var(--surface-1));
 }
 
@@ -672,14 +676,14 @@ onBeforeUnmount(() => {
 .folder-badge {
   flex-shrink: 0;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   font-size: 11px;
   font-weight: 600;
 }
 
 .folder-badge.danger {
-  background: rgba(238, 10, 36, 0.1);
-  color: #e0383e;
+  background: rgba(229, 72, 77, 0.1);
+  color: var(--danger-500);
 }
 
 .folder-status {
@@ -691,11 +695,11 @@ onBeforeUnmount(() => {
 }
 
 .status-ok {
-  color: var(--success, #07c160);
+  color: var(--success, var(--success-500));
 }
 
 .status-error {
-  color: #e0383e;
+  color: var(--danger-500);
 }
 
 .folder-actions {
@@ -710,7 +714,7 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
@@ -721,11 +725,15 @@ onBeforeUnmount(() => {
 }
 
 .icon-btn:hover {
-  background: rgba(238, 10, 36, 0.08);
-  color: #e0383e;
+  background: rgba(229, 72, 77, 0.08);
+  color: var(--danger-500);
 }
 
 @media (max-width: 720px) {
+  .settings-controls {
+    flex: 1 1 100%;
+  }
+
   .folder-item,
   .add-row {
     flex-direction: column;

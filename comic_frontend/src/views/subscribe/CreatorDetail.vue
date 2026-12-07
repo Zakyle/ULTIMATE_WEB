@@ -115,7 +115,8 @@
 </template>
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useOwnRoute } from '@/composables/useKeptPage'
+import {  useRouter } from 'vue-router'
 import { useModeStore, useImportTaskStore, useConfigStore } from '@/stores'
 import { actorApi, authorApi } from '@/api'
 import AppPagination from '@/components/common/AppPagination.vue'
@@ -133,7 +134,7 @@ import {
   toggleSelectAll,
 } from '@/utils'
 
-const route = useRoute()
+const route = useOwnRoute()
 const router = useRouter()
 const modeStore = useModeStore()
 const importTaskStore = useImportTaskStore()
@@ -438,7 +439,7 @@ async function toggleSubscribe() {
         showToast(res?.msg || '订阅失败')
         return
       }
-      showToast('订阅成功')
+      showToast('已订阅')
     }
     await resolveSubscription()
   } catch (e) {
@@ -501,7 +502,7 @@ onMounted(async () => {
 .presence-badge {
   padding: 2px 8px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -512,11 +513,11 @@ onMounted(async () => {
 }
 
 .presence-badge--local {
-  background: #16a34a;
+  background: var(--success-500);
 }
 
 .presence-badge--preview {
-  background: #2563eb;
+  background: var(--brand-600);
 }
 
 .presence-badge:hover,
@@ -541,7 +542,7 @@ onMounted(async () => {
   gap: 20px;
   border-bottom: 1px solid var(--border-soft);
   background: var(--surface-2);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   margin: 10px 10px 0;
 }
 
@@ -606,7 +607,7 @@ onMounted(async () => {
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
   padding: 12px 20px;
-  border-radius: 24px;
+  border-radius: var(--radius-xl);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -636,7 +637,7 @@ onMounted(async () => {
 .remote-result-card {
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   box-shadow: 0 10px 22px rgba(2, 8, 18, 0.34);
   cursor: pointer;
@@ -676,7 +677,7 @@ onMounted(async () => {
   border: 1px solid var(--border-soft);
   padding: 2px 8px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
 }
 

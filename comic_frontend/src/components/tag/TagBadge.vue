@@ -119,19 +119,19 @@ function handleClose() {
 .size-small {
   padding: 2px 8px;
   font-size: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 
 .size-medium {
   padding: 4px 12px;
   font-size: 13px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
 }
 
 .size-large {
   padding: 6px 16px;
   font-size: 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
 }
 
 /* 类型 */
@@ -141,15 +141,15 @@ function handleClose() {
 }
 
 .type-primary {
-  background: rgba(7, 193, 96, 0.1);
-  color: #07c160;
-  border-color: rgba(7, 193, 96, 0.3);
+  background: rgba(18, 163, 116, 0.1);
+  color: var(--success-500);
+  border-color: rgba(18, 163, 116, 0.3);
 }
 
 .type-success {
-  background: rgba(7, 193, 96, 0.1);
-  color: #07c160;
-  border-color: rgba(7, 193, 96, 0.3);
+  background: rgba(18, 163, 116, 0.1);
+  color: var(--success-500);
+  border-color: rgba(18, 163, 116, 0.3);
 }
 
 .type-warning {
@@ -176,9 +176,9 @@ function handleClose() {
 
 /* 选中状态 */
 .tag-selected {
-  background: #07c160 !important;
+  background: var(--success-500) !important;
   color: #fff !important;
-  border-color: #07c160 !important;
+  border-color: var(--success-500) !important;
 }
 
 /* 数量 */
@@ -190,7 +190,7 @@ function handleClose() {
   height: 18px;
   padding: 0 5px;
   background: rgba(0, 0, 0, 0.1);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 600;
 }

@@ -2,6 +2,7 @@
   <div class="import-tasks-page desktop-page-shell">
     <van-nav-bar
       title="任务中心"
+      left-text="返回"
       left-arrow
       @click-left="$router.back()"
     />
@@ -11,7 +12,7 @@
         <div class="hero-copy">
           <div class="hero-title">后台任务</div>
           <div class="hero-subtitle">
-            导入、本地补全、缩略图生成与下载任务都会在这里持续更新进度。
+            导入、补全、识图、缩略图和下载任务都会在这里持续更新进度。
           </div>
         </div>
         <div class="hero-cards">
@@ -82,7 +83,7 @@
 
             <div class="progress-section">
               <div class="progress-header">
-                <span class="progress-text">{{ task.message || '等待处理...' }}</span>
+                <span class="progress-text">{{ task.message || '等待处理…' }}</span>
                 <span class="progress-percent">{{ task.progress }}%</span>
               </div>
               <van-progress
@@ -116,6 +117,8 @@
       <div v-else class="section empty-active">
         <van-empty description="当前没有进行中的任务" />
       </div>
+
+      <VisionTasks />
 
       <div class="section completed-section">
         <div class="section-header">
@@ -197,6 +200,7 @@ import { showConfirmDialog } from 'vant'
 import { useAuthStore, useDownloadTaskStore, useImportTaskStore } from '@/stores'
 import DownloadTaskCard from '@/components/download/DownloadTaskCard.vue'
 import DownloadComposer from '@/components/download/DownloadComposer.vue'
+import VisionTasks from '@/components/tasks/VisionTasks.vue'
 
 const taskStore = useImportTaskStore()
 const authStore = useAuthStore()
@@ -255,7 +259,7 @@ function getTaskTypeText(task) {
     migrate_to_local: contentType === 'video' ? '迁移到本地视频库' : '迁移到本地漫画库',
     comic_local_metadata_refresh: '本地漫画补全',
     video_local_metadata_refresh: '本地视频补全',
-    video_local_thumbnail_generate: '本地视频缩略图',
+    video_local_thumbnail_generate: '视频预览图',
   }
   return typeMap[importType] || '后台任务'
 }
@@ -330,8 +334,8 @@ function formatTime(timeStr) {
 
 async function handleCancel(taskId) {
   showConfirmDialog({
-    title: '确认取消',
-    message: '确定要取消这个后台任务吗？',
+    title: '取消任务',
+    message: '确定取消这个后台任务吗？',
   }).then(async () => {
     await taskStore.cancelTask(taskId)
   }).catch(() => {})
@@ -340,7 +344,7 @@ async function handleCancel(taskId) {
 async function handleClear() {
   showConfirmDialog({
     title: '清理任务',
-    message: '确定要清理已完成的任务吗？将保留最近 10 个任务。',
+    message: '确定清理已完成的任务吗？将保留最近 10 个任务。',
   }).then(async () => {
     await taskStore.clearCompletedTasks(10)
   }).catch(() => {})
@@ -382,7 +386,7 @@ onUnmounted(() => {
   gap: 16px;
   margin-bottom: 18px;
   padding: 18px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(135deg, rgba(14, 25, 45, 0.94), rgba(25, 50, 95, 0.88));
   border: 1px solid rgba(120, 161, 255, 0.18);
   box-shadow: 0 20px 40px rgba(9, 18, 33, 0.22);
@@ -420,7 +424,7 @@ onUnmounted(() => {
   gap: 2px;
   min-width: 0;
   padding: 0 6px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: #f3f7ff;
@@ -526,7 +530,7 @@ onUnmounted(() => {
 
 .task-card {
   padding: 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
   box-shadow: 0 10px 22px rgba(12, 22, 37, 0.1);
@@ -537,11 +541,11 @@ onUnmounted(() => {
 }
 
 .task-card.completed {
-  border-color: rgba(7, 193, 96, 0.2);
+  border-color: rgba(18, 163, 116, 0.2);
 }
 
 .task-card.failed {
-  border-color: rgba(238, 10, 36, 0.18);
+  border-color: rgba(229, 72, 77, 0.18);
 }
 
 .task-card.cancelled {
@@ -626,15 +630,15 @@ onUnmounted(() => {
   gap: 8px;
   margin-top: 14px;
   padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(7, 193, 96, 0.1);
-  color: #07c160;
+  border-radius: var(--radius-md);
+  background: rgba(18, 163, 116, 0.1);
+  color: var(--success-500);
   font-size: 13px;
 }
 
 .result-info.danger {
-  background: rgba(238, 10, 36, 0.1);
-  color: #ee0a24;
+  background: rgba(229, 72, 77, 0.1);
+  color: var(--danger-500);
 }
 
 .error-message {
@@ -643,9 +647,9 @@ onUnmounted(() => {
   gap: 8px;
   margin-top: 10px;
   padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(238, 10, 36, 0.1);
-  color: #ee0a24;
+  border-radius: var(--radius-md);
+  background: rgba(229, 72, 77, 0.1);
+  color: var(--danger-500);
   font-size: 13px;
 }
 
@@ -661,7 +665,7 @@ onUnmounted(() => {
   gap: 6px;
   margin: 0 12px;
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
   font-size: 12px;
@@ -695,11 +699,11 @@ onUnmounted(() => {
   }
 
   .hero-mini-value.speed {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .hero-mini-label {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .task-header,

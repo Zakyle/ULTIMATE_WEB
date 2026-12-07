@@ -41,11 +41,6 @@ class CacheManager:
     
     def clear(self):
         self._cache.clear()
-    
-    @staticmethod
-    def generate_key(*args) -> str:
-        key_str = '|'.join(str(arg) for arg in args)
-        return hashlib.md5(key_str.encode()).hexdigest()
 
     def _build_persistent_filepath(self, key: str, category: str = 'default') -> str:
         raw_key = str(key or "")

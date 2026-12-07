@@ -77,30 +77,11 @@ export const authorApi = {
   },
 
   /**
-   * 批量获取作品详情
-   * @param {string[]} ids - 作品ID列表
-   * @returns {Promise}
-   */
-  getWorksBatchDetail: (ids) => {
-    return request.post('/v1/author/works/batch-detail', { ids })
-  },
-
-  /**
    * 清理作者封面缓存
    * @returns {Promise}
    */
   clearCoverCache: () => {
     return request.delete('/v1/author/cover-cache/clear')
-  },
-
-  /**
-   * 清理作者作品数据缓存
-   * @param {string} authorName - 作者名称（可选，不传则清理所有）
-   * @returns {Promise}
-   */
-  clearWorksCache: (authorName = null) => {
-    const params = authorName ? { author_name: authorName } : {}
-    return request.delete('/v1/author/works-cache/clear', { params })
   },
 
   /**

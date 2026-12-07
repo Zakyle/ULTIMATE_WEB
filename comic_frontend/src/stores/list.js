@@ -19,8 +19,6 @@ export const useListStore = defineStore('list', () => {
     lists.value.filter(l => l.id !== FAVORITES_COMIC_LIST_ID && l.id !== FAVORITES_VIDEO_LIST_ID)
   )
   
-  const totalLists = computed(() => lists.value.length)
-  
   async function fetchLists(contentType = null) {
     loading.value = true
     try {
@@ -59,7 +57,7 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.create(name, desc, contentType)
       if (res.code === 200) {
-        showSuccessToast('创建成功')
+        showSuccessToast('已创建')
         await fetchLists(contentType)
         return res.data
       } else {
@@ -76,7 +74,7 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.update(listId, name, desc)
       if (res.code === 200) {
-        showSuccessToast('更新成功')
+        showSuccessToast('已保存')
         await fetchLists(contentType)
         return true
       } else {
@@ -93,7 +91,7 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.delete(listId)
       if (res.code === 200) {
-        showSuccessToast('删除成功')
+        showSuccessToast('已删除')
         await fetchLists(contentType)
         return true
       } else {
@@ -212,17 +210,11 @@ export const useListStore = defineStore('list', () => {
     return video?.list_ids?.includes(FAVORITES_VIDEO_LIST_ID) || false
   }
 
-  function clearCurrentList() {
-    currentList.value = null
-  }
-
   return {
     lists,
-    currentList,
     loading,
     favoritesList,
     customLists,
-    totalLists,
     fetchLists,
     fetchListDetail,
     createList,
@@ -235,7 +227,6 @@ export const useListStore = defineStore('list', () => {
     removeVideos,
     toggleFavoriteVideo,
     isFavorited,
-    isFavoritedVideo,
-    clearCurrentList
+    isFavoritedVideo
   }
 })

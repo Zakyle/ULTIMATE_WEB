@@ -1422,7 +1422,7 @@ def get_local_video_storyboard(video_id):
 
 @video_bp.route('/local-media-info/<video_id>', methods=['GET'])
 def get_local_video_media_info(video_id):
-    """播放器的「视频信息」：编码 / 分辨率 / 帧率 / 码率 / 音轨，以及同目录的外挂字幕。"""
+    """播放器的「视频信息」：编码 / 分辨率 / 帧率 / 码率 / 音轨，以及内嵌字幕和同目录的外挂字幕。"""
     try:
         from application.video_media_info_service import video_media_info_service
 
@@ -1437,6 +1437,11 @@ def get_local_video_media_info(video_id):
             {"index": sub["index"], "label": sub["label"], "name": sub["name"], "format": sub["format"],
              "url": f"{base}/{sub['index']}.vtt{query}"}
             for sub in video_media_info_service.find_subtitles(resolved)
+        ]
+        embedded = f"/api/v1/video/local-embedded-subtitle/{quote(str(video_id), safe='')}"
+        info["subtitles"] = [
+            {**sub, "url": f"{embedded}/{sub['index']}.vtt{query}" if sub.get("text") else ""}
+            for sub in info.get("subtitles") or []
         ]
         return success_response(info)
     except Exception as e:
@@ -1462,6 +1467,27 @@ def get_local_video_subtitle(video_id, index):
         return resp
     except Exception as e:
         error_logger.error(f"读取字幕失败: {e}")
+        return make_response("Internal Server Error", 500)
+
+
+@video_bp.route('/local-embedded-subtitle/<video_id>/<int:stream_index>.vtt', methods=['GET'])
+def get_local_video_embedded_subtitle(video_id, stream_index):
+    """视频里的字幕轨。还在提取时返回 202 和已经提取出来的部分，前端稍后再取。"""
+    try:
+        from application.video_media_info_service import video_media_info_service
+
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        if not resolved or not os.path.isfile(resolved):
+            return make_response("Not Found", 404)
+        result = video_media_info_service.embedded_vtt(resolved, stream_index)
+        status = {"ready": 200, "pending": 202, "missing": 404}.get(result["status"], 500)
+        resp = make_response(result["vtt"], status)
+        resp.headers["Content-Type"] = "text/vtt; charset=utf-8"
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+    except Exception as e:
+        error_logger.error(f"提取内嵌字幕失败: {e}")
         return make_response("Internal Server Error", 500)
 
 
@@ -1708,26 +1734,6 @@ def _platform_allows_preview_video_download(platform: str = "", video_id: str = 
         ("assets", "preview_video", "download_enabled"),
         default=True,
     )
-
-
-def get_all_video_adapters(*args, **kwargs):
-    """获取所有视频平台适配器"""
-    adapters = {}
-    for manifest in get_protocol_gateway().list_manifests(media_type="video", capability="catalog.search"):
-        identity = dict(getattr(manifest, "identity", {}) or {})
-        platform = str(
-            identity.get("platform_label")
-            or getattr(manifest, "config_key", "")
-            or getattr(manifest, "plugin_id", "")
-            or ""
-        ).strip().lower()
-        if not platform:
-            continue
-        try:
-            adapters[platform] = get_video_adapter(platform, *args, **kwargs)
-        except Exception as e:
-            error_logger.error(f"获取视频平台适配器 {platform} 失败: {e}")
-    return adapters
 
 
 def to_proxy_image_url(
@@ -2685,10 +2691,6 @@ def _schedule_preview_video_local_cache(video_data: dict, source: str = "local")
         allow_cover=False,
         allow_preview_video=True,
     )
-
-
-def _resolve_video_manifest_or_error(platform_name: str, capability: str | None = None):
-    return runtime_resolve_video_manifest_or_error(platform_name, capability=capability)
 
 
 def _execute_video_plugin_capability(platform_name: str, capability: str, params: dict | None = None):

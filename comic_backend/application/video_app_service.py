@@ -812,7 +812,9 @@ class VideoAppService(BaseContentAppService):
         has_local_source = self._has_video_source_file(video)
         show_generate_action = (not mobile_core_runtime) and has_local_source
         can_generate = bool(runtime_capability.get("supported")) and has_local_source
-        can_select_cover = (generated_count > 0) and not mobile_core_runtime
+        has_site_cover = bool(str(getattr(video, "cover_path", "") or "").strip())
+        has_local_cover = bool(str(getattr(video, "cover_path_local", "") or "").strip())
+        can_select_cover = (generated_count > 0 or (has_site_cover and has_local_cover)) and not mobile_core_runtime
 
         reason = ""
         if not runtime_capability.get("supported"):
@@ -867,11 +869,49 @@ class VideoAppService(BaseContentAppService):
         os.replace(cover_tmp_path, cover_abs_path)
         return cover_abs_path, cover_relative_path
 
+    # 选封面时传这个序号表示用回站点（JavDB）封面
+    SITE_COVER_INDEX = -1
+
     @staticmethod
     def _build_local_cover_asset_version() -> str:
         return str(int(time.time() * 1000))
 
-    def generate_local_video_thumbnails(self, video_id: str) -> ServiceResult:
+    @staticmethod
+    def _remote_thumbnail_urls(video: Any) -> List[str]:
+        """站点（JavDB 等）给的预览图地址。"""
+        urls = [str(item or "").strip() for item in list(getattr(video, "thumbnail_images", []) or [])]
+        return [url for url in urls if url and not url.startswith("/media/")]
+
+    @classmethod
+    def _is_auto_frame_cover(cls, video: Any) -> bool:
+        """封面是生成截图时自动挑的那一张（不是用户自己选的）。"""
+        return bool(str(getattr(video, "cover_path_local", "") or "").strip()) and int(
+            getattr(video, "local_cover_thumbnail_index", -1)
+        ) == cls.LOCAL_THUMBNAIL_TARGET_COUNT // 2
+
+    @staticmethod
+    def _clear_local_cover(video: Any) -> None:
+        video.cover_path_local = ""
+        video.local_cover_thumbnail_index = -1
+
+    def _use_remote_preview_images(self, video: Any, fetch_remote: bool) -> bool:
+        """站点有预览图就下载使用，返回是否成功。还没有记录时（fetch_remote）按番号去查一次。"""
+        remote = self._remote_thumbnail_urls(video)
+        code = str(getattr(video, "code", "") or "").strip()
+        if not remote and fetch_remote and code and not self._is_abnormal_code(code):
+            detail = self._fetch_remote_detail_for_code(code)
+            remote = [str(item or "").strip() for item in list((detail or {}).get("thumbnail_images") or [])]
+            remote = [url for url in remote if url and not url.startswith("/media/")]
+            if remote:
+                fresh = self._video_repo.get_by_id(video.id) or video
+                fresh.thumbnail_images = remote
+                self._video_repo.save(fresh)
+        if not remote:
+            return False
+        return self._cache_thumbnail_images(video.id, remote, "local")
+
+    def generate_local_video_thumbnails(self, video_id: str, fetch_remote: bool = True) -> ServiceResult:
+        """更新预览图：站点（JavDB）有就用站点的，没有才从视频里截图。"""
         try:
             normalized_video_id = str(video_id or "").strip()
             if not normalized_video_id:
@@ -880,6 +920,12 @@ class VideoAppService(BaseContentAppService):
             video = self._video_repo.get_by_id(normalized_video_id)
             if not video:
                 return ServiceResult.error("视频不存在")
+
+            if self._use_remote_preview_images(video, fetch_remote):
+                detail_result = self.get_video_detail(normalized_video_id)
+                if not detail_result.success:
+                    return detail_result
+                return ServiceResult.ok(detail_result.data, "已使用 JavDB 预览图")
 
             capability = self._build_local_thumbnail_capability(video)
             if not bool(capability.get("can_generate")):
@@ -930,15 +976,20 @@ class VideoAppService(BaseContentAppService):
                 if not default_cover_abs or not os.path.isfile(default_cover_abs):
                     return ServiceResult.error("生成的缩略图文件不可用")
 
-                _cover_abs, cover_relative_path = self._copy_thumbnail_file_to_cover(
-                    normalized_video_id,
-                    default_cover_abs,
-                )
-
+                # 截图耗时较长，期间记录可能被改过，取最新的再写
+                video = self._video_repo.get_by_id(normalized_video_id) or video
                 video.thumbnail_images_local = thumbnail_urls
-                video.cover_path_local = cover_relative_path
-                video.local_cover_thumbnail_index = default_cover_index
-                video.local_cover_asset_version = self._build_local_cover_asset_version()
+                if str(video.cover_path or "").strip():
+                    # 已有站点封面：截图只当预览图，不换封面
+                    video.local_cover_thumbnail_index = -1
+                else:
+                    _cover_abs, cover_relative_path = self._copy_thumbnail_file_to_cover(
+                        normalized_video_id,
+                        default_cover_abs,
+                    )
+                    video.cover_path_local = cover_relative_path
+                    video.local_cover_thumbnail_index = default_cover_index
+                    video.local_cover_asset_version = self._build_local_cover_asset_version()
 
                 if not self._video_repo.save(video):
                     return ServiceResult.error("回写缩略图信息失败")
@@ -946,7 +997,7 @@ class VideoAppService(BaseContentAppService):
                 detail_result = self.get_video_detail(normalized_video_id)
                 if not detail_result.success:
                     return detail_result
-                return ServiceResult.ok(detail_result.data, "缩略图生成成功")
+                return ServiceResult.ok(detail_result.data, "已从视频截图生成预览图")
             finally:
                 shutil.rmtree(temp_root, ignore_errors=True)
         except Exception as e:
@@ -962,6 +1013,18 @@ class VideoAppService(BaseContentAppService):
             video = self._video_repo.get_by_id(normalized_video_id)
             if not video:
                 return ServiceResult.error("视频不存在")
+
+            if thumbnail_index == self.SITE_COVER_INDEX:
+                if not str(video.cover_path or "").strip():
+                    return ServiceResult.error("这个视频没有 JavDB 封面")
+                self._clear_local_cover(video)
+                video.local_cover_asset_version = self._build_local_cover_asset_version()
+                if not self._video_repo.save(video):
+                    return ServiceResult.error("回写封面失败")
+                detail_result = self.get_video_detail(normalized_video_id)
+                if not detail_result.success:
+                    return detail_result
+                return ServiceResult.ok(detail_result.data, "已恢复 JavDB 封面")
 
             thumbnails = [
                 str(item or "").strip()
@@ -1143,6 +1206,9 @@ class VideoAppService(BaseContentAppService):
                 except Exception as e:
                     error_logger.error(f"删除视频封面失败: {e}")
         
+        # 旧数据里同一演员的作品可能共用目录，别的作品还在用的不能删
+        protected = self._asset_roots_used_by_others(video.id)
+
         candidate_dirs = []
         resolved_local_dir = self._resolve_video_local_asset_dir(video)
         if resolved_local_dir:
@@ -1154,6 +1220,9 @@ class VideoAppService(BaseContentAppService):
         for video_dir in candidate_dirs:
             if not os.path.exists(video_dir):
                 continue
+            if os.path.normcase(os.path.abspath(video_dir)) in protected:
+                app_logger.info(f"目录仍被其它作品使用，保留: {video_dir}")
+                continue
             try:
                 from core.recycle_bin import remove_path
 
@@ -1162,15 +1231,48 @@ class VideoAppService(BaseContentAppService):
             except Exception as e:
                 error_logger.error(f"删除视频目录失败: {e}")
 
-        self._remove_video_asset_file(getattr(video, "cover_path", ""))
-        self._remove_video_asset_file(getattr(video, "preview_video", ""))
-        for thumb_url in getattr(video, "thumbnail_images", []) or []:
-            self._remove_video_asset_file(thumb_url)
-        self._remove_video_asset_file(getattr(video, "cover_path_local", ""))
-        self._remove_video_asset_file(getattr(video, "preview_video_local", ""))
-        self._remove_video_asset_file(getattr(video, "local_video_path", ""))
-        for thumb_url in getattr(video, "thumbnail_images_local", []) or []:
-            self._remove_video_asset_file(thumb_url)
+        for url in [
+            getattr(video, "cover_path", ""),
+            getattr(video, "preview_video", ""),
+            *list(getattr(video, "thumbnail_images", []) or []),
+            getattr(video, "cover_path_local", ""),
+            getattr(video, "preview_video_local", ""),
+            getattr(video, "local_video_path", ""),
+            *list(getattr(video, "thumbnail_images_local", []) or []),
+        ]:
+            abs_path = self._media_url_to_abs_path(url)
+            root = self._extract_local_asset_root(abs_path) if abs_path else ""
+            if root and os.path.normcase(root) in protected:
+                continue
+            self._remove_video_asset_file(url)
+
+    def _video_asset_root_names(self, video: Any) -> set:
+        """视频的图片 / 预告片 / 本地文件落在素材库里的哪些目录（规范化后的绝对路径）。"""
+        paths = [
+            self._media_url_to_abs_path(url)
+            for url in [
+                getattr(video, "cover_path_local", ""),
+                getattr(video, "preview_video_local", ""),
+                getattr(video, "local_video_path", ""),
+                *list(getattr(video, "thumbnail_images_local", []) or []),
+            ]
+        ]
+        paths.append(str(getattr(video, "local_source_path", "") or "").strip())
+        stored = str(getattr(video, "storage_path_relative", "") or "").strip()
+        if stored:
+            paths.append(resolve_data_relative_path(stored))
+        display = getattr(video, "display", {}) or {}
+        for episode in (display.get("local_episodes") if isinstance(display, dict) else None) or []:
+            paths.append(self._extract_local_episode_path(video, episode) or "")
+        roots = {self._extract_local_asset_root(path) for path in paths if path}
+        return {os.path.normcase(root) for root in roots if root}
+
+    def _asset_roots_used_by_others(self, video_id: str) -> set:
+        used: set = set()
+        for other in self._video_repo.get_all():
+            if str(getattr(other, "id", "")) != str(video_id):
+                used |= self._video_asset_root_names(other)
+        return used
     
     def delete_recommendation_assets(
         self,
@@ -2457,6 +2559,106 @@ class VideoAppService(BaseContentAppService):
             app_logger.info(f"repaired {fixed} local video titles polluted by login/error pages")
         return fixed
 
+    def repair_shared_video_assets(self) -> int:
+        """修复以前按「所在文件夹名」存图造成的串图，可重复执行，修好后不会再动。
+
+        - 有站点预览图的：丢掉旧目录里的，重新下载站点的
+        - 没有站点预览图、但目录和别的作品共用的：重新截图
+        - 共用目录里的预告片分不清是谁的，清掉，打开详情页时重新取
+        旧目录里的文件不删。
+        """
+        videos = [v for v in self._video_repo.get_all() if isinstance(v, Video)]
+        roots = {v.id: self._video_media_roots(v) for v in videos}
+        counts: Dict[str, int] = {}
+        for names in roots.values():
+            for name in names:
+                counts[name] = counts.get(name, 0) + 1
+        cover_counts: Dict[str, int] = {}
+        for v in videos:
+            url = str(v.cover_path_local or "").strip()
+            if url:
+                cover_counts[url] = cover_counts.get(url, 0) + 1
+
+        fixed: List[str] = []
+        for item in videos:
+            if not self._is_local_video_id(item.id) or not roots[item.id]:
+                continue
+            # 前面几部可能已经花了一阵子下载，取最新记录
+            video = self._video_repo.get_by_id(item.id)
+            if not isinstance(video, Video):
+                continue
+            own_root = os.path.normcase(
+                os.path.abspath(
+                    os.path.join(self._build_preview_asset_root(video.id, "local")[0], self._sanitize_video_asset_id(video.id))
+                )
+            )
+
+            def foreign(url: str) -> str:
+                abs_path = self._media_url_to_abs_path(url)
+                root = os.path.normcase(self._extract_local_asset_root(abs_path) or "") if abs_path else ""
+                return root if root and root != own_root else ""
+
+            remote = self._remote_thumbnail_urls(video)
+            dirty = False
+
+            thumb_roots = {foreign(url) for url in (video.thumbnail_images_local or [])} - {""}
+            if thumb_roots and (remote or any(counts.get(root, 0) > 1 for root in thumb_roots)):
+                video.thumbnail_images_local = []
+                dirty = True
+
+            cover_root = foreign(video.cover_path_local)
+            if cover_root:
+                has_site_cover = bool(str(video.cover_path or "").strip())
+                mixed = cover_counts.get(str(video.cover_path_local).strip(), 0) > 1
+                if mixed or (has_site_cover and self._is_auto_frame_cover(video)):
+                    self._clear_local_cover(video)
+                    dirty = True
+                elif counts.get(cover_root, 0) > 1:
+                    # 用户自己选的封面：挪到自己的目录，免得再被别的作品覆盖
+                    source = self._media_url_to_abs_path(video.cover_path_local)
+                    if source and os.path.isfile(source):
+                        _abs, video.cover_path_local = self._copy_thumbnail_file_to_cover(video.id, source)
+                        video.local_cover_asset_version = self._build_local_cover_asset_version()
+                        dirty = True
+            if dirty:
+                # 预览图换了一批，原来的序号不再对应
+                video.local_cover_thumbnail_index = -1
+
+            preview_root = foreign(video.preview_video_local)
+            if preview_root and counts.get(preview_root, 0) > 1:
+                video.preview_video_local = ""
+                dirty = True
+
+            if not dirty or not self._video_repo.save(video):
+                continue
+            fixed.append(video.id)
+            if remote and not video.thumbnail_images_local:
+                self._cache_thumbnail_images(video.id, remote, "local")
+
+        for video_id in fixed:
+            video = self._video_repo.get_by_id(video_id)
+            if video and not bool(video.is_deleted) and (
+                not self._video_has_cover(video) or not self._video_has_preview_images(video)
+            ):
+                self.generate_local_video_thumbnails(video_id, fetch_remote=False)
+        if fixed:
+            app_logger.info(f"repaired preview images of {len(fixed)} videos that shared an asset folder")
+        return len(fixed)
+
+    def _video_media_roots(self, video: Any) -> set:
+        """视频的封面 / 预览图 / 预告片所在目录。"""
+        roots = set()
+        for url in [
+            getattr(video, "cover_path_local", ""),
+            getattr(video, "preview_video_local", ""),
+            *list(getattr(video, "thumbnail_images_local", []) or []),
+        ]:
+            abs_path = self._media_url_to_abs_path(url)
+            root = self._extract_local_asset_root(abs_path) if abs_path else ""
+            if root:
+                roots.add(os.path.normcase(root))
+        return roots
+
     def repair_video_creator_actor_duplicates(self) -> int:
         """以前视频的 creator 直接取第一位演员；现在 creator 表示片商，清掉这些和演员重复的旧值（本地库 + 预览库）。"""
         fixed = 0
@@ -2515,12 +2717,23 @@ class VideoAppService(BaseContentAppService):
             or str(getattr(video, "cover_path_local", "") or "").strip()
         )
 
+    @staticmethod
+    def _video_has_preview_images(video: Video) -> bool:
+        return any(
+            str(url or "").strip()
+            for url in [
+                *list(getattr(video, "thumbnail_images", []) or []),
+                *list(getattr(video, "thumbnail_images_local", []) or []),
+            ]
+        )
+
     def needs_post_import_processing(self, video: Video) -> bool:
         if not isinstance(video, Video) or bool(video.is_deleted) or not self._is_local_video_id(video.id):
             return False
         return (
             self._can_enrich_local_video(video)
             or not self._video_has_cover(video)
+            or not self._video_has_preview_images(video)
             or self._needs_maker_backfill(video)
         )
 
@@ -2577,10 +2790,11 @@ class VideoAppService(BaseContentAppService):
 
         if thumbnail:
             video = self._video_repo.get_by_id(video.id) or video
-            if not self._video_has_cover(video):
+            if not self._video_has_cover(video) or not self._video_has_preview_images(video):
                 capability = self._build_local_thumbnail_capability(video)
                 if bool(capability.get("can_generate")):
-                    generated = self.generate_local_video_thumbnails(video.id)
+                    # 上面刚按番号查过站点，没有才走到这里，不用再查一遍
+                    generated = self.generate_local_video_thumbnails(video.id, fetch_remote=False)
                     result["thumbnail"] = bool(generated.success)
                     if not generated.success:
                         result["message"] = str(generated.message or "")
@@ -3228,14 +3442,6 @@ class VideoAppService(BaseContentAppService):
             video.tag_ids = current_tag_ids
         return created_count, bound_count
 
-    @staticmethod
-    def _first_item_from_search_result(search_result: Dict[str, Any]) -> Dict[str, Any]:
-        videos = (search_result or {}).get("videos", [])
-        if not isinstance(videos, list) or not videos:
-            return {}
-        first = videos[0]
-        return first if isinstance(first, dict) else {}
-
     # 站点要求登录 / 风控拦截 / 出错时，插件可能把这类页面标题当成影片标题返回（例如 FC2 在 javdb 上需登录，标题变成「登入」）
     _JUNK_REMOTE_TITLE_PATTERN = re.compile(
         r"(?i)^(?:請|请)?(?:登入|登录|登錄|注册|註冊|会员登录|會員登入|sign\s*in|sign\s*up|log\s*in|login|"
@@ -3413,6 +3619,10 @@ class VideoAppService(BaseContentAppService):
         remote_cover = self._pick_first_non_empty(detail.get("cover_url"), detail.get("cover_path"))
         if remote_cover and remote_cover != str(video.cover_path or ""):
             video.cover_path = remote_cover
+            updated_fields += 1
+        if remote_cover and self._is_auto_frame_cover(video):
+            # 之前没有站点封面时自动截的那张，现在让位给站点封面
+            self._clear_local_cover(video)
             updated_fields += 1
 
         remote_preview = self._sanitize_preview_video_url(detail.get("preview_video", ""))
@@ -5240,13 +5450,9 @@ class VideoAppService(BaseContentAppService):
         source_dir, root_url, source_key = self._build_preview_asset_root(video_id, source)
 
         os.makedirs(source_dir, exist_ok=True)
-        if source_key == "local":
-            local_video = self._video_repo.get_by_id(str(video_id or "").strip())
-            asset_dir = self._resolve_video_local_asset_dir(local_video)
-            if not asset_dir:
-                asset_dir = os.path.join(source_dir, self._sanitize_video_asset_id(video_id))
-        else:
-            asset_dir = os.path.join(source_dir, self._sanitize_video_asset_id(video_id))
+        # 一律按视频 ID 分目录。不能用视频所在文件夹的名字：同一演员文件夹里的多部作品会共用一个目录，
+        # 封面、预览图、预告片互相覆盖。
+        asset_dir = os.path.join(source_dir, self._sanitize_video_asset_id(video_id))
         os.makedirs(asset_dir, exist_ok=True)
 
         relative_dir = self._to_media_url(asset_dir) or f"{root_url}/{self._sanitize_video_asset_id(video_id)}"
@@ -5640,16 +5846,6 @@ class VideoAppService(BaseContentAppService):
         video.cover_path = cover_path or ""
         return bool(repo.save(video))
 
-    def update_thumbnail_images(self, video_id: str, thumbnail_images: List[str], source: str = "local") -> bool:
-        source_key = self._normalize_preview_source(source)
-        repo = self._get_repo_by_source(source_key)
-        video = repo.get_by_id(video_id)
-        if not video:
-            return False
-
-        video.thumbnail_images = list(thumbnail_images or [])
-        return bool(repo.save(video))
-
     def update_preview_video_local(self, video_id: str, preview_video_local: str, source: str = "local") -> bool:
         source_key = self._normalize_preview_source(source)
         repo = self._get_repo_by_source(source_key)
@@ -5658,16 +5854,6 @@ class VideoAppService(BaseContentAppService):
             return False
 
         video.preview_video_local = preview_video_local or ""
-        return bool(repo.save(video))
-
-    def update_cover_path_local(self, video_id: str, cover_path_local: str, source: str = "local") -> bool:
-        source_key = self._normalize_preview_source(source)
-        repo = self._get_repo_by_source(source_key)
-        video = repo.get_by_id(video_id)
-        if not video:
-            return False
-
-        video.cover_path_local = cover_path_local or ""
         return bool(repo.save(video))
 
     def update_thumbnail_images_local(self, video_id: str, thumbnail_images_local: List[str], source: str = "local") -> bool:
@@ -5856,12 +6042,19 @@ class VideoAppService(BaseContentAppService):
         if not video_id or not original_images:
             return
 
+        thread = threading.Thread(
+            target=self._cache_thumbnail_images, args=(video_id, original_images, source_key), daemon=True
+        )
+        thread.start()
+
+    def _cache_thumbnail_images(self, video_id: str, original_images: List[str], source_key: str) -> bool:
+        """把预览图下载到本地并写回记录，返回是否至少有一张可用。"""
         task_key = f"thumbs:{source_key}:{video_id}"
         if not self._begin_asset_download(task_key):
             app_logger.info(f"缩略图缓存任务已在进行中: id={video_id}, source={source_key}")
-            return
+            return True
 
-        def download():
+        def download() -> bool:
             changed = False
             merged_images = list(original_images)
             expected_prefix = self._build_preview_asset_prefix(video_id, source_key)
@@ -5907,13 +6100,27 @@ class VideoAppService(BaseContentAppService):
                 should_update_local_field = changed or all_local
                 if should_update_local_field and self.update_thumbnail_images_local(video_id, merged_images, source=source_key):
                     app_logger.info(f"缩略图缓存成功: id={video_id}, source={source_key}")
+                    if any(not url.startswith("/media/") for url in original_images):
+                        self._reset_local_cover_index(video_id, source_key)
+                return should_update_local_field
             except Exception as e:
                 error_logger.error(f"缓存缩略图任务失败: id={video_id}, source={source_key}, error={e}")
+                return False
             finally:
                 self._end_asset_download(task_key)
 
-        thread = threading.Thread(target=download, daemon=True)
-        thread.start()
+        return download()
+
+    def _reset_local_cover_index(self, video_id: str, source_key: str) -> None:
+        """预览图换成站点的之后，原来「第几张截图是封面」的序号不再对应。"""
+        if source_key != "local":
+            return
+        video = self._video_repo.get_by_id(video_id)
+        if video and int(getattr(video, "local_cover_thumbnail_index", -1)) >= 0:
+            if str(video.cover_path or "").strip() and self._is_auto_frame_cover(video):
+                self._clear_local_cover(video)
+            video.local_cover_thumbnail_index = -1
+            self._video_repo.save(video)
 
     def _remove_preview_video_file(self, preview_video_url: str):
         """删除旧的本地预览资源：HLS 目录（.../hls/）或单个 preview.* 文件。
@@ -6032,7 +6239,7 @@ class VideoAppService(BaseContentAppService):
                 resolved_url,
                 headers=headers,
                 stream=False,
-                timeout=0,
+                timeout=30,
                 allow_redirects=True,
             )
             if response.status_code != 200:
@@ -6045,6 +6252,10 @@ class VideoAppService(BaseContentAppService):
                 return None
 
             return response.content
+        except requests.RequestException as e:
+            # 单张失败不影响其余图片
+            app_logger.warning(f"下载图片失败: url={resolved_url}, error={e}")
+            return None
         finally:
             if response is not None:
                 try:

@@ -6,7 +6,6 @@ export const useModeStore = defineStore('mode', () => {
   const currentMode = ref(getItem('app_mode', 'comic'))
   const mediaViewMode = ref(getItem('media_view_mode', 'large'))
   
-  const isComicMode = computed(() => currentMode.value === 'comic')
   const isVideoMode = computed(() => currentMode.value === 'video')
   
   function setMode(mode) {
@@ -30,7 +29,6 @@ export const useModeStore = defineStore('mode', () => {
   return {
     currentMode,
     mediaViewMode,
-    isComicMode,
     isVideoMode,
     setMode,
     toggleMode,

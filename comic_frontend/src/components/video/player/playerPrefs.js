@@ -4,6 +4,55 @@ export const PLAYER_PREFS_EVENT = 'ulw-player-prefs'
 
 const opt = (value, label) => ({ value, label })
 
+// 字幕设置：播放器的「字幕设置」面板和系统设置页共用
+export const SUBTITLE_DEFAULTS = Object.freeze({
+  subAuto: true,
+  subLang: 'zh',
+  subScale: 100,
+  subPos: 7,
+  subColor: '#ffffff',
+  subEdge: 'shadow',
+  subBg: 35,
+  subFont: 'default',
+  subBold: false
+})
+
+export const SUBTITLE_ITEMS = [
+  { key: 'subScale', label: '字号', type: 'range', min: 50, max: 220, step: 5, unit: '%' },
+  { key: 'subPos', label: '离底部距离', type: 'range', min: 0, max: 85, step: 1, unit: '%' },
+  {
+    key: 'subColor',
+    label: '文字颜色',
+    type: 'select',
+    color: true,
+    options: [opt('#ffffff', '白'), opt('#ffe14d', '黄'), opt('#5ee6ff', '青'), opt('#7dff8a', '绿'), opt('#ffa6d5', '粉')]
+  },
+  { key: 'subEdge', label: '描边', type: 'select', options: [opt('none', '无'), opt('shadow', '阴影'), opt('thin', '细描边'), opt('thick', '粗描边')] },
+  { key: 'subBg', label: '背景不透明度', type: 'range', min: 0, max: 100, step: 5, unit: '%' },
+  { key: 'subFont', label: '字体', type: 'select', options: [opt('default', '默认'), opt('serif', '宋体'), opt('kai', '楷体')] },
+  { key: 'subBold', label: '粗体', type: 'switch' },
+  { key: 'subAuto', label: '自动显示字幕', desc: '视频带字幕时自动打开；某个视频手动关过就不再自动打开', type: 'switch' },
+  { key: 'subLang', label: '首选语言', desc: '有多条字幕时先用哪种', type: 'select', options: [opt('zh', '中文'), opt('ja', '日语'), opt('en', '英语'), opt('', '不限')] }
+]
+
+const LEGACY_SUB_SCALE = { s: 80, l: 125, xl: 150 }
+
+/** 从存下来的偏好里取出字幕设置，缺的或不合法的用默认值；旧版只有 小/中/大/特大 四档字号。 */
+export function pickSubtitlePrefs(raw) {
+  const prefs = { ...SUBTITLE_DEFAULTS }
+  if (LEGACY_SUB_SCALE[raw?.subSize]) prefs.subScale = LEGACY_SUB_SCALE[raw.subSize]
+  for (const item of SUBTITLE_ITEMS) {
+    const value = raw?.[item.key]
+    const ok = item.type === 'switch'
+      ? typeof value === 'boolean'
+      : item.type === 'range'
+        ? Number.isFinite(value) && value >= item.min && value <= item.max
+        : item.options.some((o) => o.value === value)
+    if (ok) prefs[item.key] = value
+  }
+  return prefs
+}
+
 export const PLAYER_DEFAULTS = Object.freeze({
   volume: 1,
   muted: false,
@@ -17,7 +66,7 @@ export const PLAYER_DEFAULTS = Object.freeze({
   aspect: 'fit',
   enhance: { brightness: 1, contrast: 1, saturation: 1 },
   enhancePreset: false,
-  subSize: 'm'
+  ...SUBTITLE_DEFAULTS
 })
 
 export const PLAYER_SCHEMA = [
@@ -39,12 +88,12 @@ export const PLAYER_SCHEMA = [
         type: 'select',
         options: [opt('fit', '适应'), opt('fill', '填充'), opt('stretch', '拉伸'), opt('16:9', '16:9'), opt('4:3', '4:3'), opt('21:9', '21:9'), opt('1:1', '1:1')]
       },
-      { key: 'subSize', label: '字幕大小', type: 'select', options: [opt('s', '小'), opt('m', '中'), opt('l', '大'), opt('xl', '特大')] },
       { key: 'hoverPreview', label: '进度条预览图', desc: '拖动或悬停进度条时显示画面缩略图', type: 'switch' },
       { key: 'gestures', label: '滑动手势', desc: '触屏左右滑调进度，全屏时上下滑调亮度和音量', type: 'switch' },
       { key: 'showInfo', label: '显示视频参数', desc: '全屏时左下角显示编码、分辨率、帧率、码率', type: 'switch' }
     ]
-  }
+  },
+  { title: '字幕', items: SUBTITLE_ITEMS }
 ]
 
 function readRaw() {
@@ -56,7 +105,8 @@ function readRaw() {
 }
 
 export function readPlayerPrefs() {
-  return { ...PLAYER_DEFAULTS, ...readRaw() }
+  const { subSize, ...raw } = readRaw()
+  return { ...PLAYER_DEFAULTS, ...raw, ...pickSubtitlePrefs({ ...raw, subSize }) }
 }
 
 export function writePlayerPrefs(patch) {

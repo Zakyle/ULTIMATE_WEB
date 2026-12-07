@@ -17,29 +17,33 @@ def test_empty_or_invalid_magnets_give_none():
     assert build_card_magnet([{"name": "no link"}]) is None
 
 
-def test_prefers_subtitle_then_hd_then_size():
+def test_prefers_ltx_then_hd_then_size():
     magnets = [
-        _magnet(1, "9.80GB", hd=True),
-        _magnet(2, "3.10GB", subtitle=True),
-        _magnet(3, "5.41GB", subtitle=True, hd=True),
-        _magnet(4, "6.00GB", subtitle=True, hd=True),
+        _magnet(1, "19.80GB", hd=True, subtitle=True),
+        dict(_magnet(2, "6.00GB", hd=True), name="ABC-123-UC-LTX"),
+        dict(_magnet(3, "9.00GB"), name="ABC-123.ltx"),
+        dict(_magnet(4, "7.95GB", tags=["高清"]), name="ABC-123-U.LTX模型破解.torrent"),
     ]
     picked = build_card_magnet(magnets)
     assert picked["magnet"].endswith("4".zfill(40))
-    assert picked["size_text"] == "6.00GB"
-    assert picked["has_subtitle"] is True
+    assert picked["size_text"] == "7.95GB"
+    assert picked["is_hd"] is True
     assert picked["count"] == 4
     assert picked["any_subtitle"] is True
 
 
-def test_string_flags_and_subtitle_tags_are_understood():
+def test_hd_beats_bigger_and_subtitle_is_ignored():
     magnets = [
-        _magnet(1, "8GB", subtitle="False", hd="True"),
-        _magnet(2, "2GB", tags=["字幕"]),
+        _magnet(1, "18GB", subtitle=True),
+        _magnet(2, "2GB", hd="True"),
+        _magnet(3, "3GB", hd="False", tags=["高清"]),
     ]
-    picked = build_card_magnet(magnets)
-    assert picked["magnet"].endswith("2".zfill(40))
-    assert picked["has_subtitle"] is True
+    assert build_card_magnet(magnets)["magnet"].endswith("3".zfill(40))
+
+
+def test_ltx_name_falls_back_to_link():
+    picked = build_card_magnet(["magnet:?xt=urn:btih:a", "magnet:?xt=urn:btih:b&dn=X-1-LTX"])
+    assert "LTX" in picked["magnet"]
 
 
 def test_plain_string_magnets_are_supported():

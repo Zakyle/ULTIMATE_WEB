@@ -33,7 +33,3 @@ def normalize(text: str) -> str:
         except Exception:
             pass
     return value
-
-
-def normalize_text(value: Optional[str]) -> str:
-    return normalize(value or "")

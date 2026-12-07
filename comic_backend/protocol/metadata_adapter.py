@@ -164,17 +164,6 @@ class MetaDataAdapter:
             "last_read_time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
 
-    def merge_to_existing(
-        self,
-        existing_data: Dict[str, Any],
-        new_comics: List[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-        existing_copy = json.loads(json.dumps(existing_data))
-        existing_copy["comics"].extend(new_comics)
-        existing_copy["total_comics"] = len(existing_copy["comics"])
-        existing_copy["last_updated"] = time.strftime("%Y-%m-%d")
-        return existing_copy
-
 
 class DuplicateChecker:
     """Fast duplicate checker for host-side import normalization."""
@@ -198,11 +187,3 @@ class DuplicateChecker:
             self.existing_ids_set.add(comic_id)
 
         return new_comics, existing_ids
-
-
-def create_adapter(is_recommendation: bool = False, platform: Optional[Any] = None) -> MetaDataAdapter:
-    return MetaDataAdapter(is_recommendation=is_recommendation, platform=platform)
-
-
-def create_duplicate_checker(existing_ids: List[str]) -> DuplicateChecker:
-    return DuplicateChecker(existing_ids)

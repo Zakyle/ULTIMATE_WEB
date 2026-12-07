@@ -190,7 +190,8 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useOwnRoute } from '@/composables/useKeptPage'
+import {  useRouter } from 'vue-router'
 import { useModeStore, useImportTaskStore } from '@/stores'
 import { uiStateApi, videoApi } from '@/api'
 import { comicApi } from '@/api/comic'
@@ -210,7 +211,7 @@ import {
   toggleSelectAll,
 } from '@/utils'
 
-const route = useRoute()
+const route = useOwnRoute()
 const router = useRouter()
 const modeStore = useModeStore()
 const importTaskStore = useImportTaskStore()
@@ -248,7 +249,7 @@ const currentPlatformOption = computed(() => {
 
 const currentPlatformLabel = computed(() => currentPlatformOption.value?.label || '平台')
 const platformConfigMessage = computed(() => {
-  return platformStatusMessage.value || `请先在系统配置中完成 ${currentPlatformLabel.value} 所需配置后再使用标签搜索`
+  return platformStatusMessage.value || `请先在「第三方平台配置」中完成 ${currentPlatformLabel.value} 所需配置后再使用标签搜索`
 })
 
 function getUiStateScope() {
@@ -390,7 +391,7 @@ async function ensurePlatformConfigured(showDialog = false) {
       resetPlatformData()
       if (showDialog) {
         await showConfirmDialog({
-          title: '提示',
+          title: '标签搜索',
           message: platformConfigMessage.value,
           showCancelButton: false,
           confirmButtonText: '知道了'
@@ -407,7 +408,7 @@ async function ensurePlatformConfigured(showDialog = false) {
 
     if (showDialog) {
       await showConfirmDialog({
-        title: '提示',
+        title: '标签搜索',
         message: platformConfigMessage.value,
         showCancelButton: false,
         confirmButtonText: '知道了'
@@ -739,7 +740,7 @@ onUnmounted(() => {
   margin-bottom: 12px;
   padding: 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
   backdrop-filter: blur(12px);
@@ -749,7 +750,7 @@ onUnmounted(() => {
   font-size: 20px;
   padding: 8px;
   color: var(--text-primary);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   transition:
     color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard);
@@ -768,7 +769,7 @@ onUnmounted(() => {
 }
 
 .header-title {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
   color: var(--text-strong);
 }
@@ -784,10 +785,6 @@ onUnmounted(() => {
   gap: 12px;
 }
 
-.mode-switch-btn {
-  width: 100%;
-}
-
 .platform-switch {
   display: flex;
   flex-wrap: wrap;
@@ -795,13 +792,13 @@ onUnmounted(() => {
   margin-bottom: 12px;
   padding: 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
 }
 
 .platform-pill {
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-2);
   color: var(--text-secondary);
   font-size: 12px;
@@ -821,7 +818,7 @@ onUnmounted(() => {
 .filters-card,
 .results-card {
   border: 1px solid var(--border-soft);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   backdrop-filter: blur(10px);
   box-shadow: 0 10px 22px rgba(17, 27, 45, 0.08);
@@ -874,7 +871,7 @@ onUnmounted(() => {
 
 .tag-pill {
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-3);
   color: var(--text-secondary);
   font-size: 12px;
@@ -945,7 +942,7 @@ onUnmounted(() => {
 
 .remote-result-card {
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--surface-2);
   transition: all 0.16s ease;
@@ -985,7 +982,7 @@ onUnmounted(() => {
   background: var(--surface-3);
   color: var(--text-primary);
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 11px;
   padding: 2px 8px;
 }
@@ -997,7 +994,7 @@ onUnmounted(() => {
   background: var(--surface-3);
   color: var(--text-primary);
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 11px;
   padding: 2px 7px;
 }
@@ -1058,7 +1055,7 @@ onUnmounted(() => {
   right: 12px;
   bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-2);
   backdrop-filter: blur(10px);
   box-shadow: 0 12px 24px rgba(17, 27, 45, 0.16);
@@ -1088,7 +1085,7 @@ onUnmounted(() => {
   }
 
   .page-header {
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 
   .filter-actions,
@@ -1130,7 +1127,7 @@ onUnmounted(() => {
   }
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .tag-search-page {
     max-width: 1120px;
     margin: 0 auto;
@@ -1138,7 +1135,7 @@ onUnmounted(() => {
   }
 
   .floating-import-bar {
-    left: calc(var(--sidebar-width) + 20px);
+    left: calc(var(--sidebar-width) + 20px + env(safe-area-inset-left, 0px));
     right: 20px;
     bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   }

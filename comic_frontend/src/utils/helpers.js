@@ -1,5 +1,4 @@
 import { toBackendUrl } from './url'
-import { StorageArea, getRawItem, setRawItem } from '@/runtime/storage'
 
 export function toggleSelection(selectedIds, id) {
   const index = selectedIds.value.indexOf(id)
@@ -256,18 +255,6 @@ export function normalizeMinScore(minScore) {
   return Math.min(score, 5) // 旧版存过 12 分制的筛选值，夹到 5 分制上限
 }
 
-export function filterItemsByMinScore(items = [], minScore = 0) {
-  const safeItems = Array.isArray(items) ? items : []
-  const threshold = normalizeMinScore(minScore)
-  if (threshold <= 0) {
-    return [...safeItems]
-  }
-  return safeItems.filter(item => {
-    const score = Number(item?.score ?? 0)
-    return Number.isFinite(score) && score >= threshold
-  })
-}
-
 export function normalizeReadPage(currentPage) {
   const page = Number(currentPage)
   if (!Number.isFinite(page)) {
@@ -308,64 +295,8 @@ export function isReadByProgress(itemOrPage) {
   return !isUnreadByProgress(itemOrPage)
 }
 
-export function filterItemsByUnread(items = [], unreadOnly = false) {
-  const safeItems = Array.isArray(items) ? items : []
-  if (!unreadOnly) {
-    return [...safeItems]
-  }
-  return safeItems.filter(item => isUnreadByProgress(item || {}))
-}
-
 export function getFilterStorageKey(baseKey, isVideoMode) {
   return `${baseKey}_${isVideoMode ? 'video' : 'comic'}`
-}
-
-export function saveToSession(key, data) {
-  try {
-    setRawItem(key, JSON.stringify(data), StorageArea.SESSION)
-  } catch (e) {
-    console.error('Failed to save data to session storage:', e)
-  }
-}
-
-export function loadFromSession(key) {
-  try {
-    const raw = getRawItem(key, StorageArea.SESSION)
-    return raw ? JSON.parse(raw) : null
-  } catch (e) {
-    console.error('Failed to load data from session storage:', e)
-    return null
-  }
-}
-
-export function hasActiveFilters(filters) {
-  return Object.values(filters).some(v =>
-    Array.isArray(v) ? v.length > 0 : Boolean(v)
-  )
-}
-
-export function clearFilters(filters) {
-  Object.keys(filters).forEach(key => {
-    if (Array.isArray(filters[key])) {
-      filters[key] = []
-    } else {
-      filters[key] = null
-    }
-  })
-}
-
-export function buildQueryParams(params) {
-  const queryParams = new URLSearchParams()
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
-      if (Array.isArray(value)) {
-        value.forEach(v => queryParams.append(key, v))
-      } else {
-        queryParams.append(key, value)
-      }
-    }
-  })
-  return queryParams.toString()
 }
 
 export const FAVORITES_COMIC_LIST_ID = 'list_favorites_comic'

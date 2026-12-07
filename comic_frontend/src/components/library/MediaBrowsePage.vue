@@ -1,0 +1,690 @@
+<template>
+  <div class="media-browse" :class="{ 'is-manage-mode': isManageMode }">
+    <!-- Filter & Sort Bar -->
+    <div class="toolbar">
+      <van-search
+        v-model="searchKeyword"
+        class="toolbar-search"
+        type="text"
+        shape="round"
+        :placeholder="searchPlaceholder"
+      >
+        <template #right-icon>
+          <button
+            v-if="searchKeyword"
+            type="button"
+            class="toolbar-search-clear"
+            aria-label="清空搜索"
+            @click.stop="clearSearchKeyword"
+          >
+            <van-icon name="cross" />
+          </button>
+        </template>
+      </van-search>
+      
+      <div class="actions" role="toolbar" :aria-label="`${label}工具`">
+        <div class="actions-group">
+          <ToolbarIconButton
+            label="排序"
+            :tip="sortTip"
+            icon="sort"
+            :active="Boolean(currentSortField)"
+            @click="showSortPanel = true"
+          />
+          <ToolbarIconButton
+            label="筛选"
+            :tip="filterTip"
+            icon="filter-o"
+            :active="activeFilters.length > 0"
+            :badge="activeFilters.length || ''"
+            @click="showFilterPanel = true"
+          />
+        </div>
+        <div class="actions-group actions-group--views" role="group" aria-label="显示模式">
+          <ToolbarIconButton
+            v-for="option in viewModeOptions"
+            :key="option.value"
+            :label="option.label"
+            :tip="option.tip"
+            :active="mediaViewMode === option.value"
+            pressable
+            @click="setViewMode(option.value)"
+          >
+            <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <template v-if="option.value === 'large'">
+                <rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.4" /><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.4" />
+                <rect x="2.5" y="11" width="6.5" height="6.5" rx="1.4" /><rect x="11" y="11" width="6.5" height="6.5" rx="1.4" />
+              </template>
+              <template v-else-if="option.value === 'medium'">
+                <rect v-for="cell in 9" :key="cell" :x="2 + ((cell - 1) % 3) * 5.6" :y="2 + Math.floor((cell - 1) / 3) * 5.6" width="4.4" height="4.4" rx="1" />
+              </template>
+              <template v-else-if="option.value === 'small'">
+                <rect v-for="cell in 16" :key="cell" :x="2 + ((cell - 1) % 4) * 4.2" :y="2 + Math.floor((cell - 1) / 4) * 4.2" width="3.2" height="3.2" rx="0.7" />
+              </template>
+              <template v-else>
+                <rect x="2.5" y="3" width="4" height="4" rx="1" /><rect x="8" y="4.2" width="9.5" height="1.6" rx="0.8" />
+                <rect x="2.5" y="8" width="4" height="4" rx="1" /><rect x="8" y="9.2" width="9.5" height="1.6" rx="0.8" />
+                <rect x="2.5" y="13" width="4" height="4" rx="1" /><rect x="8" y="14.2" width="9.5" height="1.6" rx="0.8" />
+              </template>
+            </svg>
+          </ToolbarIconButton>
+        </div>
+        <div class="actions-group">
+          <ToolbarIconButton
+            label="全网搜索"
+            :tip="isVideoMode ? '全网搜索：去第三方站点（JavDB 等）搜索视频并导入' : '全网搜索：去第三方站点（E-Hentai 等）搜索漫画并导入'"
+            @click="goToSearch"
+          >
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.2" />
+              <path d="M2.8 10h14.4M10 2.8c2 2 3 4.4 3 7.2s-1 5.2-3 7.2c-2-2-3-4.4-3-7.2s1-5.2 3-7.2Z" />
+            </svg>
+          </ToolbarIconButton>
+          <ToolbarIconButton
+            label="批量管理"
+            tip-align="end"
+            :tip="isManageMode ? '退出批量管理' : '批量管理：多选后批量加清单、改标签、整理或删除'"
+            :active="isManageMode"
+            pressable
+            @click="toggleManageMode"
+          >
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.6" y="2.6" width="6" height="6" rx="1.4" /><path d="m4.2 5.7 1.2 1.2 2-2.3" />
+              <rect x="2.6" y="11.4" width="6" height="6" rx="1.4" /><path d="m4.2 14.5 1.2 1.2 2-2.3" />
+              <path d="M11.4 5.6h6M11.4 14.4h6" />
+            </svg>
+          </ToolbarIconButton>
+          <ToolbarIconButton
+            label="刷新列表"
+            tip-align="end"
+            tip="刷新列表：重新加载当前列表、标签和清单"
+            icon="replay"
+            @click="initializePage(true)"
+          />
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Filters -->
+    <div v-if="activeFilters.length > 0" class="active-filters">
+      <van-tag 
+        v-for="filter in activeFilters" 
+        :key="filter.id" 
+        closeable 
+        type="primary" 
+        @close="removeFilter(filter)"
+      >
+        {{ filter.label }}
+      </van-tag>
+      <van-button size="mini" plain @click="clearAllFilters">清空</van-button>
+    </div>
+
+    <div v-if="showCustomSortBanner" class="custom-sort-banner">
+      <div class="custom-sort-banner__copy">当前按自定义顺序显示</div>
+      <van-button size="small" plain type="primary" @click="openCustomOrderEditor">
+        调整顺序
+      </van-button>
+    </div>
+
+    <slot name="banner" />
+
+    <!-- Content Area -->
+    <van-pull-refresh v-model="pullRefreshing" class="browse-pull" :success-text="pullText" @refresh="emit('pull')">
+    <div class="content-area" :class="{ 'is-refreshing': isRefreshing }">
+      <!-- 漫画 / 视频各留一份网格，来回切换不用重新生成卡片和加载封面 -->
+      <KeepAlive include="MediaGrid">
+      <MediaGridSkeleton v-if="isLoading" />
+      
+      <EmptyState 
+        v-else-if="displayItems.length === 0" 
+        :title="emptyTitle" 
+        :description="emptyDescription"
+      />
+
+      <MediaGrid 
+        v-else 
+        :key="isVideoMode ? 'video' : 'comic'"
+        :items="pagedItems" 
+        :content-type="isVideoMode ? 'video' : 'comic'"
+        :show-favorite="true"
+        :is-favorited="isFavorited"
+        :selectable="isManageMode"
+        :selected-ids="selectedIds"
+        :show-progress="!isVideoMode"
+        virtual
+        @click="onItemClick"
+        @play="emit('play', $event)"
+        @toggle-favorite="toggleFavorite"
+        @select="toggleSelection"
+        @direct-read="emit('direct-read', $event)"
+        person-filter
+        @filter="onCardFilter"
+        :class="{ 'video-mode': isVideoMode }"
+      />
+      </KeepAlive>
+    </div>
+
+    <AppPagination
+      v-if="displayItems.length > 0"
+      v-model="currentPage"
+      class="content-pagination"
+      :total-items="totalItems"
+      :page-size="pageSize"
+    />
+    </van-pull-refresh>
+
+    <!-- Management Bar (Bottom) -->
+    <transition name="slide-up">
+      <div v-if="isManageMode" class="manage-bar">
+        <div class="selection-info">已选 {{ selectedIds.length }} 项</div>
+        <div class="manage-btns">
+          <van-button size="small" @click="exitManageMode">取消</van-button>
+          <van-button size="small" plain @click="toggleSelectAllItems">
+            {{ isAllItemsSelected ? '取消全选' : '全选全部' }}
+          </van-button>
+          <slot name="manage-before" />
+          <van-button size="small" type="primary" :disabled="selectedIds.length === 0" @click="openBatchListPopup">
+            加入清单
+          </van-button>
+          <slot name="manage-after" />
+          <van-button size="small" type="danger" :disabled="selectedIds.length === 0" @click="batchMoveToTrash">
+            移入回收站
+          </van-button>
+        </div>
+      </div>
+    </transition>
+
+    <!-- Panels -->
+    <SortPanel
+      v-model:show="showSortPanel"
+      :options="sortOptions"
+      :model-value="encodeSortSelection(currentSortField, currentSortOrder)"
+      @confirm="onSortConfirm"
+    />
+
+    <van-popup
+      v-model:show="showFilterPanel"
+      :position="isDesktop ? 'center' : 'bottom'"
+      round
+      :style="isDesktop ? { width: 'min(700px, 92vw)', height: '85vh' } : { height: '80%' }"
+    >
+      <div class="filter-panel">
+        <van-nav-bar title="筛选" left-text="关闭" @click-left="showFilterPanel = false">
+          <template #right>
+            <van-button type="primary" size="small" @click="applyFilters()">
+              确定
+            </van-button>
+          </template>
+        </van-nav-bar>
+
+        <AdvancedFilter
+          v-model:include-tags="includeTags"
+          v-model:exclude-tags="excludeTags"
+          v-model:selected-authors="selectedAuthors"
+          v-model:selected-makers="selectedMakers"
+          v-model:selected-list-ids="selectedListIds"
+          v-model:min-score="minScore"
+          v-model:reading-status="readingStatus"
+          v-model:badges="selectedBadges"
+          v-model:unrated-only="unratedOnly"
+          v-model:selected-series="selectedSeries"
+          v-model:unread-only="unreadOnly"
+          :enhanced="enhancedFilters"
+          :facets="filterFacets"
+          :tags="availableTags"
+          :authors="availableAuthors"
+          :makers="availableMakers"
+          :lists="availableLists"
+          :is-video-mode="isVideoMode"
+        />
+      </div>
+    </van-popup>
+
+    <!-- Batch List Popup -->
+    <van-popup
+      v-model:show="showBatchListPopup"
+      position="bottom"
+      round
+      :style="{ height: '60%' }"
+    >
+      <div class="batch-list-popup">
+        <van-nav-bar title="批量加入清单">
+          <template #right>
+            <van-button type="primary" size="small" @click="batchAddToLists">保存</van-button>
+          </template>
+        </van-nav-bar>
+
+        <van-checkbox-group v-model="batchSelectedListIds">
+          <van-cell-group inset>
+            <van-cell
+              v-for="list in availableLists"
+              :key="list.id"
+              clickable
+              @click="toggleBatchListItem(list.id)"
+            >
+              <template #title>
+                <span>{{ list.name }}</span>
+                <span class="list-count">({{ list.item_count || 0 }})</span>
+              </template>
+              <template #right-icon>
+                <van-checkbox :name="list.id" />
+              </template>
+            </van-cell>
+          </van-cell-group>
+        </van-checkbox-group>
+
+        <div class="list-action">
+          <van-button type="primary" block @click="batchAddToLists">保存</van-button>
+        </div>
+      </div>
+    </van-popup>
+
+    <ContentOrderEditor
+      v-model:show="showCustomOrderEditor"
+      :items="orderEditorItems"
+      @save="saveCustomOrder"
+    />
+
+    <slot />
+  </div>
+</template>
+
+<script setup>
+import SortPanel from '@/components/common/SortPanel.vue'
+import MediaGrid from '@/components/common/MediaGrid.vue'
+import AppPagination from '@/components/common/AppPagination.vue'
+import AdvancedFilter from '@/components/filter/AdvancedFilter.vue'
+import ToolbarIconButton from '@/components/common/ToolbarIconButton.vue'
+import ContentOrderEditor from '@/components/common/ContentOrderEditor.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import MediaGridSkeleton from '@/components/common/MediaGridSkeleton.vue'
+import { encodeSortSelection } from '@/utils'
+
+// 本地库 / 预览库共用的页面。browse 是 useMediaBrowse() 的返回值（一组 ref 和方法，不会整体替换）
+const props = defineProps({
+  browse: { type: Object, required: true },
+  label: { type: String, required: true },
+  pullText: { type: String, default: '已刷新' }
+})
+const emit = defineEmits(['pull', 'play', 'direct-read'])
+
+const {
+  enhancedFilters,
+  showSortPanel,
+  showFilterPanel,
+  showBatchListPopup,
+  showCustomOrderEditor,
+  isManageMode,
+  selectedIds,
+  batchSelectedListIds,
+  searchKeyword,
+  includeTags,
+  excludeTags,
+  selectedAuthors,
+  selectedMakers,
+  selectedSeries,
+  selectedListIds,
+  minScore,
+  readingStatus,
+  selectedBadges,
+  unratedOnly,
+  currentSortField,
+  currentSortOrder,
+  mediaViewMode,
+  viewModeOptions,
+  unreadOnly,
+  isVideoMode,
+  items,
+  displayItems,
+  showCustomSortBanner,
+  orderEditorItems,
+  pageSize,
+  totalItems,
+  pagedItems,
+  applyFilters,
+  isLoading,
+  isRefreshing,
+  searchPlaceholder,
+  emptyTitle,
+  emptyDescription,
+  sortOptions,
+  onSortConfirm,
+  openCustomOrderEditor,
+  saveCustomOrder,
+  availableTags,
+  availableMakers,
+  filterFacets,
+  availableAuthors,
+  availableLists,
+  activeFilters,
+  isAllItemsSelected,
+  goToSearch,
+  toggleManageMode,
+  sortTip,
+  filterTip,
+  onCardFilter,
+  onItemClick,
+  toggleSelection,
+  toggleSelectAllItems,
+  exitManageMode,
+  openBatchListPopup,
+  setViewMode,
+  isFavorited,
+  toggleFavorite,
+  batchMoveToTrash,
+  toggleBatchListItem,
+  batchAddToLists,
+  clearAllFilters,
+  clearSearchKeyword,
+  removeFilter,
+  initializePage,
+  pullRefreshing,
+  isDesktop,
+  currentPage
+} = props.browse
+</script>
+
+<style scoped>
+.media-browse {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  --manage-bar-reserved-space: 0px;
+  padding-bottom: var(--manage-bar-reserved-space);
+  transition: padding-bottom 180ms var(--ease-standard);
+}
+
+.media-browse.is-manage-mode {
+  --manage-bar-reserved-space: 112px;
+}
+
+.media-browse.is-manage-mode .content-pagination {
+  margin-bottom: 92px;
+}
+
+/* 撑满剩余高度，列表短的时候也能下拉 */
+.browse-pull {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 55vh;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  margin-bottom: 12px;
+  position: sticky;
+  top: 10px;
+  z-index: 12;
+}
+
+.toolbar-search {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  --van-search-background: transparent;
+  --van-search-content-background: var(--surface-sunken);
+  --van-field-input-text-color: var(--text-primary);
+}
+
+.toolbar-search :deep(.van-search__content) {
+  height: 40px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: var(--surface-sunken);
+  box-shadow: none;
+}
+
+.toolbar-search :deep(.van-search__content:focus-within) {
+  border-color: rgb(var(--brand-rgb) / 0.45);
+  background: var(--surface-3);
+  box-shadow: var(--focus-ring);
+}
+
+.toolbar-search :deep(.van-cell),
+.toolbar-search :deep(.van-field),
+.toolbar-search :deep(.van-field__body) {
+  background: transparent;
+}
+
+.toolbar-search :deep(.van-field__control) {
+  color: var(--text-primary);
+}
+
+.toolbar-search :deep(.van-field__control::placeholder) {
+  color: var(--text-tertiary);
+}
+
+.toolbar-search :deep(.van-field__left-icon),
+.toolbar-search :deep(.van-field__right-icon) {
+  color: var(--text-tertiary);
+}
+
+.toolbar-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.toolbar-search-clear:hover {
+  background: rgb(var(--brand-rgb) / 0.1);
+  color: var(--text-secondary);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.actions-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.actions-group + .actions-group {
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-soft, rgba(127, 127, 127, 0.18));
+}
+
+.active-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 2px 2px 10px;
+}
+
+.active-filters :deep(.van-tag) {
+  border-radius: var(--radius-full);
+  border: 0;
+  padding: 3px 6px 3px 10px;
+  background: var(--brand-soft);
+  color: var(--brand-600);
+  font-weight: 600;
+}
+
+.custom-sort-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px 12px;
+}
+
+.custom-sort-banner__copy {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.content-area {
+  flex: 1;
+  min-height: 200px;
+}
+
+.content-pagination {
+  margin-top: auto;
+  padding: 8px 8px 12px;
+  background: var(--surface-1);
+}
+
+@media (max-width: 767px) {
+  .content-pagination {
+    margin-inline: 12px;
+  }
+}
+
+.manage-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 18px;
+  background: var(--layout-tabbar-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px 10px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  box-shadow: var(--shadow-lg);
+  -webkit-backdrop-filter: saturate(1.8) blur(24px);
+  backdrop-filter: saturate(1.8) blur(24px);
+  z-index: 101;
+}
+
+.selection-info {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.manage-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.filter-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.filter-panel :deep(.advanced-filter) {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.filter-panel :deep(.van-nav-bar) {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.batch-list-popup {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.list-count {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-left: 4px;
+}
+
+.list-action {
+  padding: 16px;
+}
+
+@media (max-width: 767px) {
+  .toolbar {
+    top: calc(var(--mobile-header-offset, 0px) + 8px);
+    margin-inline: 10px;
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .toolbar-search :deep(.van-search__content) {
+    height: 34px;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .toolbar-search {
+    flex-basis: 100%;
+  }
+
+  .actions {
+    width: 100%;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .custom-sort-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .manage-bar {
+    bottom: calc(var(--mobile-tabbar-offset, 0px) + 8px);
+    padding: 10px 12px;
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .manage-btns :deep(.van-button) {
+    flex: 1 1 calc(33.333% - 8px);
+    min-width: 74px;
+  }
+
+  .media-browse.is-manage-mode {
+    --manage-bar-reserved-space: 156px;
+  }
+
+  .media-browse.is-manage-mode .content-pagination {
+    margin-bottom: 136px;
+  }
+}
+
+.content-area {
+  transition: opacity 120ms ease;
+}
+
+.content-area.is-refreshing {
+  opacity: 0.5;
+  transition: opacity 200ms ease 180ms;
+}
+
+@media (min-width: 768px) {
+  .manage-bar {
+    left: calc(var(--sidebar-width) + 22px + env(safe-area-inset-left, 0px));
+    right: calc(22px + env(safe-area-inset-right, 0px));
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+}
+</style>

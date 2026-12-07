@@ -1,8 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { videoApi } from '@/api/video'
-import { showSuccessToast, showFailToast } from 'vant'
-import { extractAuthors, filterItemsByMinScore, normalizeMinScore, sortContentItems } from '@/utils'
+import { extractAuthors,  normalizeMinScore } from '@/utils'
 
 export const useVideoRecommendationStore = defineStore('videoRecommendation', () => {
   // State
@@ -448,10 +447,6 @@ export const useVideoRecommendationStore = defineStore('videoRecommendation', ()
     currentSortOrder.value = order || 'desc'
   }
 
-  function setFilter(key, value) {
-    filters.value[key] = value
-  }
-
   function clearSort() {
     currentSort.value = null
     currentSortOrder.value = 'desc'
@@ -501,7 +496,6 @@ export const useVideoRecommendationStore = defineStore('videoRecommendation', ()
     fetchCustomOrderItems,
     clearFilter,
     setSortType,
-    setFilter,
     clearSort
   }
 })

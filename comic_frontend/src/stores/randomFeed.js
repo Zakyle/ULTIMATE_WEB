@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import {  ref } from 'vue'
 import { defineStore } from 'pinia'
 import { feedApi } from '@/api/feed'
 
@@ -19,11 +19,6 @@ export const useRandomFeedStore = defineStore('randomFeed', () => {
   const comicState = ref(EMPTY_STATE())
   const videoState = ref(EMPTY_STATE())
 
-  const stateByMode = computed(() => ({
-    comic: comicState.value,
-    video: videoState.value
-  }))
-
   function getState(mode) {
     const key = normalizeMode(mode)
     return key === 'video' ? videoState.value : comicState.value
@@ -35,15 +30,6 @@ export const useRandomFeedStore = defineStore('randomFeed', () => {
     target.value = {
       ...target.value,
       ...patch
-    }
-  }
-
-  function resetModeState(mode) {
-    const key = normalizeMode(mode)
-    if (key === 'video') {
-      videoState.value = EMPTY_STATE()
-    } else {
-      comicState.value = EMPTY_STATE()
     }
   }
 
@@ -145,28 +131,16 @@ export const useRandomFeedStore = defineStore('randomFeed', () => {
     }
   }
 
-  async function bootstrapSessions() {
-    await Promise.all([
-      ensureSession('comic', { forceNew: true }),
-      ensureSession('video', { forceNew: true })
-    ])
-  }
-
   function getItems(mode) {
     return getState(mode).items
   }
 
   return {
-    comicState,
-    videoState,
-    stateByMode,
     getState,
     getItems,
-    resetModeState,
     ensureSession,
     refreshSequence,
-    loadMore,
-    bootstrapSessions
+    loadMore
   }
 })
 

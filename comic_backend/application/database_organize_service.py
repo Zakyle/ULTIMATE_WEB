@@ -40,7 +40,7 @@ class DatabaseOrganizeService:
                 },
                 {
                     "action": "enrich_local_metadata",
-                    "name": "LOCAL补全信息",
+                    "name": "补全本地信息",
                     "description": "为还没补全过的本地漫画按标题联网（E-Hentai 等）匹配，补来源链接、评分、作者和分类 / 语言标签；对不上的跳过。",
                     "confirm_message": "将按标题联网补全还没补全过的本地漫画信息，是否继续？",
                     "implemented": True,
@@ -82,7 +82,7 @@ class DatabaseOrganizeService:
                 },
                 {
                     "action": "enrich_local_metadata",
-                    "name": "LOCAL补全信息",
+                    "name": "补全本地信息",
                     "description": "为 LOCAL 视频按协议声明的搜索平台顺序补全标题、作者、标签与预览资源。",
                     "confirm_message": "将联网补全 LOCAL 视频信息，是否继续？",
                     "implemented": True,

@@ -219,6 +219,3 @@ class LanTransferAppService:
         value = os.path.basename(str(name or "").strip())
         fallback_value = os.path.basename(str(fallback or "").strip()) or "download"
         return value or fallback_value
-
-    def clear_uploads_for_tests(self) -> None:
-        shutil.rmtree(self._upload_dir(), ignore_errors=True)

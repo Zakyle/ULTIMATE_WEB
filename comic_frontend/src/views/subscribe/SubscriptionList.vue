@@ -2,7 +2,6 @@
   <div class="subscription-list-page">
     <section class="subscription-hero">
       <div class="hero-copy">
-        <p class="eyebrow">{{ isVideoMode ? 'Actor Watch' : 'Author Watch' }}</p>
         <h1>{{ isVideoMode ? '演员订阅' : '作者订阅' }}</h1>
         <p>{{ isVideoMode ? '追踪演员最新视频，优先使用平台演员页缓存。' : '追踪作者最新漫画，缓存命中时显示最新作品封面。' }}</p>
       </div>
@@ -15,7 +14,7 @@
     <div class="header-actions">
       <van-search
         v-model="searchKeyword"
-        placeholder="搜索已订阅..."
+        placeholder="搜索已订阅…"
         shape="round"
         background="transparent"
       />
@@ -166,7 +165,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch, reactive } from 'vue'
+import { ref, computed, onMounted, watch, reactive, onActivated, onDeactivated } from 'vue'
+import { onPageReturn } from '@/composables/useKeptPage'
 import { useRouter } from 'vue-router'
 import { useModeStore, useActorStore, useAuthorStore } from '@/stores'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -254,9 +254,11 @@ function formatCheckTime(value) {
   return `检查 ${normalized.slice(0, 16)}`
 }
 
-async function loadData() {
-  loading.value = true
-  items.value = []
+async function loadData({ silent = false } = {}) {
+  if (!silent) {
+    loading.value = true
+    items.value = []
+  }
   
   try {
     await currentStore.value.fetchList()
@@ -417,7 +419,7 @@ async function addSubscription() {
 
     const res = await currentStore.value.subscribe(subscriptionName, options)
     if (res.success) {
-      showToast('订阅成功')
+      showToast('已订阅')
     } else {
       showToast(res.message || '订阅失败')
       return false
@@ -446,7 +448,7 @@ async function unsubscribe(item) {
 
   try {
     await showConfirmDialog({
-      title: '确认取消订阅',
+      title: '取消订阅',
       message: `确定取消订阅 ${item.name} 吗？`
     })
   } catch (_e) {
@@ -470,14 +472,21 @@ async function unsubscribe(item) {
   }
 }
 
+// 有上次的列表就先显示，后台再刷新；页面在后台时不用管，回来时会刷新
+let pageActive = true
+onActivated(() => { pageActive = true })
+onDeactivated(() => { pageActive = false })
 watch(() => modeStore.currentMode, () => {
   goFirst()
-  loadData()
+  items.value = currentStore.value.actors || []
+  if (pageActive) loadData({ silent: items.value.length > 0 })
 })
 
 watch(searchKeyword, () => {
   goFirst()
 })
+
+onPageReturn(() => loadData({ silent: true }))
 
 onMounted(() => {
   loadData()
@@ -489,7 +498,7 @@ onMounted(() => {
   margin-left: 6px;
   padding: 0 7px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -499,11 +508,11 @@ onMounted(() => {
 }
 
 .latest-presence--local {
-  background: #16a34a;
+  background: var(--success-500);
 }
 
 .latest-presence--preview {
-  background: #2563eb;
+  background: var(--brand-600);
 }
 
 .latest-presence:hover,
@@ -524,7 +533,7 @@ onMounted(() => {
   margin: 0 0 10px;
   padding: clamp(16px, 3vw, 24px);
   border: 1px solid var(--border-soft);
-  border-radius: 24px;
+  border-radius: var(--radius-xl);
   background:
     radial-gradient(circle at 10% 10%, rgb(var(--brand-rgb) / 0.18), transparent 34%),
     radial-gradient(circle at 92% 12%, rgba(255, 186, 73, 0.2), transparent 32%),
@@ -563,7 +572,7 @@ onMounted(() => {
   min-width: 88px;
   padding: 14px 16px;
   border: 1px solid rgb(var(--brand-rgb) / 0.16);
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   background: rgb(var(--brand-rgb) / 0.08);
   display: flex;
   flex-direction: column;
@@ -593,7 +602,7 @@ onMounted(() => {
   top: 0;
   z-index: 10;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   margin: 0;
   box-shadow: var(--shadow-xs);
 }
@@ -635,7 +644,7 @@ onMounted(() => {
   overflow: hidden;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -716,7 +725,7 @@ onMounted(() => {
 .update-badge {
   position: absolute;
   z-index: 2;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   backdrop-filter: blur(10px);
   font-size: 11px;
   font-weight: 800;
@@ -736,7 +745,7 @@ onMounted(() => {
   padding: 5px 10px;
   color: #fff;
   background: linear-gradient(135deg, #ff4d4f, #ff8a00);
-  box-shadow: 0 8px 18px rgba(238, 10, 36, 0.28);
+  box-shadow: 0 8px 18px rgba(229, 72, 77, 0.28);
 }
 
 .subscription-body {
@@ -753,7 +762,7 @@ onMounted(() => {
 .creator-row h2 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1.35;
   display: -webkit-box;
   -webkit-line-clamp: 1;
@@ -816,7 +825,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(135deg, rgb(var(--brand-rgb) / 0.08), rgba(255, 255, 255, 0.02));
   color: var(--text-strong);
   text-align: left;
@@ -844,7 +853,7 @@ onMounted(() => {
   margin: 10px 16px 0;
   padding: 10px 0 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   overflow: hidden;
 }
@@ -874,7 +883,7 @@ onMounted(() => {
 
   .subscription-hero {
     flex-direction: column;
-    border-radius: 20px;
+    border-radius: var(--radius-xl);
   }
 
   .hero-stat {
@@ -899,7 +908,7 @@ onMounted(() => {
   }
 
   .subscription-card {
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
   }
 
   .subscription-body {

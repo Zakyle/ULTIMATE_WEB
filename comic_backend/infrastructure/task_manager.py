@@ -1524,13 +1524,6 @@ class TaskManager:
         )
         return tasks[:limit]
     
-    def get_active_tasks(self) -> List[ImportTask]:
-        """获取进行中的任务"""
-        return [
-            task for task in self._tasks.values()
-            if task.status in (TaskStatus.PENDING, TaskStatus.PROCESSING)
-        ]
-    
     def cancel_task(self, task_id: str) -> bool:
         """取消任务"""
         task = self._tasks.get(task_id)
@@ -1551,15 +1544,6 @@ class TaskManager:
             self._save_tasks()
             return True
 
-        return False
-    
-    def delete_task(self, task_id: str) -> bool:
-        """删除任务"""
-        if task_id in self._tasks:
-            with self._task_lock:
-                del self._tasks[task_id]
-            self._save_tasks()
-            return True
         return False
     
     def clear_completed_tasks(self, keep_count: int = 20) -> int:

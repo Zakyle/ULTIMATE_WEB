@@ -2,7 +2,7 @@
   <div class="advanced-filter">
     <div class="af-header">
       <div class="af-header__title">
-        <span class="filter-title">高级筛选</span>
+        <span class="filter-title">筛选</span>
         <span v-if="summaryChips.length" class="af-header__count">已选 {{ summaryChips.length }} 项</span>
       </div>
       <button v-if="summaryChips.length" type="button" class="btn-clear" @click="handleClear">
@@ -94,7 +94,7 @@
 
     <div class="filter-content">
       <div v-show="activeTab === 'tags'" class="tab-panel">
-        <input v-model="tagSearch" type="search" placeholder="搜索标签..." class="search-input" />
+        <input v-model="tagSearch" type="search" placeholder="搜索标签…" class="search-input" />
         <div class="chips-grid">
           <span
             v-for="tag in filteredSortedTags"
@@ -130,7 +130,7 @@
       </div>
 
       <div v-if="isVideoMode" v-show="activeTab === 'makers'" class="tab-panel">
-        <input v-model="makerSearch" type="search" placeholder="搜索片商..." class="search-input" />
+        <input v-model="makerSearch" type="search" placeholder="搜索片商…" class="search-input" />
         <div class="chips-grid">
           <span
             v-for="maker in filteredMakers"
@@ -146,7 +146,7 @@
       </div>
 
       <div v-if="enhanced" v-show="activeTab === 'series'" class="tab-panel">
-        <input v-model="seriesSearch" type="search" placeholder="搜索系列..." class="search-input" />
+        <input v-model="seriesSearch" type="search" placeholder="搜索系列…" class="search-input" />
         <div class="chips-grid">
           <span
             v-for="option in filteredSeries"
@@ -186,7 +186,7 @@
 import { ref, computed, watch } from 'vue'
 
 /**
- * 高级筛选面板（本地库 / 清单详情 / 预览库 / 标签管理共用）。
+ * 筛选面板（本地库 / 清单详情 / 预览库 / 标签管理共用）。
  * 基础条件：标签（包含 / 排除）、作者或演员、片商（视频）、清单、最低评分、仅未读。
  * 传 enhanced 后启用新条件：阅读状态三态（取代 unreadOnly）、版本标签、未评分、系列，并显示 facets 里的数量。
  */
@@ -567,7 +567,7 @@ function handleClear() {
   flex-direction: column;
   gap: 14px;
   background: var(--surface-2);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 16px;
   border: 1px solid var(--border-soft);
 }
@@ -599,7 +599,7 @@ function handleClear() {
 .btn-clear {
   padding: 4px 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--surface-3);
   color: var(--text-secondary);
   font-size: 13px;
@@ -624,7 +624,7 @@ function handleClear() {
   align-items: center;
   gap: 2px;
   padding: 3px 4px 3px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 12px;
   background: var(--surface-3);
   color: var(--text-primary);
@@ -693,7 +693,7 @@ function handleClear() {
   gap: 4px;
   padding: 5px 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-3);
   color: var(--text-primary);
   font-size: 13px;
@@ -727,7 +727,7 @@ function handleClear() {
   gap: 6px;
   padding: 6px 16px;
   border: 1px solid var(--border-soft);
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   background: var(--surface-3);
   color: var(--text-secondary);
   font-size: 14px;
@@ -748,7 +748,7 @@ function handleClear() {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.9);
   color: var(--brand-600);
   font-size: 11px;
@@ -787,7 +787,7 @@ function handleClear() {
   align-items: center;
   gap: 4px;
   padding: 6px 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   font-size: 13px;
   cursor: pointer;
   background: var(--surface-3);
@@ -839,7 +839,7 @@ function handleClear() {
   border: 1px solid var(--border-soft);
   background: var(--surface-3);
   color: var(--text-primary);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
   outline: none;
 }

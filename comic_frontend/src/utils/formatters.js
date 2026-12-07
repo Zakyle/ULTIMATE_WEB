@@ -2,18 +2,6 @@
  * Data format helpers.
  */
 
-import { PAGE_MODE, BACKGROUND, SORT_TYPE } from './constants'
-
-export function formatPageDisplay(current, total) {
-  return `${current} / ${total}`
-}
-
-export function formatProgress(current, total) {
-  if (!total || total <= 0) return '0%'
-  const percentage = Math.round((current / total) * 100)
-  return `${percentage}%`
-}
-
 export function formatDateTime(dateStr, format = 'YYYY-MM-DD HH:mm') {
   if (!dateStr) return '-'
 
@@ -64,58 +52,3 @@ export function formatScore(score, decimals = 1) {
   return Number(score).toFixed(decimals)
 }
 
-export function formatFileSize(bytes) {
-  if (!bytes || bytes === 0) return '0 B'
-
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const k = 1024
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${units[i]}`
-}
-
-export function formatPageMode(mode) {
-  const modeMap = {
-    [PAGE_MODE.LEFT_RIGHT]: '左右翻页',
-    [PAGE_MODE.UP_DOWN]: '上下翻页'
-  }
-  return modeMap[mode] || mode
-}
-
-export function formatBackground(background) {
-  const bgMap = {
-    [BACKGROUND.WHITE]: '白色',
-    [BACKGROUND.DARK]: '深色',
-    [BACKGROUND.SEPIA]: '护眼色',
-    [BACKGROUND.EYE_PROTECTION]: '护眼色'
-  }
-  return bgMap[background] || background
-}
-
-export function formatSortType(sortType) {
-  const sortMap = {
-    [SORT_TYPE.CREATE_TIME]: '最近导入',
-    [SORT_TYPE.SCORE]: '评分',
-    [SORT_TYPE.READ_TIME]: '最后阅读'
-  }
-  return sortMap[sortType] || sortType
-}
-
-export function formatComicCount(count) {
-  if (count === null || count === undefined) return '0部'
-  return `${count}部`
-}
-
-export function formatPageRange(start, end) {
-  if (start === end) {
-    return `第${start}页`
-  }
-  return `第${start}-${end}页`
-}
-
-export function truncateText(text, maxLength = 50, suffix = '...') {
-  if (!text || text.length <= maxLength) {
-    return text
-  }
-  return text.substring(0, maxLength - suffix.length) + suffix
-}

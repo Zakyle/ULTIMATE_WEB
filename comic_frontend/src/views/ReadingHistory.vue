@@ -1,7 +1,7 @@
 <template>
   <div class="history-page desktop-page-shell">
     <van-nav-bar
-      title="阅读记录"
+      title="浏览历史"
       left-text="返回"
       left-arrow
       @click-left="$router.back()"
@@ -9,8 +9,7 @@
 
     <section class="history-hero">
       <div>
-        <p class="eyebrow">{{ isVideoMode ? 'Video History' : 'Comic History' }}</p>
-        <h1>阅读记录</h1>
+        <h1>浏览历史</h1>
         <p class="subtitle">最近访问的{{ modeLabel }}会自动保留 30 条，本地库与预览库分开标记。</p>
       </div>
       <ModeSwitch class="history-mode-switch" />
@@ -28,7 +27,7 @@
       </div>
 
       <div v-if="historyStore.loading && currentItems.length === 0" class="loading-state">
-        <van-loading size="24px">加载阅读记录...</van-loading>
+        <van-loading size="24px">加载浏览历史…</van-loading>
       </div>
 
       <van-empty
@@ -67,6 +66,7 @@
 
 <script setup>
 import { computed, onMounted, watch } from 'vue'
+import { onPageReturn } from '@/composables/useKeptPage'
 import { useRouter } from 'vue-router'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import { useHistoryStore, useModeStore } from '@/stores'
@@ -111,6 +111,7 @@ async function reload() {
 }
 
 onMounted(reload)
+onPageReturn(reload)
 
 watch(contentType, reload)
 </script>
@@ -131,7 +132,7 @@ watch(contentType, reload)
   gap: 16px;
   padding: clamp(16px, 3vw, 26px);
   border: 1px solid var(--border-soft);
-  border-radius: 24px;
+  border-radius: var(--radius-xl);
   background:
     radial-gradient(circle at 12% 18%, rgba(80, 134, 255, 0.18), transparent 32%),
     linear-gradient(135deg, var(--surface-2), var(--surface-1));
@@ -174,7 +175,7 @@ watch(contentType, reload)
   margin-top: 16px;
   padding: clamp(12px, 2vw, 18px);
   border: 1px solid var(--border-soft);
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   background: var(--surface-2);
   box-shadow: var(--shadow-xs);
 }
@@ -218,7 +219,7 @@ watch(contentType, reload)
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   color: inherit;
   text-align: left;
@@ -254,7 +255,7 @@ watch(contentType, reload)
   top: 8px;
   left: 8px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(15, 23, 42, 0.66);
   color: #fff;
   font-size: 11px;
@@ -313,7 +314,7 @@ watch(contentType, reload)
   .history-hero {
     align-items: flex-start;
     flex-direction: column;
-    border-radius: 20px;
+    border-radius: var(--radius-xl);
   }
 
   .history-grid,

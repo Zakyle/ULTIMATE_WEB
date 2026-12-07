@@ -29,7 +29,7 @@
     <van-cell-group inset class="sync-group">
       <van-cell title="已配对设备" :value="`共 ${peers.length} 个`">
         <template #right-icon>
-          <van-button size="small" plain type="primary" :loading="loadingPeers" @click.stop="loadPeers">
+          <van-button style="margin-left: 10px" size="small" plain type="primary" :loading="loadingPeers" @click.stop="loadPeers">
             刷新
           </van-button>
         </template>
@@ -167,7 +167,7 @@
                 class="transfer-inline-field"
               />
               <van-button type="success" round block :loading="registeringServerFile" @click="registerTransferServerFile">
-                登记服务器文件
+                共享电脑上的文件
               </van-button>
             </div>
           </div>
@@ -183,7 +183,7 @@
           </div>
         </div>
         <div v-if="loadingTransferItems && transferItems.length === 0" class="transfer-loading">
-          <van-loading size="20px">加载传输列表...</van-loading>
+          <van-loading size="20px">加载传输列表…</van-loading>
         </div>
         <van-empty v-else-if="transferItems.length === 0" description="暂无可传输内容" />
         <div v-else class="transfer-list">
@@ -439,11 +439,11 @@ function formatTaskTitle(task) {
   if (taskKind === 'list_scope_pull') {
     return '清单拉取任务'
   }
-  const direction = String(task?.direction || '').toUpperCase()
+  const direction = { push: '推送', pull: '拉取' }[String(task?.direction || '').toLowerCase()]
   if (!direction) {
     return '同步任务'
   }
-  return `${direction} 任务`
+  return `${direction}任务`
 }
 
 function formatTaskExtra(task) {
@@ -574,13 +574,13 @@ async function registerTransferServerFile() {
   registeringServerFile.value = true
   try {
     const res = await transferApi.registerServerFile(serverFilePath.value, serverFileName.value)
-    appendLog(`局域网传输: 已登记服务器文件 ${res?.data?.name || serverFilePath.value}`)
+    appendLog(`局域网传输: 已共享 ${res?.data?.name || serverFilePath.value}`)
     serverFilePath.value = ''
     serverFileName.value = ''
-    showSuccessToast('服务器文件已登记')
+    showSuccessToast('已共享')
     await loadTransferItems()
   } catch (error) {
-    showFailToast(error?.message || '登记服务器文件失败')
+    showFailToast(error?.message || '共享失败')
   } finally {
     registeringServerFile.value = false
   }
@@ -920,20 +920,20 @@ async function runDirectionalTask(peer, direction) {
         const result = latestTask?.result || {}
         const assetCount = Number(result?.asset_sync?.file_count || 0)
         const assetStatus = result?.asset_sync?.status || 'unknown'
-        appendLog(`${direction.toUpperCase()} ${peerId}: 已完成, 资源状态=${assetStatus}, 资源数=${assetCount}`)
-        showSuccessToast(`${direction.toUpperCase()} 完成`)
+        appendLog(`${direction === 'push' ? '推送' : '拉取'} ${peerId}: 已完成, 资源状态=${assetStatus}, 资源数=${assetCount}`)
+        showSuccessToast(`${direction === 'push' ? '推送' : '拉取'}完成`)
         await loadPeers()
         break
       }
       if (status === 'failed') {
-        const failedMsg = latestTask?.error?.message || latestTask?.message || `${direction} 失败`
-        appendLog(`${direction.toUpperCase()} ${peerId}: 失败, 消息=${failedMsg}`)
+        const failedMsg = latestTask?.error?.message || latestTask?.message || `${direction === 'push' ? '推送' : '拉取'}失败`
+        appendLog(`${direction === 'push' ? '推送' : '拉取'} ${peerId}: 失败, 消息=${failedMsg}`)
         showFailToast(failedMsg)
         break
       }
     }
   } catch (error) {
-    showFailToast(error?.message || `${direction} 失败`)
+    showFailToast(error?.message || `${direction === 'push' ? '推送' : '拉取'}失败`)
   } finally {
     const current = { ...taskPollingTokens.value }
     delete current[tokenKey]
@@ -1023,7 +1023,7 @@ async function removePeer(peer) {
   try {
     await showConfirmDialog({
       title: '移除设备',
-      message: `确定要移除设备 ${peer.display_name || peerId} 吗？`
+      message: `确定移除设备 ${peer.display_name || peerId} 吗？`
     })
   } catch {
     return
@@ -1073,7 +1073,7 @@ onUnmounted(() => {
   margin: 12px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -1112,7 +1112,7 @@ onUnmounted(() => {
 .transfer-compose-card {
   padding: 14px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background:
     radial-gradient(circle at 12% 0%, rgba(80, 134, 255, 0.14), transparent 34%),
     var(--surface-1);
@@ -1140,7 +1140,7 @@ onUnmounted(() => {
   min-width: 42px;
   height: 30px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: #fff;
   background: linear-gradient(135deg, var(--brand-600), #76a7ff);
   font-size: 11px;
@@ -1171,7 +1171,7 @@ onUnmounted(() => {
 .transfer-inline-field {
   margin-bottom: 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   overflow: hidden;
 }
@@ -1228,7 +1228,7 @@ onUnmounted(() => {
   gap: 12px;
   padding: 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
 }
 
@@ -1250,7 +1250,7 @@ onUnmounted(() => {
 .kind-pill {
   flex: 0 0 auto;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--brand-700);
   background: rgba(80, 134, 255, 0.12);
   font-size: 11px;
@@ -1279,7 +1279,7 @@ onUnmounted(() => {
   max-height: 72px;
   overflow: hidden;
   padding: 8px 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   background: var(--surface-2);
   font-size: 12px;
@@ -1299,7 +1299,7 @@ onUnmounted(() => {
 .peer-card {
   margin: 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 14px;
   background: var(--surface-1);
   box-shadow: var(--shadow-xs);
@@ -1312,7 +1312,7 @@ onUnmounted(() => {
 .peer-progress {
   margin-bottom: 10px;
   padding: 10px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
 }
@@ -1392,7 +1392,7 @@ onUnmounted(() => {
 
 .list-scope-popup-desktop {
   padding: 20px 20px 18px;
-  border-radius: 24px;
+  border-radius: var(--radius-xl);
   box-shadow: 0 22px 64px rgba(5, 10, 24, 0.32);
 }
 
@@ -1433,7 +1433,7 @@ onUnmounted(() => {
 }
 
 .list-scope-cell {
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   margin-bottom: 8px;
   background: var(--surface-1);
 }
@@ -1462,7 +1462,7 @@ onUnmounted(() => {
 @media (max-width: 640px) {
   .sync-group {
     margin-inline: 10px;
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 
   .peer-card {

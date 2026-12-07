@@ -3074,13 +3074,13 @@ def write_desktop_bundle_scripts(
             "Write-Output $p"
         )
 
-        if launcher_binary_name:
+        if launcher_binary_name or desktop_binary_name:
             app_bat = (
                 "@echo off\n"
                 "setlocal\n"
                 "set SCRIPT_DIR=%~dp0\n"
                 f"set {PLUGIN_PACKAGE_EXCLUDES_ENV}={','.join(get_third_party_exclude_names())}\n"
-                # 桌面端（原生窗口 + 托盘）优先；没打出来时退回控制中心
+                # 桌面端（原生窗口 + 托盘）优先；打了控制中心的话作为后备
                 + (
                     f"if exist \"%SCRIPT_DIR%{desktop_binary_name}.exe\" (\n"
                     f"  start \"\" \"%SCRIPT_DIR%{desktop_binary_name}.exe\" --root \"%SCRIPT_DIR%.\" --mode packaged\n"
@@ -3088,12 +3088,15 @@ def write_desktop_bundle_scripts(
                     ")\n"
                     if desktop_binary_name else ""
                 )
-                + f"if exist \"%SCRIPT_DIR%bin\\{launcher_binary_name}.exe\" (\n"
-                f"  \"%SCRIPT_DIR%bin\\{launcher_binary_name}.exe\" --root \"%SCRIPT_DIR%\" --mode packaged "
-                f"--backend-exe \"{binary_name}.exe\" --frontend-exe \"{frontend_binary_name}.exe\" --open-browser\n"
-                "  exit /b %ERRORLEVEL%\n"
-                ")\n"
-                "call \"%SCRIPT_DIR%scripts\\start_backend.bat\"\n"
+                + (
+                    f"if exist \"%SCRIPT_DIR%bin\\{launcher_binary_name}.exe\" (\n"
+                    f"  \"%SCRIPT_DIR%bin\\{launcher_binary_name}.exe\" --root \"%SCRIPT_DIR%\" --mode packaged "
+                    f"--backend-exe \"{binary_name}.exe\" --frontend-exe \"{frontend_binary_name}.exe\" --open-browser\n"
+                    "  exit /b %ERRORLEVEL%\n"
+                    ")\n"
+                    if launcher_binary_name else ""
+                )
+                + "call \"%SCRIPT_DIR%scripts\\start_backend.bat\"\n"
                 "start \"UltimateWeb-Frontend\" \"%SCRIPT_DIR%scripts\\start_frontend.bat\"\n"
             )
         else:
@@ -3111,7 +3114,7 @@ def write_desktop_bundle_scripts(
             )
         write_text(bundle_dir / "start_app.bat", app_bat)
 
-        if launcher_binary_name:
+        if launcher_binary_name or desktop_binary_name:
             launcher_app_ps1 = (
                 "$ErrorActionPreference = 'Stop'\n"
                 "$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path\n"
@@ -3124,12 +3127,15 @@ def write_desktop_bundle_scripts(
                     "}\n"
                     if desktop_binary_name else ""
                 )
-                + f"$launcherPath = Join-Path $scriptDir 'bin/{launcher_binary_name}.exe'\n"
-                "if (Test-Path -LiteralPath $launcherPath) {\n"
-                f"    & $launcherPath --root $scriptDir --mode packaged --backend-exe '{binary_name}.exe' --frontend-exe '{frontend_binary_name}.exe' --open-browser\n"
-                "    exit $LASTEXITCODE\n"
-                "}\n"
-                "& (Join-Path $scriptDir 'scripts/start_backend.ps1')\n"
+                + (
+                    f"$launcherPath = Join-Path $scriptDir 'bin/{launcher_binary_name}.exe'\n"
+                    "if (Test-Path -LiteralPath $launcherPath) {\n"
+                    f"    & $launcherPath --root $scriptDir --mode packaged --backend-exe '{binary_name}.exe' --frontend-exe '{frontend_binary_name}.exe' --open-browser\n"
+                    "    exit $LASTEXITCODE\n"
+                    "}\n"
+                    if launcher_binary_name else ""
+                )
+                + "& (Join-Path $scriptDir 'scripts/start_backend.ps1')\n"
                 "Start-Process -FilePath (Join-Path $scriptDir 'scripts/start_frontend.ps1') -WindowStyle Normal\n"
             )
         else:
@@ -3171,7 +3177,7 @@ def write_desktop_bundle_scripts(
             "Start-Sleep -Seconds 2\n"
             "Start-Process (\"https://127.0.0.1:{0}/\" -f $appPort)\n"
             )
-        write_text(bundle_dir / "start_app.ps1", launcher_app_ps1 if launcher_binary_name else frontend_app_ps1)
+        write_text(bundle_dir / "start_app.ps1", launcher_app_ps1 if (launcher_binary_name or desktop_binary_name) else frontend_app_ps1)
     else:
         app_bat = (
         "@echo off\n"
@@ -3222,7 +3228,7 @@ def write_desktop_bundle_scripts(
     )
     write_text(bundle_dir / "start_app.ps1", app_ps1)
     if has_frontend:
-        write_text(bundle_dir / "start_app.ps1", launcher_app_ps1 if launcher_binary_name else frontend_app_ps1)
+        write_text(bundle_dir / "start_app.ps1", launcher_app_ps1 if (launcher_binary_name or desktop_binary_name) else frontend_app_ps1)
 
 
 def tidy_desktop_bundle_launchers(bundle_dir: Path) -> None:
@@ -4302,6 +4308,15 @@ def package_pyinstaller(
             # 桌面端是用户直接双击的入口，放在包根目录
             shutil.copy2(desktop_binary, bundle_dir / desktop_binary.name)
             desktop_built = True
+        elif not launcher_binary_name:
+            # 没有控制中心兜底，桌面端打不出来就没有入口
+            return PackageResult(
+                target=target,
+                status="failed",
+                message=f"desktop pyinstaller failed with code {desktop_code}; see pyinstaller_desktop.log",
+                output_dir=str(target_out_dir),
+                command=desktop_cmd,
+            )
 
     # Copy frontend dist if available
     frontend_source_dir = staged_target_dir / frontend_dist_dir

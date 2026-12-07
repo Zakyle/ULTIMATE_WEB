@@ -18,9 +18,6 @@ export { useAuthStore } from './auth'
 // 运行时能力
 export { useRuntimeStore } from './runtime'
 
-// 阅读器
-export { useReaderStore } from './reader'
-
 // 标签管理
 export { useTagStore } from './tag'
 
@@ -59,9 +56,6 @@ export { useThirdPartyStore } from './thirdParty'
 
 // 随机流推荐
 export { useRandomFeedStore } from './randomFeed'
-
-// 应用更新
-export { useAppUpdateStore } from './appUpdate'
 
 // 全网搜索
 export { useGlobalSearchStore } from './globalSearch'

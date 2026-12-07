@@ -29,10 +29,6 @@ export const configApi = {
     return request.put('/v1/config/system/config-dir', data)
   },
 
-  getCacheInfo() {
-    return request.get('/v1/config/cache/info')
-  },
-
   getStorageOverview() {
     return request.get('/v1/config/storage/overview')
   },

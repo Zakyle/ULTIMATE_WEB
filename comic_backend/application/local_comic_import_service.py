@@ -687,132 +687,6 @@ class LocalComicImportService:
 
         warnings.append(f"不支持的压缩格式，已跳过: {archive_path.name}")
 
-    def _scan_archive_bytes_into_virtual_node(
-        self,
-        archive_node: Dict[str, Any],
-        archive_name: str,
-        archive_bytes: bytes,
-        *,
-        source_path: str,
-        top_archive_path: str,
-        archive_chain: List[str],
-        depth: int,
-        archive_password: Optional[str],
-        warnings: List[str],
-    ) -> None:
-        suffix = Path(str(archive_name or "")).suffix.lower()
-        if suffix == ".zip":
-            pwd_bytes = archive_password.encode("utf-8") if archive_password else None
-            with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zf:
-                if pwd_bytes:
-                    zf.setpassword(pwd_bytes)
-                infos = [info for info in zf.infolist() if not stat.S_ISLNK(info.external_attr >> 16)]
-                members = [{"name": str(info.filename or ""), "is_dir": bool(info.is_dir())} for info in infos]
-                info_map = {str(info.filename or ""): info for info in infos}
-
-                def read_member_bytes(name: str) -> bytes:
-                    info = info_map[name]
-                    if pwd_bytes:
-                        with zf.open(info, "r", pwd=pwd_bytes) as src:
-                            return src.read()
-                    with zf.open(info, "r") as src:
-                        return src.read()
-
-                self._populate_virtual_archive_node(
-                    archive_node=archive_node,
-                    members=members,
-                    source_path=source_path,
-                    top_archive_path=top_archive_path,
-                    archive_chain=archive_chain,
-                    depth=depth,
-                    archive_password=archive_password,
-                    warnings=warnings,
-                    read_member_bytes=read_member_bytes,
-                )
-            return
-
-        if suffix == ".rar":
-            if rarfile is None:
-                warnings.append(f"缺少 rarfile 依赖，无法解析: {archive_name}")
-                return
-            temp_path: Optional[str] = None
-            try:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".rar") as temp_file:
-                    temp_file.write(archive_bytes)
-                    temp_path = temp_file.name
-                with rarfile.RarFile(temp_path) as rf:  # type: ignore[arg-type]
-                    if archive_password and hasattr(rf, "setpassword"):
-                        rf.setpassword(archive_password)
-                    infos = list(rf.infolist())
-                    if not infos and archive_password:
-                        warnings.append(f"未能读取嵌套加密 RAR 目录结构，已跳过: {archive_name}")
-                        return
-                    members: List[Dict[str, Any]] = []
-                    info_map: Dict[str, Any] = {}
-                    for info in infos:
-                        member_name = str(getattr(info, "filename", "") or "")
-                        if not member_name:
-                            continue
-                        is_dir = False
-                        if hasattr(info, "is_dir"):
-                            is_dir = bool(info.is_dir())
-                        elif hasattr(info, "isdir"):
-                            is_dir = bool(info.isdir())
-                        if hasattr(info, "is_symlink") and info.is_symlink():
-                            continue
-                        members.append({"name": member_name, "is_dir": is_dir})
-                        info_map[member_name] = info
-
-                    def read_member_bytes(name: str) -> bytes:
-                        info = info_map[name]
-                        kwargs: Dict[str, Any] = {}
-                        if archive_password:
-                            kwargs["pwd"] = archive_password
-                        with rf.open(info, "r", **kwargs) as src:
-                            return src.read()
-
-                    self._populate_virtual_archive_node(
-                        archive_node=archive_node,
-                        members=members,
-                        source_path=source_path,
-                        top_archive_path=top_archive_path,
-                        archive_chain=archive_chain,
-                        depth=depth,
-                        archive_password=archive_password,
-                        warnings=warnings,
-                        read_member_bytes=read_member_bytes,
-                    )
-            except Exception as exc:
-                warnings.append(f"解析嵌套 RAR 失败，已跳过 {archive_name}: {exc}")
-            finally:
-                if temp_path:
-                    try:
-                        os.unlink(temp_path)
-                    except Exception:
-                        pass
-            return
-
-        if suffix == ".7z":
-            if py7zr is None:
-                warnings.append(f"缺少 py7zr 依赖，无法解析: {archive_name}")
-                return
-            with py7zr.SevenZipFile(io.BytesIO(archive_bytes), "r", password=(archive_password or None)) as archive:
-                members = [{"name": str(name or ""), "is_dir": str(name or "").endswith("/")} for name in archive.getnames()]
-                self._populate_virtual_archive_node(
-                    archive_node=archive_node,
-                    members=members,
-                    source_path=source_path,
-                    top_archive_path=top_archive_path,
-                    archive_chain=archive_chain,
-                    depth=depth,
-                    archive_password=archive_password,
-                    warnings=warnings,
-                    read_member_bytes=None,
-                )
-            return
-
-        warnings.append(f"不支持的嵌套压缩格式，已跳过: {archive_name}")
-
     def _build_softref_tree(
         self,
         source: Path,
@@ -2105,9 +1979,6 @@ class LocalComicImportService:
         ok = self._db_storage.atomic_update_document(updater)
         return bool(ok and status["updated"])
 
-    def _ensure_comic_has_tag(self, comic_id: str, tag_id: str) -> bool:
-        return self._ensure_comic_has_tags(comic_id, [tag_id])
-
     @staticmethod
     def _normalize_entry_tag_names(raw_names: Any) -> List[str]:
         values: List[str] = []
@@ -2177,24 +2048,6 @@ class LocalComicImportService:
         if not image_paths:
             return []
         return file_parser.natural_sort_paths(image_paths, str(target_dir))
-
-    def _append_comic_record(self, comic_record: Dict[str, Any]) -> Tuple[bool, bool]:
-        status = {"inserted": False, "exists": False}
-
-        def updater(data: Dict[str, Any]) -> Dict[str, Any]:
-            comics = data.setdefault("comics", [])
-            for item in comics:
-                if str(item.get("id", "")) == comic_record["id"]:
-                    status["exists"] = True
-                    return data
-            comics.append(comic_record)
-            data["total_comics"] = len(comics)
-            data["last_updated"] = time.strftime("%Y-%m-%d")
-            status["inserted"] = True
-            return data
-
-        ok = self._db_storage.atomic_update_document(updater)
-        return ok, bool(status["inserted"])
 
     def _append_comic_records_batch(self, comic_records: List[Dict[str, Any]]) -> Tuple[bool, int]:
         normalized_records = [

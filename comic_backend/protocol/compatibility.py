@@ -26,32 +26,6 @@ def get_query_status_for_adapter_name(adapter_name: str) -> dict:
     return get_protocol_host_service().get_query_status(adapter_name, media_type="comic")
 
 
-def get_query_status_for_platform(platform: Any) -> dict:
-    return get_protocol_host_service().get_query_status(platform)
-
-
-def get_query_status_for_comic_platform(platform: Any) -> dict:
-    return get_protocol_host_service().get_query_status(platform, media_type="comic")
-
-
-def get_query_status_for_video_platform(platform_name: str) -> dict:
-    return get_protocol_host_service().get_query_status(platform_name, media_type="video")
-
-
-def get_client_for_config_key(config_key: str, *args, **kwargs):
-    plugin_id = get_plugin_id_for_adapter_name(config_key)
-    if not plugin_id:
-        raise ValueError(f"不支持的插件: {config_key}")
-    return get_protocol_gateway().get_client(plugin_id, *args, **kwargs)
-
-
-def get_client_for_comic_platform(platform: Any, *args, **kwargs):
-    plugin_id = get_plugin_id_for_comic_platform(platform)
-    if not plugin_id:
-        raise ValueError(f"不支持的漫画平台: {platform}")
-    return get_protocol_gateway().get_client(plugin_id, *args, **kwargs)
-
-
 def get_video_client(platform_name: str, *args, **kwargs):
     plugin_id = get_plugin_id_for_video_platform(platform_name)
     if not plugin_id:

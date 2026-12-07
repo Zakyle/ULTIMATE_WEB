@@ -2,6 +2,8 @@
 // 状态栏颜色跟随主题、播放视频时保持亮屏、返回键先关弹层、blob 下载交给系统保存、切换电脑。
 // 普通浏览器里 window.UltimateAndroid 不存在，所有函数都是空操作。
 
+import { closeTopOverlay } from './overlayBack'
+
 const bridge = typeof window !== 'undefined' ? window.UltimateAndroid || null : null
 
 export const isAndroidShell = Boolean(bridge)
@@ -91,22 +93,6 @@ async function saveBlobUrl(url, filename) {
   } catch (error) {
     console.warn('[androidShell] save failed', error)
   }
-}
-
-/** 有打开的弹层（Vant popup / dialog / action sheet 等）就点遮罩关掉它，返回 true 表示返回键已处理。 */
-function closeTopOverlay() {
-  const overlays = Array.from(document.querySelectorAll('.van-overlay, .reader-panel-mask')).filter((el) => {
-    // 正在淡出（已经在关）的不算，连按返回时直接交给下一层
-    if (el.__ulwClosing || el.className.includes('leave-active')) return false
-    const style = getComputedStyle(el)
-    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length
-  })
-  const top = overlays.sort((a, b) => (Number(getComputedStyle(b).zIndex) || 0) - (Number(getComputedStyle(a).zIndex) || 0))[0]
-  if (!top) return false
-  top.__ulwClosing = true
-  setTimeout(() => { top.__ulwClosing = false }, 800)
-  top.click()
-  return true
 }
 
 function initAndroidShell() {

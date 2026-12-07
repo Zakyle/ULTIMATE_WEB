@@ -31,7 +31,7 @@ export function buildBatchTaskActions({
           : (eligibleVideoIds.length === 0 ? '当前所选内容里没有 LOCAL 本地导入视频' : ''),
       },
       {
-        name: '批量生成缩略图',
+        name: '批量更新预览图',
         taskType: 'video_local_thumbnail_generate',
         eligibleIds: eligibleVideoIds,
         disabled: !supportsVideoThumbnailBatch || eligibleVideoIds.length === 0,

@@ -73,33 +73,9 @@
       <div class="about-card">
         <div class="about-meta">
           <p class="version">版本 {{ appVersionLabel }}</p>
-          <p class="copyright">© 2026 Ultimate Web</p>
+          <p class="copyright">© 2026 Ultimate</p>
           <p class="mmmtttt">个人漫画电影内容管理小工具，为避免隐私泄露，禁止部署在公网</p>
           <p class="mmmtttt link-wrap">持续更新开源链接 https://github.com/Mmmtttt/ULTIMATE_WEB</p>
-        </div>
-        <div class="update-card">
-          <div class="update-text">
-            <span class="update-status">{{ updateStatusText }}</span>
-            <span class="update-meta">上次检查：{{ updateCheckedAtText }}</span>
-          </div>
-          <div class="update-actions">
-            <van-button
-              size="small"
-              type="primary"
-              :loading="updateChecking"
-              @click="handleManualCheckUpdate"
-            >
-              检查更新
-            </van-button>
-            <van-button
-              v-if="hasNewVersion"
-              size="small"
-              plain
-              @click="handleOpenReleasePage"
-            >
-              前往下载
-            </van-button>
-          </div>
         </div>
       </div>
     </div>
@@ -109,11 +85,11 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
+import { onPageReturn } from '@/composables/useKeptPage'
 import { useRouter } from 'vue-router'
-import { useTagStore, useListStore, useModeStore, useImportTaskStore, useAppUpdateStore } from '@/stores'
+import { useTagStore, useListStore, useModeStore, useImportTaskStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { showFailToast, showConfirmDialog, showSuccessToast } from 'vant'
-import { openReleasePage } from '@/services/appUpdate'
 import { useDevice } from '@/composables/useDevice'
 import { comicApi, videoApi, historyApi } from '@/api'
 import { desktopReady } from '@/runtime/desktopShell'
@@ -126,12 +102,11 @@ const authStore = useAuthStore()
 const tagStore = useTagStore()
 const listStore = useListStore()
 const importTaskStore = useImportTaskStore()
-const appUpdateStore = useAppUpdateStore()
 const { isMobile } = useDevice()
 
 const isVideoMode = computed(() => modeStore.isVideoMode)
 const authEnabled = computed(() => authStore.enabled)
-const currentModeText = computed(() => authStore.mode === 'normal' ? '正常模式' : '隐私模式')
+const currentModeText = computed(() => authStore.mode === 'normal' ? '正常空间' : '隐私空间')
 
 // State
 
@@ -193,10 +168,10 @@ const trashCount = ref(null)
 
 const statCards = computed(() => [
   { key: 'count', icon: 'photo-o', value: stats.value.count, label: '内容', to: '/library', hint: '进入本地库' },
-  { key: 'read', icon: 'bookmark-o', value: stats.value.read, label: '历史', to: '/history', hint: '进入阅读记录' },
+  { key: 'read', icon: 'bookmark-o', value: stats.value.read, label: '历史', to: '/history', hint: '进入浏览历史' },
   { key: 'tags', icon: 'label-o', value: stats.value.tags, label: '标签', to: tagManagePath, hint: '进入标签管理' },
-  { key: 'lists', icon: 'orders-o', value: stats.value.lists, label: '清单', to: '/lists', hint: '进入我的清单' },
-  { key: 'favorites', icon: 'star-o', value: favoritesCount.value, label: '收藏', to: favoritesPath.value, hint: '进入我的收藏' },
+  { key: 'lists', icon: 'orders-o', value: stats.value.lists, label: '清单', to: '/lists', hint: '进入清单管理' },
+  { key: 'favorites', icon: 'star-o', value: favoritesCount.value, label: '收藏', to: favoritesPath.value, hint: '进入收藏' },
   { key: 'trash', icon: 'delete-o', value: trashCount.value === null ? '—' : trashCount.value, label: '回收站', to: '/trash', hint: '进入回收站' }
 ])
 
@@ -219,37 +194,12 @@ function openStat(item) {
 
 const activeTaskCount = computed(() => importTaskStore.activeTaskCount)
 const appVersionLabel = computed(() => String(import.meta.env.VITE_APP_VERSION || '0.0.0').trim() || '0.0.0')
-const updateChecking = computed(() => appUpdateStore.checking)
-const hasNewVersion = computed(() => appUpdateStore.hasUpdate)
-const updateStatusText = computed(() => appUpdateStore.statusText)
-const updateCheckedAtText = computed(() => appUpdateStore.checkedAtText)
-const updateReleaseUrl = computed(() => appUpdateStore.releaseUrl)
-
-async function handleManualCheckUpdate() {
-  const result = await appUpdateStore.checkForUpdates({ source: 'manual', showPrompt: true })
-  if (result?.hasUpdate) {
-    showSuccessToast(`发现新版本 ${result.latestVersion}`)
-    return
-  }
-  if (result?.reason === 'up-to-date') {
-    showSuccessToast('当前已是最新版本')
-    return
-  }
-  if (result?.reason === 'network-error') {
-    showFailToast('检查更新失败，请稍后重试')
-  }
-}
-
-function handleOpenReleasePage() {
-  openReleasePage(updateReleaseUrl.value)
-}
-
 
 async function handleLogout() {
   try {
     await showConfirmDialog({
       title: '退出登录',
-      message: '确定要退出登录吗？退出后将进入隐私模式。',
+      message: '确定退出登录吗？退出后将进入隐私空间。',
       confirmButtonText: '退出',
       cancelButtonText: '取消'
     })
@@ -269,6 +219,12 @@ async function handleLogout() {
   // 跳转到登录页
   router.replace('/login')
 }
+
+// 从二级页面回来时更新数量
+onPageReturn(() => {
+  loadGlobalStats()
+  listStore.fetchLists()
+})
 
 // Init
 onMounted(() => {
@@ -292,7 +248,7 @@ watch(() => modeStore.currentMode, () => {
   padding: 12px;
   margin: 12px 16px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 
@@ -312,7 +268,7 @@ watch(() => modeStore.currentMode, () => {
   min-width: 0;
   min-height: 66px;
   border: 1px solid var(--border-soft);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   display: grid;
   grid-template-areas:
@@ -350,7 +306,7 @@ watch(() => modeStore.currentMode, () => {
   position: absolute;
   right: 8px;
   bottom: 8px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-tertiary);
   opacity: 0.5;
 }
@@ -362,16 +318,16 @@ watch(() => modeStore.currentMode, () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: rgb(var(--brand-rgb) / 0.12);
   color: var(--brand-600);
-  font-size: 17px;
+  font-size: 18px;
 }
 
 .stat-value {
   grid-area: value;
   color: var(--text-strong);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 800;
   line-height: 1.1;
 }
@@ -387,7 +343,7 @@ watch(() => modeStore.currentMode, () => {
   margin: 0 16px 12px;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-xs);
 }
@@ -404,7 +360,7 @@ watch(() => modeStore.currentMode, () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: rgb(var(--brand-rgb) / 0.12);
   color: var(--brand-600);
   font-size: 16px;
@@ -419,7 +375,7 @@ watch(() => modeStore.currentMode, () => {
   width: 100%;
   padding: 16px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -447,74 +403,12 @@ watch(() => modeStore.currentMode, () => {
   word-break: break-all;
 }
 
-.update-card {
-  margin-top: 14px;
-  padding: 8px 10px 8px 14px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--surface-1);
-  border: 1px solid var(--border-soft);
-  border-radius: 12px;
-  text-align: left;
-}
-
-.update-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.update-status {
-  font-size: 13px;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.update-meta {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.update-actions {
-  flex: none;
-  display: flex;
-  gap: 8px;
-}
-
 /* Panels & Dialogs */
-.cache-panel {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.cache-content {
-  flex: 1;
-  padding: 16px;
-  overflow-y: auto;
-}
-
-.cache-info-group, .clear-options-group {
-  margin-bottom: 16px;
-}
-
-.cache-desc {
-  font-size: 12px;
-  color: #999;
-}
 
 @media (max-width: 767px) {
   .stats-overview {
     padding: 8px;
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 
   .stats-grid {
@@ -537,7 +431,7 @@ watch(() => modeStore.currentMode, () => {
   .stat-icon {
     width: 24px;
     height: 24px;
-    border-radius: 9px;
+    border-radius: var(--radius-sm);
     font-size: 14px;
   }
 
@@ -546,7 +440,7 @@ watch(() => modeStore.currentMode, () => {
   }
 
   .stat-label {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .stats-overview,
@@ -556,10 +450,6 @@ watch(() => modeStore.currentMode, () => {
 
   .about {
     padding: 12px 10px;
-  }
-
-  .update-meta {
-    display: none;
   }
 
 }

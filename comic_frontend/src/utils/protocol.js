@@ -99,11 +99,6 @@ export async function fetchThirdPartyPluginConfig() {
   }
 }
 
-export async function fetchThirdPartyPluginDescriptors() {
-  const config = await fetchThirdPartyPluginConfig()
-  return config.plugins
-}
-
 export async function fetchProtocolPlatformOptions(filters = {}) {
   const { plugins, adapters } = await fetchThirdPartyPluginConfig()
   return filterProtocolPlugins(plugins, filters)

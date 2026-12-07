@@ -65,7 +65,7 @@ const resolvedViewMode = computed(() => props.viewMode || modeStore.mediaViewMod
 .skeleton-card {
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-3);
   opacity: 0;
   animation: skeletonIn 400ms var(--ease-out) both;
@@ -94,7 +94,7 @@ const resolvedViewMode = computed(() => props.viewMode || modeStore.mediaViewMod
   width: 40%;
   height: 20px;
   margin-top: 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .mode-list .skeleton-chip {
@@ -108,7 +108,7 @@ const resolvedViewMode = computed(() => props.viewMode || modeStore.mediaViewMod
 .skeleton-line {
   height: 12px;
   margin-top: 2px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
 }
 
 .skeleton-line.short {

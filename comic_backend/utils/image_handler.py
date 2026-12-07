@@ -77,17 +77,6 @@ class ImageHandler:
             error_logger.error(f"获取图片流失败: {e}")
             return None
     
-    def create_backup(self, source_path):
-        try:
-            backup_path = source_path + BACKUP_SUFFIX
-            import shutil
-            shutil.copy2(source_path, backup_path)
-            app_logger.info(f"创建备份成功: {backup_path}")
-            return True
-        except Exception as e:
-            error_logger.error(f"创建备份失败: {e}")
-            return False
-    
     def restore_backup(self, file_path):
         try:
             backup_path = file_path + BACKUP_SUFFIX

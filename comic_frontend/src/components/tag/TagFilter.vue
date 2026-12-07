@@ -195,7 +195,7 @@ function handleClear() {
 <style scoped>
 .tag-filter {
   background: var(--surface-2);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 16px;
   border: 1px solid var(--border-soft);
   box-shadow: 0 8px 20px rgba(2, 8, 18, 0.32);
@@ -217,7 +217,7 @@ function handleClear() {
 .btn-clear {
   padding: 4px 12px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgba(27, 43, 70, 0.9);
   color: var(--text-secondary);
   font-size: 13px;

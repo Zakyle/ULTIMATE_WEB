@@ -41,13 +41,6 @@ class PlatformService:
     def _normalize_platform_name(platform: Any) -> str:
         return str(getattr(platform, "value", platform) or "").strip().lower()
 
-    def register_platform(self, platform: Any, adapter_name: str):
-        normalized_platform = self._normalize_platform_name(platform)
-        normalized_adapter = str(adapter_name or "").strip()
-        if normalized_platform and normalized_adapter:
-            self._registered_aliases[normalized_platform] = normalized_adapter
-            app_logger.info(f"注册平台兼容别名: {normalized_platform} -> {normalized_adapter}")
-
     def _resolve_delegate_platform(self, platform: Any) -> str:
         normalized_platform = self._normalize_platform_name(platform)
         return str(self._registered_aliases.get(normalized_platform) or platform or "").strip()
@@ -62,15 +55,6 @@ class PlatformService:
 
     def get_adapter(self, platform: Any) -> BaseAdapter:
         return self._delegate.get_adapter(self._resolve_delegate_platform(platform))
-
-    def get_adapter_by_comic_id(self, comic_id: str) -> BaseAdapter:
-        platform, _original_id = self._split_comic_id(comic_id)
-        return self.get_adapter(platform)
-
-    def get_platform_prefix(self, platform: Any) -> str:
-        normalized_platform = self._normalize_platform_name(platform)
-        manifest = resolve_platform_manifest(normalized_platform, media_type="comic")
-        return resolve_manifest_host_prefix(manifest, fallback=normalized_platform.upper())
 
     def get_comic_dir(
         self,
@@ -162,16 +146,6 @@ class PlatformService:
 
     def get_favorites(self, platform: Any):
         return self._delegate.get_favorites(self._resolve_delegate_platform(platform))
-
-    def list_available_platforms(self) -> List[str]:
-        platforms: List[str] = []
-        for manifest in get_protocol_gateway().list_manifests(media_type="comic"):
-            label = resolve_manifest_platform_label(manifest)
-            if not label:
-                continue
-            if label not in platforms:
-                platforms.append(label)
-        return platforms
 
 
 platform_service = PlatformService()

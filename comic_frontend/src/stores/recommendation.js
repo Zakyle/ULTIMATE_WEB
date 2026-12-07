@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { recommendationApi } from '@/api'
 import { useCacheStore } from './cache'
-import { extractAuthors, filterItemsByMinScore, filterItemsByUnread, isReadByProgress, normalizeMinScore, sortContentItems } from '@/utils'
+import { extractAuthors,   isReadByProgress, normalizeMinScore } from '@/utils'
 
 /**
  * 推荐漫画管理 Store
@@ -53,11 +53,6 @@ export const useRecommendationStore = defineStore('recommendation', () => {
   })
 
   /**
-   * 当前推荐漫画信息
-   */
-  const currentRecommendationInfo = computed(() => currentRecommendation.value)
-
-  /**
    * 推荐漫画总数
    */
   const totalCount = computed(() => recommendations.value.length)
@@ -70,13 +65,6 @@ export const useRecommendationStore = defineStore('recommendation', () => {
    * 当前显示数量
    */
   const displayCount = computed(() => recommendationList.value.length)
-
-  /**
-   * 根据ID获取推荐漫画
-   */
-  const getRecommendationById = computed(() => (id) => {
-    return recommendations.value.find(rec => rec.id === id) || null
-  })
 
   /**
    * 已读推荐漫画数量
@@ -593,30 +581,6 @@ export const useRecommendationStore = defineStore('recommendation', () => {
     }
   }
 
-  /**
-   * 删除推荐漫画
-   * @param {string} recommendationId - 推荐漫画ID
-   */
-  async function deleteRecommendation(recommendationId) {
-    console.log('[Recommendation] deleteRecommendation called, id:', recommendationId)
-
-    try {
-      const response = await recommendationApi.delete(recommendationId)
-
-      if (response.code === 200) {
-        // 从本地列表中移除
-        recommendations.value = recommendations.value.filter(r => r.id !== recommendationId)
-        // 清除缓存
-        cacheStore.clearRecommendationDetailCache(recommendationId)
-        return true
-      }
-      return false
-    } catch (err) {
-      console.error('[Recommendation] 删除推荐漫画失败:', err)
-      return false
-    }
-  }
-
   function clearCache(type = 'all', id = null) {
     cacheStore.clearCache(type, id)
   }
@@ -635,7 +599,6 @@ export const useRecommendationStore = defineStore('recommendation', () => {
 
     // Getters
     recommendationList,
-    currentRecommendationInfo,
     totalCount,
     queryTotalCount,
     queryCurrentPage,
@@ -643,7 +606,6 @@ export const useRecommendationStore = defineStore('recommendation', () => {
     queryTotalPages,
     availableAuthors,
     displayCount,
-    getRecommendationById,
     readCount,
     scoredCount,
 
@@ -671,7 +633,6 @@ export const useRecommendationStore = defineStore('recommendation', () => {
     clearSort,
     fetchImages,
     addRecommendation,
-    deleteRecommendation,
     clearCache
   }
 })

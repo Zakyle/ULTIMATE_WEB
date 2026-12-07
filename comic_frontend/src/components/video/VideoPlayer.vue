@@ -39,8 +39,8 @@
     <!-- 网页里没法改屏幕亮度：调暗用一层黑色蒙版 -->
     <div v-if="darkness > 0" class="vp-dim" :style="{ opacity: darkness }" aria-hidden="true"></div>
 
-    <div v-if="subLines.length" class="vp-subs" :class="`vp-subs--${subSize}`" aria-live="off">
-      <div v-for="(line, i) in subLines" :key="i" class="vp-sub-line">{{ line }}</div>
+    <div v-if="shownSubLines.length" class="vp-subs" :class="[`vp-subs--edge-${subPrefs.subEdge}`, { 'vp-subs--tuning': panel === 'subtitleStyle' }]" :style="subStyle" aria-live="off">
+      <div v-for="(line, i) in shownSubLines" :key="i" class="vp-sub-line">{{ line }}</div>
     </div>
 
     <!-- 点击层：鼠标单击播放 / 暂停、双击全屏；触屏手势交给 useTouchGestures。
@@ -75,7 +75,7 @@
     <!-- 手势 / 长按倍速的中央提示 -->
     <div v-if="hud" class="vp-hud" :class="`vp-hud--${hud.type}`" aria-hidden="true">
       <template v-if="hud.type === 'seek'">
-        <!-- 缩略图用进度条上的那张，这里只显示时间 -->
+        <!-- 缩略图用进度条上的那张 -->
         <div class="vp-hud-time">{{ formatTime(hud.time) }} / {{ formatTime(hud.duration) }}</div>
         <div class="vp-hud-delta">{{ hud.delta >= 0 ? '+' : '-' }}{{ formatTime(Math.abs(hud.delta)) }}</div>
       </template>
@@ -134,9 +134,9 @@
         </div>
         <div class="vp-group">
           <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'audio' }" title="音轨" @click="openPanel('audio')"><PlayerIcon name="music" /></button>
-          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'subtitle' || Boolean(activeSub) }" title="字幕" @click="openPanel('subtitle')"><PlayerIcon name="subtitle" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'subtitle' || panel === 'subtitleStyle' || Boolean(activeSub) }" title="字幕（C 键开关）" @click="openPanel('subtitle')"><PlayerIcon name="subtitle" /></button>
           <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'mode' }" :title="`播放模式：${modeLabel}`" @click="openPanel('mode')"><PlayerIcon :name="modeIcon" /></button>
-          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel && !['speed', 'playlist', 'quality', 'audio', 'subtitle', 'mode'].includes(panel) }" title="更多" @click="openPanel('more')"><PlayerIcon name="more" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel && !['speed', 'playlist', 'quality', 'audio', 'subtitle', 'subtitleStyle', 'mode'].includes(panel) }" title="更多" @click="openPanel('more')"><PlayerIcon name="more" /></button>
         </div>
       </div>
 
@@ -158,7 +158,7 @@
             <div class="vp-progress-thumb" :style="{ left: `${playedRatio * 100}%` }"></div>
           </div>
           <!-- 预览图：本地视频用后端预生成的雪碧图（悬停 / 拖动都即时）；还没生成好时鼠标悬停退回第二个 video 跳帧 -->
-          <div v-show="previewVisible" class="vp-preview" :style="{ left: `${previewLeft}px`, width: `${previewBox.w}px`, height: `${previewBox.h}px` }" aria-hidden="true">
+          <div v-show="previewVisible" class="vp-preview" :style="{ left: `${previewLeft}px`, width: `${previewBox.w}px`, height: `${previewBox.h}px`, '--preview-font': `${previewFont}px` }" aria-hidden="true">
             <div v-if="storyboardReady" class="vp-preview-sprite" :style="storyboardStyleAt(previewRatio * duration, previewBox.w)"></div>
             <video
               v-show="!storyboardReady"
@@ -173,7 +173,7 @@
               @seeked="onPreviewSeeked"
               @error="onPreviewError"
             ></video>
-            <span v-if="!swipeSeek" class="vp-preview-time">{{ formatTime(previewRatio * duration) }}</span>
+            <span class="vp-preview-time">{{ formatTime(previewRatio * duration) }}</span>
           </div>
           <div
             v-if="hoverRatio >= 0 && duration && !previewVisible"
@@ -229,7 +229,7 @@
           <button v-if="episodes.length > 1" type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'playlist' }" title="选集" @click="openPanel('playlist')"><PlayerIcon name="playlist" /></button>
           <template v-if="compact && !extrasInMore">
           <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'audio' }" title="音轨" @click="openPanel('audio')"><PlayerIcon name="music" /></button>
-          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'subtitle' || Boolean(activeSub) }" title="字幕" @click="openPanel('subtitle')"><PlayerIcon name="subtitle" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'subtitle' || panel === 'subtitleStyle' || Boolean(activeSub) }" title="字幕（C 键开关）" @click="openPanel('subtitle')"><PlayerIcon name="subtitle" /></button>
           <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'mode' }" :title="`播放模式：${modeLabel}`" @click="openPanel('mode')"><PlayerIcon :name="modeIcon" /></button>
           </template>
           <button type="button" class="vp-btn vp-compact-only" title="更多" @click="openPanel('more')"><PlayerIcon name="more" /></button>
@@ -267,14 +267,14 @@
  * 「更多」里：视频信息、播放模式、片头片尾、画质增强、画面（比例 / 旋转 / 镜像）、字幕、音轨、定时关闭、更多设置。
  * 触屏手势见 player/useTouchGestures.js；在安卓版外壳里亮度 / 音量 / 方向 / 小窗走原生接口。
  */
-import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT } from './player/playerPrefs'
+import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePrefs } from './player/playerPrefs'
 import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, watch } from 'vue'
 import { desktopReady, openDesktopMiniPlayer, openLocalItem } from '@/runtime/desktopShell'
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
 import PlayerIcon from './player/PlayerIcon.vue'
 import PlayerPanel from './player/PlayerPanel.vue'
 import { useTouchGestures } from './player/useTouchGestures'
-import { activeCues, parseSubtitles, readSubtitleFile } from './player/subtitles'
+import { activeCues, cueText, parseSubtitles, pickDefaultSubtitle, readSubtitleFile } from './player/subtitles'
 
 const props = defineProps({
   /** 断点续播的存储键（区分视频与集数）；为空则不记忆进度 */
@@ -378,7 +378,7 @@ const seekStep = ref(10)
 const aspect = ref('fit')
 const enhance = ref({ ...ENHANCE_DEFAULT })
 const enhancePreset = ref(false)
-const subSize = ref('m')
+const subPrefs = ref({ ...SUBTITLE_DEFAULTS })
 
 // 当前视频的临时设置
 const rotation = ref(0)
@@ -440,7 +440,7 @@ function writePrefs() {
       aspect: aspect.value,
       enhance: enhance.value,
       enhancePreset: enhancePreset.value,
-      subSize: subSize.value
+      ...subPrefs.value
     }))
   } catch (_) {
     // 存储不可用时忽略
@@ -462,7 +462,7 @@ function applyPrefs() {
   if (ASPECTS.some((a) => a.value === prefs.aspect)) aspect.value = prefs.aspect
   if (prefs.enhance && typeof prefs.enhance === 'object') enhance.value = { ...ENHANCE_DEFAULT, ...prefs.enhance }
   enhancePreset.value = Boolean(prefs.enhancePreset)
-  if (['s', 'm', 'l', 'xl'].includes(prefs.subSize)) subSize.value = prefs.subSize
+  subPrefs.value = pickSubtitlePrefs(prefs)
 }
 
 // 系统设置页改了播放器偏好
@@ -473,7 +473,7 @@ function onPrefsChanged() {
 }
 
 function setPref(key, value) {
-  const refs = { pressRate, seekStep, subSize, aspect, playMode }
+  const refs = { pressRate, seekStep, aspect, playMode }
   if (refs[key]) refs[key].value = value
   writePrefs()
 }
@@ -689,7 +689,7 @@ function openPanel(name, fromMore = false) {
   }
   panel.value = name
   panelFromMore.value = fromMore
-  if (name === 'info' || name === 'audio') loadMediaInfo(previewSrc.value)
+  if (name === 'info' || name === 'audio' || name === 'subtitle') loadMediaInfo(previewSrc.value)
   wake()
 }
 
@@ -1130,9 +1130,9 @@ function updateBuffered() {
 
 // ---------- 进度条预览（鼠标悬停时的第二个 video 兜底）
 
-// 缩略图按画面比例放进这个框里：横屏最宽 240，竖屏最高 200；小播放器里再按高度缩小
-const PREVIEW_MAX_W = 240
-const PREVIEW_MAX_H = 200
+// 缩略图跟着播放窗口变大变小：手机竖屏约 140 宽，全屏最宽 420，高度不超过窗口的四成
+const PREVIEW_MIN_W = 112
+const PREVIEW_MAX_W = 420
 const previewRef = ref(null)
 const previewSrc = ref('')
 const previewReady = ref(false)
@@ -1150,10 +1150,14 @@ const previewBox = computed(() => {
   const sb = storyboardReady.value ? storyboard.value : null
   const { w, h } = naturalSize.value
   const ratio = sb ? sb.tile_width / sb.tile_height : (w && h ? w / h : 16 / 9)
-  const maxH = Math.min(PREVIEW_MAX_H, (rootSize.value.h || 400) * 0.45)
-  const width = Math.min(PREVIEW_MAX_W, maxH * ratio)
+  const rootW = rootSize.value.w || 640
+  const maxH = (rootSize.value.h || 360) * 0.4
+  const maxW = Math.max(PREVIEW_MIN_W, Math.min(PREVIEW_MAX_W, rootW * 0.2 + 64))
+  const width = Math.min(maxW, maxH * ratio)
   return { w: Math.round(width), h: Math.round(width / ratio) }
 })
+
+const previewFont = computed(() => Math.max(11, Math.min(16, Math.round(previewBox.value.w / 20))))
 
 const previewVisible = computed(() => (
   hoverPreview.value && previewRatio.value >= 0 && duration.value > 0 && !!previewSrc.value &&
@@ -1343,18 +1347,22 @@ function storyboardStyleAt(time, width) {
 
 const mediaInfo = ref(null)
 let mediaInfoFor = ''
-let autoSubtitleFor = ''
 
 async function loadMediaInfo(src) {
   const local = src ? localStreamInfo(src) : null
   const key = local ? `${local.rawId}${local.query}` : ''
   if (key === mediaInfoFor && (mediaInfo.value || !key)) return
+  // 换了视频 / 换了一集：上一个的字幕不能留着
+  const changed = key !== mediaInfoFor
   mediaInfoFor = key
-  if (!local) {
+  if (changed) {
     mediaInfo.value = null
+    localSubs = []
+    subOffset.value = 0
+    selectSub('', { silent: true })
     rebuildSubSources()
-    return
   }
+  if (!local) return
   try {
     const resp = await fetch(`${local.base}/local-media-info/${local.rawId}${local.query}`, { credentials: 'include' })
     const data = resp.ok ? (await resp.json())?.data : null
@@ -1364,12 +1372,7 @@ async function loadMediaInfo(src) {
     if (mediaInfoFor === key) mediaInfo.value = null
   }
   rebuildSubSources()
-  // 同目录有字幕文件就默认打开第一个
-  const first = subSources.value.find((s) => s.kind === 'external')
-  if (first && autoSubtitleFor !== key && !activeSub.value) {
-    autoSubtitleFor = key
-    selectSub(first.id, true)
-  }
+  restoreSub()
 }
 
 const RES_LABEL = (w, h) => {
@@ -1459,55 +1462,191 @@ let localSubs = []
 let subCues = []
 let subTimer = 0
 
+function embeddedLabel(sub, number) {
+  return [sub.language, sub.title].filter((part, i, all) => part && all.indexOf(part) === i).join(' · ') || `内嵌字幕 ${number}`
+}
+
 function rebuildSubSources() {
   const list = []
   for (const sub of mediaInfo.value?.external_subtitles || []) {
     list.push({ id: `ext:${sub.index}`, kind: 'external', label: sub.label, detail: sub.name, url: sub.url })
   }
+  const embedded = mediaInfo.value?.subtitles || []
+  embedded.forEach((sub, i) => {
+    list.push({
+      id: `emb:${sub.index}`,
+      kind: 'embedded',
+      label: embeddedLabel(sub, i + 1),
+      detail: sub.url ? `视频内嵌 · ${String(sub.codec || '').toUpperCase()}` : '图片字幕，播放器显示不了，可用外部播放器打开',
+      lang: sub.lang,
+      url: sub.url,
+      disabled: !sub.url,
+      isDefault: Boolean(sub.default),
+      forced: Boolean(sub.forced)
+    })
+  })
+  // 浏览器自己认出来的字幕轨（Safari、在线视频）；后端已经列出内嵌字幕时是同一批，不重复列
   const tracks = videoRef.value?.textTracks
   if (tracks) {
     Array.from(tracks).forEach((track, i) => {
       if (track.kind !== 'subtitles' && track.kind !== 'captions') return
-      if (track.label === '__ulw') return
+      if (embedded.length) {
+        if (track.mode === 'showing') track.mode = 'disabled'
+        return
+      }
       list.push({ id: `track:${i}`, kind: 'track', label: track.label || track.language || `内嵌字幕 ${i + 1}`, detail: '视频内的字幕轨' })
     })
   }
   for (const sub of localSubs) list.push(sub)
   subSources.value = list
-  if (activeSub.value && !list.some((s) => s.id === activeSub.value)) selectSub('')
+  if (activeSub.value && !list.some((s) => s.id === activeSub.value)) selectSub('', { silent: true })
 }
 
-async function selectSub(id, silent = false) {
+// ---- 每个视频记住选了哪条字幕、时间调了多少（最多记 200 个）
+
+const SUB_CHOICE_KEY = 'ultimate.player.subtitles'
+const SUB_CHOICE_LIMIT = 200
+
+function readSubChoices() {
+  try {
+    return JSON.parse(localStorage.getItem(SUB_CHOICE_KEY) || '{}') || {}
+  } catch (_) {
+    return {}
+  }
+}
+
+function saveSubChoice(patch) {
+  // 手动打开的本地文件下次不在了，不记
+  if (!mediaInfoFor || patch.id?.startsWith('local:')) return
+  const all = readSubChoices()
+  const value = { ...all[mediaInfoFor], ...patch }
+  delete all[mediaInfoFor]
+  all[mediaInfoFor] = value
+  const keys = Object.keys(all)
+  keys.slice(0, Math.max(0, keys.length - SUB_CHOICE_LIMIT)).forEach((key) => delete all[key])
+  try {
+    localStorage.setItem(SUB_CHOICE_KEY, JSON.stringify(all))
+  } catch (_) {
+    // 存储不可用时忽略
+  }
+}
+
+function restoreSub() {
+  const choice = readSubChoices()[mediaInfoFor]
+  if (Number.isFinite(choice?.offset)) subOffset.value = choice.offset
+  if (activeSub.value || choice?.id === '') return
+  const remembered = choice?.id && subSources.value.find((s) => s.id === choice.id && !s.disabled)
+  const target = remembered || (subPrefs.value.subAuto ? pickDefaultSubtitle(subSources.value, subPrefs.value.subLang) : null)
+  if (target) selectSub(target.id, { silent: true })
+}
+
+const SUB_POLL_MS = 1500
+const subLoading = ref('')
+let subToken = 0
+
+async function fetchSubCues(source, token) {
+  subLoading.value = source.id
+  try {
+    for (;;) {
+      const resp = await fetch(source.url, { credentials: 'include' })
+      const text = resp.ok ? await resp.text() : ''
+      if (token !== subToken) return
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      subCues = parseSubtitles(text, 'vtt')
+      updateSubLines()
+      // 202：内嵌字幕还在提取，先用已经出来的部分
+      if (resp.status !== 202) break
+      await new Promise((resolve) => setTimeout(resolve, SUB_POLL_MS))
+      if (token !== subToken) return
+    }
+    if (!subCues.length) flash('这条字幕没有内容')
+  } catch (_) {
+    if (token !== subToken) return
+    activeSub.value = ''
+    stopSubTimer()
+    flash('字幕加载失败')
+  } finally {
+    if (token === subToken) subLoading.value = ''
+  }
+}
+
+function selectSub(id, { silent = false } = {}) {
+  subToken += 1
   // 先关掉之前打开的内嵌轨
   const tracks = videoRef.value?.textTracks
   if (tracks) Array.from(tracks).forEach((t) => { if (t.mode !== 'disabled') t.mode = 'disabled' })
-  activeSub.value = id
+  const source = id ? subSources.value.find((s) => s.id === id && !s.disabled) : null
+  activeSub.value = source ? id : ''
+  subLoading.value = ''
   subCues = []
   subLines.value = []
-  if (!id) {
-    stopSubTimer()
+  stopSubTimer()
+  if (!silent) saveSubChoice({ id: activeSub.value })
+  if (!source) {
     if (!silent) flash('字幕：关')
     return
   }
-  const source = subSources.value.find((s) => s.id === id)
-  if (!source) return
-  if (source.kind === 'external') {
-    try {
-      const text = await fetch(source.url, { credentials: 'include' }).then((r) => (r.ok ? r.text() : ''))
-      if (activeSub.value !== id) return
-      subCues = parseSubtitles(text, 'vtt')
-    } catch (_) {
-      flash('字幕加载失败')
-      return
-    }
-  } else if (source.kind === 'local') {
-    subCues = source.cues
-  } else if (source.kind === 'track') {
+  if (source.url) fetchSubCues(source, subToken)
+  else if (source.kind === 'local') subCues = source.cues
+  else if (source.kind === 'track') {
     const track = tracks?.[Number(id.split(':')[1])]
     if (track) track.mode = 'hidden'
   }
   if (!silent) flash(`字幕：${source.label}`)
   startSubTimer()
+}
+
+function toggleSub() {
+  if (activeSub.value) {
+    selectSub('')
+    return
+  }
+  const usable = subSources.value.filter((s) => !s.disabled)
+  const target = pickDefaultSubtitle(usable, subPrefs.value.subLang) || usable[0]
+  if (target) selectSub(target.id)
+  else flash('没有字幕')
+}
+
+// ---- 字幕样式
+
+const SUB_FONTS = {
+  default: 'inherit',
+  serif: '"Songti SC", "Noto Serif CJK SC", SimSun, "Noto Serif", serif',
+  kai: '"Kaiti SC", STKaiti, KaiTi, "楷体", serif'
+}
+
+const subStyle = computed(() => {
+  const s = subPrefs.value
+  // 跟着播放器大小走：手机竖屏约 15px，1080p 全屏约 33px
+  const base = Math.max(15, Math.min(48, (rootSize.value.w || 640) * 0.0125 + 9.5))
+  return {
+    '--sub-size': `${Math.round(base * s.subScale) / 100}px`,
+    '--sub-pos': `${s.subPos}%`,
+    '--sub-color': s.subColor,
+    '--sub-bg': `rgba(0, 0, 0, ${s.subBg / 100})`,
+    '--sub-weight': s.subBold ? 700 : 500,
+    '--sub-font': SUB_FONTS[s.subFont] || SUB_FONTS.default
+  }
+})
+
+// 调样式时没有台词也显示一句，能看到效果
+const shownSubLines = computed(() => (
+  subLines.value.length || panel.value !== 'subtitleStyle' ? subLines.value : ['字幕预览 Subtitle']
+))
+
+function setSubPref(key, value) {
+  subPrefs.value = { ...subPrefs.value, [key]: value }
+  writePrefs()
+}
+
+function resetSubPrefs() {
+  subPrefs.value = { ...SUBTITLE_DEFAULTS }
+  writePrefs()
+}
+
+// ASS 常用几层叠同一句做特效，只留一句
+function toLines(cues) {
+  return [...new Set(cues.map(cueText))]
 }
 
 function currentSubLines() {
@@ -1518,9 +1657,9 @@ function currentSubLines() {
     const track = el.textTracks?.[Number(activeSub.value.split(':')[1])]
     // 内嵌轨的偏移：直接用 activeCues 不好平移，按 cues 自己算
     const cues = track?.cues ? Array.from(track.cues).map((c) => ({ start: c.startTime, end: c.endTime, text: c.text })) : []
-    return activeCues(cues, time).map((c) => c.text.replace(/<[^>]+>/g, ''))
+    return toLines(activeCues(cues, time))
   }
-  return activeCues(subCues, time).map((c) => c.text.replace(/<[^>]+>/g, ''))
+  return toLines(activeCues(subCues, time))
 }
 
 function updateSubLines() {
@@ -1541,6 +1680,7 @@ function stopSubTimer() {
 
 function setSubOffset(value) {
   subOffset.value = Math.round(value * 10) / 10
+  saveSubChoice({ offset: subOffset.value })
   updateSubLines()
 }
 
@@ -1917,6 +2057,7 @@ function onKeydown(event) {
     ArrowDown: () => changeVolumeBy(-0.05),
     m: toggleMute,
     f: toggleFullscreen,
+    c: toggleSub,
     p: () => (pipAvailable ? pipAction() : null),
     '<': () => stepRate(-1),
     '>': () => stepRate(1)
@@ -2082,8 +2223,12 @@ provide('vpPanel', reactive({
   activeSub,
   selectSub: (id) => selectSub(id),
   loadSubFile,
-  subSize,
-  setSubSize: (v) => setPref('subSize', v),
+  subLoading,
+  subPrefs,
+  subStyle,
+  compact,
+  setSubPref,
+  resetSubPrefs,
   subOffset,
   setSubOffset,
   audioTracks,
@@ -2472,7 +2617,7 @@ onBeforeUnmount(() => {
   position: relative;
   width: 100%;
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.25);
   transition: height 140ms ease;
 }
@@ -2527,7 +2672,7 @@ onBeforeUnmount(() => {
   position: absolute;
   bottom: 24px;
   padding: 3px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgba(0, 0, 0, 0.78);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -2539,7 +2684,7 @@ onBeforeUnmount(() => {
 .vp-preview {
   position: absolute;
   bottom: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   transform: translateX(-50%);
@@ -2567,10 +2712,10 @@ onBeforeUnmount(() => {
   left: 50%;
   bottom: 5px;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(0, 0, 0, 0.55);
   transform: translateX(-50%);
-  font-size: 12px;
+  font-size: var(--preview-font, 12px);
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2587,7 +2732,7 @@ onBeforeUnmount(() => {
   min-width: 40px;
   padding: 0 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: rgba(255, 255, 255, 0.95);
   font: inherit;
@@ -2608,12 +2753,12 @@ onBeforeUnmount(() => {
 
 .vp-btn--speed small {
   position: absolute;
-  font-size: 8.5px;
+  font-size: 11px;
   font-weight: 700;
   pointer-events: none;
 }
 
-.vp-btn--speed small { right: 1px; bottom: 3px; font-size: 9px; color: var(--vp-accent); }
+.vp-btn--speed small { right: 1px; bottom: 3px; font-size: 11px; color: var(--vp-accent); }
 
 .vp-compact-time,
 .vp-compact-only { display: none; }
@@ -2627,7 +2772,7 @@ onBeforeUnmount(() => {
   width: 0;
   height: 4px;
   margin: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: linear-gradient(90deg, #fff var(--vp-fill), rgba(255, 255, 255, 0.28) var(--vp-fill));
   opacity: 0;
   cursor: pointer;
@@ -2713,36 +2858,39 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 6%;
   right: 6%;
-  bottom: 7%;
+  bottom: var(--sub-pos, 7%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
   pointer-events: none;
   transition: bottom 260ms ease;
-  --sub-size: clamp(15px, 3.2vmin, 30px);
 }
 
-.vp:not(.vp--idle):not(.vp--locked) .vp-subs { bottom: 150px; }
-.vp.vp--compact:not(.vp--idle):not(.vp--locked) .vp-subs { bottom: 76px; }
-
-.vp-subs--s { --sub-size: clamp(13px, 2.5vmin, 24px); }
-.vp-subs--l { --sub-size: clamp(18px, 4vmin, 38px); }
-.vp-subs--xl { --sub-size: clamp(21px, 5vmin, 46px); }
+.vp:not(.vp--idle):not(.vp--locked) .vp-subs { bottom: max(var(--sub-pos, 7%), 150px); }
+.vp.vp--compact:not(.vp--idle):not(.vp--locked) .vp-subs { bottom: max(var(--sub-pos, 7%), 76px); }
+/* 正在调字幕设置：按真实位置显示，不让控制栏顶上去 */
+.vp.vp:not(.vp--idle):not(.vp--locked) .vp-subs--tuning { bottom: var(--sub-pos, 7%); z-index: 3; }
 
 .vp-sub-line {
   max-width: 100%;
   padding: 1px 8px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.35);
-  color: #fff;
-  font-size: var(--sub-size);
-  font-weight: 500;
+  background: var(--sub-bg);
+  color: var(--sub-color, #fff);
+  font-family: var(--sub-font, inherit);
+  font-size: var(--sub-size, 18px);
+  font-weight: var(--sub-weight, 500);
   line-height: 1.35;
   text-align: center;
   white-space: pre-line;
-  text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000;
 }
+
+.vp-subs--edge-shadow .vp-sub-line { text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
+/* 描边画在文字下面，不吃掉笔画 */
+.vp-subs--edge-thin .vp-sub-line,
+.vp-subs--edge-thick .vp-sub-line { -webkit-text-stroke: 0.1em #000; paint-order: stroke fill; }
+.vp-subs--edge-thick .vp-sub-line { -webkit-text-stroke-width: 0.2em; }
 
 /* 中央播放键 / 加载 / 提示 */
 .vp-big-play {
@@ -2816,7 +2964,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 12px 18px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: rgba(0, 0, 0, 0.62);
   transform: translate(-50%, -50%);
   pointer-events: none;
@@ -2829,7 +2977,7 @@ onBeforeUnmount(() => {
   flex-direction: row;
   gap: 10px;
   padding: 10px 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .vp-hud--press {
@@ -2867,7 +3015,7 @@ onBeforeUnmount(() => {
 .vp-hud-bar {
   width: 140px;
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.25);
   overflow: hidden;
 }
@@ -2895,7 +3043,7 @@ onBeforeUnmount(() => {
 
 .vp-hud-rates span {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: rgba(255, 255, 255, 0.9);
 }
 

@@ -75,24 +75,3 @@ def filter_tag_ids_by_type_lookup(
         normalized_ids.append(tag_id)
 
     return normalized_ids
-
-
-def filter_tag_ids_by_resolver(
-    tag_ids: Iterable[Any],
-    expected_content_type: ContentType,
-    resolve_type: Callable[[str], Any],
-) -> List[str]:
-    normalized_ids: List[str] = []
-    seen: set[str] = set()
-
-    for raw_tag_id in tag_ids or []:
-        tag_id = str(raw_tag_id or "").strip()
-        if not tag_id or tag_id in seen:
-            continue
-        seen.add(tag_id)
-        actual = normalize_tag_content_type(resolve_type(tag_id), default=expected_content_type)
-        if actual != expected_content_type:
-            continue
-        normalized_ids.append(tag_id)
-
-    return normalized_ids

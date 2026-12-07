@@ -284,7 +284,7 @@ onMounted(() => {
   margin: 0 12px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }

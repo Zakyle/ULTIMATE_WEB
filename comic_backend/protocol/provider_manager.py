@@ -156,11 +156,6 @@ class ProviderManager:
             self._providers.pop(plugin_key, None)
             self._drop_plugin_runtime_paths(plugin_key)
 
-    def reset_all_providers(self) -> None:
-        self._providers.clear()
-        for plugin_id in list(self._plugin_runtime_paths.keys()):
-            self._drop_plugin_runtime_paths(plugin_id)
-
     def _get_runtime_config(self, manifest: PluginManifest) -> Dict[str, Any]:
         config_key = str(getattr(manifest, "effective_config_key", "") or manifest.config_key or "").strip()
         if not config_key:

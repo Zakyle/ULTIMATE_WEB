@@ -28,14 +28,6 @@ export const APP_THEME = {
   SEPIA: 'sepia'
 }
 
-// 背景色对应的颜色值
-export const BACKGROUND_COLORS = {
-  [BACKGROUND.WHITE]: '#ffffff',
-  [BACKGROUND.DARK]: '#1a1a1a',
-  [BACKGROUND.SEPIA]: '#c7edcc',
-  [BACKGROUND.EYE_PROTECTION]: '#c7edcc'
-}
-
 // 默认配置
 export const DEFAULT_CONFIG = {
   PAGE_MODE: PAGE_MODE.UP_DOWN,
@@ -56,12 +48,6 @@ export const DEFAULT_CONFIG = {
 export const PAGE_TURN_EFFECTS = ['none', 'fade', 'slide']
 
 export const LIST_PAGE_SIZE_OPTIONS = [20, 40, 60]
-
-// 评分范围
-export const SCORE_RANGE = {
-  MIN: 0,
-  MAX: 5
-}
 
 // 缓存过期时间（毫秒）
 export const CACHE_EXPIRY = {
@@ -90,41 +76,3 @@ export const STORAGE_KEYS = {
   PAGINATION_STATE: 'pagination_state'
 }
 
-// 排序类型
-export const SORT_TYPE = {
-  CREATE_TIME: 'create_time',
-  SCORE: 'score',
-  READ_TIME: 'read_time'
-}
-
-// 排序选项
-export const SORT_OPTIONS = [
-  { label: 'Recently Imported', value: SORT_TYPE.CREATE_TIME },
-  { label: 'Score', value: SORT_TYPE.SCORE },
-  { label: 'Last Read', value: SORT_TYPE.READ_TIME }
-]
-
-// 图片格式
-export const IMAGE_FORMATS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
-
-// 默认清单ID
-export const DEFAULT_LIST_ID = 'list_favorites'
-
-// 默认清单名称
-export const DEFAULT_LIST_NAME = '我的收藏'
-
-// 导入类型
-export const IMPORT_TYPE = {
-  SCRIPT: 'script',
-  DIRECTORY: 'directory',
-  ZIP: 'zip',
-  IMAGE_HOST: 'image_host'
-}
-
-// 导入类型选项
-export const IMPORT_OPTIONS = [
-  { label: '脚本导入', value: IMPORT_TYPE.SCRIPT },
-  { label: '目录导入', value: IMPORT_TYPE.DIRECTORY },
-  { label: 'ZIP导入', value: IMPORT_TYPE.ZIP },
-  { label: '图床导入', value: IMPORT_TYPE.IMAGE_HOST }
-]

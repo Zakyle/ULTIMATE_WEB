@@ -38,43 +38,6 @@ export const useTagStore = defineStore('tag', () => {
     return [...tags.value].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
   })
   
-  /**
-   * 标签数量
-   */
-  const tagCount = computed(() => tags.value.length)
-  
-  /**
-   * 标签ID到名称的映射
-   */
-  const tagNameMap = computed(() => {
-    const map = {}
-    tags.value.forEach(tag => {
-      map[tag.id] = tag.name
-    })
-    return map
-  })
-  
-  /**
-   * 根据ID获取标签（漫画标签）
-   */
-  const getTagById = computed(() => (id) => {
-    return tags.value.find(tag => tag.id === id) || null
-  })
-  
-  /**
-   * 根据ID获取视频标签
-   */
-  const getVideoTagById = computed(() => (id) => {
-    return videoTags.value.find(tag => tag.id === id) || null
-  })
-  
-  /**
-   * 选中的标签对象列表
-   */
-  const selectedTagObjects = computed(() => {
-    return tags.value.filter(tag => selectedTags.value.includes(tag.id))
-  })
-  
   // ============ Actions ============
   
   /**
@@ -318,34 +281,6 @@ export const useTagStore = defineStore('tag', () => {
   }
   
   /**
-   * 全选标签
-   */
-  function selectAllTags() {
-    selectedTags.value = tags.value.map(tag => tag.id)
-  }
-  
-  /**
-   * 绑定标签到漫画
-   * @param {string} comicId - 漫画ID
-   * @param {string[]} tagIds - 标签ID数组
-   * @returns {Object} 结果
-   */
-  async function bindTagsToComic(comicId, tagIds) {
-    try {
-      console.log('[Tag] 绑定标签到漫画:', comicId, tagIds)
-      await comicApi.bindTags(comicId, tagIds)
-      
-      // 清除详情缓存
-      cacheStore.clearCache('detail', comicId)
-      
-      return { success: true }
-    } catch (err) {
-      console.error('[Tag] 绑定标签失败:', err)
-      return { success: false, message: err.message }
-    }
-  }
-  
-  /**
    * 批量添加标签到漫画
    * @param {string[]} comicIds - 漫画ID数组
    * @param {string[]} tagIds - 标签ID数组
@@ -397,11 +332,6 @@ export const useTagStore = defineStore('tag', () => {
     
     // Getters
     sortedTags,
-    tagCount,
-    tagNameMap,
-    getTagById,
-    getVideoTagById,
-    selectedTagObjects,
     
     // Actions
     fetchTags,
@@ -409,12 +339,8 @@ export const useTagStore = defineStore('tag', () => {
     editTag,
     editVideoTag,
     deleteTag,
-    selectTag,
-    deselectTag,
     toggleTagSelection,
     clearSelectedTags,
-    selectAllTags,
-    bindTagsToComic,
     batchAddTags,
     batchRemoveTags
   }

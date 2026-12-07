@@ -14,7 +14,7 @@
     <section class="hero card-surface">
       <h2>一步导入</h2>
       <p>
-        仅支持输入服务端本机“文件夹路径”。系统会递归扫描常见视频文件并导入到本地库。
+        仅支持输入服务端本机「文件夹路径」。系统会递归扫描常见视频文件并导入到本地库。
         默认会把同一视频的分P（P1 / P2、第1集、上 / 下等）自动合并到一起，也可以改成逐文件或按叶子目录合并。
         你可以选择引用（文件保留在原位置）或托管（文件移入库目录），系统会自动忽略压缩包与非视频文件。
       </p>
@@ -223,8 +223,8 @@ async function runImport() {
   if (importMode.value === 'hardlink_move') {
     try {
       await showConfirmDialog({
-        title: '风险提示',
-        message: '托管导入会把源文件移入库目录，若路径填写错误可能导致源目录文件变化，是否继续？',
+        title: '托管导入',
+        message: '托管导入会把源文件移入库目录，若路径填写错误可能导致源目录文件变化，确定继续吗？',
         confirmButtonText: '继续',
         cancelButtonText: '取消'
       })
@@ -235,7 +235,7 @@ async function runImport() {
 
   importing.value = true
   showLoadingToast({
-    message: '正在导入本地视频...',
+    message: '正在导入本地视频…',
     forbidClick: true,
     duration: 0
   })
@@ -288,7 +288,7 @@ async function runImport() {
   margin-top: 12px;
   padding: 14px;
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -314,7 +314,7 @@ async function runImport() {
 
 .hero-steps span {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgb(var(--brand-rgb) / 0.15);
   color: var(--brand-700);
   font-size: 12px;
@@ -342,7 +342,7 @@ async function runImport() {
 .import-mode-switch {
   margin: 10px 0;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   padding: 10px 12px;
   display: flex;
@@ -354,7 +354,7 @@ async function runImport() {
 .grouping-mode-switch {
   margin: 10px 0;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   padding: 10px 12px;
 }
@@ -427,7 +427,7 @@ async function runImport() {
 
 .stat-item {
   border: 1px solid var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 10px;
   background: var(--surface-1);
 }
@@ -462,6 +462,12 @@ async function runImport() {
   }
 }
 
+@media (min-width: 641px) {
+  .video-local-import-page {
+    padding-inline: 12px;
+  }
+}
+
 @media (max-width: 640px) {
   .video-local-import-page {
     padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
@@ -469,12 +475,9 @@ async function runImport() {
 
   .card-surface {
     margin-inline: 10px;
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
   }
 
-  .hero-steps span {
-    flex: 1 1 100%;
-  }
 
   .section-title {
     align-items: flex-start;

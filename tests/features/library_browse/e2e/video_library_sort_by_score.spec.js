@@ -124,7 +124,7 @@ test("video library sort by score keeps UI order consistent with backend sorting
   await page.goto("/library");
   await page.locator(".mode-switch").first().click();
   const searchInput = page.locator('.toolbar-search input').first();
-  await expect(searchInput).toHaveAttribute("placeholder", "实时搜索视频...");
+  await expect(searchInput).toHaveAttribute("placeholder", "实时搜索视频…");
   await searchInput.clear();
 
   await page.locator(".toolbar .toolbar-action-btn").first().click();

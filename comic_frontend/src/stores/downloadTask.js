@@ -36,13 +36,6 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
 
   let pollTimer = null
 
-  const engineSummary = computed(() => {
-    const names = engines.value
-      .filter((engine) => engine?.status?.configured !== false)
-      .map((engine) => engine.name)
-    return names.length > 0 ? names.join('、') : ''
-  })
-
   // 引擎 plugin_id -> features。features 由后端按插件 manifest 计算，
   // 描述引擎「能做什么」（静态），与 status「现在能不能用」（运行时）是两件事。
   const engineFeatures = computed(() => {
@@ -130,8 +123,8 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
       active: '#2f74ff',
       waiting: '#969799',
       paused: '#ff976a',
-      complete: '#07c160',
-      error: '#ee0a24',
+      complete: 'var(--success-500)',
+      error: 'var(--danger-500)',
       removed: '#969799'
     }
     return map[status] || '#969799'
@@ -140,11 +133,11 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
   function progressMetaText(task) {
     if (task.status === 'active') {
       if (task.download_speed > 0) return `正在下载 ${formatSpeed(task.download_speed)}`
-      return '正在下载中...'
+      return '正在下载中…'
     }
     if (task.status === 'waiting') return '排队等待中'
     if (task.status === 'paused') return '已暂停'
-    return '获取元数据中...'
+    return '获取元数据中…'
   }
 
   function formatBytes(bytes) {
@@ -267,11 +260,11 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
 
   function openAddPopup() {
     if (engines.value.length === 0) {
-      showFailToast('未配置下载引擎，请先到第三方插件配置启用下载引擎')
+      showFailToast('未配置下载引擎，请先到「第三方平台配置」启用')
       return
     }
     if (submittableEngines.value.length === 0) {
-      showFailToast('当前下载引擎均未声明投递能力（download.magnet.add），无法创建任务')
+      showFailToast('已启用的下载引擎都不支持添加下载任务')
       return
     }
     showAddPopup.value = true
@@ -409,11 +402,7 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
     manualSubfolder,
     addingLinks,
     taskActionGid,
-    selectedEngineIndex,
     showEnginePicker,
-    engineSummary,
-    submittableEngines,
-    taskListEngines,
     selectedEngine,
     enginePickerActions,
     activeTasks,
@@ -427,8 +416,6 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
     formatSpeed,
     taskSupports,
     taskCapabilityNote,
-    loadEngines,
-    loadTasks,
     refreshAll,
     handleRemove,
     handlePause,
@@ -439,7 +426,6 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
     submitManualLinks,
     startPolling,
     stopPolling,
-    checkOrganizePending,
     init
   }
 })

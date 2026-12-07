@@ -72,17 +72,6 @@ export function onWindow(eventName, listener, options) {
   }
 }
 
-export function onDocument(eventName, listener, options) {
-  const doc = getDocument()
-  if (!doc || typeof doc.addEventListener !== 'function') {
-    return () => {}
-  }
-  doc.addEventListener(eventName, listener, options)
-  return () => {
-    doc.removeEventListener(eventName, listener, options)
-  }
-}
-
 export function requestNextFrame(callback) {
   const win = getWindow()
   if (!win || typeof win.requestAnimationFrame !== 'function') {
@@ -189,23 +178,6 @@ export function triggerBlobDownload(blob, filename) {
   anchor.click()
   doc.body.removeChild(anchor)
   win.URL.revokeObjectURL(objectUrl)
-}
-
-export function isBrowserRuntime() {
-  return Boolean(getWindow() && getDocument())
-}
-
-export function canShare() {
-  const nav = getNavigator()
-  return Boolean(nav && typeof nav.share === 'function')
-}
-
-export async function shareContent(payload) {
-  const nav = getNavigator()
-  if (!nav || typeof nav.share !== 'function') {
-    throw new Error('Share is not supported in this runtime.')
-  }
-  await nav.share(payload)
 }
 
 export async function copyTextToClipboard(text) {

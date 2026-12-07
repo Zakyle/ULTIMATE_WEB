@@ -201,7 +201,7 @@
                 type="button"
                 class="card-action"
                 :disabled="selectable || !getBestMagnet(item)"
-                :title="getBestMagnet(item) ? '复制磁力链接（优先中文字幕、高清、体积大的）' : '暂无磁力链接'"
+                :title="getBestMagnet(item) ? '复制磁力链接（优先 LTX、高清、体积大的）' : '暂无磁力链接'"
                 @click.stop="copyMagnet(getBestMagnet(item))"
               >
                 <AppIcon name="copy" :size="12" :stroke-width="2.2" />
@@ -289,7 +289,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { showFailToast, showSuccessToast } from 'vant'
 import { useDevice } from '@/composables/useDevice'
 import {
@@ -673,7 +673,7 @@ const isListMode = computed(() => resolvedViewMode.value === 'list')
 const priorityCoverCount = computed(() => {
   if (isListMode.value) return 0
   if (isMobile.value) {
-    if (resolvedViewMode.value === 'small') return 12
+    if (resolvedViewMode.value === 'small') return 20
     if (resolvedViewMode.value === 'medium') return 9
     return 6
   }
@@ -699,7 +699,7 @@ const columnCount = computed(() => {
   if (isListMode.value) return 1
   if (isMobile.value) {
     if (resolvedViewMode.value === 'large') return 2
-    return 3
+    return resolvedViewMode.value === 'small' ? 4 : 3
   }
 
   const width = Math.max(1, gridWidth.value)
@@ -716,7 +716,7 @@ const estimatedRowHeight = computed(() => {
   const columns = columnCount.value
   const config = isMobile.value ? getMobileGridConfig() : getDesktopGridConfig()
   const usableWidth = Math.max(1, gridWidth.value - config.padding * 2 - config.gap * Math.max(0, columns - 1))
-  const cardWidth = Math.max(80, usableWidth / columns)
+  const cardWidth = Math.max(60, usableWidth / columns)
   // 卡片有 1px 边框；视频是 7:10 竖版海报，漫画默认 2:3
   const coverHeight = (cardWidth - 2) * (props.contentType === 'video' ? 10 / 7 : 1.5)
   const infoHeight = getInfoHeight()
@@ -839,7 +839,7 @@ const showCardActions = computed(() => {
 // 与样式中 .media-info 的固定高度保持一致，虚拟滚动据此估算行高
 function getInfoHeight() {
   if (isMobile.value) {
-    return resolvedViewMode.value === 'large' ? 132 : 64
+    return { large: 132, small: 42 }[resolvedViewMode.value] || 64
   }
   return resolvedViewMode.value === 'small' ? 94 : 146
 }
@@ -878,12 +878,15 @@ function getMobileGridConfig() {
   if (resolvedViewMode.value === 'large') {
     return { minWidth: 0, gap: 10, rowGap: 12, padding: 12 }
   }
-  return { minWidth: 0, gap: 8, rowGap: 10, padding: 12 }
+  return resolvedViewMode.value === 'small'
+    ? { minWidth: 0, gap: 6, rowGap: 8, padding: 12 }
+    : { minWidth: 0, gap: 8, rowGap: 10, padding: 12 }
 }
 
 function updateViewportState() {
   const element = gridRef.value
-  if (!element) {
+  // 被 keep-alive 收起时不在页面上，量出来全是 0
+  if (!element?.isConnected) {
     return
   }
   const rect = element.getBoundingClientRect()
@@ -913,6 +916,8 @@ onMounted(() => {
     resizeObserver.observe(gridRef.value)
   }
 })
+
+onActivated(() => updateViewportState())
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', requestViewportUpdate)
@@ -945,7 +950,7 @@ watch(
 }
 
 .grid-mobile.mode-small {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .grid-mobile.mode-list,
@@ -993,7 +998,7 @@ watch(
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-3);
   box-shadow: var(--shadow-xs);
   isolation: isolate;
@@ -1091,7 +1096,7 @@ html[data-theme='dark'] .media-cover::before {
 .cover-placeholder__number {
   color: var(--text-strong);
   font-family: var(--font-mono);
-  font-size: 30px;
+  font-size: 28px;
   font-weight: 800;
   line-height: 1.1;
 }
@@ -1130,11 +1135,11 @@ html[data-theme='dark'] .media-cover::before {
   overflow: hidden;
   padding: 2px 7px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgba(10, 10, 14, 0.62);
   color: rgba(255, 255, 255, 0.96);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.01em;
   line-height: 16px;
@@ -1167,7 +1172,7 @@ html[data-theme='dark'] .media-cover::before {
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -1177,7 +1182,7 @@ html[data-theme='dark'] .media-cover::before {
 }
 
 .read-status.is-read {
-  background: rgba(22, 163, 74, 0.92);
+  background: rgba(18, 163, 116, 0.92);
 }
 
 .read-status.is-reading {
@@ -1216,7 +1221,7 @@ html[data-theme='dark'] .media-cover::before {
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -1269,7 +1274,7 @@ html[data-theme='dark'] .media-cover::before {
   background: rgba(10, 10, 14, 0.62);
   box-shadow: none;
   color: #fff;
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   -webkit-backdrop-filter: blur(8px);
@@ -1279,7 +1284,7 @@ html[data-theme='dark'] .media-cover::before {
 .media-score__label {
   margin-right: 1px;
   color: rgba(255, 255, 255, 0.72);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
 }
 
@@ -1378,7 +1383,7 @@ html[data-theme='dark'] .media-cover::before {
   display: -webkit-box;
   overflow: hidden;
   color: var(--text-strong);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.005em;
@@ -1422,11 +1427,11 @@ html[data-theme='dark'] .media-cover::before {
   overflow: hidden;
   padding: 0 8px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--brand-softer);
   color: var(--brand-600);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 22px;
   text-overflow: ellipsis;
@@ -1471,7 +1476,7 @@ html[data-theme='dark'] .media-cover::before {
 .media-muted {
   overflow: hidden;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1547,7 +1552,7 @@ html[data-theme='dark'] .media-cover::before {
   width: 20px;
   height: 18px;
   margin-left: auto;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   color: var(--text-tertiary);
   text-decoration: none;
   transition: color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
@@ -1593,7 +1598,7 @@ html[data-theme='dark'] .media-cover::before {
   height: 100%;
   padding: 0 8px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   font: inherit;
@@ -1656,14 +1661,14 @@ html[data-theme='dark'] .media-cover::before {
 .mode-small .person-chip {
   height: 20px;
   padding: 0 7px;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 20px;
 }
 
 .mode-small .media-info .media-subline {
   height: 16px;
   margin-top: 3px;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 16px;
 }
 
@@ -1774,7 +1779,7 @@ html[data-theme='dark'] .media-cover::before {
 
 /* ============================== 列表模式 ============================== */
 .list-mode-card {
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -1799,7 +1804,7 @@ html[data-theme='dark'] .media-cover::before {
   aspect-ratio: var(--media-cover-aspect-ratio, 2 / 3);
   max-height: 66px;
   overflow: hidden;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   box-shadow: var(--shadow-xs);
 }
@@ -1835,7 +1840,7 @@ html[data-theme='dark'] .media-cover::before {
   border-radius: 50%;
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 17px;
+  font-size: 18px;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
@@ -1873,7 +1878,7 @@ html[data-theme='dark'] .media-cover::before {
   }
 
   .media-card:not(.list-mode-card) {
-    border-radius: 10px;
+    border-radius: var(--radius-md);
   }
 
   .media-cover {
@@ -1917,7 +1922,7 @@ html[data-theme='dark'] .media-cover::before {
   .card-action {
     gap: 4px;
     padding: 0 6px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   /* 三列小卡片：只留标题和人名 */
@@ -1930,7 +1935,7 @@ html[data-theme='dark'] .media-cover::before {
   .mode-small .media-info .media-title,
   .mode-medium .media-info .media-title {
     height: 30px;
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 15px;
   }
 
@@ -1944,7 +1949,7 @@ html[data-theme='dark'] .media-cover::before {
   .mode-medium .person-chip {
     height: 18px;
     padding: 0 6px;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 18px;
   }
 
@@ -1966,7 +1971,7 @@ html[data-theme='dark'] .media-cover::before {
   .mode-medium .cover-badge {
     height: 17px;
     padding: 0 5px;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 17px;
   }
 
@@ -1986,7 +1991,7 @@ html[data-theme='dark'] .media-cover::before {
   .mode-medium .media-cover .media-score {
     height: 17px;
     padding: 0 5px;
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .mode-small .media-platform,
@@ -1996,7 +2001,7 @@ html[data-theme='dark'] .media-cover::before {
     top: 5px;
     left: 5px;
     padding: 1px 5px;
-    font-size: 9px;
+    font-size: 11px;
     line-height: 14px;
   }
 
@@ -2011,6 +2016,21 @@ html[data-theme='dark'] .media-cover::before {
     width: 24px;
     height: 24px;
     font-size: 12px;
+  }
+
+  /* 四列：封面只留番号和评分，文字只留标题 */
+  .grid-mobile.mode-small {
+    gap: 8px 6px;
+  }
+
+  .grid-mobile.mode-small .media-info {
+    height: 42px;
+  }
+
+  .grid-mobile.mode-small .media-who,
+  .grid-mobile.mode-small .cover-badges,
+  .grid-mobile.mode-small .media-platform {
+    display: none;
   }
 }
 

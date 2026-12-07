@@ -88,14 +88,6 @@ export const imageApi = {
   getCoverUrl: buildCoverUrl,
   
   /**
-   * 获取缩略图URL
-   * @param {string} comicId - 漫画ID
-   * @param {number} pageNum - 页码
-   * @returns {string} 缩略图URL
-   */
-  getThumbnailUrl: buildThumbnailUrl,
-  
-  /**
    * 预加载图片
    * @param {string} url - 图片URL
    * @returns {Promise}
@@ -115,27 +107,4 @@ export const imageApi = {
    * @param {number} concurrency - 并发数
    * @returns {Promise}
    */
-  preloadBatch: async (urls, concurrency = 3) => {
-    const results = []
-    const executing = []
-    
-    for (const url of urls) {
-      const promise = imageApi.preload(url).then(
-        () => ({ url, success: true }),
-        (error) => ({ url, success: false, error })
-      )
-      
-      results.push(promise)
-      
-      if (urls.indexOf(url) >= concurrency) {
-        executing.push(promise)
-        if (executing.length >= concurrency) {
-          await Promise.race(executing)
-          executing.splice(executing.findIndex(p => p === promise), 1)
-        }
-      }
-    }
-    
-    return Promise.all(results)
-  }
 }

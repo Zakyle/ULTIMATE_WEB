@@ -233,7 +233,7 @@ watch(
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-elevated);
 }
 
@@ -250,7 +250,7 @@ watch(
 .content-order-editor__cover {
   width: 54px;
   height: 72px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   background: rgba(0, 0, 0, 0.06);
 }
@@ -302,7 +302,7 @@ watch(
   width: 34px;
   height: 34px;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;

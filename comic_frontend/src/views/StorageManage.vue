@@ -2,6 +2,7 @@
   <div class="storage-page desktop-page-shell">
     <van-nav-bar
       title="存储管理"
+      left-text="返回"
       left-arrow
       @click-left="$router.back()"
     >
@@ -15,7 +16,7 @@
     <main class="storage-shell">
       <section class="overview-card">
         <div class="overview-copy">
-          <p class="eyebrow">DATA STORAGE</p>
+          <p class="eyebrow">占用空间</p>
           <h1>{{ total.size_label || '0 B' }}</h1>
           <p class="overview-desc">
             共 {{ total.file_count || 0 }} 个文件：data 目录 {{ total.data_size_label || total.size_label || '0 B' }}，
@@ -56,7 +57,6 @@
       <section v-else class="module-section">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">MODULES</p>
             <h2>分模块管理</h2>
           </div>
           <span>按真实目录统计</span>
@@ -126,7 +126,6 @@
       <section class="ranking-section">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">LARGEST ITEMS</p>
             <h2>大文件排行</h2>
           </div>
           <van-button size="small" plain type="primary" :loading="rankingLoading" @click="loadActiveRanking">
@@ -149,11 +148,11 @@
 
         <div class="ranking-card">
           <div v-if="rankingLoading" class="ranking-empty">
-            正在扫描当前分类，请稍候...
+            正在扫描当前分类，请稍候…
           </div>
 
           <div v-else-if="!isActiveRankingLoaded" class="ranking-empty">
-            点击“查询排行”后再扫描当前分类，避免进入页面时卡顿
+            点击「查询排行」后再扫描当前分类，避免进入页面时卡顿
           </div>
 
           <div v-else-if="activeRankingItems.length === 0" class="ranking-empty">
@@ -384,7 +383,7 @@ async function loadActiveRanking() {
 }
 
 const CLEAR_CONFIRM_MESSAGES = {
-  local_video_preview: '将删除本地库视频已下载的预览片段（只删 hls 目录和 preview.* 文件，不动视频源文件、封面和截图），之后可在视频详情页点“更新预览视频”重新下载。确定继续吗？',
+  local_video_preview: '将删除本地库视频已下载的预览片段（只删 hls 目录和 preview.* 文件，不动视频源文件、封面和截图），之后可在视频详情页点「更新预览视频」重新下载。确定继续吗？',
   video_preview_page_cache: '将清理预览库视频的本地封面、截图和预览视频缓存，并重置对应本地缓存字段。确定继续吗？',
   comic_preview_cache: '将清理预览库已缓存的漫画页面，下次打开时会重新缓存。确定继续吗？',
   cache: '将清理订阅封面、缩略图等临时缓存；进行中的本地导入会话和 1 小时内的同步包会保留。确定继续吗？',
@@ -403,7 +402,7 @@ function confirmClearModule(module) {
 async function clearModule(module) {
   clearingType.value = module.cache_type
   showLoadingToast({
-    message: '正在清理...',
+    message: '正在清理…',
     forbidClick: true,
     duration: 0,
   })
@@ -443,7 +442,7 @@ onMounted(loadOverview)
   display: flex;
   height: 6px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-sunken, rgba(127, 127, 127, 0.16));
 }
 
@@ -466,7 +465,7 @@ onMounted(loadOverview)
   grid-template-columns: 8px auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .breakdown-dot {
@@ -508,7 +507,7 @@ onMounted(loadOverview)
 }
 
 .refresh-btn {
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--plain-btn-bg);
 }
 
@@ -534,7 +533,7 @@ onMounted(loadOverview)
   grid-template-columns: minmax(0, 1fr) auto minmax(190px, 0.42fr);
   gap: clamp(18px, 3vw, 36px);
   align-items: center;
-  border-radius: 28px;
+  border-radius: var(--radius-xl);
   padding: clamp(22px, 4vw, 42px);
 }
 
@@ -628,7 +627,7 @@ onMounted(loadOverview)
 
 .fact {
   padding: 16px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-soft);
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.24), rgb(var(--brand-rgb) / 0.08));
 }
@@ -650,7 +649,7 @@ onMounted(loadOverview)
   gap: 12px;
   margin-top: 16px;
   padding: 14px 16px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
   line-height: 1.6;
 }
@@ -682,7 +681,7 @@ onMounted(loadOverview)
 .section-heading h2 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 21px;
+  font-size: 20px;
 }
 
 .section-heading span {
@@ -700,7 +699,7 @@ onMounted(loadOverview)
   display: flex;
   flex-direction: column;
   min-height: 210px;
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   padding: 18px;
   transition:
     transform var(--motion-base) var(--ease-standard),
@@ -738,12 +737,12 @@ onMounted(loadOverview)
 .module-card h3 {
   margin: 18px 0 8px;
   color: var(--text-strong);
-  font-size: 17px;
+  font-size: 18px;
 }
 
 .module-card > strong {
   color: var(--text-strong);
-  font-size: 26px;
+  font-size: 24px;
   letter-spacing: -0.03em;
 }
 
@@ -769,7 +768,7 @@ onMounted(loadOverview)
 
 .ranking-tabs button {
   border: 1px solid var(--border-soft);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   color: var(--text-secondary);
   padding: 12px 14px;
@@ -803,7 +802,7 @@ onMounted(loadOverview)
 
 .ranking-card {
   overflow: hidden;
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
 }
 
 .ranking-empty {
@@ -840,7 +839,7 @@ onMounted(loadOverview)
   height: 34px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-3);
   color: var(--brand-600);
   font-weight: 900;
@@ -892,10 +891,6 @@ onMounted(loadOverview)
     grid-template-columns: 1fr;
   }
 
-  .donut-wrap {
-    order: -1;
-  }
-
   .overview-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -912,7 +907,7 @@ onMounted(loadOverview)
   }
 
   .overview-card {
-    border-radius: 22px;
+    border-radius: var(--radius-xl);
     padding: 20px;
   }
 
@@ -920,7 +915,6 @@ onMounted(loadOverview)
     font-size: 40px;
   }
 
-  .overview-facts,
   .module-grid,
   .ranking-tabs {
     grid-template-columns: 1fr;

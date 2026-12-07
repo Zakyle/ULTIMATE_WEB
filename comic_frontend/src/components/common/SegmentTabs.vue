@@ -38,7 +38,7 @@ defineEmits(['update:modelValue'])
   flex: 0 0 auto;
   padding: 4px 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-1, transparent);
   color: var(--text-secondary);
   font-size: 12px;

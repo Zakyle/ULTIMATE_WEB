@@ -24,7 +24,7 @@
             class="tag-search-bar"
             shape="round"
             clearable
-            placeholder="搜索标签..."
+            placeholder="搜索标签…"
           />
           <template v-for="tag in getFilteredTagList(tab.key)" :key="tag.id">
             <van-cell
@@ -151,7 +151,7 @@
             class="tag-search-bar"
             shape="round"
             clearable
-            placeholder="搜索可添加的标签..."
+            placeholder="搜索可添加的标签…"
           />
           
           <div class="tag-select-grid">
@@ -298,6 +298,7 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
+import { onPageReturn } from '@/composables/useKeptPage'
 import { useRouter } from 'vue-router'
 import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
 import { useImportTaskStore, useListStore, useModeStore, useRuntimeStore } from '@/stores'
@@ -391,7 +392,7 @@ const tabs = computed(() => {
 })
 
 const allTags = computed(() => {
-  // 批量操作标签始终按当前页面内容类型展示，避免切到“批量操作”页时无标签可选
+  // 批量操作标签始终按当前页面内容类型展示，避免切到「批量操作」页时无标签可选
   return isVideo.value
     ? sortTags(props.tagStore.videoTags || [], 'video_count')
     : sortTags(props.tagStore.tags || [], 'comic_count')
@@ -573,8 +574,8 @@ function getTagLabel(tag, tabKey) {
   return `${count} ${unit}`
 }
 
-async function fetchTagList() {
-  loading.value = true
+async function fetchTagList(silent = false) {
+  if (!silent) loading.value = true
   try {
     if (isVideo.value) {
       await props.tagStore.fetchTags('video')
@@ -630,7 +631,7 @@ async function addTag() {
     if (response.success) {
       showAddPopup.value = false
       newTagName.value = ''
-      showSuccessToast('添加成功')
+      showSuccessToast('已添加')
       await fetchTagList()
     } else {
       showFailToast(response.message || '添加失败')
@@ -657,7 +658,7 @@ async function editTag() {
     const response = await props.tagStore.editTag(editingTag.value.id, editTagName.value.trim())
     if (response.success) {
       showEditPopup.value = false
-      showSuccessToast(response.message || '修改成功')
+      showSuccessToast(response.message || '已保存')
       await fetchTagList()
     } else {
       showFailToast(response.message || '修改失败')
@@ -672,8 +673,8 @@ async function confirmDelete(tag) {
   try {
     const unit = isVideo.value ? '视频' : '漫画'
     await showConfirmDialog({
-      title: '确认删除',
-      message: `确定要删除标签「${tag.name}」吗？删除后将从所有${unit}中移除。`,
+      title: '删除标签',
+      message: `确定删除标签「${tag.name}」吗？删除后将从所有${unit}中移除。`,
     })
     
     await deleteTag(tag.id)
@@ -685,7 +686,7 @@ async function deleteTag(tagId) {
   try {
     const response = await props.tagStore.deleteTag(tagId)
     if (response.success) {
-      showSuccessToast('删除成功')
+      showSuccessToast('已删除')
       await fetchTagList()
     } else {
       showFailToast(response.message || '删除失败')
@@ -774,7 +775,7 @@ async function handleBatchTaskAction(action) {
   try {
     await showConfirmDialog({
       title: action.name,
-      message: `确定对 ${eligibleIds.length} 项内容执行“${action.name}”吗？`
+      message: `确定对 ${eligibleIds.length} 项内容执行「${action.name}」吗？`
     })
   } catch {
     return
@@ -794,7 +795,7 @@ async function batchAddTags() {
   try {
     const unit = isVideo.value ? '视频' : '漫画'
     await showConfirmDialog({
-      title: '确认操作',
+      title: '添加标签',
       message: `确定为 ${selectedContentIds.value.length} 个${unit}添加 ${selectedTagIds.value.length} 个标签吗？`,
     })
     
@@ -823,7 +824,7 @@ async function batchRemoveTags() {
   try {
     const unit = isVideo.value ? '视频' : '漫画'
     await showConfirmDialog({
-      title: '确认操作',
+      title: '移除标签',
       message: `确定从 ${selectedContentIds.value.length} 个${unit}移除 ${selectedTagIds.value.length} 个标签吗？`,
     })
     
@@ -847,6 +848,8 @@ async function batchRemoveTags() {
   } catch {
   }
 }
+
+onPageReturn(() => fetchTagList(true))
 
 onMounted(async () => {
   restoreBrowseState()
@@ -935,7 +938,7 @@ watch([
   min-height: 30px;
   padding: 0 10px;
   border: 1px solid var(--plain-primary-border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--plain-btn-bg);
   color: var(--plain-primary-text);
   font-size: 12px;
@@ -963,7 +966,7 @@ watch([
   margin: 12px;
   padding: 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -990,7 +993,7 @@ watch([
 }
 
 .tag-search-bar :deep(.van-search__content) {
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--border-soft);
   background: var(--surface-2);
 }
@@ -1001,7 +1004,7 @@ watch([
 
 .tag-cell-desktop {
   min-height: 72px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-soft);
   background: var(--surface-1);
   box-shadow: none;
@@ -1041,7 +1044,7 @@ watch([
   margin: 12px;
   padding: 40px 0;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   text-align: center;
 }
@@ -1082,14 +1085,14 @@ watch([
   width: 30px;
   height: 30px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-1);
   color: var(--text-secondary);
   cursor: pointer;
 }
 
 .tag-dialog :deep(.van-cell) {
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
 }
 
@@ -1118,7 +1121,7 @@ watch([
   flex-wrap: wrap;
   margin: -2px 0 14px;
   padding: 8px 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   color: var(--text-secondary);
   font-size: 12px;
@@ -1133,7 +1136,7 @@ watch([
   margin: 12px;
   padding: 14px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -1179,7 +1182,7 @@ watch([
 .content-select-item {
   position: relative;
   background: var(--surface-1);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border-soft);
   transition:
@@ -1220,7 +1223,7 @@ watch([
 
 .content-code-line {
   padding: 0 6px 4px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;

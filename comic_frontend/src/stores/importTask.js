@@ -11,7 +11,6 @@ export const useImportTaskStore = defineStore('importTask', () => {
   // State
   const tasks = ref([])
   const loading = ref(false)
-  const currentTaskId = ref(null)
   const pollingInterval = ref(null)
   const lastFetchSuccess = ref(true)
   const consecutiveFailures = ref(0)
@@ -73,19 +72,6 @@ export const useImportTaskStore = defineStore('importTask', () => {
       }
     }
     return []
-  }
-
-  // 获取单个任务详情
-  const fetchTaskDetail = async (taskId) => {
-    try {
-      const response = await request.get(`/v1/comic/import/task/${taskId}`)
-      if (response && response.code === 200) {
-        return response.data
-      }
-    } catch (error) {
-      console.error('获取任务详情失败:', error)
-    }
-    return null
   }
 
   // 创建异步导入任务
@@ -284,9 +270,9 @@ export const useImportTaskStore = defineStore('importTask', () => {
   const getStatusColor = (status) => {
     const colorMap = {
       'pending': '#ff976a',
-      'processing': '#1989fa',
-      'completed': '#07c160',
-      'failed': '#ee0a24',
+      'processing': 'var(--brand-600)',
+      'completed': 'var(--success-500)',
+      'failed': 'var(--danger-500)',
       'cancelled': '#969799'
     }
     return colorMap[status] || '#969799'
@@ -295,17 +281,11 @@ export const useImportTaskStore = defineStore('importTask', () => {
   return {
     tasks,
     loading,
-    currentTaskId,
-    lastFetchSuccess,
-    consecutiveFailures,
-    pendingTasks,
-    processingTasks,
     completedTasks,
     activeTasks,
     hasActiveTasks,
     activeTaskCount,
     fetchTasks,
-    fetchTaskDetail,
     createImportTask,
     createContentTask,
     cancelTask,

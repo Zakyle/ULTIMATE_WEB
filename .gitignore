@@ -45,3 +45,36 @@ tools/ffmpeg/
 runtime_tools/ffmpeg/
 build/runtime_tools/ffmpeg/
 comic_backend/.pytest_runtime*
+
+# 本机数据与日志（资料库、阅读记录、数据库备份）
+/UltimateData/
+*.log
+*.log.[0-9]*
+*.bkp
+
+# 含账号、Cookie 的配置和密钥
+third_party_config.json
+.env
+.env.local
+.env.*.local
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+
+# 打包产物与打包用环境
+.venv*/
+venv/
+node_modules/
+.plugin_packaging_requirements.txt
+*.apk
+*.aab
+
+# 本机工具与编辑器
+/.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

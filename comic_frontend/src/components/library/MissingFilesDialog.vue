@@ -209,7 +209,7 @@ function cleanAll() {
 
 .missing-header h3 {
   margin: 0 0 6px;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
   color: var(--text-strong);
 }
@@ -234,7 +234,7 @@ function cleanAll() {
 .missing-close {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -262,7 +262,7 @@ function cleanAll() {
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: 13px;
 }
 
@@ -291,7 +291,7 @@ function cleanAll() {
 
 .missing-empty .van-icon {
   font-size: 20px;
-  color: var(--success, #07c160);
+  color: var(--success, var(--success-500));
 }
 
 .missing-list {
@@ -305,7 +305,7 @@ function cleanAll() {
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   cursor: pointer;
   transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
@@ -345,11 +345,11 @@ function cleanAll() {
 .missing-badge {
   flex-shrink: 0;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   font-size: 11px;
   font-weight: 650;
-  background: rgba(238, 10, 36, 0.1);
-  color: #e0383e;
+  background: rgba(229, 72, 77, 0.1);
+  color: var(--danger-500);
 }
 
 .missing-badge.partial {

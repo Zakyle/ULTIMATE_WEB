@@ -77,7 +77,7 @@
           <h2 class="feed-item-title">{{ item.title || item.content_id }}</h2>
           <p class="feed-item-author">{{ item.author || '未知作者' }}</p>
           <p class="feed-gesture-hint">
-            双击或 Ctrl+滚轮缩放；缩放后可拖拽。
+            双指或 Ctrl+滚轮缩放，放大后可拖动。
           </p>
           <van-button
             size="small"
@@ -481,7 +481,7 @@ async function handleRefresh() {
 function goToDetail(item = currentItem.value) {
   const target = item || currentItem.value
   if (!target?.detail_route_name || !target?.detail_id) {
-    showFailToast('当前推荐项暂不支持跳转详情')
+    showFailToast('当前内容暂不支持跳转详情')
     return
   }
   saveViewState()
@@ -519,15 +519,6 @@ function handleImageTap(index) {
 
 function isOverlayVisible(index) {
   return controlsVisible.value && index === activeIndex.value
-}
-
-function toggleZoom(event, index) {
-  if (index !== activeIndex.value) return
-  if (zoomState.scale <= 1) {
-    zoomAtClientPoint(2, event?.clientX, event?.clientY)
-  } else {
-    resetZoom()
-  }
 }
 
 function handleWheel(event, index) {
@@ -785,7 +776,7 @@ watch(
 
 .feed-title {
   margin: 0;
-  font-size: 21px;
+  font-size: 20px;
   line-height: 1.2;
   color: var(--text-strong);
   letter-spacing: 0.01em;
@@ -822,7 +813,7 @@ watch(
 
 .mode-chip {
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   padding: 2px 10px;
   color: var(--text-secondary);
   background: var(--surface-2);
@@ -867,7 +858,7 @@ watch(
   right: 14px;
   bottom: 14px;
   padding: 5px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 11px;
   color: #f5f7fa;
   background: rgba(12, 24, 42, 0.68);
@@ -905,13 +896,13 @@ watch(
 .feed-source,
 .feed-page {
   border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   padding: 2px 8px;
 }
 
 .feed-item-title {
   margin: 10px 0 4px;
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1.3;
   color: #fff;
   word-break: break-word;
@@ -949,7 +940,7 @@ watch(
   color: var(--danger-500, #f56c6c);
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
   .feed-toolbar {
     padding: 8px 10px 0;
     flex-direction: column;
@@ -960,6 +951,12 @@ watch(
   .feed-toolbar-actions {
     width: 100%;
     justify-content: space-between;
+  }
+
+  /* 右下角留给悬浮切换按钮 */
+  .feed-image-tap-hint {
+    right: auto;
+    left: 14px;
   }
 
   .feed-overlay {

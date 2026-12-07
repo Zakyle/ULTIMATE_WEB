@@ -29,7 +29,8 @@ export async function handOffMagnetToDesktop(text) {
 /**
  * 首页卡片上的「复制磁力 / 添加到下载」。
  *
- * 一部片子通常有十几条磁力，卡片上只放一条：优先中文字幕，其次高清，再按体积从大到小。
+ * 一部片子通常有十几条磁力，卡片上只放一条：优先 LTX，其次高清，再按体积从大到小。
+ * 详情页只列名字含 LTX 或标签带高清的，按同样的顺序，最多 10 条。
  * 投递逻辑与详情页一致：只有一个可用下载引擎时直接投递，多个时由调用方弹出选择。
  */
 
@@ -55,29 +56,61 @@ export function parseSizeBytes(text) {
   return Number.isFinite(value) ? value * (SIZE_UNITS[match[2].toUpperCase()] || 1) : 0
 }
 
-export function magnetHasSubtitle(magnet) {
-  if (!magnet || typeof magnet !== 'object') return false
-  if (isTruthy(magnet.has_subtitle)) return true
-  const tags = Array.isArray(magnet.tags) ? magnet.tags.join(' ') : String(magnet.tags || '')
-  return /字幕|中字|subtitle/i.test(tags)
+export function magnetTags(magnet) {
+  const tags = magnet?.tags
+  const list = Array.isArray(tags) ? tags : String(tags || '').split(/[,，、\s]+/)
+  return list.map(tag => String(tag || '').trim()).filter(Boolean)
 }
 
-export function pickBestMagnet(magnets) {
-  const candidates = (Array.isArray(magnets) ? magnets : []).filter(item => getMagnetLink(item))
-  if (!candidates.length) return null
-  const rank = (item) => [
-    magnetHasSubtitle(item) ? 1 : 0,
-    item && typeof item === 'object' && isTruthy(item.is_hd) ? 1 : 0,
-    parseSizeBytes(item?.size_text || item?.size)
-  ]
-  return candidates
-    .map((item, index) => ({ item, index, key: rank(item) }))
+/** 磁力名称；没有单独的名称时取链接里的 dn 参数 */
+export function magnetName(magnet) {
+  const name = String(magnet?.name || '').trim()
+  if (name) return name
+  const raw = getMagnetLink(magnet).match(/[?&]dn=([^&]*)/i)?.[1] || ''
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, ' '))
+  } catch {
+    return raw
+  }
+}
+
+export function isLtxMagnet(magnet) {
+  return /ltx/i.test(magnetName(magnet))
+}
+
+export function isHdMagnet(magnet) {
+  return isTruthy(magnet?.is_hd) || magnetTags(magnet).some(tag => /高清|^HD$/i.test(tag))
+}
+
+/** 排序：LTX > 高清 > 体积大；与后端 card_magnet.py 一致 */
+function sortMagnets(magnets) {
+  return (Array.isArray(magnets) ? magnets : [])
+    .filter(item => getMagnetLink(item))
+    .map((item, index) => ({
+      item,
+      index,
+      key: [Number(isLtxMagnet(item)), Number(isHdMagnet(item)), parseSizeBytes(item?.size_text || item?.size)]
+    }))
     .sort((a, b) => {
       for (let i = 0; i < a.key.length; i += 1) {
         if (b.key[i] !== a.key[i]) return b.key[i] - a.key[i]
       }
       return a.index - b.index
-    })[0].item
+    })
+    .map(entry => entry.item)
+}
+
+export function pickBestMagnet(magnets) {
+  return sortMagnets(magnets)[0] || null
+}
+
+export const DETAIL_MAGNET_LIMIT = 10
+
+/** 详情页展示的磁力 */
+export function selectDetailMagnets(magnets) {
+  return sortMagnets(magnets)
+    .filter(item => isLtxMagnet(item) || isHdMagnet(item))
+    .slice(0, DETAIL_MAGNET_LIMIT)
 }
 
 /** "5.41GB" -> "5.41G"，卡片按钮上更紧凑 */
@@ -168,7 +201,7 @@ export function useMagnetDownload() {
     }
     const available = await ensureEngines()
     if (!available.length) {
-      showFailToast('未配置可用的下载引擎，请到系统设置启用下载引擎')
+      showFailToast('未配置可用的下载引擎，请到「第三方平台配置」启用')
       return
     }
     if (available.length === 1) {

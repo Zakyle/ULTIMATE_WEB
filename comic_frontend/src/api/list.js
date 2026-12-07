@@ -38,10 +38,6 @@ export const listApi = {
     return request.put('/v1/list/favorite/toggle', { comic_id: comicId, source })
   },
   
-  checkFavorite(comicId, source = 'local') {
-    return request.get('/v1/list/favorite/check', { params: { comic_id: comicId, source } })
-  },
-
   bindVideos(listId, videoIds, source = 'local') {
     return request.put('/v1/list/video/bind', { list_id: listId, video_id_list: videoIds, source })
   },
@@ -58,20 +54,8 @@ export const listApi = {
     return request.put('/v1/list/video/favorite/toggle', { video_id: videoId, source })
   },
 
-  checkFavoriteVideo(videoId, source = 'local') {
-    return request.get('/v1/list/video/favorite/check', { params: { video_id: videoId, source } })
-  },
-
   getPlatformUserLists(platform) {
     return request.get('/v1/list/platform/lists', { params: { platform } })
-  },
-
-  getPlatformListDetail(platform, listId) {
-    return request.get('/v1/list/platform/list/detail', { params: { platform, list_id: listId } })
-  },
-
-  importPlatformList(platform, platformListId, platformListName, source = 'local') {
-    return request.post('/v1/list/import', { platform, platform_list_id: platformListId, platform_list_name: platformListName, source })
   },
 
   syncPlatformList(listId) {

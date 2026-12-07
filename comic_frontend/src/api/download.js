@@ -12,11 +12,6 @@ export const downloadApi = {
     return request.post('/v1/download/magnet', data)
   },
 
-  // 按 gid 查询任务状态
-  getTaskStatus(gid, engine = '') {
-    return request.get('/v1/download/task', { params: { gid, engine } })
-  },
-
   // 查询任务列表
   listTasks(params = {}) {
     return request.get('/v1/download/tasks', { params })

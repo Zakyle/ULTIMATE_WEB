@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { videoApi } from '../api/video'
-import { extractAuthors, filterItemsByMinScore, normalizeMinScore, sortContentItems } from '@/utils'
+import { extractAuthors,  normalizeMinScore } from '@/utils'
 
 export const useVideoStore = defineStore('video', () => {
   const videos = ref([])
@@ -22,7 +22,6 @@ export const useVideoStore = defineStore('video', () => {
   const currentSortOrder = ref('desc')
   let listFetchSeq = 0
   
-  const videoCount = computed(() => videos.value.length)
   const queryTotalCount = computed(() => totalCountState.value || videos.value.length)
   const queryCurrentPage = computed(() => currentPageState.value || 1)
   const queryPageSize = computed(() => pageSizeState.value || videos.value.length || 0)
@@ -417,27 +416,6 @@ export const useVideoStore = defineStore('video', () => {
     }
   }
   
-  async function sortVideos(sortType, sortOrder = 'desc') {
-    loading.value = true
-    currentSort.value = sortType || null
-    currentSortOrder.value = sortOrder || 'desc'
-    try {
-      const params = {}
-      if (sortType) {
-        params.sort_type = sortType
-        params.sort_order = sortOrder
-      }
-      const res = await videoApi.getList(params)
-      if (res.code === 200) {
-        videos.value = res.data || []
-      }
-    } catch (e) {
-      error.value = e.message
-    } finally {
-      loading.value = false
-    }
-  }
-  
   function clearFilter() {
     isFiltering.value = false
     filteredVideos.value = []
@@ -463,13 +441,8 @@ export const useVideoStore = defineStore('video', () => {
     currentSortOrder.value = sortOrder || 'desc'
   }
   
-  function clearCurrentVideo() {
-    currentVideo.value = null
-  }
-  
   return {
     videos,
-    currentVideo,
     trashList,
     loading,
     error,
@@ -477,7 +450,6 @@ export const useVideoStore = defineStore('video', () => {
     currentSortOrder,
     filteredVideos,
     isFiltering,
-    videoCount,
     queryTotalCount,
     queryCurrentPage,
     queryPageSize,
@@ -495,7 +467,6 @@ export const useVideoStore = defineStore('video', () => {
     updateProgress,
     bindTags,
     editVideo,
-    patchCachedVideo,
     moveToTrash,
     batchMoveToTrash,
     restoreFromTrash,
@@ -512,11 +483,9 @@ export const useVideoStore = defineStore('video', () => {
     thirdPartyImport,
     filterByTags,
     filterMulti,
-    sortVideos,
     saveCustomOrder,
     fetchCustomOrderItems,
     setSortState,
-    clearFilter,
-    clearCurrentVideo
+    clearFilter
   }
 })

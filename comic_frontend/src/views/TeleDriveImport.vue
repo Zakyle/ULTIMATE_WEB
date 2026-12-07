@@ -1,6 +1,6 @@
 <template>
   <div class="teledrive-page desktop-page-shell">
-    <van-nav-bar title="TeleDrive" left-arrow @click-left="$router.back()">
+    <van-nav-bar title="TeleDrive" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
         <van-button
           icon="replay"
@@ -500,7 +500,7 @@ async function loadCatalog() {
 
 async function previewImport() {
   previewing.value = true
-  showLoadingToast({ message: '正在预览扫描...', duration: 0, forbidClick: true })
+  showLoadingToast({ message: '正在预览扫描…', duration: 0, forbidClick: true })
   try {
     const response = await teledriveApi.previewImport(buildImportPayload())
     closeToast()
@@ -517,7 +517,7 @@ async function previewImport() {
 
 async function runImport() {
   running.value = true
-  showLoadingToast({ message: '正在导入媒体...', duration: 0, forbidClick: true })
+  showLoadingToast({ message: '正在导入媒体…', duration: 0, forbidClick: true })
   try {
     const response = await teledriveApi.runImport(buildImportPayload())
     closeToast()
@@ -534,7 +534,7 @@ async function runImport() {
 
 async function previewLibrarySync() {
   syncPreviewing.value = true
-  showLoadingToast({ message: '正在扫描固定目录...', duration: 0, forbidClick: true })
+  showLoadingToast({ message: '正在扫描固定目录…', duration: 0, forbidClick: true })
   try {
     const response = await teledriveApi.previewLibrarySync(buildLibrarySyncPayload())
     closeToast()
@@ -550,7 +550,7 @@ async function previewLibrarySync() {
 
 async function runLibrarySync() {
   syncing.value = true
-  showLoadingToast({ message: '正在写入预览库...', duration: 0, forbidClick: true })
+  showLoadingToast({ message: '正在写入预览库…', duration: 0, forbidClick: true })
   try {
     const response = await teledriveApi.runLibrarySync(buildLibrarySyncPayload())
     closeToast()
@@ -630,7 +630,7 @@ function formatBytes(value) {
   min-height: 95vh;
   min-height: 95dvh;
   margin: 0 auto;
-  padding: 0 0 80px;
+  padding: 0 16px 80px;
   overflow-x: hidden;
   color: var(--text-primary);
 }
@@ -683,7 +683,7 @@ function formatBytes(value) {
   gap: 6px;
   height: 30px;
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--border-soft);
   color: var(--text-secondary);
   background: var(--surface-2);
@@ -729,7 +729,7 @@ function formatBytes(value) {
 .metric {
   min-width: 0;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .metric span {
@@ -754,7 +754,7 @@ function formatBytes(value) {
   gap: 8px;
   margin-bottom: 12px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: 13px;
 }
@@ -775,7 +775,7 @@ function formatBytes(value) {
 
 .panel {
   min-width: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 14px;
 }
 
@@ -815,7 +815,7 @@ function formatBytes(value) {
   width: 22px;
   height: 22px;
   border: 1px solid rgba(148, 163, 184, 0.55);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: #64748b;
   background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
   display: inline-flex;
@@ -832,7 +832,7 @@ function formatBytes(value) {
 :deep(.help-wrap:hover .help-button),
 :deep(.help-wrap:focus-within .help-button) {
   border-color: rgba(37, 99, 235, 0.7);
-  color: #2563eb;
+  color: var(--brand-600);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1), 0 2px 8px rgba(15, 23, 42, 0.1);
   transform: translateY(-1px);
 }
@@ -845,7 +845,7 @@ function formatBytes(value) {
   width: min(280px, calc(100vw - 44px));
   max-width: 280px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: #fff;
   background: rgba(17, 24, 39, 0.96);
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
@@ -904,7 +904,7 @@ function formatBytes(value) {
   align-items: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 12px;
   font-weight: 700;
 }
@@ -928,7 +928,7 @@ function formatBytes(value) {
 .result-metric {
   min-width: 0;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px;
   background: var(--surface-1);
 }
@@ -983,7 +983,7 @@ function formatBytes(value) {
 
 .video-preview {
   margin-bottom: 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: #050505;
 }
@@ -1009,7 +1009,7 @@ function formatBytes(value) {
   align-items: center;
   min-width: 0;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px;
   background: var(--surface-1);
 }
@@ -1018,7 +1018,7 @@ function formatBytes(value) {
   width: 56px;
   height: 42px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -1078,7 +1078,7 @@ function formatBytes(value) {
   height: clamp(380px, 62vh, 720px);
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-1);
 }
 

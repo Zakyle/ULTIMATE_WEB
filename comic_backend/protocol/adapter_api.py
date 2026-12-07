@@ -21,12 +21,6 @@ class ProtocolAdapterAPI:
     def reset_config_manager(self):
         self._config_store = ProtocolConfigStore()
 
-    def _resolve_adapter_name(self, adapter_name: Optional[str] = None) -> str:
-        return self._host_service.resolve_adapter_name(adapter_name)
-
-    def _resolve_manifest(self, adapter_name: Optional[str] = None):
-        return self._host_service.resolve_comic_adapter_manifest(adapter_name)
-
     def get_adapter(self, adapter_name: Optional[str] = None):
         return self._host_service.get_comic_adapter_client(adapter_name)
 

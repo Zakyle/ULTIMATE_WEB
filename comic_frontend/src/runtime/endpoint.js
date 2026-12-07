@@ -75,10 +75,6 @@ export function resolveApiBaseUrl() {
   return '/api'
 }
 
-export function resolveSpaceApiBaseUrl(mode) {
-  return getRuntimeSpaceApiBase(mode) || resolveApiBaseUrl()
-}
-
 export function getConfiguredSpaceApiBaseUrl(mode) {
   return getRuntimeSpaceApiBase(mode)
 }

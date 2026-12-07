@@ -15,10 +15,6 @@ class Result(Generic[T]):
         self.data = data
         self.message = message
     
-    @property
-    def is_success(self) -> bool:
-        return self.code == ResultCode.SUCCESS
-    
     @staticmethod
     def ok(data: T = None, message: str = "成功") -> "Result[T]":
         return Result(ResultCode.SUCCESS, data, message)

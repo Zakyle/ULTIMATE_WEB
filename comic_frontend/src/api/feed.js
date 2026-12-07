@@ -29,10 +29,6 @@ export const feedApi = {
         limit
       }
     })
-  },
-
-  getStrategies() {
-    return request.get('/v1/feed/strategies')
   }
 }
 

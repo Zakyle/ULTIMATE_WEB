@@ -134,31 +134,7 @@ export const useConfigStore = defineStore('config', () => {
   }))
 
   const isLeftRightMode = computed(() => defaultPageMode.value === PAGE_MODE.LEFT_RIGHT)
-  const isUpDownMode = computed(() => defaultPageMode.value === PAGE_MODE.UP_DOWN)
 
-  const backgroundStyle = computed(() => {
-    const colors = {
-      [BACKGROUND.WHITE]: '#ffffff',
-      [BACKGROUND.DARK]: '#1a1a1a',
-      [BACKGROUND.SEPIA]: '#c7edcc',
-      [BACKGROUND.EYE_PROTECTION]: '#c7edcc'
-    }
-    return {
-      backgroundColor: colors[defaultBackground.value] || colors[BACKGROUND.WHITE]
-    }
-  })
-
-  const backgroundName = computed(() => {
-    const names = {
-      [BACKGROUND.WHITE]: '白色',
-      [BACKGROUND.DARK]: '深色',
-      [BACKGROUND.SEPIA]: '护眼色',
-      [BACKGROUND.EYE_PROTECTION]: '护眼色'
-    }
-    return names[defaultBackground.value] || '白色'
-  })
-
-  const pageModeName = computed(() => (isLeftRightMode.value ? '左右翻页' : '上下翻页'))
   function loadConfig() {
     const saved = getItem(STORAGE_KEYS.CONFIG, null)
     if (!saved) {
@@ -283,13 +259,6 @@ export const useConfigStore = defineStore('config', () => {
     applyAppTheme()
   }
 
-  function toggleBackground() {
-    const backgrounds = [BACKGROUND.WHITE, BACKGROUND.DARK, BACKGROUND.SEPIA]
-    const currentIndex = backgrounds.indexOf(defaultBackground.value)
-    const nextIndex = (currentIndex + 1) % backgrounds.length
-    setBackground(backgrounds[nextIndex])
-  }
-
   function setAutoHideToolbar(value) {
     autoHideToolbar.value = !!value
     saveConfig()
@@ -399,11 +368,6 @@ export const useConfigStore = defineStore('config', () => {
     loading,
 
     config,
-    isLeftRightMode,
-    isUpDownMode,
-    backgroundStyle,
-    backgroundName,
-    pageModeName,
 
     loadConfig,
     applyAppTheme,
@@ -412,11 +376,7 @@ export const useConfigStore = defineStore('config', () => {
     saveConfigToServer,
     setPageMode,
     togglePageMode,
-    setBackground,
     setAppTheme,
-    toggleBackground,
-    setAutoHideToolbar,
-    setShowPageNumber,
     setAutoDownloadPreviewImportAssets,
     setSinglePageBrowsing,
     setPageTurnEffect,

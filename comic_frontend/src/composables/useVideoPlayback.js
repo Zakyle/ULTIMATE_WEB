@@ -172,7 +172,7 @@ export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, l
 
     if (!options.silentLoading) {
       showLoadingToast({
-        message: playbackSource === 'remote' ? '加载远程播放源...' : '加载播放链接...',
+        message: playbackSource === 'remote' ? '加载远程播放源…' : '加载播放链接…',
         forbidClick: true
       })
     }

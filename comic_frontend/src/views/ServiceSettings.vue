@@ -200,7 +200,7 @@ async function save(restart) {
     try {
       await showConfirmDialog({
         title: '迁移数据',
-        message: '会先停止服务，把现有数据复制到新目录，然后按新设置重启。数据多时需要一段时间，确定继续？'
+        message: '会先停止服务，把现有数据复制到新目录，然后按新设置重启。数据多时需要一段时间，确定继续吗？'
       })
     } catch (_) {
       return
@@ -249,7 +249,7 @@ watch(desktopReady, (ready) => { if (ready && !form.value) load() })
   margin: 12px 12px 0;
   padding: 12px 16px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   font-size: 13px;
   color: var(--text-primary);
@@ -311,7 +311,7 @@ watch(desktopReady, (ready) => { if (ready && !form.value) load() })
 .settings-card {
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -357,7 +357,7 @@ watch(desktopReady, (ready) => { if (ready && !form.value) load() })
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface-1);
   color: var(--text-primary);
   font: inherit;

@@ -244,7 +244,7 @@ onMounted(() => {
   margin: 14px 16px 4px;
   padding: 18px 20px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -255,7 +255,7 @@ onMounted(() => {
 }
 
 .summary-title {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 650;
   color: var(--text-strong);
   letter-spacing: 0.01em;
@@ -272,7 +272,7 @@ onMounted(() => {
 .status-pill {
   flex: none;
   padding: 5px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 12px;
   line-height: 1;
   color: var(--text-tertiary);
@@ -312,7 +312,7 @@ onMounted(() => {
   margin: 0 16px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -329,7 +329,7 @@ onMounted(() => {
 
 .action-card {
   padding: 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
   box-shadow: var(--shadow-xs);
@@ -353,7 +353,7 @@ onMounted(() => {
 .extension-card {
   margin: 0 16px;
   padding: 16px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-soft);
   background: var(--surface-2);
   box-shadow: var(--shadow-xs);

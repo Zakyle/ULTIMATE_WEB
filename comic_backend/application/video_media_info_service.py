@@ -1,12 +1,14 @@
-"""本地视频的「视频信息」和外挂字幕。
+"""本地视频的「视频信息」和字幕。
 
 - 视频信息：用 ffmpeg -i 读出容器 / 编码 / 分辨率 / 帧率 / 码率和音轨，播放器左下角和「视频信息」面板显示。
   只读文件头，很快；按「路径 + 大小 + 修改时间」缓存。
 - 外挂字幕：和视频同目录、文件名以视频文件名开头的 .srt / .vtt / .ass / .ssa
-  （如 abc.mp4 旁边的 abc.srt、abc.chs.ass），统一转成 WebVTT 给 <track> 用。
+  （如 abc.mp4 旁边的 abc.srt、abc.chs.ass），统一转成 WebVTT 给播放器。
+- 内嵌字幕：浏览器读不到视频文件里的字幕轨，用 ffmpeg 提取成 WebVTT，结果存到缓存目录，只提取一次。
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import subprocess
@@ -15,17 +17,22 @@ import threading
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 
+from core.constants import VIDEO_CACHE_DIR
 from infrastructure.logger import error_logger
 
 from application.local_video_thumbnail_service import resolve_ffmpeg_path
 
 SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa")
+SUBTITLE_DIRS = ("subs", "sub", "subtitles", "subtitle", "字幕")
+# 图片字幕（蓝光 / DVD），没有文字可提取
+IMAGE_SUBTITLE_CODECS = ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub")
 MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
+EXTRACT_TIMEOUT_SECONDS = 1800
 _CACHE_LIMIT = 128
 
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 _TOTAL_BITRATE = re.compile(r"Duration:.*?bitrate:\s*(\d+)\s*kb/s")
-_STREAM = re.compile(r"^\s*Stream #\d+:(\d+)(?:\[[^\]]*\])?(?:\((\w+)\))?:\s*(Video|Audio|Subtitle):\s*(.*)$")
+_STREAM = re.compile(r"^\s*Stream #\d+:(\d+)(?:\[[^\]]*\])?(?:\(([\w-]+)\))?:\s*(Video|Audio|Subtitle):\s*(.*)$")
 _RESOLUTION = re.compile(r"\b(\d{2,5})x(\d{2,5})\b")
 _FPS = re.compile(r"([\d.]+)\s*fps")
 _KBPS = re.compile(r"(\d+)\s*kb/s")
@@ -68,8 +75,8 @@ def parse_ffmpeg_info(text: str) -> Dict[str, Any]:
         index, lang, kind, rest = int(stream.group(1)), stream.group(2) or "", stream.group(3), stream.group(4)
         # 紧跟的 Metadata 里可能有 title
         title = ""
-        for follow in lines[i + 1:i + 6]:
-            if _STREAM.match(follow):
+        for follow in lines[i + 1:i + 16]:
+            if follow.lstrip().startswith(("Stream #", "Chapter", "At least")):
                 break
             t = _TITLE.match(follow)
             if t:
@@ -108,6 +115,8 @@ def parse_ffmpeg_info(text: str) -> Dict[str, Any]:
         else:
             info["subtitles"].append({
                 "index": index, "codec": codec, "lang": lang, "language": _lang_label(lang), "title": title,
+                "default": "(default)" in rest, "forced": "(forced)" in rest,
+                "text": codec not in IMAGE_SUBTITLE_CODECS,
             })
     return info
 
@@ -116,6 +125,8 @@ class VideoMediaInfoService:
     def __init__(self) -> None:
         self._cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._lock = threading.Lock()
+        self._extracting: set = set()
+        self._extract_failed: set = set()
 
     @staticmethod
     def _cache_key(path: str) -> str:
@@ -163,22 +174,31 @@ class VideoMediaInfoService:
     def find_subtitles(video_path: str) -> List[Dict[str, Any]]:
         folder = os.path.dirname(os.path.abspath(video_path))
         stem = os.path.splitext(os.path.basename(video_path))[0].lower()
+        found: List[Dict[str, Any]] = []
+        folders = [folder]
         try:
-            names = sorted(os.listdir(folder))
+            folders += [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.lower() in SUBTITLE_DIRS]
         except OSError:
             return []
-        found: List[Dict[str, Any]] = []
-        for name in names:
-            base, ext = os.path.splitext(name)
-            if ext.lower() not in SUBTITLE_EXTS or not base.lower().startswith(stem):
+        for current in folders:
+            try:
+                names = sorted(os.listdir(current))
+            except OSError:
                 continue
-            full = os.path.join(folder, name)
-            if not os.path.isfile(full) or os.path.getsize(full) > MAX_SUBTITLE_BYTES:
-                continue
-            # abc.chs.srt -> 语言标记 chs
-            tag = base[len(stem):].strip(" ._-[]()")
-            label = _lang_label(tag) or tag or "字幕"
-            found.append({"index": len(found), "name": name, "label": label, "format": ext.lower().lstrip("."), "path": full})
+            for name in names:
+                base, ext = os.path.splitext(name)
+                if ext.lower() not in SUBTITLE_EXTS or not base.lower().startswith(stem):
+                    continue
+                # ABC-12.mp4 不能认成 ABC-123.srt
+                if base[len(stem):len(stem) + 1].isdigit():
+                    continue
+                full = os.path.join(current, name)
+                if not os.path.isfile(full) or os.path.getsize(full) > MAX_SUBTITLE_BYTES:
+                    continue
+                # abc.chs.srt -> 语言标记 chs
+                tag = base[len(stem):].strip(" ._-[]()")
+                label = _lang_label(tag) or tag or "字幕"
+                found.append({"index": len(found), "name": name, "label": label, "format": ext.lower().lstrip("."), "path": full})
         return found
 
     def subtitle_vtt(self, video_path: str, index: int) -> Optional[str]:
@@ -188,6 +208,74 @@ class VideoMediaInfoService:
         sub = subs[index]
         text = read_text(sub["path"])
         return to_vtt(text, sub["format"])
+
+    # ---------- 内嵌字幕
+
+    def embedded_vtt(self, video_path: str, stream_index: int) -> Dict[str, Any]:
+        """返回 {status, vtt}。status：ready / pending（vtt 是已经提取出来的部分）/ failed / missing。"""
+        streams = [s for s in self.probe(video_path).get("subtitles") or [] if s.get("text")]
+        stream = next((s for s in streams if s["index"] == stream_index), None)
+        if stream is None:
+            return {"status": "missing", "vtt": ""}
+        key = hashlib.sha1(self._cache_key(video_path).encode("utf-8")).hexdigest()
+        target = self._embedded_path(key, stream)
+        if os.path.isfile(target):
+            return {"status": "ready", "vtt": to_vtt(read_text(target), _extract_format(stream))}
+        with self._lock:
+            if key in self._extract_failed:
+                return {"status": "failed", "vtt": ""}
+            if key not in self._extracting:
+                self._extracting.add(key)
+                threading.Thread(
+                    target=self._extract_embedded, args=(video_path, key, streams), name="video-subtitle", daemon=True,
+                ).start()
+        try:
+            partial = to_vtt(read_text(target + ".part"), _extract_format(stream))
+        except OSError:
+            partial = ""
+        return {"status": "pending", "vtt": partial}
+
+    @staticmethod
+    def _embedded_path(key: str, stream: Dict[str, Any]) -> str:
+        return os.path.join(str(VIDEO_CACHE_DIR), "subtitles", key, f"{stream['index']}.{_extract_format(stream)}")
+
+    def _extract_embedded(self, video_path: str, key: str, streams: List[Dict[str, Any]]) -> None:
+        """一遍读完整个文件，所有文字字幕轨一起提取，之后切换字幕不用再等。"""
+        ok = False
+        try:
+            targets = [self._embedded_path(key, s) for s in streams]
+            os.makedirs(os.path.dirname(targets[0]), exist_ok=True)
+            command = [resolve_ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                       "-i", os.path.abspath(video_path)]
+            for stream, target in zip(streams, targets):
+                command += ["-map", f"0:{stream['index']}"]
+                if _extract_format(stream) == "ass":
+                    command += ["-c:s", "copy", "-ignore_readorder", "1", "-f", "ass"]
+                else:
+                    command += ["-c:s", "webvtt", "-f", "webvtt"]
+                command += ["-flush_packets", "1", target + ".part"]
+            kwargs: Dict[str, Any] = {}
+            if sys.platform == "win32":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            completed = subprocess.run(command, capture_output=True, timeout=EXTRACT_TIMEOUT_SECONDS, check=False, **kwargs)
+            if completed.returncode != 0:
+                message = completed.stderr.decode("utf-8", errors="replace")[-300:]
+                error_logger.error(f"提取内嵌字幕失败: {video_path}: {message}")
+            else:
+                for target in targets:
+                    os.replace(target + ".part", target)
+                ok = True
+        except Exception as exc:  # noqa: BLE001
+            error_logger.error(f"提取内嵌字幕失败: {video_path}: {exc}")
+        finally:
+            with self._lock:
+                self._extracting.discard(key)
+                if not ok:
+                    self._extract_failed.add(key)
+
+
+def _extract_format(stream: Dict[str, Any]) -> str:
+    return "ass" if stream.get("codec") in ("ass", "ssa") else "vtt"
 
 
 def read_text(path: str) -> str:
@@ -236,8 +324,11 @@ def _ass_to_vtt(text: str) -> str:
         if len(parts) < len(fields):
             continue
         row = dict(zip(fields, parts))
+        if re.search(r"\{[^}]*\\p[1-9]", row.get("text", "")):
+            continue  # 矢量绘图，不是文字
         content = re.sub(r"\{[^}]*\}", "", row.get("text", ""))  # 去掉 {\pos(...)} 之类的特效标签
         content = content.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+        content = re.sub(r"\n\s*\n+", "\n", content)  # 空行在 WebVTT 里是分隔符
         if not content:
             continue
         try:

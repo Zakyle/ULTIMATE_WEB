@@ -27,7 +27,7 @@
       </template>
     </van-nav-bar>
     
-    <van-loading v-if="loading" class="loading-center" />
+    <van-loading v-if="loading && !listInfo" class="loading-center" />
     
     <template v-else-if="listInfo">
       <div class="list-header">
@@ -127,7 +127,7 @@
             :loading="batchTrashLoading"
             @click="handleBatchMoveToTrashFromList"
           >
-            移到回收站
+            移入回收站
           </van-button>
         </div>
       </div>
@@ -378,7 +378,8 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onPageReturn, useOwnRoute } from '@/composables/useKeptPage'
+import {  useRouter } from 'vue-router'
 import { useListStore, useTagStore, useImportTaskStore, useRuntimeStore } from '@/stores'
 import { buildCoverUrl } from '@/api/image'
 import { comicApi } from '@/api/comic'
@@ -398,7 +399,7 @@ import {
   saveBrowseState
 } from '@/utils'
 
-const route = useRoute()
+const route = useOwnRoute()
 const router = useRouter()
 const listStore = useListStore()
 const tagStore = useTagStore()
@@ -688,7 +689,6 @@ const {
 } = useClientPagination(currentFilteredItems, paginationStorageKey)
 const pagedComics = computed(() => activeContentType.value === 'comic' ? pagedItems.value : [])
 const pagedVideos = computed(() => activeContentType.value === 'video' ? pagedItems.value : [])
-const currentPageItems = computed(() => activeContentType.value === 'video' ? pagedVideos.value : pagedComics.value)
 const selectedCount = computed(() => selectedItems.value.length)
 const allCurrentSelected = computed(() => {
   if (currentFilteredItems.value.length === 0) {
@@ -717,7 +717,7 @@ function getCoverUrl(coverSource) {
 async function loadDetail() {
   loading.value = true
   const result = await listStore.fetchListDetail(listId.value)
-  listInfo.value = result
+  if (result || !listInfo.value) listInfo.value = result
   selectedItemKeys.value = normalizeSelectedItemKeys(selectedItemKeys.value)
   loading.value = false
 }
@@ -743,7 +743,7 @@ function goToVideo(video) {
 async function removeComic(comicId, source = 'local') {
   showConfirmDialog({
     title: '移出漫画',
-    message: '确定要将该漫画从清单中移出吗？',
+    message: '确定将该漫画从清单中移出吗？',
   })
     .then(async () => {
       const result = await listStore.removeComics(listId.value, [comicId], source)
@@ -757,7 +757,7 @@ async function removeComic(comicId, source = 'local') {
 async function removeVideo(videoId, source = 'local') {
   showConfirmDialog({
     title: '移出视频',
-    message: '确定要将该视频从清单中移出吗？',
+    message: '确定将该视频从清单中移出吗？',
   })
     .then(async () => {
       const result = await listStore.removeVideos(listId.value, [videoId], source)
@@ -771,7 +771,7 @@ async function removeVideo(videoId, source = 'local') {
 async function confirmDelete() {
   showConfirmDialog({
     title: '删除清单',
-    message: `确定要删除清单「${listInfo.value.name}」吗？`,
+    message: `确定删除清单「${listInfo.value.name}」吗？`,
   })
     .then(async () => {
       const result = await listStore.deleteList(listId.value)
@@ -918,7 +918,7 @@ async function handleBatchTaskAction(action) {
   try {
     await showConfirmDialog({
       title: action.name,
-      message: `确定对 ${eligibleIds.length} 项内容执行“${action.name}”吗？`
+      message: `确定对 ${eligibleIds.length} 项内容执行「${action.name}」吗？`
     })
   } catch {
     return
@@ -1050,8 +1050,8 @@ async function handleBatchRemoveFromList() {
 
   try {
     await showConfirmDialog({
-      title: '批量删除',
-      message: `确定要从清单移除已选 ${selectedItems.value.length} 项内容吗？`
+      title: '移出清单',
+      message: `确定从清单移出已选 ${selectedItems.value.length} 项内容吗？`
     })
   } catch {
     return
@@ -1079,7 +1079,7 @@ async function handleBatchRemoveFromList() {
 
     const results = await Promise.all(operations)
     if (!results.every(Boolean)) {
-      showFailToast('批量删除失败，请重试')
+      showFailToast('移出清单失败，请重试')
       return
     }
 
@@ -1098,8 +1098,8 @@ async function handleBatchMoveToTrashFromList() {
 
   try {
     await showConfirmDialog({
-      title: '移到回收站',
-      message: `确定要将已选 ${selectedItems.value.length} 项内容移到回收站吗？内容也会从当前清单中消失。`
+      title: '移入回收站',
+      message: `确定将已选 ${selectedItems.value.length} 项内容移入回收站吗？内容也会从当前清单中消失。`
     })
   } catch {
     return
@@ -1133,17 +1133,17 @@ async function handleBatchMoveToTrashFromList() {
       return response?.code !== 200
     })
     if (failed) {
-      showFailToast('移到回收站失败，请重试')
+      showFailToast('移入回收站失败，请重试')
       return
     }
 
-    showSuccessToast('已移到回收站')
+    showSuccessToast('已移入回收站')
     selectedItemKeys.value = []
     manageMode.value = false
     await loadDetail()
   } catch (error) {
-    console.error('清单内容移到回收站失败:', error)
-    showFailToast('移到回收站失败')
+    console.error('清单内容移入回收站失败:', error)
+    showFailToast('移入回收站失败')
   } finally {
     batchTrashLoading.value = false
   }
@@ -1189,7 +1189,7 @@ async function handleBatchMoveToLocal() {
     if (localSkipped > 0) {
       showSuccessToast(`已创建移动任务，本地已存在 ${localSkipped} 项已跳过`)
     } else {
-      showSuccessToast('已创建移动任务，请到“我的-任务中心”查看进度')
+      showSuccessToast('已创建移动任务，请到「任务中心」查看进度')
     }
 
     selectedItemKeys.value = []
@@ -1235,6 +1235,8 @@ watch(currentPage, () => {
   saveFilterState()
 })
 
+onPageReturn(loadDetail)
+
 onMounted(async () => {
   if (listStore.lists.length === 0) {
     await listStore.fetchLists()
@@ -1270,7 +1272,7 @@ onMounted(async () => {
   padding: 16px;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   margin-bottom: 12px;
 }
 
@@ -1299,7 +1301,7 @@ onMounted(async () => {
   padding: 8px 16px;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   display: flex;
   gap: 8px;
   margin-bottom: 8px;
@@ -1323,7 +1325,7 @@ onMounted(async () => {
   padding: 10px 16px;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   margin-bottom: 8px;
 }
 
@@ -1349,7 +1351,7 @@ onMounted(async () => {
   border-bottom: 1px solid var(--border-soft);
   border-left: 1px solid var(--border-soft);
   border-right: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
 }
 
 .filter-tag {
@@ -1380,7 +1382,7 @@ onMounted(async () => {
   position: relative;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   cursor: pointer;
 }
@@ -1389,7 +1391,7 @@ onMounted(async () => {
   position: relative;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   cursor: pointer;
 }
@@ -1445,14 +1447,14 @@ onMounted(async () => {
 .comic-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-tertiary);
 }
 
 .video-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-tertiary);
 }
 
@@ -1492,7 +1494,7 @@ onMounted(async () => {
   right: 6px;
   z-index: 2;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgba(255, 255, 255, 0.86);
 }
 

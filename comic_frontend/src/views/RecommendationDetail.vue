@@ -1,6 +1,6 @@
 <template>
   <div class="recommendation-detail desktop-page-shell">
-    <van-nav-bar title="推荐漫画详情" left-text="返回" left-arrow @click-left="$router.back()">
+    <van-nav-bar title="预览漫画详情" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
         <van-icon
           :name="isFavorited ? 'star' : 'star-o'"
@@ -30,7 +30,7 @@
 
     <EmptyState
       v-else-if="!recommendation"
-      title="推荐漫画不存在"
+      title="预览漫画不存在"
       description="它可能已被删除，或链接已失效"
     />
 
@@ -243,7 +243,7 @@
       :style="{ height: '50%' }"
     >
       <div class="list-popup">
-        <van-nav-bar title="管理清单" left-text="取消" @click-left="showListPopup = false" />
+        <van-nav-bar title="加入清单" left-text="取消" @click-left="showListPopup = false" />
 
         <van-checkbox-group v-model="selectedListIds">
           <van-cell-group inset>
@@ -283,6 +283,7 @@
 </template>
 
 <script setup>
+import { useComicDetail } from '@/composables/useComicDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
@@ -290,10 +291,8 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRecommendationStore, useTagStore, useListStore } from '@/stores'
-import { authorApi, historyApi } from '@/api'
-import { tagApi } from '@/api/tag'
 import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
-import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from '@/utils'
+import {   getCoverUrl } from '@/utils'
 
 const route = useRoute()
 const router = useRouter()
@@ -303,23 +302,52 @@ const listStore = useListStore()
 
 // ============ State ============
 const recommendation = ref(null)
+
+// 与另一个漫画详情页共用的部分
+const {
+  showListPopup,
+  showAddTag,
+  allTags,
+  selectedListIds,
+  favoriteLoading,
+  subscribing,
+  isSubscribed,
+  repairCoverLoading,
+  customLists,
+  isFavorited,
+  progressPercent,
+  fetchAllTags,
+  recordReadingHistory,
+  checkSubscriptionStatus,
+  subscribeAuthor,
+  filterByTag,
+  filterByAuthor,
+  handleRepairCover,
+  openAddTagPopup,
+  bindTagToCurrent,
+  handleRemoveTag,
+  handleMoveToTrash,
+  handleToggleFavorite,
+  toggleListItem,
+  openListManager,
+  addToLists
+} = useComicDetail({
+  media: recommendation,
+  store: recommendationStore,
+  source: () => 'preview',
+  recordSource: 'preview',
+  repairCoverMessage: '将只修复当前预览漫画的封面，可能会联网重新下载封面，确定继续吗？',
+  reload: () => fetchDetail(),
+  invalidate: () => recommendationStore.clearCache('detail', recommendation.value.id)
+})
 const isLoading = ref(true)
 const showActionSheet = ref(false)
-const showListPopup = ref(false)
 const showPreview = ref(false)
 const previewIndex = ref(0)
-const allTags = ref([])
-const selectedListIds = ref([])
 const scoreValue = ref(null)
-const favoriteLoading = ref(false)
-const isSubscribed = ref(false)
-const subscribing = ref(false)
-const showAddTag = ref(false)
 const showTagRemove = ref(false)
 const updateLoading = ref(false)
 const migratingToLocal = ref(false)
-const repairCoverLoading = ref(false)
-
 const showEditPopup = ref(false)
 
 const editForm = ref({
@@ -332,16 +360,11 @@ const actions = computed(() => [
   { name: '检查更新', value: 'check_update', loading: updateLoading.value },
   { name: '修复封面', value: 'repair_cover', loading: repairCoverLoading.value },
   { name: '导入本地库', value: 'migrate_to_local', loading: migratingToLocal.value },
-  { name: '移入回收站', value: 'trash', color: '#ee0a24' }
+  { name: '移入回收站', value: 'trash', color: 'var(--danger-500)' }
 ])
 
 // ============ Computed ============
 const recommendationId = computed(() => route.params.id)
-
-const progressPercent = computed(() => {
-  if (!recommendation.value || !recommendation.value.total_page || recommendation.value.total_page === 0) return 0
-  return Math.round((recommendation.value.current_page / recommendation.value.total_page) * 100)
-})
 
 const previewImages = computed(() => {
   if (!recommendation.value || !recommendation.value.preview_image_urls) return []
@@ -353,55 +376,11 @@ const recommendationCoverUrl = computed(() => {
   return getCoverUrl(recommendation.value.cover_url || recommendation.value.cover_path)
 })
 
-const isFavorited = computed(() => {
-  return listStore.isFavorited(recommendation.value)
-})
-
-const customLists = computed(() => listStore.lists || [])
-
 // ============ Methods ============
-
-/**
- * 获取推荐漫画详情
- */
-async function checkSubscriptionStatus() {
-  if (!recommendation.value?.author) return
-  
-  try {
-    const response = await authorApi.getList()
-    if (response.code === 200) {
-      isSubscribed.value = response.data.some(
-        author => author.name.toLowerCase() === recommendation.value.author.toLowerCase()
-      )
-    }
-  } catch (error) {
-    console.error('检查订阅状态失败:', error)
-  }
-}
-
-async function subscribeAuthor() {
-  if (!recommendation.value?.author || subscribing.value) return
-  
-  subscribing.value = true
-  try {
-    const response = await authorApi.subscribe(recommendation.value.author)
-    if (response.code === 200) {
-      isSubscribed.value = true
-      showSuccessToast('订阅成功')
-    } else {
-      showFailToast(response.msg || '订阅失败')
-    }
-  } catch (error) {
-    console.error('订阅作者失败:', error)
-    showFailToast('订阅失败')
-  } finally {
-    subscribing.value = false
-  }
-}
 
 async function fetchDetail() {
   const id = recommendationId.value
-  isLoading.value = true
+  isLoading.value = String(recommendation.value?.id ?? '') !== String(id)
 
   try {
     const detail = await recommendationStore.fetchRecommendationDetail(id)
@@ -409,38 +388,12 @@ async function fetchDetail() {
       recommendation.value = detail
       recordReadingHistory(detail)
       scoreValue.value = detail.score ?? null
-      await checkSubscriptionStatus()
+      void checkSubscriptionStatus()
     }
   } catch (error) {
-    console.error('获取推荐漫画详情失败:', error)
+    console.error('获取预览漫画详情失败:', error)
   } finally {
     isLoading.value = false
-  }
-}
-
-function recordReadingHistory(detail) {
-  const contentId = detail?.id || recommendationId.value
-  if (!contentId) return
-  historyApi.recordVisit({
-    contentType: 'comic',
-    contentId,
-    source: 'preview'
-  }).catch((error) => {
-    console.warn('写入预览漫画阅读记录失败:', error)
-  })
-}
-
-/**
- * 获取所有标签
- */
-async function fetchAllTags() {
-  try {
-    const tags = await tagStore.fetchTags()
-    if (tags) {
-      allTags.value = tags
-    }
-  } catch (error) {
-    console.error('获取标签列表失败:', error)
   }
 }
 
@@ -471,17 +424,6 @@ function onPreviewChange(index) {
 }
 
 /**
- * 根据标签筛选
- */
-function filterByTag(tagId) {
-  router.push({ name: 'Preview', query: { tagId: tagId } })
-}
-
-function filterByAuthor(author) {
-  router.push({ name: 'Preview', query: { author: author } })
-}
-
-/**
  * 评分变化
  */
 async function handleScoreChange(value) {
@@ -489,7 +431,7 @@ async function handleScoreChange(value) {
     const success = await recommendationStore.updateScore(recommendation.value.id, value)
     if (success) {
       recommendation.value.score = value
-      showSuccessToast('评分保存成功')
+      showSuccessToast('评分已保存')
     } else {
       showFailToast('评分保存失败')
     }
@@ -524,59 +466,6 @@ function onActionSelect(action) {
   }
 }
 
-async function handleRepairCover() {
-  if (!recommendation.value?.id || repairCoverLoading.value) return
-
-  try {
-    await showConfirmDialog({
-      title: '修复封面',
-      message: '将只修复当前预览漫画的封面，可能会联网重新下载封面，是否继续？'
-    })
-  } catch (error) {
-    if (error === 'cancel') return
-    showFailToast(error?.message || '修复封面失败')
-    return
-  }
-
-  repairCoverLoading.value = true
-  try {
-    const response = await recommendationStore.repairCover(recommendation.value.id)
-    if (response.code !== 200) {
-      showFailToast(response.msg || '修复封面失败')
-      return
-    }
-    await fetchDetail()
-    showSuccessToast(response.msg || '封面修复完成')
-  } catch (error) {
-    console.error('修复封面失败:', error)
-    showFailToast(error?.message || '修复封面失败')
-  } finally {
-    repairCoverLoading.value = false
-  }
-}
-
-function openListManager() {
-  selectedListIds.value = [...(recommendation.value?.list_ids || [])]
-  showListPopup.value = true
-}
-
-async function openAddTagPopup() {
-  if (allTags.value.length === 0) {
-    await fetchAllTags()
-  }
-  showAddTag.value = true
-}
-
-async function bindTagToCurrent(tagId, { created }) {
-  const response = await tagApi.batchAddTags([{ id: recommendation.value.id, source: 'preview' }], [tagId])
-  if (response?.code !== 200) {
-    throw new Error(response?.msg || '绑定标签失败')
-  }
-  recommendationStore.clearCache('detail', recommendation.value.id)
-  await fetchDetail()
-  if (created) await fetchAllTags()
-}
-
 async function saveEdit() {
   try {
     const response = await recommendationStore.editRecommendation(recommendation.value.id, editForm.value)
@@ -585,36 +474,13 @@ async function saveEdit() {
       recommendation.value.author = editForm.value.author
       recommendation.value.desc = editForm.value.desc
       showEditPopup.value = false
-      showSuccessToast('保存成功')
+      showSuccessToast('已保存')
     } else {
       showFailToast(response.msg || '保存失败')
     }
   } catch (error) {
     console.error('保存失败:', error)
     showFailToast('保存失败')
-  }
-}
-
-async function handleMoveToTrash() {
-  if (!recommendation.value) return
-  
-  try {
-    await showConfirmDialog({
-      title: '确认操作',
-      message: '确定将此漫画移入回收站吗？'
-    })
-    
-    const res = await recommendationStore.moveToTrash(recommendation.value.id)
-    if (res.code === 200) {
-      showSuccessToast('已移入回收站')
-      router.back()
-    } else {
-      showFailToast(res.msg || '操作失败')
-    }
-  } catch (e) {
-    if (e !== 'cancel') {
-      showFailToast('操作失败')
-    }
   }
 }
 
@@ -641,8 +507,8 @@ async function handleCheckAndDownloadUpdate() {
     await showConfirmDialog({
       title: '发现更新',
       message: checkData.update_reason === 'missing_cached_pages'
-        ? `当前预览缓存不完整，已缓存 ${localPages}/${checkData.expected_cached_page_count || remotePages} 页，是否立即继续补齐？`
-        : `检测到远程页数 ${remotePages} 大于当前 ${localPages}，是否立即下载更新到预览缓存？`
+        ? `当前预览缓存不完整，已缓存 ${localPages}/${checkData.expected_cached_page_count || remotePages} 页，现在补齐吗？`
+        : `检测到远程页数 ${remotePages} 大于当前 ${localPages}，现在下载到预览缓存吗？`
     })
 
     const downloadResponse = await recommendationStore.downloadUpdate(recommendation.value.id)
@@ -693,117 +559,17 @@ async function handleMigrateToLocal() {
  * 保存标签
  */
 
-/**
- * 切换收藏状态
- */
-async function handleToggleFavorite() {
-  favoriteLoading.value = true
-  try {
-    const result = await listStore.toggleFavorite(recommendation.value.id, 'preview')
-    if (result !== null) {
-      const FAVORITES_LIST_ID = 'list_favorites_comic'
-      if (result) {
-        if (!recommendation.value.list_ids) {
-          recommendation.value.list_ids = []
-        }
-        if (!recommendation.value.list_ids.includes(FAVORITES_LIST_ID)) {
-          recommendation.value.list_ids.push(FAVORITES_LIST_ID)
-        }
-      } else {
-        if (recommendation.value.list_ids) {
-          recommendation.value.list_ids = recommendation.value.list_ids.filter(id => id !== FAVORITES_LIST_ID)
-        }
-      }
-      recommendationStore.clearCache('detail', recommendation.value.id)
-    }
-  } finally {
-    favoriteLoading.value = false
-  }
-}
-
-/**
- * 切换清单项
- */
-function toggleListItem(listId) {
-  const index = selectedListIds.value.indexOf(listId)
-  if (index > -1) {
-    selectedListIds.value.splice(index, 1)
-  } else {
-    selectedListIds.value.push(listId)
-  }
-}
-
-/**
- * 添加到清单
- */
-async function addToLists() {
-  if (selectedListIds.value.length === 0 && (!recommendation.value.list_ids || recommendation.value.list_ids.length === 0)) {
-    showFailToast('请选择清单')
-    return
-  }
-
-  try {
-    const { addCount, removeCount, unchanged } = await applyListMembershipChanges({
-      listStore,
-      contentType: 'comic',
-      selectedListIds: selectedListIds.value,
-      currentListIds: recommendation.value.list_ids || [],
-      itemId: recommendation.value.id,
-      source: 'preview'
-    })
-
-    if (addCount > 0 || removeCount > 0) {
-      showListPopup.value = false
-      selectedListIds.value = []
-      recommendationStore.clearCache('detail', recommendation.value.id)
-      await fetchDetail()
-      await listStore.fetchLists('comic')
-
-      showSuccessToast(buildListChangeMessage(addCount, removeCount))
-    } else if (unchanged) {
-      showSuccessToast('清单无变化')
-      showListPopup.value = false
-    }
-  } catch (error) {
-    console.error('addToLists error:', error)
-    showFailToast('操作失败')
-  }
-}
-
-async function handleRemoveTag(tag) {
-  try {
-    await showConfirmDialog({ title: '移除标签', message: `确定移除「${tag.name}」吗？` })
-  } catch { return }
-  try {
-    const comicData = [{ id: recommendation.value.id, source: 'preview' }]
-    await tagApi.batchRemoveTags(comicData, [tag.id])
-    recommendationStore.clearCache('detail', recommendation.value.id)
-    await fetchDetail()
-    showSuccessToast('标签已移除')
-  } catch (e) {
-    showFailToast('移除失败')
-  }
-}
-
 // ============ Lifecycle ============
 onMounted(async () => {
   await fetchDetail()
-  await fetchAllTags()
-  await listStore.fetchLists('comic')
+  fetchAllTags()
+  listStore.fetchLists('comic')
 })
 
 watch(() => route.params.id, async (newId) => {
   await fetchDetail()
 })
 
-watch(showListPopup, async (val) => {
-  if (val) {
-    await listStore.fetchLists('comic')
-    if (recommendation.value) {
-      selectedListIds.value = [...(recommendation.value.list_ids || [])]
-    }
-  }
-})
 </script>
 
 <style scoped>
@@ -820,7 +586,7 @@ watch(showListPopup, async (val) => {
 }
 
 .nav-icon.active {
-  color: #f5a21e;
+  color: var(--warning-500);
 }
 
 .tag-add {
@@ -839,7 +605,7 @@ watch(showListPopup, async (val) => {
 .detail-content {
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: 0 16px 30px rgba(2, 8, 18, 0.38);
 }
@@ -855,7 +621,7 @@ watch(showListPopup, async (val) => {
 .cover {
   width: 120px;
   height: 160px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   flex-shrink: 0;
@@ -943,7 +709,7 @@ watch(showListPopup, async (val) => {
   background: rgba(255, 255, 255, 0.18);
   border: 1px solid rgba(255, 255, 255, 0.24);
   padding: 4px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .detail-action-strip {
@@ -957,7 +723,7 @@ watch(showListPopup, async (val) => {
 .detail-action-strip :deep(.van-button) {
   min-width: 112px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   box-shadow: 0 10px 20px rgba(17, 27, 45, 0.12);
 }
 
@@ -965,46 +731,13 @@ watch(showListPopup, async (val) => {
   margin-top: auto;
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 10px 12px;
-}
-
-.score-display {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
 }
 
 .score-label {
   font-size: 14px;
   color: rgba(255, 255, 255, 0.9);
-}
-
-.score-star {
-  color: #ffd36a;
-  font-size: 15px;
-}
-
-.score-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 58px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #ffc657 0%, #f78a1d 70%);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  box-shadow: 0 6px 12px rgba(245, 154, 34, 0.34);
-}
-
-.score-chip.is-empty {
-  background: rgba(255, 255, 255, 0.24);
-  color: rgba(255, 255, 255, 0.88);
-  box-shadow: none;
 }
 
 .score-rate {
@@ -1070,7 +803,7 @@ watch(showListPopup, async (val) => {
 .preview-item {
   position: relative;
   cursor: pointer;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: linear-gradient(145deg, #15243f 0%, #203659 100%);
 }
@@ -1088,9 +821,9 @@ watch(showListPopup, async (val) => {
   background: rgba(16, 29, 57, 0.76);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .action-section {
@@ -1137,7 +870,7 @@ watch(showListPopup, async (val) => {
   }
 
   .detail-content {
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 
   .cover-section {
@@ -1185,7 +918,7 @@ watch(showListPopup, async (val) => {
 /* ============================== 详情页视觉（重设计） ============================== */
 .recommendation-detail {
   padding-bottom: 32px;
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
 }
 
 .detail-content {
@@ -1214,7 +947,7 @@ watch(showListPopup, async (val) => {
   width: 34px;
   height: 34px;
   margin-left: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 
@@ -1274,7 +1007,7 @@ html[data-theme='dark'] .hero-backdrop {
   width: 188px;
   height: auto;
   aspect-ratio: 2 / 3;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg), 0 0 0 1px rgba(0, 0, 0, 0.06);
   transition: transform 420ms var(--ease-out), box-shadow 420ms var(--ease-out);
 }
@@ -1288,7 +1021,7 @@ html[data-theme='dark'] .hero-backdrop {
   left: 10px;
   padding: 2px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgba(10, 10, 14, 0.6) !important;
   color: #fff !important;
   font-size: 11px;
@@ -1301,7 +1034,7 @@ html[data-theme='dark'] .hero-backdrop {
 
 .info-edit-btn {
   color: var(--text-tertiary);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .info-edit-btn:hover {
@@ -1349,7 +1082,7 @@ html[data-theme='dark'] .hero-backdrop {
 .stat-item {
   padding: 3px 9px;
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface-3) 72%, transparent);
   color: var(--text-secondary);
   font-size: 12px;
@@ -1359,7 +1092,7 @@ html[data-theme='dark'] .hero-backdrop {
 
 .stat-item--mono {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .hero-progress {
@@ -1374,7 +1107,7 @@ html[data-theme='dark'] .hero-backdrop {
   flex: 1;
   height: 6px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-pressed);
 }
 
@@ -1393,23 +1126,11 @@ html[data-theme='dark'] .hero-backdrop {
   font-variant-numeric: tabular-nums;
 }
 
-.storage-path-row {
-  margin-bottom: 0;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.storage-path-label {
-  font-weight: 600;
-  opacity: 1;
-}
-
 /* ---------- 评分 ---------- */
 .score-section {
   padding: 10px 16px;
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--surface-3) 70%, transparent);
   backdrop-filter: blur(12px);
 }
@@ -1435,7 +1156,7 @@ html[data-theme='dark'] .hero-backdrop {
   min-width: 200px;
   height: 46px;
   padding: 0 26px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   font-size: 15px;
 }
 
@@ -1454,7 +1175,7 @@ html[data-theme='dark'] .hero-backdrop {
   min-width: 0;
   height: 38px;
   padding: 0 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   box-shadow: none;
 }
 
@@ -1473,7 +1194,6 @@ html[data-theme='dark'] .hero-backdrop {
 /* ---------- 内容分区 ---------- */
 .tags-section,
 .desc-section,
-.chapter-section,
 .preview-section {
   padding: 22px 32px;
   border-bottom: 0;
@@ -1492,7 +1212,7 @@ html[data-theme='dark'] .hero-backdrop {
 }
 
 .preview-item {
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   transition: transform 360ms var(--ease-out), box-shadow 360ms var(--ease-out);
 }
 
@@ -1511,7 +1231,7 @@ html[data-theme='dark'] .hero-backdrop {
 .detail-skeleton__cover {
   width: 188px;
   aspect-ratio: 2 / 3;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   flex-shrink: 0;
 }
 
@@ -1526,7 +1246,7 @@ html[data-theme='dark'] .hero-backdrop {
 
 .detail-skeleton__line {
   height: 14px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
 }
 
 @media (max-width: 767px) {
@@ -1553,7 +1273,7 @@ html[data-theme='dark'] .hero-backdrop {
   }
 
   .title {
-    font-size: 19px;
+    font-size: 18px;
     padding-right: 30px;
   }
 
@@ -1580,7 +1300,7 @@ html[data-theme='dark'] .hero-backdrop {
     min-width: 0;
     height: 38px;
     padding: 0 4px;
-    font-size: 12.5px;
+    font-size: 13px;
   }
 
   .detail-action-strip :deep(.van-button__icon) {
@@ -1589,7 +1309,6 @@ html[data-theme='dark'] .hero-backdrop {
 
   .tags-section,
   .desc-section,
-  .chapter-section,
   .preview-section {
     padding: 16px;
   }

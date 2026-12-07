@@ -66,11 +66,6 @@ async function runReadinessGate(url) {
   return { ready: false, skipped: false, timedOut: true, waitedMs: Date.now() - startedAt }
 }
 
-/** 当前运行时是否需要就绪门（是否注入了绝对后端地址）。 */
-export function isBackendGateEnabled() {
-  return Boolean(resolveHealthUrl())
-}
-
 /**
  * 等待内嵌后端就绪。
  * 成功结果会被缓存，避免每次调用都重探；超时不缓存，登录页重试时还能再探一次。
@@ -90,7 +85,3 @@ export function waitForBackendReady() {
   return attempt
 }
 
-/** 仅用于测试与热重载：清掉就绪结果缓存。 */
-export function resetBackendReadyGate() {
-  readyPromise = null
-}

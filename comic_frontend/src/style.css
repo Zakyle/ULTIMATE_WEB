@@ -121,12 +121,11 @@
   --page-gutter: clamp(12px, 1.6vw, 28px);
   --toolbar-height: 56px;
   --sidebar-width: 232px;
-  --desktop-page-min: 980px;
-  --desktop-page-fluid: 92vw;
   --desktop-page-max: 1560px;
   --app-safe-gutter: calc(12px + env(safe-area-inset-left, 0px));
 
   /* ---------- Vant 主题接入 ---------- */
+  --van-font-size-xs: 11px;
   --van-primary-color: var(--brand-600);
   --van-success-color: var(--success-500);
   --van-danger-color: var(--danger-500);
@@ -425,7 +424,7 @@ body::after {
 :focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 /* 输入框的焦点态由外层容器（搜索框 / 字段框的 :focus-within）负责，
@@ -459,7 +458,7 @@ img {
 
   ::-webkit-scrollbar-thumb {
     border: 3px solid transparent;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--border-strong);
     background-clip: content-box;
   }
@@ -518,7 +517,7 @@ img {
   height: 36px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   box-shadow: none;
@@ -720,7 +719,7 @@ html[data-theme='dark'] .van-button--primary:not(.van-button--plain) {
 }
 
 .van-popup--center {
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
 }
 
@@ -738,7 +737,7 @@ html[data-theme='dark'] .van-button--primary:not(.van-button--plain) {
   width: 36px;
   height: 4px;
   margin-left: -18px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--border-strong);
   z-index: 2;
   pointer-events: none;
@@ -797,7 +796,7 @@ html[data-theme='dark'] .van-button--primary:not(.van-button--plain) {
 .van-dialog__footer .van-dialog__cancel,
 .van-dialog__footer .van-dialog__confirm {
   height: 40px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   border: 0;
 }
 
@@ -834,7 +833,7 @@ html[data-theme='dark'] .van-dialog__confirm {
 }
 
 .van-popover__action {
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   font-weight: 500;
   color: var(--text-primary);
   transition: background-color var(--motion-fast) var(--ease-standard);
@@ -959,7 +958,7 @@ html[data-theme='dark'] .van-dialog__confirm {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   transition:
     color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard);
@@ -994,7 +993,7 @@ html[data-theme='dark'] .van-dialog__confirm {
 }
 
 .van-picker__frame {
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--picker-frame-bg);
   left: 12px;
   right: 12px;
@@ -1117,7 +1116,7 @@ html[data-theme='dark'] .van-dialog__confirm {
 /* 分段式标签页（管理类页面） */
 .manage-page-shell .van-tabs__wrap {
   margin: 12px 12px 0;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--surface-sunken);
 }
@@ -1130,7 +1129,7 @@ html[data-theme='dark'] .van-dialog__confirm {
 
 .manage-page-shell .van-tab {
   min-height: 36px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-weight: 600;
   transition:
@@ -1153,19 +1152,20 @@ html[data-theme='dark'] .van-dialog__confirm {
   padding-top: 4px;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .desktop-page-shell {
-    width: clamp(var(--desktop-page-min), var(--desktop-page-fluid), var(--desktop-page-max));
-    min-width: var(--desktop-page-min);
+    width: 100%;
+    max-width: var(--desktop-page-max);
+    min-width: 0;
     border: 1px solid var(--border-soft);
-    border-radius: 20px;
+    border-radius: var(--radius-xl);
     background: var(--surface-1);
     box-shadow: var(--shadow-sm);
     overflow: clip;
   }
 
   .desktop-page-shell > .van-nav-bar:first-child {
-    border-radius: 20px 20px 0 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   }
 }
 
@@ -1183,19 +1183,13 @@ html[data-theme='dark'] .van-dialog__confirm {
   }
 }
 
-@media (min-width: 1024px) and (max-width: 1120px) {
-  :root {
-    --desktop-page-min: 940px;
-  }
-}
-
 @media (max-width: 767px) {
   :root {
     --page-gutter: 10px;
   }
 
   .toolbar {
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 
   .actions {
@@ -1210,7 +1204,7 @@ html[data-theme='dark'] .van-dialog__confirm {
 }
 
 /* 宽屏上的底部弹层：居中、限宽，避免横跨整个屏幕 */
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .van-popup--bottom.van-popup--round {
     left: 50%;
     right: auto;
@@ -1293,7 +1287,7 @@ html .comic-reader .reader-nav {
   --van-nav-bar-background: transparent;
   --van-nav-bar-icon-color: #fff;
   --van-nav-bar-text-color: #fff;
-  padding-top: env(safe-area-inset-top, 0px);
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.28) 60%, transparent 100%) !important;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -1313,7 +1307,7 @@ html .comic-reader .reader-nav .van-nav-bar__text {
 html .comic-reader .mode-switch {
   padding: 5px 14px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(20, 20, 24, 0.5);
   color: #fff;
   font-size: 13px;
@@ -1340,7 +1334,7 @@ html .comic-reader .control-bar {
   gap: 12px;
   padding: 14px 16px 16px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   background: rgba(18, 18, 22, 0.78);
   box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.7);
   color: #f4f4f6;
@@ -1368,7 +1362,7 @@ html .comic-reader .control-bar .progress-bar {
 
 html .comic-reader .control-bar .progress-slider::-webkit-slider-runnable-track {
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.18);
 }
 
@@ -1388,7 +1382,7 @@ html .comic-reader .control-bar .progress-slider:active::-webkit-slider-thumb {
 
 html .comic-reader .control-bar .progress-slider::-moz-range-track {
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.18);
 }
 
@@ -1417,7 +1411,7 @@ html .comic-reader .control-bar .actions .van-button {
   min-width: 0;
   padding: 0 8px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.08);
   color: #f4f4f6;
   box-shadow: none;
@@ -1460,7 +1454,7 @@ html .comic-reader .control-bar .actions .van-button:active {
    移动端从底部上滑符合手势习惯；桌面端用鼠标操作，弹层贴在屏幕底边既远又别扭，
    统一改成屏幕中央的对话框（包括动作面板、排序选择器等）。
    个别确实要贴底的弹层加 class="keep-bottom-sheet" 即可保持原样。 */
-@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
   .van-popup--bottom:not(.keep-bottom-sheet) {
     top: 50%;
     bottom: auto;
@@ -1471,7 +1465,7 @@ html .comic-reader .control-bar .actions .van-button:active {
     /* 旧规则用负 margin 居中，这里改用 transform，需清掉 */
     margin-left: 0;
     transform: translate(-50%, -50%);
-    border-radius: 20px;
+    border-radius: var(--radius-xl);
     border: 1px solid var(--border-soft);
     box-shadow: var(--shadow-lg);
     padding-bottom: 0;
@@ -1486,7 +1480,7 @@ html .comic-reader .control-bar .actions .van-button:active {
   }
 
   .van-popup--bottom.van-popup--round:not(.keep-bottom-sheet) {
-    border-radius: 20px;
+    border-radius: var(--radius-xl);
   }
 
   /* 居中后不需要「下滑关闭」的把手 */
@@ -1506,7 +1500,7 @@ html .comic-reader .control-bar .actions .van-button:active {
   }
 
   .van-action-sheet:not(.keep-bottom-sheet) .van-action-sheet__item {
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     margin: 0 8px;
     width: calc(100% - 16px);
   }
@@ -1571,4 +1565,42 @@ html.ulw-android .main-layout {
 html.ulw-android,
 html.ulw-android body {
   overscroll-behavior: none;
+}
+
+/* 触屏上的迷你按钮加高，更好点 */
+@media (pointer: coarse) {
+  :root {
+    --van-button-mini-height: 28px;
+  }
+}
+
+/* 批量管理、随机流展开操作时底部有按钮，悬浮切换按钮先让开 */
+.main-layout:has(.is-manage-mode) .floating-mode-switch,
+.main-layout:has(.feed-toolbar:not([style*='none'])) .floating-mode-switch {
+  display: none;
+}
+
+/* Vant 图标库里没有的几个图标，用同名 class 补上 */
+.van-icon-folder::before,
+.van-icon-folder-o::before,
+.van-icon-file-o::before,
+.van-icon-logout::before {
+  content: '';
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  -webkit-mask: var(--extra-icon) center / contain no-repeat;
+  mask: var(--extra-icon) center / contain no-repeat;
+}
+.van-icon-folder {
+  --extra-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 6a2 2 0 0 1 2-2h4l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E");
+}
+.van-icon-folder-o {
+  --extra-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M3 6a2 2 0 0 1 2-2h4l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E");
+}
+.van-icon-file-o {
+  --extra-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5'/%3E%3C/svg%3E");
+}
+.van-icon-logout {
+  --extra-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9'/%3E%3C/svg%3E");
 }

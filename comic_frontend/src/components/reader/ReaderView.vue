@@ -1,0 +1,258 @@
+<template>
+  <div class="comic-reader" :class="readerClass" :style="readerStyle" ref="readerRoot">
+    <van-nav-bar 
+      class="reader-nav"
+      v-show="showMenu"
+      title="" 
+      left-text="返回" 
+      left-arrow 
+      @click-left="$router.back()"
+      :style="{ background: 'transparent' }"
+    >
+      <template #right>
+        <span class="mode-switch" :title="isSinglePageBrowsing ? '当前单页浏览，点击切换为多页' : '当前多页浏览，点击切换为单页'" @click="toggleSinglePageBrowsing">
+          {{ isSinglePageBrowsing ? '单页' : '多页' }}
+        </span>
+      </template>
+    </van-nav-bar>
+    
+    <div v-if="loading" class="loading">
+      <van-loading type="spinner" color="#fff" />
+      <div v-if="statusText" class="download-progress">
+        {{ statusText }}
+      </div>
+    </div>
+    
+    <div v-else-if="error" class="error">
+      <van-empty description="加载失败" />
+      <van-button type="primary" @click="loadImages">重试</van-button>
+    </div>
+    
+    <div v-else class="reader-content" ref="readerContent" @click.self="toggleMenuVisibility">
+      <div v-if="statusText" class="download-progress download-progress-inline">
+        {{ statusText }}
+      </div>
+      <!-- 左右翻页模式 -->
+      <div 
+        v-if="pageMode === 'left_right'" 
+        class="left-right-mode" 
+        :class="{ 'single-page-mode': isSinglePageBrowsing }"
+        ref="leftRightContainer"
+        :style="getContainerStyle"
+        @scroll="handleScroll"
+        @wheel="handleWheel"
+        @touchstart="handleReaderTouchStart"
+        @touchmove="handleReaderTouchMove"
+        @touchend="handleReaderTouchEnd"
+        @touchcancel="handleReaderTouchEnd"
+        @click="handleImageClick"
+      >
+        <div class="page-track page-track-horizontal" :style="getContentStyle">
+          <div 
+            v-for="(pageNum, index) in displayedPageNumbers" 
+            :key="`lr-${pageNum}-${index}`"
+            class="page"
+            :data-display-index="index"
+          >
+            <img 
+              :src="getImageSrc(pageNum) || undefined" 
+              class="comic-image"
+              :class="{ 'is-placeholder': isPagePlaceholder(pageNum) }"
+              :style="getPagePlaceholderStyle(pageNum)"
+              decoding="async"
+              :loading="getImageLoading(pageNum)"
+              draggable="false"
+              @load="handlePageImageLoad(pageNum)"
+              @mousedown="startDrag($event, index)"
+            />
+          </div>
+        </div>
+      </div>
+      
+      <!-- 上下翻页模式 -->
+      <div 
+        v-else 
+        class="up-down-mode" 
+        :class="{ 'single-page-mode': isSinglePageBrowsing }"
+        ref="upDownContainer" 
+        :style="getContainerStyle"
+        @scroll="handleScroll"
+        @wheel="handleWheel"
+        @touchstart="handleReaderTouchStart"
+        @touchmove="handleReaderTouchMove"
+        @touchend="handleReaderTouchEnd"
+        @touchcancel="handleReaderTouchEnd"
+        @click="handleImageClick"
+      >
+        <div class="page-track page-track-vertical" :style="getContentStyle">
+          <div 
+            v-for="(pageNum, index) in displayedPageNumbers" 
+            :key="`ud-${pageNum}-${index}`" 
+            class="up-down-page"
+            :data-display-index="index"
+          >
+            <img 
+              :src="getImageSrc(pageNum) || undefined" 
+              class="comic-image"
+              :class="{ 'is-placeholder': isPagePlaceholder(pageNum) }"
+              :style="getPagePlaceholderStyle(pageNum)"
+              decoding="async"
+              :loading="getImageLoading(pageNum)"
+              draggable="false"
+              @load="handlePageImageLoad(pageNum)"
+              @mousedown="startDrag($event, index)"
+            />
+          </div>
+        </div>
+      </div>
+      
+      <!-- 缩放覆盖层 -->
+      <div 
+        v-if="supportsTouch && isZoomMode" 
+        class="zoom-overlay"
+        @wheel="handleZoomWheel"
+        @mousedown="startZoomDrag"
+        @touchstart="startZoomTouch"
+        @touchmove="handleZoomTouchMove"
+        @touchend="endZoomTouch"
+      >
+        <img 
+          :src="currentZoomImage" 
+          class="zoom-image"
+          :style="{ 
+            transform: `translate(${panX}px, ${panY}px) scale(${zoomLevel})`,
+            cursor: zoomLevel > 1 ? 'grab' : 'default'
+          }"
+          draggable="false"
+        />
+        <div class="zoom-close" @click="exitZoomMode">
+          <van-icon name="cross" size="24" />
+        </div>
+        <div class="zoom-info">
+          {{ Math.round(zoomLevel * 100) }}%
+        </div>
+      </div>
+      
+      <!-- 电脑端缩放提示 -->
+      <div v-if="!isMobile && zoomLevel > 1" class="desktop-zoom-info">
+        {{ Math.round(zoomLevel * 100) }}% | Ctrl+滚轮缩放 | 双击重置
+      </div>
+    </div>
+    
+    <!-- 底部控制栏 -->
+    <div v-if="showMenu" class="control-bar">
+      <div class="progress-section">
+        <span class="page-indicator">{{ Math.round(currentPage) }} / {{ totalPage }}</span>
+        <div class="progress-slider-container">
+          <input 
+            type="range" 
+            min="1" 
+            :max="totalPage" 
+            v-model="sliderPage"
+            @input="handleSliderChange"
+            class="progress-slider"
+          />
+        </div>
+        <div class="progress-bar">
+          <div class="progress-fill" :style="{ width: (currentPage / totalPage) * 100 + '%' }"></div>
+        </div>
+      </div>
+      <div class="actions">
+        <van-button size="small" @click="togglePageMode" class="mode-btn">
+          {{ pageMode === 'left_right' ? '左右' : '上下' }}
+        </van-button>
+        <van-button size="small" @click="prevPage">上一页</van-button>
+        <van-button size="small" @click="nextPage">下一页</van-button>
+        <van-button v-if="canFullscreen" size="small" @click="toggleFullscreen">全屏</van-button>
+        <van-button size="small" @click="openPanel('thumbs')">缩略图</van-button>
+        <van-button size="small" @click="toggleAuto">{{ autoPlaying ? '停止自动' : '自动' }}</van-button>
+        <van-button size="small" @click="openPanel('settings')">设置</van-button>
+      </div>
+    </div>
+
+    <ReaderExtras
+      v-model:panel="panel"
+      :menu-visible="showMenu"
+      :auto-playing="autoPlaying"
+      :page="Math.round(currentPage)"
+      :total="totalPage"
+      :images="images"
+      @jump="(page) => jumpToPage(page, false, { reason: 'thumbs' })"
+    />
+  </div>
+</template>
+
+<script setup>
+import { supportsFullscreen } from '@/runtime/browser'
+import ReaderExtras from '@/components/reader/ReaderExtras.vue'
+
+// 两个阅读器共用的界面。reader 是 useReaderPage() 的返回值（一组 ref 和方法，不会整体替换）
+const props = defineProps({
+  reader: { type: Object, required: true },
+  // 加载时 / 阅读时显示的状态文字，比如预览库正在下载到缓存
+  statusText: { type: String, default: '' }
+})
+
+const canFullscreen = supportsFullscreen()
+
+const {
+  images,
+  currentPage,
+  totalPage,
+  loading,
+  error,
+  showMenu,
+  pageMode,
+  readerStyle,
+  readerClass,
+  panel,
+  openPanel,
+  autoPlaying,
+  toggleAuto,
+  readerRoot,
+  leftRightContainer,
+  upDownContainer,
+  readerContent,
+  sliderPage,
+  zoomLevel,
+  panX,
+  panY,
+  isZoomMode,
+  isMobile,
+  supportsTouch,
+  isSinglePageBrowsing,
+  currentZoomImage,
+  displayedPageNumbers,
+  getContainerStyle,
+  getContentStyle,
+  getPagePlaceholderStyle,
+  isPagePlaceholder,
+  getImageLoading,
+  handlePageImageLoad,
+  jumpToPage,
+  prevPage,
+  nextPage,
+  handleSliderChange,
+  handleScroll,
+  handleImageClick,
+  toggleMenuVisibility,
+  togglePageMode,
+  toggleSinglePageBrowsing,
+  exitZoomMode,
+  handleWheel,
+  handleReaderTouchStart,
+  handleReaderTouchMove,
+  handleReaderTouchEnd,
+  startDrag,
+  startZoomDrag,
+  toggleFullscreen,
+  startZoomTouch,
+  handleZoomTouchMove,
+  endZoomTouch,
+  handleZoomWheel,
+  getImageSrc,
+  loadImages
+} = props.reader
+</script>
+
+<style scoped src="@/styles/comic-reader.css"></style>

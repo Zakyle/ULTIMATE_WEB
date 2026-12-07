@@ -73,7 +73,7 @@ defineProps({
   width: 72px;
   height: 72px;
   border: 1px solid var(--border-soft);
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   background: var(--surface-3);
   color: var(--brand-600);
   box-shadow: var(--shadow-md);
@@ -83,11 +83,11 @@ defineProps({
 .compact .empty-icon {
   width: 52px;
   height: 52px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
 }
 
 .empty-emoji {
-  font-size: 30px;
+  font-size: 28px;
   line-height: 1;
 }
 
@@ -102,7 +102,7 @@ defineProps({
 .empty-title {
   margin: 0 0 6px;
   color: var(--text-strong);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -115,12 +115,12 @@ defineProps({
   max-width: 320px;
   margin: 0;
   color: var(--text-tertiary);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
 .compact .empty-description {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .empty-action {

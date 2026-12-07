@@ -2,6 +2,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { getViewportWidth, onWindow } from '@/runtime/browser'
 
 const MOBILE_BREAKPOINT = 768
+// 768 起就用电脑布局（侧栏）；768–1023 是平板竖屏 / 手机横屏 / 小窗口，侧栏固定为图标栏
 const TABLET_BREAKPOINT = 1024
 
 export function useDevice() {
@@ -10,7 +11,7 @@ export function useDevice() {
   const initialWidth = getViewportWidth()
   const isMobile = ref(initialWidth < MOBILE_BREAKPOINT)
   const isTablet = ref(initialWidth >= MOBILE_BREAKPOINT && initialWidth < TABLET_BREAKPOINT)
-  const isDesktop = ref(initialWidth >= TABLET_BREAKPOINT)
+  const isDesktop = ref(initialWidth >= MOBILE_BREAKPOINT)
   const windowWidth = ref(initialWidth)
   let removeResizeListener = null
 
@@ -25,7 +26,7 @@ export function useDevice() {
     } else if (width < TABLET_BREAKPOINT) {
       isMobile.value = false
       isTablet.value = true
-      isDesktop.value = false
+      isDesktop.value = true
     } else {
       isMobile.value = false
       isTablet.value = false

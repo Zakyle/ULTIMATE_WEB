@@ -22,10 +22,6 @@ export const teledriveApi = {
     return request.get('/v1/teledrive/catalog', { params })
   },
 
-  getTree(params = {}) {
-    return request.get('/v1/teledrive/tree', { params })
-  },
-
   previewLibrarySync(payload = {}) {
     return request.post('/v1/teledrive/library-sync/preview', normalizeLibrarySyncPayload(payload), {
       timeout: 0

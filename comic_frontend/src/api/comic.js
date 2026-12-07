@@ -248,32 +248,9 @@ export const comicApi = {
     return request.get('/v1/comic/tags')
   },
   
-  /**
-   * 按排序方式获取列表
-   * @param {string} sortType - 排序类型（create_time/score/read_time）
-   * @returns {Promise}
-   */
-  getListBySort: (sortType, sortOrder = 'desc') => {
-    return request.get('/v1/comic/list', {
-      params: { sort_type: sortType, sort_order: sortOrder }
-    })
-  },
-
   updateCustomOrder: (comicIds = []) => {
     return request.put('/v1/comic/custom-order', {
       comic_ids: comicIds
-    })
-  },
-  
-  /**
-   * 按评分范围筛选
-   * @param {number} minScore - 最低分
-   * @param {number} maxScore - 最高分
-   * @returns {Promise}
-   */
-  filterByScore: (minScore, maxScore) => {
-    return request.get('/v1/comic/filter-by-score', {
-      params: { min_score: minScore, max_score: maxScore }
     })
   },
   
@@ -288,23 +265,9 @@ export const comicApi = {
     triggerBlobDownload(response.data, filename)
   },
   
-  /**
-   * 整理数据库
-   * @returns {Promise}
-   */
-  organizeDatabase: () => {
-    return request.post('/v1/comic/organize')
-  },
-
   refreshLocalMetadata: (comicId) => {
     return request.post('/v1/comic/local-metadata/refresh', {
       comic_id: comicId
-    })
-  },
-
-  refreshLocalMetadataBatch: (comicIds) => {
-    return request.post('/v1/comic/local-metadata/refresh/batch', {
-      comic_ids: comicIds
     })
   },
 
@@ -362,16 +325,6 @@ export const comicApi = {
     return result.data
   },
   
-  batchUpload: async (files) => {
-    const formData = new FormData()
-    files.forEach(file => {
-      formData.append('files', file)
-    })
-
-    const result = await request.post('/v1/comic/batch-upload', formData)
-    return result.data
-  },
-
   localImportCreateSessionFromPath: async (sourcePath, options = {}) => {
     const importMode = String(options.importMode || 'copy_safe')
     const archivePassword = String(options.archivePassword || '').trim()
@@ -407,15 +360,6 @@ export const comicApi = {
     return result.data
   },
 
-  localImportExport: async (sessionId, assignments = {}, tagAssignments = {}) => {
-    const result = await request.post('/v1/comic/batch-upload/session/export', {
-      session_id: sessionId,
-      assignments,
-      tag_assignments: tagAssignments
-    })
-    return result.data
-  },
-
   localImportCommit: async (sessionId, assignments = {}, tagAssignments = {}) => {
     const result = await request.post('/v1/comic/batch-upload/session/commit', {
       session_id: sessionId,
@@ -448,13 +392,6 @@ export const comicApi = {
     return result.data
   },
 
-  localImportDownloadResult: async (sessionId) => {
-    const response = await request.get(`/v1/comic/batch-upload/session/${encodeURIComponent(sessionId)}/result.json`, {
-      responseType: 'blob'
-    })
-    triggerBlobDownload(response.data, 'result.json')
-  },
-  
   onlineImport: async (data) => {
     return request.post('/v1/comic/import/online', data)
   },

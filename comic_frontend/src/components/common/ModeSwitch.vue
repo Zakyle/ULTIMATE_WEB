@@ -63,7 +63,7 @@ function select(target) {
   min-width: 148px;
   height: 36px;
   padding: 3px;
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
 
@@ -73,7 +73,7 @@ function select(target) {
   bottom: 3px;
   left: 3px;
   width: calc(50% - 3px);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-3);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.06);
   transition: transform 420ms var(--ease-spring);

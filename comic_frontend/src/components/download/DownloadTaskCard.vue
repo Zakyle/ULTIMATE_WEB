@@ -88,7 +88,7 @@ const store = useDownloadTaskStore()
 <style scoped>
 .task-card {
   padding: 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
   box-shadow: 0 10px 22px rgba(12, 22, 37, 0.1);
@@ -99,11 +99,11 @@ const store = useDownloadTaskStore()
 }
 
 .task-card.complete {
-  border-color: rgba(7, 193, 96, 0.2);
+  border-color: rgba(18, 163, 116, 0.2);
 }
 
 .task-card.error {
-  border-color: rgba(238, 10, 36, 0.18);
+  border-color: rgba(229, 72, 77, 0.18);
 }
 
 .task-card.removed {
@@ -141,7 +141,7 @@ const store = useDownloadTaskStore()
 .engine-tag {
   flex-shrink: 0;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgb(var(--brand-rgb) / 0.12);
   color: var(--brand-600);
   font-size: 11px;
@@ -222,7 +222,7 @@ const store = useDownloadTaskStore()
 }
 
 .icon-btn.danger {
-  color: #ee0a24;
+  color: var(--danger-500);
 }
 
 .icon-btn:disabled {
@@ -237,6 +237,6 @@ const store = useDownloadTaskStore()
   margin-top: 10px;
   font-size: 12px;
   line-height: 1.5;
-  color: #ee0a24;
+  color: var(--danger-500);
 }
 </style>

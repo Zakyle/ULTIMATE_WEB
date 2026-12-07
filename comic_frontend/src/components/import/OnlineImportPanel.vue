@@ -15,7 +15,7 @@
             :class="{ active: importType === 'by_id' }"
             @click="importType = 'by_id'"
           >
-            <span class="option-card-title">{{ isVideoMode ? '通过 Code' : '通过 ID' }}</span>
+            <span class="option-card-title">{{ isVideoMode ? '通过番号' : '通过 ID' }}</span>
             <span class="option-card-desc">输入单个标识，快速创建任务</span>
           </button>
           <button
@@ -54,6 +54,17 @@
         </div>
       </div>
 
+      <van-cell-group v-if="importTarget === 'recommendation'" inset class="panel-fields">
+        <van-cell title="自动下载封面和预览视频" label="导入到预览库后在后台下载高清封面和预览视频；搜索、订阅等其他入口的导入也按这个设置">
+          <template #right-icon>
+            <van-switch
+              :model-value="configStore.autoDownloadPreviewImportAssets"
+              @update:model-value="updateAutoDownload"
+            />
+          </template>
+        </van-cell>
+      </van-cell-group>
+
       <div class="panel-section">
         <div class="option-title">来源平台</div>
         <div v-if="currentImportPlatforms.length > 0" class="option-grid option-grid-two">
@@ -76,8 +87,8 @@
         <van-field
           v-if="importType === 'by_id'"
           v-model="importId"
-          :label="isVideoMode ? 'Code' : 'ID'"
-          :placeholder="isVideoMode ? '请输入视频 code（如 ARBB-048）' : '请输入内容ID'"
+          :label="isVideoMode ? '番号' : 'ID'"
+          :placeholder="isVideoMode ? '请输入番号（如 ARBB-048）' : '请输入内容ID'"
           clearable
         />
         <van-field
@@ -111,11 +122,18 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { showFailToast, showSuccessToast } from 'vant'
 
-import { useImportTaskStore, useModeStore } from '@/stores'
+import { useConfigStore, useImportTaskStore, useModeStore } from '@/stores'
 import { fetchProtocolPlatformOptions } from '@/utils'
 
 const modeStore = useModeStore()
 const importTaskStore = useImportTaskStore()
+const configStore = useConfigStore()
+
+async function updateAutoDownload(value) {
+  configStore.setAutoDownloadPreviewImportAssets(value)
+  if (await configStore.saveConfigToServer()) showSuccessToast('已保存')
+  else showFailToast('保存失败')
+}
 
 const isVideoMode = computed(() => modeStore.isVideoMode)
 
@@ -258,7 +276,7 @@ async function handleVideoImport() {
   if (importType.value === 'by_id') {
     const videoCode = normalizeVideoCode(importId.value)
     if (!videoCode) {
-      throw new Error('请输入视频 code')
+      throw new Error('请输入番号')
     }
     const created = await importTaskStore.createImportTask({
       import_type: 'by_id',
@@ -277,7 +295,7 @@ async function handleVideoImport() {
   if (importType.value === 'by_list') {
     const videoCodes = await parseVideoCodesFromFile(importFile.value)
     if (videoCodes.length === 0) {
-      throw new Error('文件中没有可导入的 code')
+      throw new Error('文件中没有可导入的番号')
     }
     const created = await importTaskStore.createImportTask({
       import_type: 'by_list',
@@ -317,6 +335,7 @@ watch(() => modeStore.currentMode, async () => {
 })
 
 onMounted(() => {
+  configStore.loadConfigFromServer()
   loadImportPlatformOptions()
 })
 </script>
@@ -330,7 +349,7 @@ onMounted(() => {
   margin: 0 16px;
   padding: 20px;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -378,7 +397,7 @@ onMounted(() => {
   width: 100%;
   padding: 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   color: var(--text-primary);
   text-align: left;
@@ -417,7 +436,7 @@ onMounted(() => {
   margin: 0 0 4px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
 }
 

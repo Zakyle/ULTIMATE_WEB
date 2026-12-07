@@ -30,13 +30,20 @@ export function hasPendingPreviewAssetDownload(detail) {
 export function usePreviewVideo({ media, loading }) {
   const previewVideoPlayer = ref(null)
   const activePreviewAssetKey = ref('')
+  // 播放失败的本地预览地址（文件被删等），此时才放出远端预览
+  const brokenLocalUrl = ref('')
   let previewHls = null
   let mountToken = 0
 
   const previewAssetList = computed(() => {
     const preview = resolveVideoPlaybackModel(media.value).preview || {}
     const assets = Array.isArray(preview.assets) ? preview.assets : []
-    return assets.filter((asset) => String(asset?.url || '').trim())
+    const usable = assets.filter((asset) => String(asset?.url || '').trim())
+    // 已有本地预览就不再显示远端预览
+    const hasLocal = usable.some((asset) => asset.origin === 'local'
+      && isLocalPreviewAssetPath(asset.url)
+      && asset.url !== brokenLocalUrl.value)
+    return hasLocal ? usable.filter((asset) => asset.origin === 'local') : usable
   })
 
   const activePreviewAsset = computed(() => {
@@ -72,11 +79,23 @@ export function usePreviewVideo({ media, loading }) {
     }
   }
 
+  /** 本地预览播不了时改用远端；返回是否已切换 */
+  function fallbackToRemote() {
+    const current = activePreviewAsset.value
+    if (current?.origin !== 'local') return false
+    brokenLocalUrl.value = current.url
+    const remote = previewAssetList.value.find((asset) => asset.origin === 'remote')
+    if (!remote) return false
+    activePreviewAssetKey.value = remote.key
+    return true
+  }
+
   function handlePreviewVideoError(event) {
     console.warn('预览视频加载失败', {
       url: previewVideoPlayerUrl.value,
       mediaErrorCode: event?.target?.error?.code
     })
+    fallbackToRemote()
   }
 
   function destroyPreviewHls() {
@@ -126,8 +145,10 @@ export function usePreviewVideo({ media, loading }) {
       instance.on(Hls.Events.ERROR, (event, data) => {
         console.error('预览视频 HLS 错误:', event, data)
         if (data?.fatal) {
-          showFailToast('预览视频播放失败，请稍后重试')
           destroyPreviewHls()
+          if (!fallbackToRemote()) {
+            showFailToast('预览视频播放失败，请稍后重试')
+          }
         }
       })
       return

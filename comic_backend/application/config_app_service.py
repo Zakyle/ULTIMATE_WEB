@@ -46,9 +46,3 @@ class ConfigAppService:
         except Exception as e:
             error_logger.exception(f"重置配置失败: {e}")
             return ServiceResult.error("重置配置失败")
-    
-    def update_page_mode(self, page_mode: str) -> ServiceResult:
-        return self.update_config(default_page_mode=page_mode)
-    
-    def update_background(self, background: str) -> ServiceResult:
-        return self.update_config(default_background=background)

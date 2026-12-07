@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { comicApi } from '@/api'
 import { useCacheStore } from './cache'
-import { extractAuthors, filterItemsByMinScore, filterItemsByUnread, isReadByProgress, normalizeMinScore, sortContentItems } from '@/utils'
+import { extractAuthors,   isReadByProgress, normalizeMinScore } from '@/utils'
 
 /**
  * 漫画管理 Store
@@ -54,11 +54,6 @@ export const useComicStore = defineStore('comic', () => {
   })
   
   /**
-   * 当前漫画信息
-   */
-  const currentComicInfo = computed(() => currentComic.value)
-  
-  /**
    * 漫画总数
    */
   const totalCount = computed(() => comics.value.length)
@@ -71,13 +66,6 @@ export const useComicStore = defineStore('comic', () => {
    * 当前显示数量
    */
   const displayCount = computed(() => comicList.value.length)
-  
-  /**
-   * 根据ID获取漫画
-   */
-  const getComicById = computed(() => (id) => {
-    return comics.value.find(comic => comic.id === id) || null
-  })
   
   /**
    * 已读漫画数量
@@ -376,32 +364,6 @@ export const useComicStore = defineStore('comic', () => {
   }
   
   /**
-   * 搜索漫画
-   * @param {string} keyword - 搜索关键词
-   * @returns {Array} 搜索结果
-   */
-  async function searchComics(keyword) {
-    if (!keyword || keyword.trim() === '') {
-      isFiltering.value = false
-      return comics.value
-    }
-
-    try {
-      console.log('[Comic] 搜索漫画:', keyword)
-      return await fetchComics(true, {
-        paginate: 1,
-        summary: 1,
-        page: 1,
-        page_size: 120,
-        keyword: keyword.trim()
-      })
-    } catch (err) {
-      console.error('[Comic] 搜索漫画失败:', err)
-      return []
-    }
-  }
-  
-  /**
    * 按标签筛选
    * @param {string[]} includeTags - 包含的标签ID
    * @param {string[]} excludeTags - 排除的标签ID
@@ -485,34 +447,6 @@ export const useComicStore = defineStore('comic', () => {
     } catch (err) {
       console.error('[Comic] 综合筛选漫画失败:', err)
       return []
-    }
-  }
-  
-  /**
-   * 按排序方式获取列表
-   * @param {string} sortType - 排序类型
-   * @returns {Array} 排序后的列表
-   */
-  async function sortComics(sortType, sortOrder = 'desc') {
-    currentSort.value = sortType
-    currentSortOrder.value = sortOrder
-    
-    loading.value = true
-    
-    try {
-      console.log('[Comic] 按排序获取列表:', sortType)
-      const response = await comicApi.getListBySort(sortType, sortOrder)
-      comics.value = response.data || []
-      
-      // 更新缓存
-      cacheStore.setListCache(comics.value)
-      
-      return comics.value
-    } catch (err) {
-      console.error('[Comic] 排序失败:', err)
-      return []
-    } finally {
-      loading.value = false
     }
   }
   
@@ -619,21 +553,6 @@ export const useComicStore = defineStore('comic', () => {
   }
   
   /**
-   * 设置当前漫画
-   * @param {Object} comic - 漫画对象
-   */
-  function setCurrentComic(comic) {
-    currentComic.value = comic
-  }
-  
-  /**
-   * 清除当前漫画
-   */
-  function clearCurrentComic() {
-    currentComic.value = null
-  }
-  
-  /**
    * 清除缓存
    * @param {string} type - 缓存类型
    * @param {string} id - 漫画ID
@@ -696,7 +615,6 @@ export const useComicStore = defineStore('comic', () => {
   return {
     // State
     comics,
-    currentComic,
     loading,
     error,
     currentSort,
@@ -706,7 +624,6 @@ export const useComicStore = defineStore('comic', () => {
     
     // Getters
     comicList,
-    currentComicInfo,
     totalCount,
     queryTotalCount,
     queryCurrentPage,
@@ -715,7 +632,6 @@ export const useComicStore = defineStore('comic', () => {
     availableAuthors,
     filterFacets,
     displayCount,
-    getComicById,
     readCount,
     scoredCount,
     
@@ -734,16 +650,12 @@ export const useComicStore = defineStore('comic', () => {
     downloadUpdate,
     moveToTrash,
     batchMoveToTrash,
-    searchComics,
     filterByTags,
     filterMulti,
-    sortComics,
     saveCustomOrder,
     fetchCustomOrderItems,
     setSortState,
     clearFilter,
-    setCurrentComic,
-    clearCurrentComic,
     clearCache,
     thirdPartySearch,
     thirdPartyImport

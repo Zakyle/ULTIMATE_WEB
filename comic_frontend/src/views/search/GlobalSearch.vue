@@ -164,7 +164,7 @@ const searchContentRef = ref(null)
 const isVideoMode = computed(() => modeStore.isVideoMode)
 
 const searchPlaceholder = computed(() =>
-  isVideoMode.value ? '搜索全网视频...' : '搜索全网漫画...'
+  isVideoMode.value ? '搜索全网视频…' : '搜索全网漫画…'
 )
 
 const emptyTitle = computed(() => {
@@ -277,7 +277,7 @@ async function goToTagSearch() {
     })
   } catch (e) {
     await showConfirmDialog({
-      title: '提示',
+      title: '标签搜索',
       message: e?.message || '当前没有可用的视频标签搜索平台',
       showCancelButton: false,
       confirmButtonText: '知道了'
@@ -287,25 +287,6 @@ async function goToTagSearch() {
 
 function handleImport() {
   showImportSheet.value = true
-}
-
-function handlePlatformChange(platform) {
-  if (platform === 'all') {
-    // 点击"全部" → 清空选择 → 搜全部平台
-    selectedPlatforms.value = []
-  } else {
-    // 切换单个平台选/不选
-    const idx = selectedPlatforms.value.indexOf(platform)
-    if (idx >= 0) {
-      selectedPlatforms.value.splice(idx, 1)
-    } else {
-      selectedPlatforms.value.push(platform)
-    }
-  }
-  // 若有关键词则自动重新搜索
-  if (String(keyword.value || '').trim()) {
-    handleSearch()
-  }
 }
 
 async function confirmImport(target) {
@@ -516,7 +497,7 @@ onBeforeUnmount(saveScrollTop)
 .search-header {
   margin: 10px 10px 0;
   border: 1px solid var(--border-soft);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   backdrop-filter: blur(12px);
   padding-top: 8px;
@@ -605,7 +586,7 @@ onBeforeUnmount(saveScrollTop)
   padding: 10px 16px;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   box-shadow: 0 8px 20px rgba(17, 27, 45, 0.08);
   flex-wrap: wrap;
 }
@@ -615,7 +596,7 @@ onBeforeUnmount(saveScrollTop)
   gap: 8px;
   padding: 5px 10px;
   background: rgb(var(--brand-rgb) / 0.16);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .platform-info,
@@ -644,7 +625,7 @@ onBeforeUnmount(saveScrollTop)
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
   padding: 12px 20px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -676,7 +657,7 @@ onBeforeUnmount(saveScrollTop)
 .remote-result-card {
   background: var(--surface-2);
   border: 1px solid rgba(78, 104, 155, 0.14);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: 0 8px 18px rgba(17, 27, 45, 0.08);
   cursor: pointer;
@@ -720,8 +701,8 @@ onBeforeUnmount(saveScrollTop)
   border: 1px solid var(--border-soft);
   color: var(--text-primary);
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 10px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
   font-weight: 600;
   backdrop-filter: blur(4px);
 }
@@ -849,7 +830,7 @@ onBeforeUnmount(saveScrollTop)
   .search-header {
     top: 8px;
     margin: 8px 8px 0;
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
   }
 
   .remote-results-grid {

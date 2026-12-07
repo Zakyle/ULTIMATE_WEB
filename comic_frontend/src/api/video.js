@@ -75,10 +75,6 @@ export const videoApi = {
     return request.post('/v1/video/import', data)
   },
   
-  batchImport(videos) {
-    return request.post('/v1/video/import/batch', { videos })
-  },
-
   localImportFromPath(sourcePath, options = {}) {
     const importMode = String(options?.importMode || 'hardlink_move').trim().toLowerCase() || 'hardlink_move'
     const groupingMode = String(options?.groupingMode || 'per_file').trim().toLowerCase() || 'per_file'
@@ -106,14 +102,6 @@ export const videoApi = {
     })
   },
 
-  getByTag(tagId) {
-    return request.get(`/v1/video/tag/${tagId}`)
-  },
-  
-  getByActor(actorName) {
-    return request.get(`/v1/video/actor/${encodeURIComponent(actorName)}`)
-  },
-  
   thirdPartySearch(keyword, page = 1, platform = 'all') {
     return request.get('/v1/video/third-party/search', { params: { keyword, page, platform } })
   },
@@ -143,14 +131,6 @@ export const videoApi = {
     return request.get('/v1/video/third-party/detail', { params: { video_id: videoId, ...params } })
   },
   
-  thirdPartyActorSearch(actorName) {
-    return request.get('/v1/video/third-party/actor/search', { params: { actor_name: actorName } })
-  },
-  
-  thirdPartyActorWorks(actorId, page = 1) {
-    return request.get('/v1/video/third-party/actor/works', { params: { actor_id: actorId, page } })
-  },
-  
   thirdPartyImport(videoIdOrCode, target = 'home', platform) {
     return request.post('/v1/video/third-party/import', { video_id: videoIdOrCode, target, platform })
   },
@@ -176,23 +156,9 @@ export const videoApi = {
     })
   },
 
-  refreshLocalMetadataBatch(videoIds) {
-    return request.post('/v1/video/local-metadata/refresh/batch', {
-      video_ids: videoIds
-    })
-  },
-
   generateLocalThumbnails(videoId) {
     return request.post('/v1/video/local-thumbnails/generate', {
       video_id: videoId
-    }, {
-      timeout: 0
-    })
-  },
-
-  generateLocalThumbnailsBatch(videoIds) {
-    return request.post('/v1/video/local-thumbnails/generate/batch', {
-      video_ids: videoIds
     }, {
       timeout: 0
     })
@@ -285,19 +251,6 @@ export const videoApi = {
     return request.delete('/v1/video/recommendation/trash/batch-delete', { data: { video_ids: videoIds } })
   },
   
-  searchVideoRecommendations(keyword) {
-    return request.get('/v1/video/recommendation/search', { params: { keyword } })
-  },
-  
-  filterVideoRecommendations(includeTags = [], excludeTags = [], authors = [], listIds = []) {
-    const params = new URLSearchParams()
-    includeTags.forEach(id => params.append('include_tag_ids', id))
-    excludeTags.forEach(id => params.append('exclude_tag_ids', id))
-    authors.forEach(author => params.append('authors', author))
-    listIds.forEach(id => params.append('list_ids', id))
-    return request.get(`/v1/video/recommendation/filter?${params.toString()}`)
-  },
-
   editVideoRecommendation(videoId, data) {
     return request.put('/v1/video/recommendation/edit', {
       video_id: videoId,
@@ -424,8 +377,4 @@ export const actorApi = {
    * @param {string} actorName - 演员名称（可选，不传则清理所有）
    * @returns {Promise}
    */
-  clearWorksCache(actorName = null) {
-    const params = actorName ? { actor_name: actorName } : {}
-    return request.delete('/v1/actor/works-cache/clear', { params })
-  }
 }

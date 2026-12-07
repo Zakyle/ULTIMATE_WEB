@@ -107,7 +107,7 @@ function choose(option) {
   width: 30px;
   height: 30px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
@@ -135,7 +135,7 @@ function choose(option) {
   gap: 8px;
   padding: 11px 14px;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   color: var(--text-primary);
   font: inherit;

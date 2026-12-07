@@ -119,16 +119,6 @@ def _is_sub_path(parent, child):
         return False
 
 
-def _count_files(root_dir):
-    if not os.path.exists(root_dir):
-        return 0
-
-    total = 0
-    for _, _, files in os.walk(root_dir):
-        total += len(files)
-    return total
-
-
 def _get_directory_file_count_and_size(root_dir):
     if not os.path.exists(root_dir):
         return 0, 0

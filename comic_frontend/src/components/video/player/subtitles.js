@@ -11,6 +11,7 @@ function cleanText(text) {
   return text
     .replace(/<\/?(?:c|v|i|b|u|ruby|rt|lang)[^>]*>/gi, (tag) => (/^<\/?[ibu]>$/i.test(tag) ? tag : ''))
     .replace(/<(?![/]?[ibu]>)[^>]+>/gi, '')
+    .replace(/\{\\[^}]*\}/g, '')
     .trim()
 }
 
@@ -91,6 +92,30 @@ export async function readSubtitleFile(file) {
   }
   const ext = (file.name.split('.').pop() || '').toLowerCase()
   return parseSubtitles(text, ext)
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', nbsp: ' ', lrm: '', rlm: '' }
+
+/** 一条字幕要显示的纯文字 */
+export function cueText(cue) {
+  return cue.text
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (_, name) => ENTITIES[name])
+}
+
+const LANG_PATTERNS = {
+  zh: /中文|中字|简体|繁体|简中|繁中|chinese|(?:^|[^a-z])(?:chi|zho|chs|cht|zh|sc|tc|gb|big5)(?:[^a-z]|$)/i,
+  ja: /日语|日文|日本|japanese|(?:^|[^a-z])(?:jpn|ja|jp)(?:[^a-z]|$)/i,
+  en: /英语|英文|english|(?:^|[^a-z])(?:eng|en)(?:[^a-z]|$)/i
+}
+
+/** 自动打开哪条字幕：先看首选语言，再看视频标的默认轨；同等条件下外挂文件优先（列表里排在前面）。 */
+export function pickDefaultSubtitle(sources, lang) {
+  const pattern = LANG_PATTERNS[lang]
+  const score = (s) => (pattern?.test(`${s.lang || ''} ${s.label}`) ? 4 : 0) + (s.kind === 'external' ? 2 : 0) + (s.isDefault ? 1 : 0) - (s.forced ? 3 : 0)
+  return sources
+    .filter((s) => !s.disabled && (s.kind === 'external' || s.kind === 'embedded'))
+    .reduce((best, s) => (!best || score(s) > score(best) ? s : best), null)
 }
 
 /** 二分找当前时间的字幕（可能有多条重叠）。 */

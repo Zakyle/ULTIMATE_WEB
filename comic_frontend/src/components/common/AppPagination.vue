@@ -130,27 +130,6 @@ const safePage = computed(() => {
   return Math.min(Math.floor(page), totalPages.value)
 })
 
-const range = computed(() => {
-  if (props.totalItems <= 0) {
-    return { start: 0, end: 0 }
-  }
-  const start = (safePage.value - 1) * safePageSize.value + 1
-  const isProvisionalLastPage = props.hasMore
-    && safePage.value === totalPages.value
-    && start > props.totalItems
-  const end = isProvisionalLastPage
-    ? start + safePageSize.value - 1
-    : Math.min(props.totalItems, start + safePageSize.value - 1)
-  return { start, end }
-})
-
-const totalItemsLabel = computed(() => {
-  if (props.totalItems <= 0) {
-    return '0'
-  }
-  return props.hasMore ? `${props.totalItems}+` : String(props.totalItems)
-})
-
 const pageItems = computed(() => {
   const total = totalPages.value
   const current = safePage.value
@@ -283,7 +262,7 @@ function confirmJump() {
 .app-pagination {
   margin: 16px auto 10px;
   padding: 10px 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-soft);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.05));
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
@@ -295,7 +274,7 @@ function confirmJump() {
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   color: var(--text-primary);
   font-size: 13px;
@@ -389,7 +368,7 @@ function confirmJump() {
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   color: var(--text-primary);
   font-size: 13px;
@@ -423,7 +402,7 @@ function confirmJump() {
   .app-pagination {
     margin: 12px 0 8px;
     padding: 10px;
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
   }
 
   .pager-row {
@@ -436,7 +415,7 @@ function confirmJump() {
     min-width: 32px;
     height: 32px;
     padding: 0 8px;
-    border-radius: 9px;
+    border-radius: var(--radius-sm);
     font-size: 12px;
   }
 
@@ -466,7 +445,7 @@ function confirmJump() {
     width: auto;
     height: 30px;
     padding: 0 6px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     font-size: 11px;
   }
 

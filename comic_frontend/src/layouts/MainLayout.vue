@@ -4,15 +4,15 @@
     :class="{
       'mobile-chrome-hidden': mobileChromeHidden,
       'mobile-chrome-disabled': !mobileChromeEnabled,
-      'mobile-header-off': isMobile && !mobileHeaderVisible
+      'mobile-header-off': isMobile && !mobileHeaderVisible,
+      'is-rail': isDesktop && railOnly
     }"
   >
     <!-- 桌面侧边栏 -->
     <aside
       v-if="isDesktop"
       class="sidebar"
-      :class="{ collapsed: sidebarCollapsed }"
-      :style="{ width: sidebarWidthPx }"
+      :class="{ collapsed: railOnly }"
     >
       <div class="sidebar-inner">
         <div class="sidebar-brand">
@@ -26,14 +26,14 @@
           <kbd class="command-kbd">Ctrl K</kbd>
         </button>
 
-        <div class="mode-switch-wrap" :class="{ compact: sidebarCollapsed }">
-          <ModeSwitch class="sidebar-mode-switch" :compact="sidebarCollapsed" />
+        <div class="mode-switch-wrap">
+          <ModeSwitch class="sidebar-mode-switch" :compact="railOnly" />
         </div>
 
-        <nav class="sidebar-nav" aria-label="主导航">
+        <nav ref="sidebarNavRef" class="sidebar-nav" aria-label="主导航">
           <div
             class="nav-indicator"
-            :class="{ visible: sidebarIndicator.visible }"
+            :class="{ visible: sidebarIndicator.visible, snap: sidebarIndicator.snap }"
             :style="sidebarIndicator.style"
             aria-hidden="true"
           />
@@ -49,9 +49,9 @@
               :href="href"
               class="nav-item"
               :class="{ active: activeNavPath === item.path, 'nav-item-bottom': item.pinBottom }"
-              :title="sidebarCollapsed ? item.label : undefined"
+              :title="railOnly ? item.label : undefined"
               :aria-current="activeNavPath === item.path ? 'page' : undefined"
-              @click="navigate"
+              @click="onNavClick(item.path, navigate, $event)"
             >
               <AppIcon :name="item.icon" :size="19" />
               <span class="nav-label">{{ item.label }}</span>
@@ -85,6 +85,7 @@
       </div>
 
       <button
+        v-if="!isTablet"
         class="sidebar-toggle"
         type="button"
         :title="sidebarCollapsed ? '展开菜单' : '收起菜单（只显示图标）'"
@@ -108,22 +109,22 @@
 
     <!-- 主内容 -->
     <main
+      ref="mainRef"
       class="main-content"
       :class="{
         'with-sidebar': isDesktop,
-        'sidebar-collapsed-layout': isDesktop && sidebarCollapsed,
         'with-header': mobileHeaderVisible,
         'with-tabbar': isMobile && mobileChromeEnabled,
+        'with-floating-switch': isMobile && mobileChromeEnabled && configStore.showFloatingModeSwitch,
         'mobile-safe-content': isMobile && !mobileHeaderVisible && !isReaderRoute,
         'reader-immersive': isReaderRoute,
         'random-feed-immersive': isRandomFeedRoute
       }"
-      :style="isDesktop ? { marginLeft: sidebarWidthPx, width: 'calc(100% - ' + sidebarWidthPx + ')' } : {}"
     >
-      <router-view v-slot="{ Component }">
-        <transition name="page" mode="out-in">
-          <keep-alive :include="cachedViewNames">
-            <component :is="Component" />
+      <router-view v-slot="{ Component, route: viewRoute }">
+        <transition name="page" @leave="(_el, done) => done()">
+          <keep-alive :include="cachedViewNames" :max="16">
+            <component :is="Component" :key="viewKey(viewRoute)" />
           </keep-alive>
         </transition>
       </router-view>
@@ -152,7 +153,7 @@
               class="tab-item"
               :class="{ active: activeNavPath === item.path }"
               :aria-current="activeNavPath === item.path ? 'page' : undefined"
-              @click="navigate"
+              @click="onNavClick(item.path, navigate, $event)"
             >
               <AppIcon :name="item.icon" :size="21" :stroke-width="activeNavPath === item.path ? 2.1 : 1.8" />
               <span class="tab-label">{{ item.shortLabel || item.label }}</span>
@@ -179,8 +180,9 @@ import { isDesktopShell, onDesktopNavigate, openDesktopMobileAccess } from '@/ru
 import { comicApi } from '@/api/comic'
 import { useConfigStore, useModeStore, useRuntimeStore } from '@/stores'
 import { APP_THEME } from '@/utils/constants'
+import { getHistoryEntryId } from '@/runtime/pageHistory'
 
-const { isDesktop, isMobile } = useDevice()
+const { isDesktop, isMobile, isTablet } = useDevice()
 useJavdbCookieWatch()
 const route = useRoute()
 const router = useRouter()
@@ -188,7 +190,24 @@ const runtimeStore = useRuntimeStore()
 const configStore = useConfigStore()
 
 // keep-alive 缓存的视图：从详情页返回时不重新请求数据
-const cachedViewNames = ['Library', 'Preview', 'RandomFeed', 'Subscribe', 'Mine']
+// （这里写的是组件名，即 .vue 文件名）
+const cachedViewNames = [
+  'Library', 'Preview', 'RandomFeed', 'SubscriptionList', 'Mine',
+  'ReadingHistory', 'ListManage', 'ListDetail', 'TagManage', 'VideoTagManage', 'TagDetail', 'VideoTagDetail',
+  'GlobalSearch', 'VideoTagSearch', 'CreatorDetail'
+]
+// 二级页面按历史记录里的位置各留一份：返回时原样恢复，重新点进来则是新的一页
+const KEPT_BY_HISTORY = new Set([
+  'ReadingHistory', 'ListManage', 'ListDetail', 'TagManage', 'VideoTagManage', 'TagDetail', 'VideoTagDetail',
+  'GlobalSearch', 'VideoTagSearch', 'CreatorDetail'
+])
+
+function viewKey(viewRoute) {
+  if (!KEPT_BY_HISTORY.has(String(viewRoute?.name || ''))) return undefined
+  return `${viewRoute.path}#${getHistoryEntryId()}`
+}
+
+const mainRef = ref(null)
 
 const showTeleDriveNav = ref(false)
 
@@ -233,7 +252,7 @@ watch(
 
 // ---------- 滑动高亮指示条 ----------
 const navEls = { sidebar: new Map(), tabbar: new Map() }
-const sidebarIndicator = reactive({ visible: false, style: {} })
+const sidebarIndicator = reactive({ visible: false, snap: false, style: {} })
 const tabbarIndicator = reactive({ visible: false, style: {} })
 
 function setNavEl(group, path, el) {
@@ -269,9 +288,20 @@ function scheduleIndicatorUpdate() {
   nextTick(() => requestAnimationFrame(updateIndicators))
 }
 
+// 侧栏收放、转屏会改变导航区高度，贴底的「管理」跟着移动：高亮直接跟上，不做滑动
+const sidebarNavRef = ref(null)
+const sidebarNavObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+  sidebarIndicator.snap = true
+  updateIndicators()
+  requestAnimationFrame(() => requestAnimationFrame(() => { sidebarIndicator.snap = false }))
+})
+watch(sidebarNavRef, (el) => {
+  sidebarNavObserver?.disconnect()
+  if (el) sidebarNavObserver?.observe(el)
+}, { flush: 'post' })
+
 // ---------- 侧边栏：点箭头在「展开」和「只显示图标」之间切换，记住上次的选择 ----------
 const SIDEBAR_STORAGE_KEY = 'ulw.sidebar.collapsed'
-const SIDEBAR_WIDTHS = { expanded: 232, collapsed: 68 }
 
 function readSidebarCollapsed() {
   try {
@@ -282,7 +312,8 @@ function readSidebarCollapsed() {
 }
 
 const sidebarCollapsed = ref(readSidebarCollapsed())
-const sidebarWidthPx = computed(() => `${sidebarCollapsed.value ? SIDEBAR_WIDTHS.collapsed : SIDEBAR_WIDTHS.expanded}px`)
+// 平板竖屏 / 手机横屏 / 小窗口空间不够，固定只显示图标
+const railOnly = computed(() => isTablet.value || sidebarCollapsed.value)
 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
@@ -360,6 +391,7 @@ let stopDesktopNavigate = () => {}
 
 onMounted(() => {
   loadTeleDriveNavState()
+  prefetchPages()
   window.addEventListener('scroll', onMobileScroll, { passive: true })
   window.addEventListener('resize', scheduleIndicatorUpdate, { passive: true })
   window.addEventListener('keydown', onGlobalKeydown)
@@ -367,7 +399,7 @@ onMounted(() => {
   scheduleIndicatorUpdate()
 })
 
-// 只属于某一种内容类型的页面：进入时把“漫画/视频”开关同步成页面类型；
+// 只属于某一种内容类型的页面：进入时把「漫画/视频」开关同步成页面类型；
 // 在这些页面上切换开关时，跳到另一种类型对应的页面，而不是停在原页面没反应。
 const MODE_BOUND_ROUTES = {
   ComicDetail: { type: 'comic', target: { video: 'Library' } },
@@ -406,19 +438,52 @@ watch(
 )
 
 watch(() => runtimeStore.loaded, (loaded) => { if (loaded) loadTeleDriveNavState() })
-watch(() => route.path, () => {
-  loadTeleDriveNavState()
+watch(() => route.path, (path, previous) => {
+  // 只有改完设置离开时才需要重新读取，不必每次切页都请求
+  if (String(previous || '').startsWith('/config') && !path.startsWith('/config')) loadTeleDriveNavState()
   resetMobileChrome()
 })
-watch([activeNavPath, visibleNavItems, isMobile, isDesktop, mobileChromeEnabled, sidebarCollapsed], scheduleIndicatorUpdate)
+
+// 切换漫画 / 视频、收放侧栏：内容轻轻淡入，不硬切
+watch([() => modeStore.currentMode, railOnly], () => {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  mainRef.value?.animate?.([{ opacity: 0.45 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' })
+}, { flush: 'post' })
+
+// 空闲时把其它页面的代码先下好，第一次点进去不用等
+function prefetchPages() {
+  const run = () => {
+    const pages = router.getRoutes().map((item) => item.components?.default).filter((load) => typeof load === 'function')
+    const next = () => {
+      const load = pages.shift()
+      if (load) Promise.resolve().then(load).catch(() => {}).then(() => setTimeout(next, 60))
+    }
+    next()
+  }
+  setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 4000 }) : run()), 1500)
+}
+
+// 点当前所在的导航项：回到顶部
+function onNavClick(path, navigate, event) {
+  if (route.path === path && !Object.keys(route.query).length && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault()
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  navigate(event)
+}
+watch([activeNavPath, visibleNavItems, isMobile, isDesktop, mobileChromeEnabled], scheduleIndicatorUpdate)
 watch(isMobile, () => resetMobileChrome())
 
 onUnmounted(() => {
   window.removeEventListener('scroll', onMobileScroll)
   window.removeEventListener('resize', scheduleIndicatorUpdate)
+  sidebarNavObserver?.disconnect()
   window.removeEventListener('keydown', onGlobalKeydown)
   stopDesktopNavigate()
 })
+
+let chromeHoldUntil = 0
 
 function getScrollTop() {
   return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0
@@ -427,6 +492,8 @@ function getScrollTop() {
 function resetMobileChrome() {
   mobileChromeHidden.value = false
   lastScrollTop.value = getScrollTop()
+  // 切页时恢复滚动位置不是用户在滑，别因此收起底部栏
+  chromeHoldUntil = performance.now() + 400
 }
 
 function onMobileScroll() {
@@ -435,6 +502,10 @@ function onMobileScroll() {
     return
   }
   const currentTop = getScrollTop()
+  if (performance.now() < chromeHoldUntil) {
+    lastScrollTop.value = currentTop
+    return
+  }
   const delta = currentTop - lastScrollTop.value
   if (currentTop < 24) {
     mobileChromeHidden.value = false
@@ -472,8 +543,6 @@ async function loadTeleDriveNavState() {
 
 <style scoped>
 .main-layout {
-  --sidebar-width: 232px;
-  --sidebar-collapsed-width: 68px;
   --mobile-safe-top: 0px;
   --mobile-header-height: 0px;
   --mobile-header-offset: 0px;
@@ -490,13 +559,30 @@ async function loadTeleDriveNavState() {
   z-index: 100;
   display: flex;
   flex-direction: column;
-  width: var(--sidebar-width);
+  --sidebar-total: calc(232px + env(safe-area-inset-left, 0px));
+  width: var(--sidebar-total);
   height: 100vh;
+}
+
+/* 侧栏底板。收放时布局一步到位，只有这块底板滑动：
+   逐帧改宽度会让整个封面网格跟着逐帧重排，平板上明显卡顿 */
+.sidebar::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: -1;
+  width: calc(232px + env(safe-area-inset-left, 0px));
   background: var(--layout-sidebar-bg);
   border-right: 1px solid var(--border-soft);
-  -webkit-backdrop-filter: saturate(1.5) blur(20px);
-  backdrop-filter: saturate(1.5) blur(20px);
-  transition: width 320ms var(--ease-out);
+  transition: transform 260ms var(--ease-out);
+}
+
+.sidebar.collapsed {
+  --sidebar-total: calc(68px + env(safe-area-inset-left, 0px));
+}
+
+.sidebar.collapsed::before {
+  transform: translateX(-164px);
 }
 
 .sidebar-inner {
@@ -504,8 +590,42 @@ async function loadTeleDriveNavState() {
   flex-direction: column;
   gap: 6px;
   height: 100%;
-  padding: 18px 12px 14px;
+  padding: calc(18px + env(safe-area-inset-top, 0px)) 12px calc(14px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
   overflow: hidden;
+}
+
+/* 手机横屏高度只有三四百像素，收紧侧栏，保证每个入口都露出来 */
+@media (max-height: 520px) {
+  .sidebar .sidebar-inner {
+    padding-top: 8px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .sidebar .sidebar-brand,
+  .sidebar .command-btn {
+    display: none;
+  }
+
+  .sidebar .mode-switch-wrap {
+    flex-shrink: 0;
+    padding: 0;
+  }
+
+  .sidebar .sidebar-nav {
+    flex: 1 0 auto;
+    padding-top: 4px;
+  }
+
+  .sidebar-inner .nav-item {
+    flex-shrink: 0;
+    height: 36px;
+  }
+
+  .sidebar .sidebar-footer {
+    padding-top: 4px;
+  }
 }
 
 .sidebar-brand {
@@ -523,21 +643,21 @@ async function loadTeleDriveNavState() {
   flex-shrink: 0;
   width: 32px;
   height: 32px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background:
     radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.45), transparent 55%),
     linear-gradient(135deg, #ff9a3c 0%, #ff4f6d 45%, var(--brand-600) 100%);
   box-shadow: 0 4px 14px rgb(var(--brand-rgb) / 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
   color: #fff;
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 800;
   letter-spacing: -0.02em;
 }
 
 .brand-name {
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 750;
   letter-spacing: -0.03em;
   color: var(--text-strong);
@@ -552,7 +672,7 @@ async function loadTeleDriveNavState() {
   height: 36px;
   padding: 0 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-3);
   color: var(--text-tertiary);
   font: inherit;
@@ -562,8 +682,7 @@ async function loadTeleDriveNavState() {
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
-    box-shadow var(--motion-fast) var(--ease-standard),
-    padding 320ms var(--ease-out);
+    box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 .command-btn:hover {
@@ -581,11 +700,11 @@ async function loadTeleDriveNavState() {
 .command-kbd {
   padding: 1px 6px;
   border: 1px solid var(--border-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--surface-1);
   color: var(--text-tertiary);
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -593,15 +712,8 @@ async function loadTeleDriveNavState() {
 .mode-switch-wrap {
   display: flex;
   justify-content: center;
-  max-height: 60px;
+  flex-shrink: 0;
   padding: 8px 0 4px;
-  overflow: hidden;
-  opacity: 1;
-  transition: max-height 220ms var(--ease-standard), opacity 180ms var(--ease-standard), padding 220ms var(--ease-standard);
-}
-
-.mode-switch-wrap.compact {
-  max-height: 90px;
 }
 
 .sidebar-nav {
@@ -618,7 +730,7 @@ async function loadTeleDriveNavState() {
   top: 0;
   left: 0;
   right: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--layout-nav-active-bg);
   box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--layout-nav-active-border);
   opacity: 0;
@@ -627,6 +739,10 @@ async function loadTeleDriveNavState() {
     transform 420ms var(--ease-out),
     height 420ms var(--ease-out),
     opacity 200ms var(--ease-standard);
+}
+
+.nav-indicator.snap {
+  transition: opacity 200ms var(--ease-standard);
 }
 
 .nav-indicator.visible {
@@ -646,15 +762,14 @@ async function loadTeleDriveNavState() {
   gap: 11px;
   height: 38px;
   padding: 0 11px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: 14px;
   font-weight: 550;
   text-decoration: none;
   transition:
     color var(--motion-fast) var(--ease-standard),
-    background-color var(--motion-fast) var(--ease-standard),
-    padding 320ms var(--ease-out);
+    background-color var(--motion-fast) var(--ease-standard);
 }
 
 .nav-item:hover {
@@ -715,7 +830,7 @@ async function loadTeleDriveNavState() {
   height: 36px;
   padding: 0 11px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -733,7 +848,7 @@ async function loadTeleDriveNavState() {
 .sidebar-toggle {
   position: absolute;
   top: 50%;
-  right: -12px;
+  left: -12px;
   z-index: 101;
   display: flex;
   align-items: center;
@@ -747,18 +862,26 @@ async function loadTeleDriveNavState() {
   box-shadow: var(--shadow-sm);
   cursor: pointer;
   opacity: 0;
-  transform: translateY(-50%) scale(0.85);
+  transform: translate(var(--sidebar-total), -50%) scale(0.85);
   user-select: none;
   transition:
     opacity var(--motion-base) var(--ease-standard),
-    transform var(--motion-base) var(--ease-out),
+    transform 260ms var(--ease-out),
     color var(--motion-fast) var(--ease-standard);
 }
 
 .sidebar:hover .sidebar-toggle,
 .sidebar-toggle:focus-visible {
   opacity: 1;
-  transform: translateY(-50%) scale(1);
+  transform: translate(var(--sidebar-total), -50%) scale(1);
+}
+
+/* 触屏没有悬停，收放按钮一直显示 */
+@media (hover: none) {
+  .sidebar .sidebar-toggle {
+    opacity: 1;
+    transform: translate(var(--sidebar-total), -50%) scale(1);
+  }
 }
 
 .sidebar-toggle:hover {
@@ -824,16 +947,21 @@ async function loadTeleDriveNavState() {
 }
 
 .with-sidebar {
-  margin-left: var(--sidebar-width);
-  width: calc(100% - var(--sidebar-width));
-  padding: clamp(14px, 1.8vw, 28px);
-  padding-bottom: 0;
-  transition: margin-left 320ms var(--ease-out), width 320ms var(--ease-out);
+  margin-left: calc(232px + env(safe-area-inset-left, 0px));
+  width: calc(100% - 232px - env(safe-area-inset-left, 0px));
+  --layout-pad: clamp(14px, 1.8vw, 28px);
+  padding: calc(var(--layout-pad) + env(safe-area-inset-top, 0px)) calc(var(--layout-pad) + env(safe-area-inset-right, 0px)) 0 var(--layout-pad);
 }
 
-.sidebar-collapsed-layout {
-  margin-left: var(--sidebar-collapsed-width);
-  width: calc(100% - var(--sidebar-collapsed-width));
+/* 宽度直接写在用到的地方，不用会被整页继承的 CSS 变量：变量一变，整页每个元素都要重算样式 */
+.is-rail .with-sidebar {
+  margin-left: calc(68px + env(safe-area-inset-left, 0px));
+  width: calc(100% - 68px - env(safe-area-inset-left, 0px));
+}
+
+.is-rail :deep(.manage-bar),
+.is-rail :deep(.floating-import-bar) {
+  left: calc(90px + env(safe-area-inset-left, 0px));
 }
 
 .with-sidebar .desktop-page-shell {
@@ -853,28 +981,27 @@ async function loadTeleDriveNavState() {
   padding-bottom: var(--mobile-tabbar-offset);
 }
 
+/* 悬浮切换按钮停在右下角，滚到底时给它让出位置 */
+.with-tabbar.with-floating-switch:not(.random-feed-immersive) {
+  padding-bottom: calc(var(--mobile-tabbar-offset) + 56px);
+}
+
 .mobile-safe-content {
   padding-top: var(--mobile-safe-top);
 }
 
-/* 切页：淡入 + 轻微上浮；离场更快，避免两页同时可见。
-   用 .main-content 前缀提高权重，避免被页面根节点自带的 transition 覆盖。 */
+/* 切页：旧页立刻让位，新页快速淡入，不用等旧页退场。
+   只动透明度：位移会让页内固定定位的底栏跟着跳。 */
 .main-content .page-enter-active {
-  transition: opacity 260ms var(--ease-out), transform 360ms var(--ease-out);
+  transition: opacity 180ms var(--ease-out);
 }
 
 .main-content .page-leave-active {
-  transition: opacity 120ms var(--ease-in), transform 120ms var(--ease-in);
+  display: none;
 }
 
-.page-enter-from {
-  opacity: 0;
-  transform: translate3d(0, 10px, 0);
-}
-
-.page-leave-to {
-  opacity: 0;
-  transform: translate3d(0, -4px, 0);
+.main-content .page-enter-from {
+  opacity: 0.25;
 }
 
 .title-swap-enter-active,
@@ -921,7 +1048,7 @@ async function loadTeleDriveNavState() {
   height: 62px;
   padding: 5px;
   border: 1px solid var(--border-soft);
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   background: var(--layout-tabbar-bg);
   box-shadow: var(--shadow-lg);
   -webkit-backdrop-filter: saturate(1.8) blur(24px);
@@ -933,7 +1060,7 @@ async function loadTeleDriveNavState() {
   top: 5px;
   bottom: 5px;
   left: 0;
-  border-radius: 17px;
+  border-radius: var(--radius-lg);
   background: var(--brand-soft);
   opacity: 0;
   pointer-events: none;
@@ -957,7 +1084,7 @@ async function loadTeleDriveNavState() {
   justify-content: center;
   gap: 3px;
   min-width: 0;
-  border-radius: 17px;
+  border-radius: var(--radius-lg);
   color: var(--text-tertiary);
   text-decoration: none;
   transition: color var(--motion-base) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
@@ -974,7 +1101,7 @@ async function loadTeleDriveNavState() {
 .tab-label {
   overflow: hidden;
   max-width: 100%;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
   text-overflow: ellipsis;
@@ -1016,7 +1143,7 @@ async function loadTeleDriveNavState() {
   will-change: transform;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
   .main-layout {
     --mobile-safe-top: max(env(safe-area-inset-top, 0px), 24px);
     --mobile-header-height: 56px;
@@ -1032,18 +1159,17 @@ async function loadTeleDriveNavState() {
     flex: 1;
   }
 
+  .main-content:not(.reader-immersive):not(.random-feed-immersive) {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
   /* 竖排布局里 flex: 1 会让高度随内容撑开，随机流的卡片跟着变成几万像素高；这里必须固定为一屏 */
   .main-content.random-feed-immersive {
     flex: none;
     height: 100vh;
     height: 100dvh;
     min-height: 0;
-  }
-
-  .with-sidebar {
-    margin-left: 0;
-    width: 100%;
-    padding: 0;
   }
 }
 
@@ -1054,7 +1180,7 @@ async function loadTeleDriveNavState() {
 
 @media (min-width: 1024px) and (max-width: 1400px) {
   .with-sidebar {
-    padding: 18px;
+    --layout-pad: 18px;
   }
 }
 </style>

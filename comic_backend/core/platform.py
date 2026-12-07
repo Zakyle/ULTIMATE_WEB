@@ -120,33 +120,9 @@ def get_platform_download_dir(platform: Any, base_dir: str) -> str:
     return os.path.join(base_dir, platform_dir)
 
 
-def get_platform_cover_url(platform: Any, original_id: str) -> Optional[str]:
-    return None
-
-
-def get_platform_image_url(platform: Any, original_id: str, page: int) -> Optional[str]:
-    return None
-
-
-def is_platform_supported(platform_name: str) -> bool:
-    return _normalize_platform_name(platform_name) in set(_list_platform_labels())
-
-
 def get_supported_platforms() -> list:
     return _list_platform_labels()
 
 
-def get_comic_platforms() -> list:
-    return _list_platform_labels(media_type="comic")
-
-
 def get_video_platforms() -> list:
     return _list_platform_labels(media_type="video")
-
-
-def is_comic_platform(platform_name: str) -> bool:
-    return _normalize_platform_name(platform_name) in set(get_comic_platforms())
-
-
-def is_video_platform(platform_name: str) -> bool:
-    return _normalize_platform_name(platform_name) in set(get_video_platforms())

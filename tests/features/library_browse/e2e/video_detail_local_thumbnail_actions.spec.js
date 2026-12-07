@@ -126,7 +126,7 @@ test("local video detail supports generating thumbnails and selecting cover from
   await page.goto(`/video/${VIDEO_ID}`);
   await expect(page.locator(".video-title").first()).toContainText(VIDEO_TITLE);
 
-  const generateButton = page.getByRole("button", { name: "生成缩略图", exact: true });
+  const generateButton = page.getByRole("button", { name: "获取预览图", exact: true });
   await expect(generateButton).toBeVisible();
   await generateButton.click();
 

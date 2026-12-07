@@ -271,12 +271,6 @@ class DirectionalSyncService:
         target = self._execute_list_scope_push_task if direction_key == "push" else self._execute_list_scope_pull_task
         return self._enqueue_task(task, target)
 
-    def start_list_scope_push_task(self, peer_id: str, list_id: str) -> Dict[str, Any]:
-        return self.start_list_scope_task(peer_id, list_id, "push")
-
-    def start_list_scope_pull_task(self, peer_id: str, list_id: str) -> Dict[str, Any]:
-        return self.start_list_scope_task(peer_id, list_id, "pull")
-
     def get_directional_task(self, task_id: str) -> Optional[Dict[str, Any]]:
         key = str(task_id or "").strip()
         if not key:

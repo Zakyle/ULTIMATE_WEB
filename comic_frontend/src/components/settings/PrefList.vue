@@ -99,10 +99,10 @@ const visibleItems = computed(() => props.items.filter((item) => !item.androidOn
 .pref-chip {
   padding: 5px 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;

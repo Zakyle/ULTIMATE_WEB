@@ -1,3 +1,5 @@
+import { setupOverlayBack } from '@/runtime/overlayBack'
+import { trackPageHistory } from '@/runtime/pageHistory'
 import { createRouter, createWebHistory } from 'vue-router'
 import { showFailToast } from 'vant'
 import { setDocumentTitle } from '@/runtime/browser'
@@ -95,7 +97,7 @@ const routes = [
         path: 'history',
         name: 'ReadingHistory',
         component: () => import('@/views/ReadingHistory.vue'),
-        meta: { title: '阅读记录' }
+        meta: { title: '浏览历史' }
       },
       {
         path: 'list/:id',
@@ -218,19 +220,19 @@ const routes = [
         path: 'recommendation/:id',
         name: 'RecommendationDetail',
         component: () => import('@/views/RecommendationDetail.vue'),
-        meta: { title: '推荐详情' }
+        meta: { title: '预览漫画详情' }
       },
       {
         path: 'recommendation-reader/:id',
         name: 'RecommendationReader',
         component: () => import('@/views/RecommendationReader.vue'),
-        meta: { title: '推荐阅读' }
+        meta: { title: '漫画阅读' }
       },
       {
         path: 'video-recommendation/:id',
         name: 'VideoRecommendationDetail',
         component: () => import('@/views/VideoRecommendationDetail.vue'),
-        meta: { title: '视频推荐详情' }
+        meta: { title: '预览视频详情' }
       },
       {
         path: 'creator/:name',
@@ -248,6 +250,14 @@ const routes = [
   }
 ]
 
+// 在几个主页面之间来回切时，各自停在原来滚到的位置（漫画 / 视频分开记）
+const KEEP_SCROLL = new Set(['Library', 'Preview', 'Subscribe', 'Mine'])
+const keptScroll = new Map()
+
+function keptScrollKey(route) {
+  return KEEP_SCROLL.has(route.name) ? `${useModeStore().currentMode}:${route.fullPath}` : ''
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes,
@@ -257,12 +267,17 @@ const router = createRouter({
     if (savedPosition) {
       return savedPosition
     }
+    const kept = keptScroll.get(keptScrollKey(to))
+    if (kept) return { top: kept, left: 0 }
     if (to.hash) {
       return { el: to.hash, behavior: 'smooth' }
     }
     return { top: 0, left: 0 }
   }
 })
+
+setupOverlayBack(router)
+trackPageHistory(router)
 
 // 路由守卫：更新页面标题 + 认证检查
 let authChecked = false
@@ -329,6 +344,11 @@ router.beforeEach(async (to, from, next) => {
   // 已经登录过（无论成功失败）→ 允许访问
   // 成功 → normal 模式，失败 → private 模式（隐私保护）
   next()
+})
+
+router.beforeResolve((to, from) => {
+  const key = keptScrollKey(from)
+  if (key && to.path !== from.path) keptScroll.set(key, window.scrollY || 0)
 })
 
 // 标题在导航真正完成后再更新，避免导航失败时标题与页面不一致

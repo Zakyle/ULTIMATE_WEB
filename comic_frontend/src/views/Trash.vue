@@ -8,7 +8,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useVideoStore, useModeStore, useVideoRecommendationStore } from '@/stores'
 import { comicApi, recommendationApi } from '@/api'
 import { BaseTrash } from '@/components/base'

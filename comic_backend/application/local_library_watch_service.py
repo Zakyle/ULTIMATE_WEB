@@ -601,6 +601,8 @@ class LocalLibraryWatchService:
             VideoAppService().repair_junk_local_video_titles()
         except Exception as exc:
             error_logger.error(f"修复本地视频异常标题失败: {exc}")
+        # 要下载图片，可能较慢，单独跑，不耽误下面的自动同步
+        threading.Thread(target=self._repair_shared_video_assets, name="video-asset-repair", daemon=True).start()
         try:
             self._migrate_video_creator_to_maker()
         except Exception as exc:
@@ -618,6 +620,15 @@ class LocalLibraryWatchService:
             except Exception as exc:
                 error_logger.error(f"监视文件夹自动同步异常: {exc}")
             self._stop.wait(LOOP_TICK_SECONDS)
+
+    def _repair_shared_video_assets(self) -> None:
+        set_current_space_mode(self._space_mode)
+        try:
+            from application.video_app_service import VideoAppService
+
+            VideoAppService().repair_shared_video_assets()
+        except Exception as exc:
+            error_logger.error(f"修复视频串图失败: {exc}")
 
     def _maybe_auto_sync(self) -> None:
         with self._state_lock:

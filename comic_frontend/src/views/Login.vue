@@ -5,7 +5,7 @@
     <div class="login-container">
       <div class="login-header">
         <div class="brand-mark">U</div>
-        <h1>Ultimate Web</h1>
+        <h1>Ultimate</h1>
         <p class="subtitle">请输入访问密码</p>
       </div>
 
@@ -23,14 +23,14 @@
         </div>
 
         <button type="submit" class="login-btn" :disabled="loading || !password">
-          <span v-if="loading">登录中...</span>
+          <span v-if="loading">登录中…</span>
           <span v-else>进入</span>
         </button>
         <p v-if="errorMessage" class="error-tip" role="alert">{{ errorMessage }}</p>
       </form>
 
       <div class="login-footer">
-        <p>欢迎使用 Ultimate Web</p>
+        <p>欢迎使用 Ultimate</p>
       </div>
     </div>
   </div>
@@ -111,7 +111,7 @@ async function handleLogin() {
 
 .login-orb {
   position: absolute;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   filter: blur(2px);
   pointer-events: none;
 }
@@ -139,7 +139,7 @@ async function handleLogin() {
   max-width: 420px;
   padding: clamp(28px, 7vw, 46px);
   border: 1px solid rgba(167, 204, 255, 0.2);
-  border-radius: 26px;
+  border-radius: var(--radius-xl);
   background: linear-gradient(160deg, rgba(18, 29, 49, 0.88), rgba(11, 18, 33, 0.76));
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.34);
   backdrop-filter: blur(18px);
@@ -157,7 +157,7 @@ async function handleLogin() {
   place-items: center;
   margin: 0 auto 16px;
   border: 1px solid rgba(167, 204, 255, 0.28);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background:
     linear-gradient(135deg, rgb(var(--brand-rgb) / 0.36), rgba(0, 168, 117, 0.16)),
     rgba(255, 255, 255, 0.06);
@@ -200,7 +200,7 @@ async function handleLogin() {
   padding: 0 18px;
   font-size: 16px;
   border: 1px solid rgba(167, 204, 255, 0.22);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.08);
   color: #f4f7ff;
   outline: none;
@@ -234,7 +234,7 @@ async function handleLogin() {
   color: #fff;
   background: linear-gradient(135deg, var(--brand-500) 0%, var(--brand-700) 100%);
   border: none;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   box-shadow: 0 16px 32px rgb(var(--brand-rgb) / 0.34);
   transition:
@@ -277,7 +277,7 @@ async function handleLogin() {
 
 @media (max-width: 480px) {
   .login-container {
-    border-radius: 22px;
+    border-radius: var(--radius-xl);
   }
 }
 </style>

@@ -193,7 +193,7 @@ test("library search filters local items immediately without manual submit", asy
     path: "/library",
     listPattern: "**/api/v1/comic/list**",
     expectedListApiPath: "/api/v1/comic/list",
-    placeholder: "实时搜索漫画...",
+    placeholder: "实时搜索漫画…",
     items: [
       buildComic("comic-a", "Aurora Comic", "Author Aurora"),
       buildComic("comic-b", "Nebula Comic", "Author Nebula"),
@@ -207,7 +207,7 @@ test("preview search filters preview items immediately without manual submit", a
     path: "/preview",
     listPattern: "**/api/v1/recommendation/list**",
     expectedListApiPath: "/api/v1/recommendation/list",
-    placeholder: "实时搜索推荐漫画...",
+    placeholder: "实时搜索预览库漫画…",
     items: [
       buildRecommendation("rec-a", "Aurora Preview", "Preview Aurora"),
       buildRecommendation("rec-b", "Nebula Preview", "Preview Nebula"),

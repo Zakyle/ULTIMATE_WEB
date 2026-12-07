@@ -19,7 +19,6 @@
     <section class="settings-section">
       <div class="section-heading">
         <div>
-          <span class="section-kicker">LIBRARY & CONTENT</span>
           <h2>列表与内容</h2>
         </div>
         <span class="section-note">显示设置</span>
@@ -32,11 +31,6 @@
           </div>
           <span class="select-value">{{ appThemeLabel }} <van-icon name="arrow-down" size="12" /></span>
         </div>
-        <van-cell title="内容模式" label="切换漫画与视频的内容模式">
-          <template #right-icon>
-            <ModeSwitch class="settings-mode-switch" />
-          </template>
-        </van-cell>
         <van-cell
           v-if="isMobile"
           title="悬浮切换按钮"
@@ -62,13 +56,12 @@
     <section class="settings-section settings-section--compact">
       <div class="section-heading">
         <div>
-          <span class="section-kicker">PLATFORM</span>
           <h2>平台与诊断</h2>
         </div>
       </div>
       <van-cell-group inset class="config-group settings-card">
         <van-cell
-          title="Debug 日志模式"
+          title="详细日志"
           label="开启后记录更完整的诊断日志；关闭时保留错误和重要操作日志。"
         >
           <template #right-icon>
@@ -88,7 +81,6 @@
     <section class="settings-section settings-section--advanced">
       <div class="section-heading">
         <div>
-          <span class="section-kicker">SERVICE & DATA</span>
           <h2>服务与数据</h2>
         </div>
         <span class="section-note">高级设置</span>
@@ -134,21 +126,26 @@
         </div>
       </details>
 
-      <details class="config-disclosure">
+      <!-- 电脑端的数据目录、端口统一在「服务设置」里改；手机和浏览器没有那个页面，才在这里改 -->
+      <van-cell-group v-if="desktopReady" inset class="config-group settings-card service-link">
+        <van-cell title="服务设置" label="数据目录、端口、手机 / 局域网访问" is-link to="/service-settings" />
+      </van-cell-group>
+
+      <details v-else class="config-disclosure">
         <summary class="config-disclosure-summary">
           <span class="disclosure-icon"><van-icon name="folder-o" size="17" /></span>
           <span class="disclosure-copy">
-            <strong>数据目录配置</strong>
+            <strong>数据目录</strong>
             <small>{{ runtimeDataDir || '正在读取当前运行目录' }}</small>
           </span>
           <van-icon name="arrow" size="16" class="disclosure-chevron" />
         </summary>
         <div class="disclosure-body">
-          <p class="disclosure-note">修改后会重启后端；迁移模式会同时移动当前 data 目录内容。</p>
+          <p class="disclosure-note">修改后会重启服务；选择迁移时会同时移动现有数据。</p>
           <div class="path-summary-grid">
             <div class="path-summary-card">
               <span class="path-summary-label">当前运行目录</span>
-              <code class="path-summary-value">{{ runtimeDataDir || '读取中...' }}</code>
+              <code class="path-summary-value">{{ runtimeDataDir || '读取中…' }}</code>
             </div>
             <div v-if="resolvedDataDir && resolvedDataDir !== runtimeDataDir" class="path-summary-card emphasis">
               <span class="path-summary-label">待生效目录</span>
@@ -157,7 +154,7 @@
           </div>
           <van-field
             v-model="systemDataDir"
-            label="data_dir"
+            label="数据目录"
             placeholder="例如 ./comic_backend/data 或 D:\\MyData\\ULTIMATE"
           />
           <div class="inline-actions">
@@ -168,7 +165,7 @@
               :loading="savingSystemConfigMode === 'migrate'"
               @click="saveSystemDataDirWithMigration"
             >
-              保存并迁移 data 目录
+              保存并迁移数据
             </van-button>
             <van-button
               plain
@@ -179,7 +176,7 @@
               :loading="savingSystemConfigMode === 'rebind'"
               @click="saveSystemDataDirWithoutMigration"
             >
-              仅保存 data 目录路径
+              只改路径，不迁移
             </van-button>
           </div>
         </div>
@@ -195,11 +192,11 @@
           <van-icon name="arrow" size="16" class="disclosure-chevron" />
         </summary>
         <div class="disclosure-body">
-          <p class="disclosure-note">会迁移 server_config.json 与 third_party_config.json，并在保存后自动重启后端。</p>
+          <p class="disclosure-note">会迁移 server_config.json 与 third_party_config.json，并在保存后自动重启服务。</p>
           <div class="path-summary-grid">
             <div class="path-summary-card">
               <span class="path-summary-label">当前运行目录</span>
-              <code class="path-summary-value">{{ runtimeConfigDir || '读取中...' }}</code>
+              <code class="path-summary-value">{{ runtimeConfigDir || '读取中…' }}</code>
             </div>
             <div v-if="selectedConfigDir" class="path-summary-card" :class="{ emphasis: selectedConfigDir !== runtimeConfigDir }">
               <span class="path-summary-label">{{ selectedConfigDir === runtimeConfigDir ? '当前选中目录' : '重启后生效目录' }}</span>
@@ -213,7 +210,7 @@
           </div>
           <van-field
             v-model="configDirInput"
-            label="config_dir"
+            label="配置目录"
             placeholder="例如 C:\\Users\\用户名\\AppData\\Roaming\\ULTIMATE_WEB"
           />
           <div class="inline-actions">
@@ -238,7 +235,6 @@
     <section class="settings-section">
       <div class="section-heading">
         <div>
-          <span class="section-kicker">READER</span>
           <h2>翻页方式</h2>
         </div>
       </div>
@@ -274,7 +270,6 @@
     <section v-if="semanticSupported" class="settings-section">
       <div class="section-heading">
         <div>
-          <span class="section-kicker">SEARCH ENGINE</span>
           <h2>检索方式</h2>
         </div>
         <span class="section-note">桌面端可选</span>
@@ -412,73 +407,7 @@
             </div>
           </div>
         </details>
-        <div class="vision-batch">
-          <div class="vision-batch-head">
-            <strong>批量补全</strong>
-            <span>{{ visionBatchSummary }}</span>
-          </div>
-          <div v-if="visionBatch.total" class="vision-batch-bar">
-            <i :style="{ width: visionBatchPercent + '%' }"></i>
-          </div>
-          <p v-if="visionBatchUsage" class="vision-provider-note">{{ visionBatchUsage }}</p>
-          <div class="vision-batch-actions">
-            <van-button
-              size="mini"
-              type="primary"
-              round
-              :loading="Boolean(visionBatch.running)"
-              :disabled="Boolean(visionBatch.running) || !visionMissingCount"
-              @click="startVisionBatchAll"
-            >
-              批量补全缺失（{{ visionMissingCount }} 本）
-            </van-button>
-            <van-button
-              v-if="visionBatch.running"
-              size="mini"
-              plain
-              round
-              @click="stopVisionBatchRun"
-            >
-              停止
-            </van-button>
-          </div>
-          <p class="vision-provider-note">
-            逐本排队跑识图，结果进「待确认草稿」；跑完不会自动写回。顺序按页数从少到多。
-          </p>
-        </div>
-        <div v-if="visionFailures.length" class="vision-failures">
-          <div class="vision-batch-head">
-            <strong>识图失败</strong>
-            <span>{{ visionFailures.length }} 本 · 失败原因见下</span>
-          </div>
-          <div v-for="failure in visionFailures" :key="failure.comic_id" class="vision-failure">
-            <div class="vision-draft-head">
-              <strong>{{ failure.title || failure.comic_id }}</strong>
-              <span class="vision-draft-meta">{{ failure.at }}</span>
-            </div>
-            <p class="vision-failure-error">{{ failure.error }}</p>
-            <div class="vision-draft-actions">
-              <van-button size="mini" type="primary" round @click="retryVisionDraft(failure)">重试</van-button>
-              <van-button size="mini" plain round @click="clearVisionFailure(failure)">清除</van-button>
-            </div>
-          </div>
-        </div>
-        <div v-if="visionDrafts.length" class="vision-drafts">
-          <div v-for="draft in visionDrafts" :key="draft.comic_id" class="vision-draft">
-            <div class="vision-draft-head">
-              <strong>{{ draft.current_title || draft.title || draft.comic_id }}</strong>
-              <span class="vision-draft-meta">{{ draft.sampled_count || 0 }} 页 · {{ draft.model }}</span>
-            </div>
-            <p class="vision-draft-text">{{ draft.draft?.vibe || '（没有梗概）' }}</p>
-            <p class="vision-draft-text secondary">{{ draft.draft?.catalog || '（没有速览）' }}</p>
-            <p class="vision-draft-tags">{{ draftTagText(draft) }}</p>
-            <p v-if="draftUsageText(draft)" class="vision-draft-meta">{{ draftUsageText(draft) }}</p>
-            <div class="vision-draft-actions">
-              <van-button size="mini" type="primary" round @click="applyVisionDraft(draft)">写回</van-button>
-              <van-button size="mini" plain round @click="discardVisionDraft(draft)">丢弃</van-button>
-            </div>
-          </div>
-        </div>
+        <van-cell title="批量补全与待确认草稿" label="批量识图、失败重试和草稿写回都在任务中心" is-link to="/import-tasks" />
       </van-cell-group>
     </section>
 
@@ -490,19 +419,6 @@
         <div class="section-heading"><h2>{{ group.title }}</h2></div>
         <van-cell-group inset class="config-group settings-card">
           <PrefList :items="group.items" :values="playerPrefs" @change="updatePlayerPref" />
-        </van-cell-group>
-      </section>
-      <section class="settings-section">
-        <div class="section-heading"><h2>导入</h2></div>
-        <van-cell-group inset class="config-group settings-card">
-        <van-cell
-          title="预览库导入自动下载资源"
-          label="开启后导入到预览库时将自动异步下载高清封面和预览视频（无预览视频时自动跳过）"
-        >
-          <template #right-icon>
-            <van-switch v-model="autoDownloadPreviewImportAssets" @change="updatePreviewImportAssetDownload" />
-          </template>
-        </van-cell>
         </van-cell-group>
       </section>
     </div>
@@ -539,12 +455,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 
-import { comicApi } from '@/api/comic'
 import { configApi } from '@/api/config'
 import { semanticApi } from '@/api/semantic'
 import { reloadPage } from '@/runtime/browser'
+import { desktopReady } from '@/runtime/desktopShell'
 import { useAuthStore, useConfigStore, useRuntimeStore } from '@/stores'
-import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import PrefList from '@/components/settings/PrefList.vue'
 import { PLAYER_SCHEMA, readPlayerPrefs, resetPlayerPrefs, writePlayerPrefs } from '@/components/video/player/playerPrefs'
 import { READER_SCHEMA, readerPrefs, resetReaderPrefs, setReaderPref } from '@/composables/readerPrefs'
@@ -579,7 +494,6 @@ function updatePlayerPref(key, value) {
 
 const pageModeValue = ref('up_down')
 const singlePageBrowsingValue = ref(false)
-const autoDownloadPreviewImportAssets = ref(true)
 const pageSizeValue = ref(20)
 const leftRightReadingReversedValue = ref(false)
 const debugModeValue = ref(false)
@@ -705,50 +619,13 @@ async function rebuildSemanticIndex() {
 // ---------- 识图补全（VLM 草稿） ----------
 const visionForm = ref({ base_url: '', model: '', api_key: '', max_gap: 8, max_images: 48, context_enabled: true })
 const visionStatus = ref({})
-const visionDrafts = ref([])
 const savingVision = ref(false)
 const visionProviders = ref([])
 const visionProviderId = ref('')
 const visionLiveModels = ref([])
 const loadingVisionModels = ref(false)
 const visionModelHint = ref('')
-const visionMissing = ref([])
-const visionFailures = ref([])
-const visionBatch = ref({ running: false, total: 0, done: 0, failed: 0, current: '', error: '', items: [] })
-let visionBatchTimer = null
 
-const visionMissingCount = computed(() => visionMissing.value.length)
-const visionBatchPercent = computed(() => {
-  const total = Number(visionBatch.value?.total || 0)
-  if (!total) return 0
-  const finished = Number(visionBatch.value?.done || 0) + Number(visionBatch.value?.failed || 0)
-  return Math.min(100, Math.round((finished / total) * 100))
-})
-const visionBatchSummary = computed(() => {
-  const batch = visionBatch.value || {}
-  if (!batch.total) return '暂无需要补全的漫画'
-  if (batch.running) {
-    return `进行中 ${(batch.done || 0) + (batch.failed || 0)}/${batch.total}${batch.current ? ' · ' + batch.current : ''}`
-  }
-  const failed = Number(batch.failed || 0)
-  return `已完成 ${batch.done || 0}/${batch.total}${failed ? ` · 失败 ${failed}` : ''}`
-})
-const visionBatchUsage = computed(() => {
-  const usage = visionBatch.value?.usage || {}
-  const promptTokens = Number(usage.prompt_tokens || 0)
-  if (!promptTokens) return ''
-  const cached = Number(usage.cached_tokens || 0)
-  const percent = Math.round((cached / promptTokens) * 100)
-  return `输入 ${promptTokens} tokens · 缓存命中 ${percent}%（${cached}）`
-})
-
-function draftUsageText(draft) {
-  const usage = draft?.usage || {}
-  const promptTokens = Number(usage.prompt_tokens || 0)
-  if (!promptTokens) return ''
-  const cached = Number(usage.cached_tokens || 0)
-  return `${promptTokens} tokens · 缓存命中 ${Math.round((cached / promptTokens) * 100)}%`
-}
 
 const visionProvider = computed(() => visionProviders.value.find(item => item.id === visionProviderId.value) || null)
 const visionModelOptions = computed(() => {
@@ -821,11 +698,6 @@ const visionKeyPlaceholder = computed(() => (
   visionStatus.value?.configured ? '已保存；留空表示不修改' : 'sk-...'
 ))
 
-function draftTagText(draft) {
-  const tags = (draft.draft?.tags || []).map(tag => tag.name).filter(Boolean)
-  return tags.length ? tags.join('、') : '（没有标签）'
-}
-
 async function loadVisionState() {
   if (!semanticSupported.value) return
   try {
@@ -847,54 +719,10 @@ async function loadVisionState() {
   try {
     const res = await semanticApi.listDrafts()
     if (res?.code === 200) {
-      visionDrafts.value = res.data?.drafts || []
-      visionFailures.value = res.data?.failures || []
       visionStatus.value = res.data?.status || {}
     }
   } catch {
-    visionDrafts.value = []
-  }
-}
-
-async function retryVisionDraft(failure) {
-  const comicId = failure?.comic_id
-  if (!comicId) return
-  try {
-    const started = await semanticApi.createDraft(comicId)
-    if (started?.code !== 200) {
-      showFailToast(started?.msg || '重试失败')
-      return
-    }
-    showSuccessToast('已重新开始识图')
-    const deadline = Date.now() + 5 * 60 * 1000
-    while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 3000))
-      const res = await semanticApi.getDraft(comicId)
-      const data = res?.data || {}
-      if (data.draft) {
-        showSuccessToast('草稿已生成')
-        break
-      }
-      const state = data.state || {}
-      if (!state.running && data.failure) {
-        showFailToast(`仍然失败：${data.failure.error}`)
-        break
-      }
-    }
-    await Promise.all([loadVisionState(), loadVisionMissing(), refreshSemanticStatus()])
-  } catch {
-    showFailToast('重试失败')
-  }
-}
-
-async function clearVisionFailure(failure) {
-  try {
-    const res = await semanticApi.clearVisionFailure(failure.comic_id)
-    if (res?.code === 200) {
-      await loadVisionState()
-    }
-  } catch {
-    showFailToast('清除失败')
+    // 读不到状态时按未配置显示
   }
 }
 
@@ -910,88 +738,6 @@ async function loadVisionProviders() {
     }
   } catch {
     visionProviders.value = []
-  }
-}
-
-async function loadVisionMissing() {
-  if (!semanticSupported.value) return
-  try {
-    const res = await semanticApi.listVisionMissing(true)
-    if (res?.code === 200) {
-      visionMissing.value = res.data?.items || []
-    }
-  } catch {
-    visionMissing.value = []
-  }
-}
-
-async function loadVisionBatch() {
-  if (!semanticSupported.value) return
-  try {
-    const res = await semanticApi.getVisionBatch()
-    if (res?.code === 200) {
-      visionBatch.value = res.data || visionBatch.value
-      if (visionBatch.value?.running) {
-        startVisionBatchPolling()
-      }
-    }
-  } catch {
-    // 忽略
-  }
-}
-
-function startVisionBatchPolling() {
-  if (visionBatchTimer) return
-  visionBatchTimer = setInterval(async () => {
-    try {
-      const res = await semanticApi.getVisionBatch()
-      if (res?.code === 200) {
-        visionBatch.value = res.data || visionBatch.value
-      }
-      if (!visionBatch.value?.running) {
-        stopVisionBatchPolling()
-        await Promise.all([loadVisionState(), loadVisionMissing(), refreshSemanticStatus()])
-      }
-    } catch {
-      // 单次失败不打断轮询
-    }
-  }, 3000)
-}
-
-function stopVisionBatchPolling() {
-  if (visionBatchTimer) {
-    clearInterval(visionBatchTimer)
-    visionBatchTimer = null
-  }
-}
-
-async function startVisionBatchAll() {
-  try {
-    const res = await semanticApi.startVisionBatch({ only_missing: true })
-    if (res?.code === 200) {
-      visionBatch.value = res.data || visionBatch.value
-      if (visionBatch.value?.running) {
-        showSuccessToast(`已开始批量补全 ${visionBatch.value.total} 本`)
-        startVisionBatchPolling()
-      } else {
-        showFailToast(res?.msg || '没有需要补全的漫画')
-      }
-    } else {
-      showFailToast(res?.msg || '启动批量补全失败')
-    }
-  } catch {
-    showFailToast('启动批量补全失败')
-  }
-}
-
-async function stopVisionBatchRun() {
-  try {
-    const res = await semanticApi.stopVisionBatch()
-    if (res?.code === 200) {
-      showSuccessToast('已请求停止，当前这本跑完就停')
-    }
-  } catch {
-    showFailToast('停止失败')
   }
 }
 
@@ -1023,33 +769,6 @@ async function saveVisionConfig() {
     showFailToast('保存识图配置失败')
   } finally {
     savingVision.value = false
-  }
-}
-
-async function applyVisionDraft(draft) {
-  try {
-    const res = await semanticApi.applyDraft(draft.comic_id)
-    if (res?.code === 200) {
-      showSuccessToast('已写回漫画元数据')
-      await loadVisionState()
-      await refreshSemanticStatus()
-    } else {
-      showFailToast(res?.msg || '写回失败')
-    }
-  } catch {
-    showFailToast('写回失败')
-  }
-}
-
-async function discardVisionDraft(draft) {
-  try {
-    const res = await semanticApi.deleteDraft(draft.comic_id)
-    if (res?.code === 200) {
-      showSuccessToast('草稿已丢弃')
-      await loadVisionState()
-    }
-  } catch {
-    showFailToast('丢弃草稿失败')
   }
 }
 
@@ -1146,7 +865,6 @@ const configDirSourceLabel = computed(() => {
 function initValues() {
   pageModeValue.value = configStore.defaultPageMode
   singlePageBrowsingValue.value = configStore.singlePageBrowsing
-  autoDownloadPreviewImportAssets.value = configStore.autoDownloadPreviewImportAssets
   pageSizeValue.value = configStore.listPageSize
   leftRightReadingReversedValue.value = configStore.leftRightReadingReversed
   debugModeValue.value = configStore.debugMode
@@ -1204,7 +922,7 @@ async function loadSystemConfig() {
     runtimeDataDir.value = response.data.current_runtime_data_dir || ''
     resolvedDataDir.value = response.data.resolved_data_dir || ''
   } catch (error) {
-    showFailToast(error?.message || '加载系统配置失败')
+    showFailToast(error?.message || '加载系统设置失败')
   }
 }
 
@@ -1250,39 +968,29 @@ function updateFloatingModeSwitch(value) {
   configStore.setShowFloatingModeSwitch(value)
 }
 
-async function updatePreviewImportAssetDownload() {
-  configStore.setAutoDownloadPreviewImportAssets(autoDownloadPreviewImportAssets.value)
-  const ok = await configStore.saveConfigToServer()
-  if (!ok) {
-    showFailToast('预览库导入资源下载设置保存失败')
-    return
-  }
-  showSuccessToast('设置已保存')
-}
-
 async function updateDebugMode() {
   configStore.updateConfig({ debugMode: debugModeValue.value })
   const ok = await configStore.saveConfigToServer()
   if (!ok) {
-    showFailToast('Debug 日志模式保存失败')
+    showFailToast('详细日志保存失败')
     return
   }
-  showSuccessToast(debugModeValue.value ? 'Debug 日志已开启' : 'Debug 日志已关闭')
+  showSuccessToast(debugModeValue.value ? '详细日志已开启' : '详细日志已关闭')
 }
 
 async function saveSystemDataDir({ migrateData }) {
   const value = String(systemDataDir.value || '').trim()
   if (!value) {
-    showFailToast('请填写 data_dir')
+    showFailToast('请填写数据目录')
     return
   }
 
   try {
     await showConfirmDialog({
-      title: migrateData ? '确认迁移' : '确认仅修改路径',
+      title: migrateData ? '迁移数据' : '修改数据目录',
       message: migrateData
-        ? '将直接移动当前 data 目录到新路径，并自动重启后端使配置生效，是否继续？'
-        : '将仅修改 data_dir 配置并重启后端，原目录数据不会移动，是否继续？',
+        ? '会把现有数据移动到新目录，并重启服务，确定继续吗？'
+        : '只改数据目录的路径并重启服务，原目录里的数据不会移动，确定继续吗？',
       confirmButtonText: '继续',
       cancelButtonText: '取消',
     })
@@ -1301,8 +1009,8 @@ async function saveSystemDataDir({ migrateData }) {
     if (response.code === 200) {
       showSuccessToast(
         migrateData
-          ? 'data 目录已迁移，后端正在重启，请稍后刷新页面'
-          : 'data 目录路径已保存，后端正在重启，请稍后刷新页面'
+          ? '数据已迁移，服务正在重启，请稍后刷新页面'
+          : '数据目录已保存，服务正在重启，请稍后刷新页面'
       )
       setTimeout(() => {
         reloadPage()
@@ -1312,7 +1020,7 @@ async function saveSystemDataDir({ migrateData }) {
     }
   } catch (error) {
     if (String(error?.message || '').includes('Network Error')) {
-      showSuccessToast('配置已提交，后端重启中，请稍后刷新页面')
+      showSuccessToast('配置已提交，服务重启中，请稍后刷新页面')
       setTimeout(() => {
         reloadPage()
       }, 2800)
@@ -1335,14 +1043,14 @@ function saveSystemDataDirWithoutMigration() {
 async function saveConfigDir() {
   const value = String(configDirInput.value || '').trim()
   if (!value) {
-    showFailToast('请填写 config_dir')
+    showFailToast('请填写配置目录')
     return
   }
 
   try {
     await showConfirmDialog({
-      title: '确认修改配置目录',
-      message: '将迁移 server_config.json 和 third_party_config.json 到新目录，并重启后端使其生效，是否继续？',
+      title: '修改配置目录',
+      message: '将迁移 server_config.json 和 third_party_config.json 到新目录，并重启服务，确定继续吗？',
       confirmButtonText: '继续',
       cancelButtonText: '取消',
     })
@@ -1359,7 +1067,7 @@ async function saveConfigDir() {
     })
 
     if (response.code === 200) {
-      showSuccessToast('配置目录已保存，后端正在重启，请稍后刷新页面')
+      showSuccessToast('配置目录已保存，服务正在重启，请稍后刷新页面')
       setTimeout(() => {
         reloadPage()
       }, 2800)
@@ -1368,7 +1076,7 @@ async function saveConfigDir() {
     }
   } catch (error) {
     if (String(error?.message || '').includes('Network Error')) {
-      showSuccessToast('配置目录已提交，后端重启中，请稍后刷新页面')
+      showSuccessToast('配置目录已提交，服务重启中，请稍后刷新页面')
       setTimeout(() => {
         reloadPage()
       }, 2800)
@@ -1415,9 +1123,9 @@ async function saveProjectPassword() {
 
 async function confirmReset() {
   const messages = {
-    general: '确定要将通用、漫画、视频的设置都恢复为默认值吗？',
-    comic: '确定要将漫画阅读设置恢复为默认值吗？语义检索和识图补全不受影响。',
-    video: '确定要将播放器设置恢复为默认值吗？'
+    general: '确定将通用、漫画、视频的设置都恢复为默认值吗？',
+    comic: '确定将漫画阅读设置恢复为默认值吗？语义检索和识图补全不受影响。',
+    video: '确定将播放器设置恢复为默认值吗？'
   }
   const tab = activeTab.value
   try {
@@ -1443,26 +1151,6 @@ async function confirmReset() {
   showSuccessToast('已恢复默认设置')
 }
 
-async function organizeDatabase() {
-  try {
-    await showConfirmDialog({
-      title: '整理数据库',
-      message: '将补全缺失封面并回写本地实际页数，是否继续？',
-    })
-  } catch {
-    return
-  }
-
-  try {
-    const response = await comicApi.organizeDatabase()
-    const rewritten = response?.data?.home?.rewritten_total_pages ?? 0
-    const downloaded = (response?.data?.home?.updated_cover_paths ?? 0) + (response?.data?.recommendation?.updated_cover_paths ?? 0)
-    showSuccessToast(`整理完成：补全封面 ${downloaded}，回写页数 ${rewritten}`)
-  } catch (error) {
-    showFailToast(error?.message || '数据库整理失败')
-  }
-}
-
 onMounted(async () => {
   try {
     await authStore.checkStatus()
@@ -1483,15 +1171,12 @@ onMounted(async () => {
     loadSemanticState(),
     loadVisionState(),
     loadVisionProviders(),
-    loadVisionMissing(),
-    loadVisionBatch(),
   ])
   document.addEventListener('click', onDocumentClick)
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', onDocumentClick)
-  stopVisionBatchPolling()
 })
 </script>
 
@@ -1510,7 +1195,7 @@ onUnmounted(() => {
   gap: 4px;
   margin: 12px 12px 0;
   padding: 4px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
 }
@@ -1519,7 +1204,7 @@ onUnmounted(() => {
   flex: 1;
   padding: 9px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   font-size: 14px;
@@ -1535,7 +1220,7 @@ onUnmounted(() => {
 .tab-note {
   margin: 14px 24px 0;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -1560,10 +1245,6 @@ onUnmounted(() => {
   letter-spacing: 0.01em;
 }
 
-.section-kicker {
-  display: none;
-}
-
 .section-note {
   color: var(--text-tertiary);
   font-size: 12px;
@@ -1574,7 +1255,7 @@ onUnmounted(() => {
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -1595,6 +1276,10 @@ onUnmounted(() => {
 
 .settings-card :deep(.van-cell__value) {
   flex: 0 0 auto;
+}
+
+.service-link {
+  margin-bottom: 12px;
 }
 
 .settings-card :deep(.van-cell__label) {
@@ -1633,73 +1318,8 @@ onUnmounted(() => {
 .semantic-note {
   margin: 2px 0 6px;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
-}
-
-.vision-drafts {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 4px 16px 16px;
-}
-
-.vision-batch {
-  padding: 4px 16px 12px;
-}
-
-.vision-batch-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--text-strong);
-  font-size: 13.5px;
-}
-
-.vision-batch-head span {
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.vision-batch-bar {
-  height: 4px;
-  margin: 8px 0 10px;
-  border-radius: 999px;
-  background: var(--border-soft, rgba(0, 0, 0, 0.08));
-  overflow: hidden;
-}
-
-.vision-batch-bar i {
-  display: block;
-  height: 100%;
-  background: var(--brand-600, #8a6f52);
-  transition: width 0.3s ease;
-}
-
-.vision-batch-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.vision-failures {
-  padding: 4px 16px 12px;
-}
-
-.vision-failure {
-  margin-top: 10px;
-  padding: 12px 14px;
-  border: 1px solid rgba(180, 84, 63, 0.24);
-  border-radius: 14px;
-  background: rgba(180, 84, 63, 0.04);
-}
-
-.vision-failure-error {
-  margin: 0 0 10px;
-  color: #b4543f;
-  font-size: 12.5px;
-  line-height: 1.6;
-  word-break: break-word;
 }
 
 .vision-field {
@@ -1720,7 +1340,7 @@ onUnmounted(() => {
   min-width: 0;
   padding: 7px 10px;
   border: 1px solid var(--border-soft, rgba(0, 0, 0, 0.1));
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-muted, rgba(0, 0, 0, 0.02));
   color: var(--text-strong);
   font-size: 13px;
@@ -1740,7 +1360,7 @@ onUnmounted(() => {
   gap: 12px;
   padding: 8px 16px;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .vision-endpoint code {
@@ -1766,58 +1386,9 @@ onUnmounted(() => {
   display: block;
   margin-top: 4px;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   word-break: break-all;
-}
-
-.vision-draft {
-  border: 1px solid var(--border-soft, rgba(0, 0, 0, 0.08));
-  border-radius: 14px;
-  padding: 12px 14px;
-  background: var(--surface-muted, rgba(0, 0, 0, 0.02));
-}
-
-.vision-draft-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 6px;
-}
-
-.vision-draft-head strong {
-  color: var(--text-strong);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.vision-draft-meta {
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.vision-draft-text {
-  margin: 0 0 6px;
-  color: var(--text-secondary, var(--text-strong));
-  font-size: 13px;
-  line-height: 1.65;
-}
-
-.vision-draft-text.secondary,
-.vision-draft-tags {
-  color: var(--text-tertiary);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
-.vision-draft-tags {
-  margin: 0 0 10px;
-}
-
-.vision-draft-actions {
-  display: flex;
-  gap: 8px;
 }
 
 .select-row {
@@ -1869,7 +1440,7 @@ onUnmounted(() => {
   margin: 0 0 10px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -1901,7 +1472,7 @@ onUnmounted(() => {
   width: 34px;
   height: 34px;
   border: 1px solid rgb(var(--brand-rgb) / 0.24);
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   color: var(--brand-600);
   background: var(--brand-soft, rgb(var(--brand-rgb) / 0.1));
 }
@@ -1970,7 +1541,7 @@ details[open] .disclosure-chevron {
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
 }
 
@@ -2025,11 +1596,6 @@ details[open] .disclosure-chevron {
   padding: 16px 12px 10px;
 }
 
-.settings-mode-switch {
-  transform: scale(0.78);
-  transform-origin: right center;
-}
-
 @media (max-width: 767px) {
   .settings-section {
     margin-inline: 10px;
@@ -2041,7 +1607,7 @@ details[open] .disclosure-chevron {
 
   .config-group,
   .config-disclosure {
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 
   .config-disclosure-summary {
@@ -2070,7 +1636,7 @@ details[open] .disclosure-chevron {
   z-index: 3000;
   background: var(--popup-bg, #fff);
   border: 1px solid var(--border-soft, rgba(0, 0, 0, 0.08));
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.15));
   overflow: hidden;
   backdrop-filter: blur(12px);

@@ -138,16 +138,3 @@ class CatalogQueryService:
         except Exception as exc:
             error_logger.warning(f"Catalog index all-items query failed, fallback to JSON path: {exc}")
             return None
-
-    @staticmethod
-    def empty_page(page: int = 1, page_size: int = 24) -> Dict[str, Any]:
-        normalized_page = normalize_page(page, 1)
-        normalized_page_size = normalize_page_size(page_size)
-        return {
-            "items": [],
-            "total": 0,
-            "page": normalized_page,
-            "page_size": normalized_page_size,
-            "total_pages": 1,
-            "available_authors": [],
-        }

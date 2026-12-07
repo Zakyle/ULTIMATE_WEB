@@ -15,7 +15,6 @@ export const useRuntimeStore = defineStore('runtime', () => {
   const loaded = ref(false)
   const loading = ref(false)
 
-  const runtimeProfile = computed(() => String(runtime.value.runtime_profile || '').trim().toLowerCase())
   const thirdPartyEnabled = computed(() => Boolean(runtime.value.third_party_enabled))
   const isMobileCore = computed(() => Boolean(runtime.value.mobile_core))
   const supportsLocalVideoThumbnailBatch = computed(() => !isMobileCore.value)
@@ -52,7 +51,6 @@ export const useRuntimeStore = defineStore('runtime', () => {
     runtime,
     loaded,
     loading,
-    runtimeProfile,
     thirdPartyEnabled,
     isMobileCore,
     supportsLocalVideoThumbnailBatch,

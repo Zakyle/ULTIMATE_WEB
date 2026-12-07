@@ -1,4 +1,4 @@
-/* 本地漫画阅读器 / 预览库阅读器共用样式（两个页面以 <style scoped src> 引入） */
+/* 本地漫画阅读器 / 预览库阅读器共用样式（两个页面以 \3c style scoped src> 引入） */
 /* 阅读器始终固定铺满视口：手机/平板上如果让页面本身可滚动，浏览器地址栏会随触摸收起展开，
    视口高度来回变化导致画面一闪一闪 */
 .comic-reader {
@@ -39,7 +39,7 @@
   font-size: 14px;
   padding: 4px 12px;
   background: rgba(255, 255, 255, 0.2);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   user-select: none;
 }
@@ -339,7 +339,7 @@
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
   padding: 5px 15px;
-  border-radius: 15px;
+  border-radius: var(--radius-lg);
   font-size: 14px;
   z-index: 101;
 }
@@ -353,7 +353,7 @@
   background: rgba(0, 0, 0, 0.7);
   color: #fff;
   padding: 8px 20px;
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   font-size: 14px;
   z-index: 100;
   pointer-events: none;
@@ -468,4 +468,30 @@
     padding: 0 8px;
     font-size: 12px;
   }
+}
+
+/* 正在下载到缓存时的状态文字 */
+/* 预览库阅读器专有：缓存下载进度提示 */
+.loading,
+.error {
+  color: #fff;
+}
+
+.download-progress {
+  margin-top: 16px;
+  font-size: 14px;
+  color: #999;
+}
+
+.download-progress-inline {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 0;
+  z-index: 1000;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  background: rgba(0, 0, 0, 0.65);
 }

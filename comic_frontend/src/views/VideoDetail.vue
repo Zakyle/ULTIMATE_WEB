@@ -2,6 +2,7 @@
   <div class="video-detail desktop-page-shell" :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile }">
     <van-nav-bar
       title="视频详情"
+      left-text="返回"
       left-arrow
       @click-left="goBack"
     >
@@ -368,72 +369,7 @@
         </div>
       </section>
       
-      <div v-if="video.magnets && video.magnets.length > 0" class="magnets-section">
-        <van-cell
-          class="magnets-toggle"
-          @click="showMagnets = !showMagnets"
-        >
-          <template #title>
-            <span>磁力链接（{{ video.magnets.length }}）</span>
-          </template>
-          <template #right-icon>
-            <span class="magnet-toggle-actions">
-              <van-button
-                size="mini"
-                plain
-                type="default"
-                @click.stop="goToDownloadTasks"
-              >
-                下载任务
-              </van-button>
-              <van-icon
-                :name="showMagnets ? 'arrow-up' : 'arrow-down'"
-                @click.stop="showMagnets = !showMagnets"
-              />
-            </span>
-          </template>
-        </van-cell>
-        <van-cell-group v-show="showMagnets">
-          <van-cell 
-            v-for="(magnet, index) in video.magnets" 
-            :key="index"
-            :title="getMagnetSizeText(magnet)"
-            :label="getMagnetPreview(magnet)"
-            clickable
-            @click="copyMagnet(magnet)"
-          >
-            <template #right-icon>
-              <span class="magnet-actions" @click.stop>
-                <van-loading
-                  v-if="magnetSendingIndex === index"
-                  size="16"
-                  class="magnet-send-loading"
-                />
-                <van-icon
-                  v-else
-                  name="down"
-                  class="magnet-action-icon magnet-send-icon"
-                  title="发送到下载器"
-                  @click="sendMagnetToDownloader(magnet, index)"
-                />
-                <van-icon
-                  name="description"
-                  class="magnet-action-icon magnet-copy-icon"
-                  title="复制磁力链接"
-                  @click="copyMagnet(magnet)"
-                />
-              </span>
-            </template>
-          </van-cell>
-        </van-cell-group>
-        <van-action-sheet
-          v-model:show="showEnginePicker"
-          :actions="enginePickerActions"
-          cancel-text="取消"
-          close-on-click-action
-          @select="onEngineSelect"
-        />
-      </div>
+      <MagnetList :key="`magnets-${video.id}`" :magnets="video.magnets || []" :code="video.code || ''" />
 
       <div v-if="video" class="preview-video-section">
         <van-cell-group title="预览视频">
@@ -494,7 +430,7 @@
             :title="!localThumbnailCapability.can_generate ? localThumbnailCapability.reason : ''"
             @click="generateLocalThumbnails"
           >
-            {{ localThumbnailImages.length > 0 ? '重新生成缩略图' : '生成缩略图' }}
+            {{ localThumbnailImages.length > 0 ? '更新预览图' : '获取预览图' }}
           </van-button>
         </div>
         <van-cell-group>
@@ -519,7 +455,7 @@
             </div>
           </div>
           <div v-else class="thumbnail-empty">
-            暂无本地缩略图
+            暂无预览图
           </div>
         </van-cell-group>
       </div>
@@ -567,18 +503,18 @@
         </van-nav-bar>
 
         <div class="thumbnail-picker-hint">
-          从已生成的本地缩略图里选择一张，作为这个视频的封面。
+          选择 JavDB 封面，或从预览图里选一张作为封面。
         </div>
 
-        <div v-if="localThumbnailImages.length > 0" class="thumbnail-picker-grid">
+        <div v-if="coverOptions.length > 0" class="thumbnail-picker-grid">
           <button
-            v-for="(img, index) in localThumbnailImages"
-            :key="img || index"
+            v-for="{ img, index } in coverOptions"
+            :key="index"
             type="button"
             class="thumbnail-picker-card"
             :class="{
               'is-selected': selectedThumbnailCoverIndex === index,
-              'is-current': currentLocalCoverIndex === index
+              'is-current': currentCoverOption === index
             }"
             @click="selectedThumbnailCoverIndex = index"
           >
@@ -587,17 +523,20 @@
               alt=""
               class="thumbnail-picker-image"
             />
-            <span v-if="currentLocalCoverIndex === index" class="thumbnail-picker-badge">
-              当前封面
+            <span v-if="currentCoverOption === index" class="thumbnail-picker-badge">
+              {{ index === SITE_COVER_INDEX ? 'JavDB 封面 · 当前' : '当前封面' }}
             </span>
             <span v-else-if="selectedThumbnailCoverIndex === index" class="thumbnail-picker-badge is-pending">
-              待设为封面
+              {{ index === SITE_COVER_INDEX ? 'JavDB 封面 · 待设' : '待设为封面' }}
+            </span>
+            <span v-else-if="index === SITE_COVER_INDEX" class="thumbnail-picker-badge">
+              JavDB 封面
             </span>
           </button>
         </div>
 
         <div v-else class="thumbnail-picker-empty">
-          还没有可用的本地缩略图，请先在右上角菜单里生成。
+          还没有预览图，请先点「获取预览图」。
         </div>
       </div>
     </van-popup>
@@ -662,7 +601,7 @@
       :style="{ height: '60%' }"
     >
       <div class="list-popup">
-        <van-nav-bar title="选择清单">
+        <van-nav-bar title="加入清单">
           <template #right>
             <van-button type="primary" size="small" @click="addToLists">保存</van-button>
           </template>
@@ -715,19 +654,18 @@
 </template>
 
 <script setup>
+import { useVideoDetail } from '@/composables/useVideoDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import VideoStats from '@/components/video/VideoStats.vue'
-import { compositeScoreHint, getCompositeScore, mergeActivityScore } from '@/components/video/videoStats'
+import { compositeScoreHint } from '@/components/video/videoStats'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed,   watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview, showLoadingToast, closeToast } from 'vant'
+import { showToast, showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from 'vant'
 import { useVideoStore, useListStore, useActorStore, useTagStore } from '@/stores'
 import { videoApi } from '@/api/video'
-import { downloadApi } from '@/api/download'
-import { historyApi } from '@/api/history'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
 import CoverCropEditor from '@/components/common/CoverCropEditor.vue'
@@ -735,13 +673,12 @@ import { cardCoverAspect } from '@/utils/coverCrop'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
 import { useSegmentedList } from '@/composables/useSegmentedList'
 import { useDevice } from '@/composables/useDevice'
-import { copyTextToClipboard } from '@/runtime/browser'
-import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from '@/utils'
+import MagnetList from '@/components/video/MagnetList.vue'
+import {   getCoverUrl } from '@/utils'
 import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 import { isLocalPreviewAssetPath } from '@/utils/videoStream'
 import { desktopCaps, openLocalItem, chooseExternalPlayer, resetExternalPlayer } from '@/runtime/desktopShell'
-import { DESKTOP_MAGNET_ENGINE, handOffMagnetToDesktop, withDesktopMagnetEngine } from '@/composables/useMagnetDownload'
 
 const route = useRoute()
 const router = useRouter()
@@ -756,15 +693,12 @@ const loading = ref(true)
 const showActions = ref(false)
 const showThumbnailPicker = ref(false)
 const showEditPopup = ref(false)
-const showListPopup = ref(false)
-const allTags = ref([])
-const selectedListIds = ref([])
-const selectedThumbnailCoverIndex = ref(-1)
+// 选封面时 -1 表示站点（JavDB）封面，-2 表示没有选
+const SITE_COVER_INDEX = -1
+const NO_COVER_INDEX = -2
+const selectedThumbnailCoverIndex = ref(NO_COVER_INDEX)
 const scoreValue = ref(0)
-const subscribingActors = ref([])
-const showMagnets = ref(false)
 const showPreviewImages = ref(true)
-const showAddTag = ref(false)
 const showTagRemove = ref(false)
 
 const editForm = ref({
@@ -778,7 +712,6 @@ const editForm = ref({
   versionBadges: { auto: true, badges: [] }
 })
 
-const assetRefreshTimer = ref(null)
 const assetRefreshAttempts = ref(0)
 const refreshingPreviewVideo = ref(false)
 const refreshingLocalMetadata = ref(false)
@@ -821,7 +754,6 @@ const {
   showPlayer,
   showQualityPicker,
   videoPlayer,
-  currentStreams,
   currentQuality,
   activePrimarySourceKey,
   activeProviderKey,
@@ -852,35 +784,6 @@ const {
   logContext: () => ({ videoId: videoId.value })
 })
 
-// 分P / 选集太多时按 40 个一段分页，默认停在正在播放的那一段
-const {
-  segments: episodeSegments,
-  activeSegment: episodeSegment,
-  pagedItems: pagedEpisodeList
-} = useSegmentedList(detailEpisodeList, {
-  pageSize: 40,
-  activeIndex: () => detailEpisodeList.value.findIndex(episode => episode.index === currentEpisodeIndex.value)
-})
-
-// 播放器：断点续播的键（视频 + 集数）与上一集 / 下一集
-const playerStorageKey = computed(() => `video:${videoId.value}:${currentEpisodeIndex.value || 1}`)
-
-function adjacentEpisode(step) {
-  const list = detailEpisodeList.value
-  if (list.length < 2) return null
-  const index = list.findIndex(episode => episode.index === currentEpisodeIndex.value)
-  if (index < 0) return null
-  return list[index + step] || null
-}
-
-// 播放器「选集」面板
-const playerEpisodes = computed(() => detailEpisodeList.value.map((ep) => ({ index: ep.index, name: ep.name || '', label: isLocalPartsList.value ? `P${ep.index}` : `第${ep.index}集` })))
-
-function playAdjacentEpisode(step) {
-  const episode = adjacentEpisode(step)
-  if (episode) playEpisode(episode)
-}
-
 const {
   previewVideoPlayer,
   activePreviewAssetKey,
@@ -892,10 +795,69 @@ const {
   mountPreviewVideoSource
 } = usePreviewVideo({ media: video, loading })
 
+// 与另一个视频详情页共用的部分
+const {
+  showListPopup,
+  selectedListIds,
+  subscribingActors,
+  showAddTag,
+  allTags,
+  episodeSegments,
+  episodeSegment,
+  pagedEpisodeList,
+  playerStorageKey,
+  playerEpisodes,
+  adjacentEpisode,
+  playAdjacentEpisode,
+  handleCoverPlayClick,
+  customLists,
+  isFavoritedVideo,
+  preferredCoverPath,
+  preferredThumbnailImages,
+  clearAssetRefreshTimer,
+  setAssetRefreshTimer,
+  compositeScore,
+  recordReadingHistory,
+  recordWatchSeconds,
+  isActorSubscribed,
+  subscribeActor,
+  toggleFavorite,
+  toggleListItem,
+  openListManager,
+  addToLists,
+  updateScore,
+  goToActor,
+  goToMaker,
+  goToSeries,
+  filterByTag,
+  previewImages,
+  handleMoveToTrash,
+  handleDeletePermanently,
+  openAddTagPopup,
+  goBack
+} = useVideoDetail({
+  media: video,
+  mediaId: videoId,
+  store: videoStore,
+  source: 'local',
+  listSource: () => video.value?.source || 'local',
+  isRecordable: () => !isThirdParty.value,
+  storagePrefix: 'video',
+  episodeLabel: (ep) => (isLocalPartsList.value ? `P${ep.index}` : `第${ep.index}集`),
+  canPlay: () => canPlayPrimary.value,
+  unavailableHint: () => unavailablePlayHint.value,
+  loadPlayUrls,
+  playEpisode,
+  detailEpisodeList,
+  currentEpisodeIndex,
+  reload: () => loadVideo(),
+  fetchAllTags: () => fetchAllTags()
+})
+
 const actions = computed(() => {
   if (video.value?.is_deleted) {
     return [
-      { name: '永久删除', value: 'delete', color: '#ee0a24' }
+      { name: '永久删除', value: 'delete', color: 'var(--danger-500)' }
     ]
   }
 
@@ -909,48 +871,17 @@ const actions = computed(() => {
     menuActions.push({ name: '调整封面显示区域', value: 'cover_crop' })
   }
   menuActions.push(
-    { name: '移入回收站', value: 'trash', color: '#ee0a24' }
+    { name: '移入回收站', value: 'trash', color: 'var(--danger-500)' }
   )
   return menuActions
 })
 
-const isFavoritedVideo = computed(() => {
-  return listStore.isFavoritedVideo(video.value)
-})
-
-const customLists = computed(() => listStore.lists || [])
-
-const preferredCoverPath = computed(() => {
-  const localPath = String(video.value?.cover_path_local || '').trim()
-  const remotePath = String(video.value?.cover_path || '').trim()
-  return localPath || remotePath
-})
 const preferredCoverUrl = computed(() => getCoverUrl({
   cover_path_local: String(video.value?.cover_path_local || '').trim(),
   cover_path: String(video.value?.cover_path || '').trim() || preferredCoverPath.value,
   cover_url: String(video.value?.cover_url || '').trim(),
   local_cover_asset_version: String(video.value?.local_cover_asset_version || '').trim()
 }))
-const preferredThumbnailImages = computed(() => {
-  const local = Array.isArray(video.value?.thumbnail_images_local) ? video.value.thumbnail_images_local : []
-  const remote = Array.isArray(video.value?.thumbnail_images) ? video.value.thumbnail_images : []
-  if (!local.length) {
-    return remote
-  }
-
-  const maxLen = Math.max(local.length, remote.length)
-  const merged = []
-  for (let index = 0; index < maxLen; index += 1) {
-    const localUrl = String(local[index] || '').trim()
-    const remoteUrl = String(remote[index] || '').trim()
-    if (localUrl) {
-      merged.push(localUrl)
-    } else if (remoteUrl) {
-      merged.push(remoteUrl)
-    }
-  }
-  return merged
-})
 const previewRefreshSource = computed(() => (video.value?.source === 'preview' ? 'preview' : 'local'))
 const hasLocalPlayableSource = computed(() => {
   return Boolean(
@@ -966,19 +897,6 @@ const unavailablePlayHint = computed(() => (
     ? '可用下方磁力下载，再通过本地导入把文件导进来，会自动挂到这条记录上'
     : '把视频文件通过本地导入导进来（文件名带番号），会自动挂到这条记录上'
 ))
-
-function handleCoverPlayClick() {
-  if (canPlayPrimary.value) {
-    loadPlayUrls()
-    return
-  }
-  const magnets = document.querySelector('.magnets-section')
-  if (magnets) {
-    magnets.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  } else {
-    showToast(unavailablePlayHint.value)
-  }
-}
 
 const videoStoragePath = computed(() => {
   const path = String(video.value?.storage_path || video.value?.local_source_path || '').trim()
@@ -1012,11 +930,21 @@ const currentLocalCoverIndex = computed(() => {
   }
   return rawIndex
 })
+const siteCoverPath = computed(() => String(video.value?.cover_path || '').trim())
+const coverOptions = computed(() => [
+  ...(siteCoverPath.value ? [{ img: siteCoverPath.value, index: SITE_COVER_INDEX }] : []),
+  ...localThumbnailImages.value.map((img, index) => ({ img, index }))
+])
+const currentCoverOption = computed(() => {
+  if (!String(video.value?.cover_path_local || '').trim()) {
+    return siteCoverPath.value ? SITE_COVER_INDEX : NO_COVER_INDEX
+  }
+  return currentLocalCoverIndex.value >= 0 ? currentLocalCoverIndex.value : NO_COVER_INDEX
+})
 const canSubmitThumbnailCover = computed(() => {
   return (
-    selectedThumbnailCoverIndex.value >= 0 &&
-    selectedThumbnailCoverIndex.value < localThumbnailImages.value.length &&
-    selectedThumbnailCoverIndex.value !== currentLocalCoverIndex.value
+    coverOptions.value.some((option) => option.index === selectedThumbnailCoverIndex.value) &&
+    selectedThumbnailCoverIndex.value !== currentCoverOption.value
   )
 })
 const thumbnailPickerPopupStyle = computed(() => ({
@@ -1025,12 +953,17 @@ const thumbnailPickerPopupStyle = computed(() => ({
 
 function syncThumbnailSelectionState(detail = video.value) {
   const thumbnails = Array.isArray(detail?.thumbnail_images_local) ? detail.thumbnail_images_local : []
+  const hasLocalCover = Boolean(String(detail?.cover_path_local || '').trim())
   const rawIndex = Number(detail?.local_cover_thumbnail_index)
-  if (Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < thumbnails.length) {
+  if (hasLocalCover && Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < thumbnails.length) {
     selectedThumbnailCoverIndex.value = rawIndex
     return
   }
-  selectedThumbnailCoverIndex.value = thumbnails.length > 0 ? 0 : -1
+  if (String(detail?.cover_path || '').trim()) {
+    selectedThumbnailCoverIndex.value = SITE_COVER_INDEX
+    return
+  }
+  selectedThumbnailCoverIndex.value = thumbnails.length > 0 ? 0 : NO_COVER_INDEX
 }
 
 function openThumbnailPicker() {
@@ -1044,13 +977,6 @@ function isCurrentLocalCoverThumbnail(index) {
     index < localThumbnailImages.value.length &&
     currentLocalCoverIndex.value === index
   )
-}
-
-function clearAssetRefreshTimer() {
-  if (assetRefreshTimer.value) {
-    clearTimeout(assetRefreshTimer.value)
-    assetRefreshTimer.value = null
-  }
 }
 
 function hasPendingLocalAssets(detail) {
@@ -1088,7 +1014,7 @@ function scheduleLocalAssetRefresh() {
   }
 
   assetRefreshAttempts.value += 1
-  assetRefreshTimer.value = setTimeout(async () => {
+  setAssetRefreshTimer(async () => {
     try {
       const detail = await videoStore.fetchDetailSnapshot(videoId.value)
       if (detail) {
@@ -1116,7 +1042,7 @@ async function refreshPreviewVideo() {
 
   refreshingPreviewVideo.value = true
   showLoadingToast({
-    message: '正在更新预览视频...',
+    message: '正在更新预览视频…',
     forbidClick: true
   })
 
@@ -1130,7 +1056,6 @@ async function refreshPreviewVideo() {
     }
 
     video.value = response.data
-    showMagnets.value = false
     syncPrimarySourceSelection(response.data)
     syncPreviewAssetSelection(response.data)
     syncThumbnailSelectionState(response.data)
@@ -1156,7 +1081,7 @@ async function refreshLocalMetadata() {
 
   refreshingLocalMetadata.value = true
   showLoadingToast({
-    message: '正在更新详情信息...',
+    message: '正在更新详情信息…',
     forbidClick: true
   })
 
@@ -1195,13 +1120,13 @@ async function generateLocalThumbnails() {
     return
   }
   if (!localThumbnailCapability.value.can_generate) {
-    showFailToast(localThumbnailCapability.value.reason || '当前环境暂不可生成缩略图')
+    showFailToast(localThumbnailCapability.value.reason || '当前环境暂不可获取预览图')
     return
   }
 
   generatingLocalThumbnails.value = true
   showLoadingToast({
-    message: '正在生成 20 张缩略图...',
+    message: '正在获取预览图，JavDB 没有时从视频截图…',
     forbidClick: true,
     duration: 0
   })
@@ -1211,7 +1136,7 @@ async function generateLocalThumbnails() {
     closeToast()
 
     if (response?.code !== 200 || !response?.data) {
-      showFailToast(response?.msg || '生成缩略图失败')
+      showFailToast(response?.msg || '获取预览图失败')
       return
     }
 
@@ -1219,13 +1144,12 @@ async function generateLocalThumbnails() {
     syncPrimarySourceSelection(response.data)
     syncPreviewAssetSelection(response.data)
     syncThumbnailSelectionState(response.data)
-    showMagnets.value = false
     showThumbnailPicker.value = true
-    showSuccessToast(response?.msg || '缩略图生成成功')
+    showSuccessToast(response?.msg || '预览图已更新')
   } catch (error) {
     closeToast()
     console.error('生成本地缩略图失败:', error)
-    showFailToast(error?.message || '生成缩略图失败')
+    showFailToast(error?.message || '获取预览图失败')
   } finally {
     generatingLocalThumbnails.value = false
   }
@@ -1238,7 +1162,7 @@ async function saveThumbnailCoverSelection() {
 
   savingThumbnailCover.value = true
   showLoadingToast({
-    message: '正在更新封面...',
+    message: '正在更新封面…',
     forbidClick: true
   })
 
@@ -1328,7 +1252,8 @@ async function removePart(episode) {
 async function loadVideo() {
   clearAssetRefreshTimer()
   assetRefreshAttempts.value = 0
-  loading.value = true
+  // 加标签、改资料之后的重新加载不收起页面，否则正在播放的视频会被关掉
+  loading.value = String(video.value?.id ?? '') !== String(videoId.value)
   const platform = route.query.platform
   const isThirdPartyDetail = Boolean(platform)
   try {
@@ -1374,7 +1299,6 @@ async function loadVideo() {
       const data = await videoStore.fetchDetail(videoId.value)
       video.value = data
       recordReadingHistory(data)
-      showMagnets.value = false
       if (data?.score) {
         scoreValue.value = data.score
       }
@@ -1410,349 +1334,6 @@ async function loadVideo() {
   }
 }
 
-function recordReadingHistory(detail) {
-  const contentId = detail?.id || videoId.value
-  if (!contentId || isThirdParty.value) return
-  historyApi.recordVisit({
-    contentType: 'video',
-    contentId,
-    source: 'local'
-  }).catch((error) => {
-    console.warn('写入视频阅读记录失败:', error)
-  })
-  recordOpenActivity(contentId)
-}
-
-// 首页综合评分用：每个视频每次进入详情页只记一次「点开」，播放器攒够的观看秒数随时上报
-let lastOpenedActivityId = ''
-
-const compositeScore = computed(() => (isThirdParty.value ? null : getCompositeScore(video.value)))
-
-function recordOpenActivity(contentId) {
-  if (!contentId || lastOpenedActivityId === contentId) return
-  lastOpenedActivityId = contentId
-  videoApi.recordActivity({ videoId: contentId, source: 'local', opened: true }).then((response) => {
-    if (video.value?.id === contentId) mergeActivityScore(video.value, response)
-  }).catch((error) => {
-    console.warn('记录点开次数失败:', error)
-  })
-}
-
-function recordWatchSeconds(seconds) {
-  const contentId = lastOpenedActivityId
-  if (!contentId || !(seconds > 0)) return
-  videoApi.recordActivity({ videoId: contentId, source: 'local', watchSeconds: seconds }).then((response) => {
-    if (video.value?.id === contentId) mergeActivityScore(video.value, response)
-  }).catch((error) => {
-    console.warn('记录观看时长失败:', error)
-  })
-}
-
-function isActorSubscribed(actorName) {
-  return actorStore.actors.some(actor => actor.name.toLowerCase() === actorName.toLowerCase())
-}
-
-function normalizeActorName(actorName) {
-  return String(actorName || '').trim().toLocaleLowerCase()
-}
-
-function getActorRefForName(actorName) {
-  const targetName = normalizeActorName(actorName)
-  const actorRefs = Array.isArray(video.value?.actor_refs) ? video.value.actor_refs : []
-  return actorRefs.find((ref) => {
-    const refName = normalizeActorName(ref?.actor_name || ref?.name)
-    return refName && refName === targetName
-  })
-}
-
-function buildActorSubscribeOptions(actorName) {
-  const actorRef = getActorRefForName(actorName)
-  return actorRef ? { actorRefs: [actorRef] } : {}
-}
-
-async function subscribeActor(actorName) {
-  if (subscribingActors.value.includes(actorName)) return
-  
-  subscribingActors.value.push(actorName)
-  try {
-    const result = await actorStore.subscribe(actorName, buildActorSubscribeOptions(actorName))
-    if (result.success) {
-      showSuccessToast(`订阅 ${actorName} 成功`)
-    } else {
-      showFailToast(result.message || '订阅失败')
-    }
-  } catch (error) {
-    console.error('订阅演员失败:', error)
-    showFailToast('订阅失败')
-  } finally {
-    const index = subscribingActors.value.indexOf(actorName)
-    if (index > -1) {
-      subscribingActors.value.splice(index, 1)
-    }
-  }
-}
-
-async function toggleFavorite() {
-  const result = await listStore.toggleFavoriteVideo(videoId.value, video.value.source || 'local')
-  if (result !== null) {
-    const FAVORITES_LIST_ID = 'list_favorites_video'
-    if (result) {
-      video.value.list_ids = video.value.list_ids || []
-      if (!video.value.list_ids.includes(FAVORITES_LIST_ID)) {
-        video.value.list_ids.push(FAVORITES_LIST_ID)
-      }
-    } else {
-      video.value.list_ids = (video.value.list_ids || []).filter(id => id !== FAVORITES_LIST_ID)
-    }
-  }
-}
-
-function toggleListItem(listId) {
-  const index = selectedListIds.value.indexOf(listId)
-  if (index > -1) {
-    selectedListIds.value.splice(index, 1)
-  } else {
-    selectedListIds.value.push(listId)
-  }
-}
-
-function openListManager() {
-  selectedListIds.value = [...(video.value?.list_ids || [])]
-  showListPopup.value = true
-}
-
-async function addToLists() {
-  if (selectedListIds.value.length === 0 && (!video.value.list_ids || video.value.list_ids.length === 0)) {
-    showFailToast('请选择清单')
-    return
-  }
-  
-  try {
-    const { addCount, removeCount, unchanged } = await applyListMembershipChanges({
-      listStore,
-      contentType: 'video',
-      selectedListIds: selectedListIds.value,
-      currentListIds: video.value.list_ids || [],
-      itemId: videoId.value,
-      source: video.value.source || 'local'
-    })
-
-    if (addCount > 0 || removeCount > 0) {
-      showListPopup.value = false
-      selectedListIds.value = []
-      await loadVideo()
-      await listStore.fetchLists('video')
-
-      showSuccessToast(buildListChangeMessage(addCount, removeCount))
-    } else if (unchanged) {
-      showSuccessToast('清单无变化')
-    }
-  } catch (error) {
-    console.error('addToLists error:', error)
-    showFailToast('操作失败')
-  }
-}
-
-async function updateScore(value) {
-  const success = await videoStore.updateScore(videoId.value, value)
-  if (success) {
-    showSuccessToast('评分已更新')
-  } else {
-    showFailToast('评分失败')
-  }
-}
-
-function goToActor(actorName) {
-  if (video.value.source === 'preview') {
-    router.push({ name: 'Preview', query: { author: actorName } })
-  } else {
-    router.push({ name: 'Library', query: { author: actorName } })
-  }
-}
-
-function goToMaker(makerName) {
-  const maker = String(makerName || '').trim()
-  if (!maker) return
-  router.push({ name: video.value.source === 'preview' ? 'Preview' : 'Library', query: { maker } })
-}
-
-function goToSeries(seriesName) {
-  const series = String(seriesName || '').trim()
-  if (!series) return
-  router.push({ name: video.value.source === 'preview' ? 'Preview' : 'Library', query: { series } })
-}
-
-function filterByTag(tagId) {
-  if (video.value.source === 'preview') {
-    router.push({ name: 'Preview', query: { tagId: tagId } })
-  } else {
-    router.push({ name: 'Library', query: { tagId: tagId } })
-  }
-}
-
-function getMagnetText(magnet) {
-  if (typeof magnet === 'string') {
-    return magnet
-  }
-  if (!magnet || typeof magnet !== 'object') {
-    return ''
-  }
-  return magnet.magnet || magnet.url || magnet.link || ''
-}
-
-function getMagnetSizeText(magnet) {
-  if (magnet && typeof magnet === 'object') {
-    return magnet.size_text || magnet.size || '未知大小'
-  }
-  return '未知大小'
-}
-
-function getMagnetPreview(magnet) {
-  const text = getMagnetText(magnet)
-  if (!text) {
-    return '磁力链接为空'
-  }
-  return text.length > 50 ? `${text.slice(0, 50)}...` : text
-}
-
-async function copyMagnet(magnet) {
-  const text = getMagnetText(magnet)
-  if (!text) {
-    showFailToast('磁力链接为空')
-    return
-  }
-
-  try {
-    await copyTextToClipboard(text)
-    showSuccessToast('已复制磁力链接')
-  } catch (error) {
-    console.error('复制磁力链接失败:', error)
-    showFailToast('复制失败，请手动复制')
-  }
-}
-
-const magnetSendingIndex = ref(-1)
-const downloadEngines = ref([])
-const availableEngines = ref([])
-const showEnginePicker = ref(false)
-const pendingMagnet = ref(null)
-
-const enginePickerActions = computed(() =>
-  availableEngines.value.map(engine => ({ name: engine.name, plugin_id: engine.plugin_id }))
-)
-
-function goToDownloadTasks() {
-  router.push({ name: 'DownloadTasks' })
-}
-
-async function ensureDownloadEngines() {
-  if (downloadEngines.value.length > 0) {
-    availableEngines.value = withDesktopMagnetEngine(downloadEngines.value.filter(
-      engine => engine.status?.configured !== false
-    ))
-    return downloadEngines.value
-  }
-  try {
-    const res = await downloadApi.listEngines()
-    const engines = res?.data?.engines || []
-    downloadEngines.value = engines
-    availableEngines.value = withDesktopMagnetEngine(engines.filter(
-      engine => engine.status?.configured !== false
-    ))
-    return engines
-  } catch (error) {
-    console.error('获取下载引擎失败:', error)
-    return []
-  }
-}
-
-async function sendMagnetToDownloader(magnet, index) {
-  const text = getMagnetText(magnet)
-  if (!text) {
-    showFailToast('磁力链接为空')
-    return
-  }
-
-  await ensureDownloadEngines()
-  if (availableEngines.value.length === 0) {
-    showFailToast('未配置可用的下载引擎，请到系统设置启用下载引擎')
-    return
-  }
-
-  // 多个可用引擎时弹出选择，单个引擎直接投递
-  if (availableEngines.value.length === 1) {
-    await dispatchMagnet(text, availableEngines.value[0], index)
-    return
-  }
-  pendingMagnet.value = { text, index }
-  showEnginePicker.value = true
-}
-
-async function onEngineSelect(action) {
-  const engine = availableEngines.value.find(
-    item => item.plugin_id === action.plugin_id
-  )
-  const pending = pendingMagnet.value
-  pendingMagnet.value = null
-  if (!engine || !pending) {
-    return
-  }
-  await dispatchMagnet(pending.text, engine, pending.index)
-}
-
-async function dispatchMagnet(text, engine, index) {
-  if (engine?.plugin_id === DESKTOP_MAGNET_ENGINE.plugin_id) {
-    await handOffMagnetToDesktop(text)
-    return
-  }
-  magnetSendingIndex.value = index
-  try {
-    // 有番号时自动下载到 下载根目录\<番号> 子文件夹，无需下载完再归集。
-    // 但引擎可能不支持指定落盘目录（例如链式交接给外部客户端，位置由对方决定）：
-    // 这种情况不要发子文件夹，否则等于下了一个对方无法执行的指令。
-    const code = (video.value?.code || '').trim()
-    const supportsTargetDir = engine?.features?.target_dir !== false
-    const res = await downloadApi.addMagnet({
-      magnet: text,
-      engine: engine.plugin_id,
-      dir_subfolder: supportsTargetDir ? (code || undefined) : undefined
-    })
-    const payload = res?.data || {}
-    if (payload.added) {
-      if (payload.handoff) {
-        // 交接型引擎没有 gid，确认与落盘都由对方管理：如实说明，不假装已排队
-        showToast(`已交给 ${engine.name}，请在它里面确认后开始下载`)
-      } else {
-        showSuccessToast(`已投递到 ${engine.name}（gid: ${payload.gid || '未知'}）`)
-      }
-      if (payload.warning) {
-        showToast(String(payload.warning))
-      }
-    } else {
-      showFailToast(res?.msg || '投递失败')
-    }
-  } catch (error) {
-    console.error('投递磁力链接失败:', error)
-    // 后端的 error_response 是「HTTP 200 + body.code」，请求层用 new Error(res.msg)
-    // 拒绝，所以消息在 error.message 上；response.data.msg 只在真正的 HTTP 错误时
-    // 存在。只读后者会把后端的具体原因吞掉，用户只能看到一句笼统兜底。
-    showFailToast(
-      error?.response?.data?.msg || error?.message || '投递失败，请检查下载引擎配置'
-    )
-  } finally {
-    magnetSendingIndex.value = -1
-  }
-}
-
-function previewImages(index) {
-  showImagePreview({
-    images: preferredThumbnailImages.value.map(img => getCoverUrl(img)),
-    startPosition: index,
-    closeable: true,
-    closeIcon: 'close'
-  })
-}
-
 async function saveEdit() {
   if (!video.value || !isLocalVideo.value) {
     showFailToast('仅本地库视频支持编辑')
@@ -1782,32 +1363,13 @@ async function saveEdit() {
     if (response.code === 200) {
       showEditPopup.value = false
       await loadVideo()
-      showSuccessToast('保存成功')
+      showSuccessToast('已保存')
     } else {
       showFailToast(response.msg || '保存失败')
     }
   } catch (error) {
     console.error('保存视频信息失败:', error)
     showFailToast('保存失败')
-  }
-}
-
-async function handleMoveToTrash() {
-  try {
-    await showConfirmDialog({
-      title: '确认操作',
-      message: '确定将此视频移入回收站吗？'
-    })
-    
-    const success = await videoStore.moveToTrash(videoId.value)
-    if (success) {
-      showSuccessToast('已移入回收站')
-      router.back()
-    } else {
-      showFailToast('操作失败')
-    }
-  } catch (e) {
-    // 取消操作
   }
 }
 
@@ -1850,30 +1412,8 @@ async function handleAction(action) {
   } else if (action.value === 'trash') {
     await handleMoveToTrash()
   } else if (action.value === 'delete') {
-    try {
-      await showConfirmDialog({
-        title: '永久删除',
-        message: '确定要永久删除此视频吗？此操作不可恢复！'
-      })
-      
-      const success = await videoStore.deletePermanently(videoId.value)
-      if (success) {
-        showSuccessToast('已永久删除')
-        router.back()
-      } else {
-        showFailToast('删除失败')
-      }
-    } catch (e) {
-      // 取消操作
-    }
+    await handleDeletePermanently()
   }
-}
-
-async function openAddTagPopup() {
-  if (allTags.value.length === 0) {
-    await fetchAllTags()
-  }
-  showAddTag.value = true
 }
 
 async function bindTagToCurrent(tagId, { created }) {
@@ -1888,10 +1428,6 @@ async function bindTagToCurrent(tagId, { created }) {
   }
   await loadVideo()
   if (created) await fetchAllTags()
-}
-
-function goBack() {
-  router.back()
 }
 
 async function handleRemoveTag(tag) {
@@ -1912,22 +1448,6 @@ async function handleRemoveTag(tag) {
   }
 }
 
-onMounted(() => {
-  loadVideo()
-})
-
-watch(showListPopup, async (val) => {
-  if (val) {
-    await listStore.fetchLists('video')
-    if (video.value) {
-      selectedListIds.value = [...(video.value.list_ids || [])]
-    }
-  }
-})
-
-onUnmounted(() => {
-  clearAssetRefreshTimer()
-})
 </script>
 
 <style scoped src="@/styles/video-detail.css"></style>

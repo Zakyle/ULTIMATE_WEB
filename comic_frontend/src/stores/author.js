@@ -100,7 +100,6 @@ export const useAuthorStore = defineStore('author', () => {
   
   return {
     actors,
-    allAuthors,
     loading,
     error,
     subscribedCount,

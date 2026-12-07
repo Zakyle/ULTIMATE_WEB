@@ -73,11 +73,3 @@ export function clearStorage(area = StorageArea.LOCAL) {
   backend.clear()
 }
 
-export function getStorageKeys(area = StorageArea.LOCAL) {
-  const backend = getStorageBackend(area)
-  return backend.keys()
-}
-
-export function hasRawItem(key, area = StorageArea.LOCAL) {
-  return getRawItem(key, area) !== null
-}

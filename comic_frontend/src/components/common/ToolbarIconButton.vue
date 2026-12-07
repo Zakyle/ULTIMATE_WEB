@@ -60,10 +60,10 @@ defineEmits(['click'])
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--brand-600);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 15px;
   text-align: center;
@@ -79,7 +79,7 @@ defineEmits(['click'])
   width: max-content;
   max-width: 220px;
   padding: 6px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: rgba(20, 22, 28, 0.92);
   color: #fff;
   font-size: 12px;

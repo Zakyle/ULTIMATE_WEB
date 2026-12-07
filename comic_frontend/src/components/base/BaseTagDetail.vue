@@ -114,7 +114,8 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
+import { onPageReturn, useOwnRoute } from '@/composables/useKeptPage'
 import { showSuccessToast, showFailToast } from 'vant'
 import MediaGrid from '@/components/common/MediaGrid.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
@@ -145,7 +146,7 @@ const props = defineProps({
   }
 })
 
-const route = useRoute()
+const route = useOwnRoute()
 const router = useRouter()
 
 const isLoading = ref(true)
@@ -224,7 +225,7 @@ async function fetchTagDetail() {
     return
   }
 
-  isLoading.value = true
+  isLoading.value = !tagInfo.value?.id
   try {
     const response = isVideo.value
       ? await props.tagApi.getVideos(tagId)
@@ -284,7 +285,7 @@ async function saveEdit() {
     if (response.success) {
       tagInfo.value.name = editTagName.value.trim()
       showEditPopup.value = false
-      showSuccessToast('修改成功')
+      showSuccessToast('已保存')
     } else {
       showFailToast(response.message || '修改失败')
     }
@@ -293,6 +294,8 @@ async function saveEdit() {
     showFailToast('修改失败')
   }
 }
+
+onPageReturn(fetchTagDetail)
 
 onMounted(() => {
   restoreBrowseState()
@@ -327,7 +330,7 @@ watch(activeTab, () => {
   padding: 20px;
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   margin-bottom: 10px;
 }
 

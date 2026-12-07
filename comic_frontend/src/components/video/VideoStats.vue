@@ -48,13 +48,13 @@ const stats = computed(() => {
   min-width: 76px;
   padding: 8px 14px;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface-1) 72%, transparent);
 }
 
 .stat-value {
   color: var(--text-strong);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -63,7 +63,7 @@ const stats = computed(() => {
 
 .stat-label {
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 12px;
   white-space: nowrap;
 }
 

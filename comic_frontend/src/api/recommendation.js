@@ -351,14 +351,6 @@ export const recommendationApi = {
   },
   
   /**
-   * 获取缓存统计信息
-   * @returns {Promise}
-   */
-  getCacheStats: () => {
-    return request.get('/v1/recommendation/cache/stats')
-  },
-  
-  /**
    * 清空缓存
    * @returns {Promise}
    */
@@ -371,9 +363,4 @@ export const recommendationApi = {
    * @param {string} recommendationId - 漫画ID
    * @returns {Promise}
    */
-  removeFromCache: (recommendationId) => {
-    return request.delete('/v1/recommendation/cache/remove', {
-      params: { recommendation_id: recommendationId }
-    })
-  }
 }

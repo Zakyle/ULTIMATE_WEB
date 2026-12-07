@@ -122,7 +122,7 @@ test("library browse switches to video mode and opens video detail", async ({ pa
   await page.goto("/library");
   await page.locator(".mode-switch").first().click();
   const searchInput = page.locator('.toolbar-search input').first();
-  await expect(searchInput).toHaveAttribute("placeholder", "实时搜索视频...");
+  await expect(searchInput).toHaveAttribute("placeholder", "实时搜索视频…");
   await searchInput.clear();
 
   const card = page.locator(".media-card", { hasText: VIDEO_TITLE }).first();

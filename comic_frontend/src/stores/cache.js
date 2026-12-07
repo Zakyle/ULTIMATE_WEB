@@ -126,16 +126,6 @@ export const useCacheStore = defineStore('cache', () => {
 
   // ============ Getters ============
 
-  const cacheStats = computed(() => {
-    keyedVersion.value
-    return {
-      list: list.value.value ? 'cached' : 'empty',
-      detailCount: details.size(),
-      imagesCount: images.size(),
-      tags: tags.value.value ? 'cached' : 'empty'
-    }
-  })
-
   const keyedSnapshot = (cache) => computed(() => {
     keyedVersion.value
     return cache.snapshot()
@@ -189,34 +179,6 @@ export const useCacheStore = defineStore('cache', () => {
 
   // ============ 作者 ============
 
-  function getAuthorsCache() {
-    return authors.get()
-  }
-
-  function setAuthorsCache(data) {
-    authors.set(data)
-  }
-
-  function clearAuthorsCache() {
-    authors.clear()
-  }
-
-  function getAuthorWorksCache(authorId) {
-    return authorWorks.get(authorId)
-  }
-
-  function setAuthorWorksCache(authorId, data) {
-    authorWorks.set(authorId, data)
-  }
-
-  function clearAuthorWorksCache(authorId) {
-    authorWorks.remove(authorId)
-  }
-
-  function clearAllAuthorWorksCache() {
-    authorWorks.clear()
-  }
-
   // ============ 推荐漫画 ============
 
   function getRecommendationListCache() {
@@ -263,18 +225,6 @@ export const useCacheStore = defineStore('cache', () => {
     if (type === 'all' || type === 'video-tags') videoTags.clear()
   }
 
-  function clearExpiredCache() {
-    list.pruneExpired()
-    tags.pruneExpired()
-    videoTags.pruneExpired()
-    recommendationList.pruneExpired()
-    authors.pruneExpired()
-    details.pruneExpired()
-    images.pruneExpired()
-    recommendationDetails.pruneExpired()
-    authorWorks.pruneExpired()
-  }
-
   return {
     // State (只读)
     listCache: computed(() => list.value.value),
@@ -286,8 +236,6 @@ export const useCacheStore = defineStore('cache', () => {
     recommendationDetailCache: keyedSnapshot(recommendationDetails),
     authorsCache: computed(() => authors.value.value),
 
-    // Getters
-    cacheStats,
     isListCacheValid: list.isValid,
     isTagsCacheValid: tags.isValid,
     isVideoTagsCacheValid: videoTags.isValid,
@@ -305,19 +253,11 @@ export const useCacheStore = defineStore('cache', () => {
     setTagsCache,
     getVideoTagsCache,
     setVideoTagsCache,
-    getAuthorsCache,
-    setAuthorsCache,
-    clearAuthorsCache,
-    getAuthorWorksCache,
-    setAuthorWorksCache,
-    clearAuthorWorksCache,
-    clearAllAuthorWorksCache,
     getRecommendationListCache,
     setRecommendationListCache,
     getRecommendationDetailCache,
     setRecommendationDetailCache,
     clearRecommendationDetailCache,
-    clearCache,
-    clearExpiredCache
+    clearCache
   }
 })

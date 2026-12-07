@@ -16,11 +16,6 @@ export const semanticApi = {
     return request.get('/v1/semantic-search/search', { params })
   },
 
-  // ---------- 识图补全（VLM 生成 vibe / catalog / tags 草稿） ----------
-  getVisionStatus() {
-    return request.get('/v1/semantic-search/vision/status')
-  },
-
   getVisionProviders() {
     return request.get('/v1/semantic-search/vision/providers')
   },
@@ -53,10 +48,6 @@ export const semanticApi = {
 
   getDraft(comicId) {
     return request.get('/v1/semantic-search/vision/drafts', { params: { comic_id: comicId } })
-  },
-
-  listVisionFailures() {
-    return request.get('/v1/semantic-search/vision/failures')
   },
 
   clearVisionFailure(comicId) {

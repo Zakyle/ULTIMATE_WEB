@@ -1,10 +1,12 @@
 <template>
   <div class="pp" :class="`pp--${p.page}`" @pointerdown.stop @click.stop @dblclick.stop>
     <div v-if="title" class="pp-head">
-      <button v-if="p.fromMore" type="button" class="pp-back" aria-label="返回" @click="p.go('more')">
+      <button v-if="p.fromMore || p.page === 'subtitleStyle'" type="button" class="pp-back" aria-label="返回" @click="goBack">
         <PlayerIcon name="arrowLeft" />
       </button>
       <span>{{ title }}</span>
+      <!-- 竖屏时面板会盖住画面里的字幕，标题旁放一句示例 -->
+      <span v-if="p.page === 'subtitleStyle' && p.compact" class="pp-sub-sample" :class="`vp-subs--edge-${p.subPrefs.subEdge}`" :style="p.subStyle"><i class="vp-sub-line">字幕示例</i></span>
     </div>
 
     <!-- 根菜单（⋯） -->
@@ -154,11 +156,12 @@
         type="button"
         class="pp-row pp-row--option"
         :class="{ on: sub.id === p.activeSub }"
+        :disabled="sub.disabled"
         @click="p.selectSub(sub.id)"
       >
         <span class="pp-row-text">
           <span class="pp-row-label">{{ sub.label }}</span>
-          <small>{{ sub.detail }}</small>
+          <small>{{ sub.id === p.subLoading ? '正在读取字幕，大文件要等一会儿…' : sub.detail }}</small>
         </span>
         <PlayerIcon v-if="sub.id === p.activeSub" name="check" class="pp-check" />
       </button>
@@ -166,11 +169,13 @@
         <PlayerIcon name="file" class="pp-row-icon" />
         <span class="pp-row-label">打开本地字幕文件…</span>
       </button>
+      <button type="button" class="pp-row pp-row--link" @click="p.go('subtitleStyle', p.fromMore)">
+        <PlayerIcon name="settings" class="pp-row-icon" />
+        <span class="pp-row-label">字幕设置</span>
+        <span class="pp-row-value">{{ p.subPrefs.subScale }}%</span>
+        <PlayerIcon name="chevron" class="pp-chevron" />
+      </button>
       <template v-if="p.activeSub">
-        <div class="pp-section-label">字号</div>
-        <div class="pp-chips">
-          <button v-for="s in SUB_SIZES" :key="s.value" type="button" class="pp-chip" :class="{ on: s.value === p.subSize }" @click="p.setSubSize(s.value)">{{ s.label }}</button>
-        </div>
         <div class="pp-section-label">字幕时间 <b class="pp-inline-value">{{ p.subOffset > 0 ? '+' : '' }}{{ p.subOffset.toFixed(1) }} 秒</b></div>
         <div class="pp-chips">
           <button type="button" class="pp-chip" @click="p.setSubOffset(p.subOffset - 0.5)">提前 0.5 秒</button>
@@ -178,7 +183,54 @@
           <button v-if="p.subOffset" type="button" class="pp-chip" @click="p.setSubOffset(0)">归零</button>
         </div>
       </template>
-      <p v-if="!p.subSources.length" class="pp-note">把 .srt / .ass / .vtt 字幕放在视频同目录、文件名和视频一样（可以带 .chs 之类的后缀），这里会自动列出来。</p>
+      <p v-if="!p.subSources.length" class="pp-note">这个视频没有可选的字幕（印在画面上的字幕关不掉，也不会列在这里）。把 .srt / .ass / .vtt 字幕放在视频同目录、文件名和视频一样（可以带 .chs 之类的后缀），这里会自动列出来。</p>
+    </template>
+
+    <!-- 字幕设置 -->
+    <template v-else-if="p.page === 'subtitleStyle'">
+      <template v-for="item in SUBTITLE_ITEMS" :key="item.key">
+        <div v-if="item.type === 'switch'" class="pp-row">
+          <span class="pp-row-text">
+            <span class="pp-row-label">{{ item.label }}</span>
+            <small v-if="item.desc">{{ item.desc }}</small>
+          </span>
+          <button
+            type="button"
+            class="pp-switch"
+            :class="{ on: p.subPrefs[item.key] }"
+            role="switch"
+            :aria-label="item.label"
+            :aria-checked="p.subPrefs[item.key]"
+            @click="p.setSubPref(item.key, !p.subPrefs[item.key])"
+          ><i /></button>
+        </div>
+        <label v-else-if="item.type === 'range'" class="pp-slider">
+          <span class="pp-slider-head"><span>{{ item.label }}</span><b>{{ p.subPrefs[item.key] }}{{ item.unit }}</b></span>
+          <input
+            type="range"
+            :min="item.min"
+            :max="item.max"
+            :step="item.step"
+            :value="p.subPrefs[item.key]"
+            :style="{ '--fill': `${((p.subPrefs[item.key] - item.min) / (item.max - item.min)) * 100}%` }"
+            @input="p.setSubPref(item.key, Number($event.target.value))"
+          >
+        </label>
+        <template v-else>
+          <div class="pp-section-label">{{ item.label }}</div>
+          <div class="pp-chips">
+            <button
+              v-for="o in item.options"
+              :key="o.value"
+              type="button"
+              class="pp-chip"
+              :class="{ on: o.value === p.subPrefs[item.key] }"
+              @click="p.setSubPref(item.key, o.value)"
+            ><i v-if="item.color" class="pp-swatch" :style="{ background: o.value }" />{{ o.label }}</button>
+          </div>
+        </template>
+      </template>
+      <div class="pp-actions"><button type="button" class="pp-chip" @click="p.resetSubPrefs()">恢复默认</button></div>
     </template>
 
     <!-- 音轨 -->
@@ -263,6 +315,7 @@
 <script setup>
 import { computed, inject } from 'vue'
 import PlayerIcon from './PlayerIcon.vue'
+import { SUBTITLE_ITEMS } from './playerPrefs'
 
 const p = inject('vpPanel')
 
@@ -279,12 +332,6 @@ const ENHANCE_ITEMS = [
   { key: 'brightness', label: '亮度', min: 0.5, max: 1.5 },
   { key: 'contrast', label: '对比度', min: 0.5, max: 1.5 },
   { key: 'saturation', label: '饱和度', min: 0, max: 2 }
-]
-const SUB_SIZES = [
-  { value: 's', label: '小' },
-  { value: 'm', label: '中' },
-  { value: 'l', label: '大' },
-  { value: 'xl', label: '特大' }
 ]
 const SLEEP_OPTIONS = [
   { value: 'off', label: '不开启' },
@@ -306,11 +353,17 @@ const TITLES = {
   enhance: '画质增强',
   picture: '画面',
   subtitle: '字幕',
+  subtitleStyle: '字幕设置',
   audio: '音轨',
   sleep: '定时关闭',
   info: '视频信息',
   settings: '更多设置'
 }
+function goBack() {
+  if (p.page === 'subtitleStyle') p.go('subtitle', p.fromMore)
+  else p.go('more')
+}
+
 const title = computed(() => TITLES[p.page] || '')
 
 const rootItems = computed(() => [
@@ -379,7 +432,7 @@ const infoRows = computed(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: rgba(28, 28, 32, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
@@ -411,7 +464,7 @@ const infoRows = computed(() => {
   height: 28px;
   margin-left: -6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: none;
   color: #fff;
   cursor: pointer;
@@ -427,7 +480,7 @@ const infoRows = computed(() => {
   min-height: 46px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: none;
   color: rgba(255, 255, 255, 0.92);
   font: inherit;
@@ -448,14 +501,34 @@ const infoRows = computed(() => {
 
 .pp-row.on .pp-row-label { color: var(--vp-accent); font-weight: 650; }
 
+.pp-row:disabled { opacity: 0.5; cursor: default; }
+.pp-sub-sample { flex: 1; min-width: 0; overflow: hidden; text-align: center; background: linear-gradient(90deg, #4a6fa5, #d9d2c3); border-radius: var(--radius-sm); }
+.pp-sub-sample .vp-sub-line {
+  display: inline-block;
+  padding: 0 6px;
+  background: var(--sub-bg);
+  color: var(--sub-color);
+  font-family: var(--sub-font);
+  font-size: var(--sub-size);
+  font-style: normal;
+  font-weight: var(--sub-weight);
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.pp-sub-sample.vp-subs--edge-shadow .vp-sub-line { text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
+.pp-sub-sample.vp-subs--edge-thin .vp-sub-line { -webkit-text-stroke: 0.1em #000; paint-order: stroke fill; }
+.pp-sub-sample.vp-subs--edge-thick .vp-sub-line { -webkit-text-stroke: 0.2em #000; paint-order: stroke fill; }
+.pp--subtitleStyle .pp-head { position: sticky; top: -8px; z-index: 1; background: #1c1c22; }
+.pp-swatch { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 50%; vertical-align: -1px; }
+
 .pp-row-icon { width: 19px; height: 19px; flex: none; opacity: 0.85; }
 .pp-row-label { flex: 1; min-width: 0; }
 .pp-row-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.pp-row-text small { color: rgba(255, 255, 255, 0.5); font-size: 11.5px; letter-spacing: 0; line-height: 1.4; }
+.pp-row-text small { color: rgba(255, 255, 255, 0.5); font-size: 12px; letter-spacing: 0; line-height: 1.4; }
 .pp-row-value { color: rgba(255, 255, 255, 0.5); font-size: 13px; letter-spacing: 0; white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 .pp-chevron { width: 17px; height: 17px; flex: none; opacity: 0.85; }
 .pp-check { width: 18px; height: 18px; flex: none; color: var(--vp-accent); }
-.pp-tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.12); }
+.pp-tag { font-size: 11px; padding: 1px 6px; border-radius: var(--radius-xs); background: rgba(255, 255, 255, 0.12); }
 
 .pp-section-label {
   padding: 12px 10px 6px;
@@ -481,7 +554,7 @@ const infoRows = computed(() => {
   min-height: 34px;
   padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.9);
   font: inherit;
@@ -508,7 +581,7 @@ const infoRows = computed(() => {
   height: 23px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.22);
   cursor: pointer;
   transition: background 0.18s ease;
@@ -542,7 +615,7 @@ const infoRows = computed(() => {
   width: 100%;
   height: 4px;
   margin: 6px 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: linear-gradient(90deg, var(--vp-accent) var(--fill), rgba(255, 255, 255, 0.22) var(--fill));
   cursor: pointer;
 }
@@ -566,7 +639,7 @@ const infoRows = computed(() => {
   gap: 10px;
   padding: 10px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.05);
   color: rgba(255, 255, 255, 0.9);
   font: inherit;

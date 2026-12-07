@@ -215,7 +215,7 @@ async function submit() {
 .tag-option {
   appearance: none;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   color: var(--text-primary);
   padding: 10px 12px;

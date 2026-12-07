@@ -288,7 +288,7 @@ onBeforeUnmount(stopDrag)
   display: flex;
   justify-content: center;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-sunken);
   user-select: none;
   touch-action: none;
@@ -359,7 +359,7 @@ onBeforeUnmount(stopDrag)
   width: 100%;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
 

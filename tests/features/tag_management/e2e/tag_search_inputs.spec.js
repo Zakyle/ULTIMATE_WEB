@@ -103,7 +103,7 @@ test("advanced filter supports searching tags inside the tag selector", async ({
     .first();
   await filterButton.click();
 
-  const tagSearchInput = page.locator('.filter-panel .search-input[placeholder="搜索标签..."]').first();
+  const tagSearchInput = page.locator('.filter-panel .search-input[placeholder="搜索标签…"]').first();
   await expect(tagSearchInput).toBeVisible();
   await tagSearchInput.fill("Har");
 

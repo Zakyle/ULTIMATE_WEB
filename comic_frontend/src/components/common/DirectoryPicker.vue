@@ -1,7 +1,7 @@
 <template>
   <span
     class="directory-picker-trigger"
-    :title="desktopReady ? '选择文件夹…' : '浏览服务端目录...'"
+    :title="desktopReady ? '选择文件夹…' : '浏览服务端目录…'"
     @click="openBrowser"
   >
     <van-icon name="folder-o" class="picker-icon" />
@@ -32,7 +32,7 @@
           >
             上级
           </van-button>
-          <span class="current-path-text">{{ displayPath }}</span>
+          <span class="current-path-text">{{ currentPath || '全部磁盘' }}</span>
         </div>
       </div>
 
@@ -77,7 +77,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { listDirectory } from '@/api/comic'
 import { useDevice } from '@/composables/useDevice'
 import { desktopReady, pickDesktopFolder } from '@/runtime/desktopShell'
@@ -343,7 +343,7 @@ function confirmSelect() {
   gap: 4px;
   cursor: pointer;
   padding: 6px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-soft);
   background: var(--surface-1);
   transition: all var(--motion-fast) var(--ease-standard);
@@ -386,7 +386,7 @@ function confirmSelect() {
 }
 
 .directory-browser.desktop-browser {
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
@@ -397,7 +397,7 @@ function confirmSelect() {
 }
 
 .browser-title {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
   color: var(--text-strong);
   margin-bottom: 8px;

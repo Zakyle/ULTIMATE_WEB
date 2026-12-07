@@ -179,7 +179,7 @@
 
         <div v-if="!treeRows.length" class="empty-block">尚未导入可解析目录。</div>
         <div v-else-if="!hasImportableImages" class="empty-block">
-          未识别到可导入图片，请先查看右侧“导入警告”并检查压缩包支持能力。
+          未识别到可导入图片，请先查看右侧「导入警告」并检查压缩包支持能力。
         </div>
         <div v-else class="tree-list">
           <div
@@ -726,8 +726,8 @@ async function startPathParse() {
   if (pathImportMode.value === 'hardlink_move') {
     try {
       await showConfirmDialog({
-        title: '风险提示',
-        message: '托管导入会把源文件移入库目录，若中断可能造成数据损坏。是否继续？'
+        title: '托管导入',
+        message: '托管导入会把源文件移入库目录，若中断可能造成数据损坏。确定继续吗？'
       })
     } catch (_error) {
       return
@@ -1043,7 +1043,7 @@ watch(
   margin-top: 12px;
   padding: 14px;
   border: 1px solid var(--border-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -1069,7 +1069,7 @@ watch(
 
 .hero-steps span {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgb(var(--brand-rgb) / 0.15);
   color: var(--brand-700);
   font-size: 12px;
@@ -1102,7 +1102,7 @@ watch(
   display: inline-flex;
   width: 100%;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface-1);
   margin-bottom: 10px;
@@ -1138,7 +1138,7 @@ watch(
 .import-mode-switch {
   margin: 10px 0;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   padding: 10px 12px;
   display: flex;
@@ -1175,7 +1175,7 @@ watch(
   gap: 8px;
   margin: 8px 0;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px dashed var(--border-soft);
   background: var(--surface-1);
 }
@@ -1239,7 +1239,7 @@ watch(
   max-height: 620px;
   overflow: auto;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   padding: 8px 0;
 }
@@ -1256,7 +1256,7 @@ watch(
   display: inline-flex;
   width: 100%;
   border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface-1);
   margin-bottom: 10px;
@@ -1329,7 +1329,7 @@ watch(
 
 .selection-info {
   border: 1px dashed var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 10px;
   background: var(--surface-1);
   color: var(--text-secondary);
@@ -1347,7 +1347,7 @@ watch(
 .assignment-list,
 .warning-list {
   border: 1px dashed var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   padding: 10px;
 }
@@ -1390,7 +1390,7 @@ watch(
 
 .empty-block {
   border: 1px dashed var(--border-soft);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   color: var(--text-tertiary);
   padding: 14px;
@@ -1415,6 +1415,12 @@ watch(
   }
 }
 
+@media (min-width: 641px) {
+  .comic-local-import-page {
+    padding-inline: 12px;
+  }
+}
+
 @media (max-width: 640px) {
   .comic-local-import-page {
     padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
@@ -1422,7 +1428,7 @@ watch(
 
   .card-surface {
     margin-inline: 10px;
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
   }
 
   .section-title,
@@ -1432,7 +1438,6 @@ watch(
     flex-direction: column;
   }
 
-  .hero-steps span,
   .mode-btn,
   .mark-mode-btn {
     flex: 1 1 100%;

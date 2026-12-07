@@ -2,6 +2,7 @@
   <div class="organize-page desktop-page-shell">
     <van-nav-bar
       title="数据库整理"
+      left-text="返回"
       left-arrow
       @click-left="$router.back()"
     >

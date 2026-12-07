@@ -1,185 +1,5 @@
 <template>
-  <div class="comic-reader" :class="readerClass" :style="readerStyle" ref="readerRoot">
-    <van-nav-bar 
-      class="reader-nav"
-      v-show="showMenu"
-      title="" 
-      left-text="返回" 
-      left-arrow 
-      @click-left="$router.back()"
-      :style="{ background: 'transparent' }"
-    >
-      <template #right>
-        <span class="mode-switch" :title="isSinglePageBrowsing ? '当前单页浏览，点击切换为多页' : '当前多页浏览，点击切换为单页'" @click="toggleSinglePageBrowsing">
-          {{ isSinglePageBrowsing ? '单页' : '多页' }}
-        </span>
-      </template>
-    </van-nav-bar>
-    
-    <div v-if="loading" class="loading">
-      <van-loading type="spinner" color="#fff" />
-      <div v-if="downloadProgress" class="download-progress">
-        {{ downloadProgress }}
-      </div>
-    </div>
-    
-    <div v-else-if="error" class="error">
-      <van-empty description="加载失败" />
-      <van-button type="primary" @click="loadImages">重试</van-button>
-    </div>
-    
-    <div v-else class="reader-content" ref="readerContent" @click.self="toggleMenuVisibility">
-      <div v-if="downloadProgress" class="download-progress download-progress-inline">
-        {{ downloadProgress }}
-      </div>
-      <!-- 左右翻页模式 -->
-      <div 
-        v-if="pageMode === 'left_right'" 
-        class="left-right-mode" 
-        :class="{ 'single-page-mode': isSinglePageBrowsing }"
-        ref="leftRightContainer"
-        :style="getContainerStyle"
-        @scroll="handleScroll"
-        @wheel="handleWheel"
-        @touchstart="handleReaderTouchStart"
-        @touchmove="handleReaderTouchMove"
-        @touchend="handleReaderTouchEnd"
-        @touchcancel="handleReaderTouchEnd"
-        @click="handleImageClick"
-      >
-        <div class="page-track page-track-horizontal" :style="getContentStyle">
-          <div 
-            v-for="(pageNum, index) in displayedPageNumbers" 
-            :key="`lr-${pageNum}-${index}`"
-            class="page"
-            :data-display-index="index"
-          >
-            <img 
-              :src="getImageSrc(pageNum) || undefined" 
-              class="comic-image"
-              :class="{ 'is-placeholder': isPagePlaceholder(pageNum) }"
-              :style="getPagePlaceholderStyle(pageNum)"
-              decoding="async"
-              :loading="getImageLoading(pageNum)"
-              draggable="false"
-              @load="handlePageImageLoad(pageNum)"
-              @mousedown="startDrag($event, index)"
-            />
-          </div>
-        </div>
-      </div>
-      
-      <!-- 上下翻页模式 -->
-      <div 
-        v-else 
-        class="up-down-mode" 
-        :class="{ 'single-page-mode': isSinglePageBrowsing }"
-        ref="upDownContainer" 
-        :style="getContainerStyle"
-        @scroll="handleScroll"
-        @wheel="handleWheel"
-        @touchstart="handleReaderTouchStart"
-        @touchmove="handleReaderTouchMove"
-        @touchend="handleReaderTouchEnd"
-        @touchcancel="handleReaderTouchEnd"
-        @click="handleImageClick"
-      >
-        <div class="page-track page-track-vertical" :style="getContentStyle">
-          <div 
-            v-for="(pageNum, index) in displayedPageNumbers" 
-            :key="`ud-${pageNum}-${index}`" 
-            class="up-down-page"
-            :data-display-index="index"
-          >
-            <img 
-              :src="getImageSrc(pageNum) || undefined" 
-              class="comic-image"
-              :class="{ 'is-placeholder': isPagePlaceholder(pageNum) }"
-              :style="getPagePlaceholderStyle(pageNum)"
-              decoding="async"
-              :loading="getImageLoading(pageNum)"
-              draggable="false"
-              @load="handlePageImageLoad(pageNum)"
-              @mousedown="startDrag($event, index)"
-            />
-          </div>
-        </div>
-      </div>
-      
-      <!-- 缩放覆盖层 -->
-      <div 
-        v-if="supportsTouch && isZoomMode" 
-        class="zoom-overlay"
-        @wheel="handleZoomWheel"
-        @mousedown="startZoomDrag"
-        @touchstart="startZoomTouch"
-        @touchmove="handleZoomTouchMove"
-        @touchend="endZoomTouch"
-      >
-        <img 
-          :src="currentZoomImage" 
-          class="zoom-image"
-          :style="{ 
-            transform: `translate(${panX}px, ${panY}px) scale(${zoomLevel})`,
-            cursor: zoomLevel > 1 ? 'grab' : 'default'
-          }"
-          draggable="false"
-        />
-        <div class="zoom-close" @click="exitZoomMode">
-          <van-icon name="cross" size="24" />
-        </div>
-        <div class="zoom-info">
-          {{ Math.round(zoomLevel * 100) }}%
-        </div>
-      </div>
-      
-      <!-- 电脑端缩放提示 -->
-      <div v-if="!isMobile && zoomLevel > 1" class="desktop-zoom-info">
-        {{ Math.round(zoomLevel * 100) }}% | Ctrl+滚轮缩放 | 双击重置
-      </div>
-    </div>
-    
-    <!-- 底部控制栏 -->
-    <div v-if="showMenu" class="control-bar">
-      <div class="progress-section">
-        <span class="page-indicator">{{ Math.round(currentPage) }} / {{ totalPage }}</span>
-        <div class="progress-slider-container">
-          <input 
-            type="range" 
-            min="1" 
-            :max="totalPage" 
-            v-model="sliderPage"
-            @input="handleSliderChange"
-            class="progress-slider"
-          />
-        </div>
-        <div class="progress-bar">
-          <div class="progress-fill" :style="{ width: (currentPage / totalPage) * 100 + '%' }"></div>
-        </div>
-      </div>
-      <div class="actions">
-        <van-button size="small" @click="togglePageMode" class="mode-btn">
-          {{ pageMode === 'left_right' ? '左右' : '上下' }}
-        </van-button>
-        <van-button size="small" @click="prevPage">上一页</van-button>
-        <van-button size="small" @click="nextPage">下一页</van-button>
-        <van-button v-if="canFullscreen" size="small" @click="toggleFullscreen">全屏</van-button>
-        <van-button size="small" @click="openPanel('thumbs')">缩略图</van-button>
-        <van-button size="small" @click="toggleAuto">{{ autoPlaying ? '停止自动' : '自动' }}</van-button>
-        <van-button size="small" @click="openPanel('settings')">设置</van-button>
-      </div>
-    </div>
-
-    <ReaderExtras
-      v-model:panel="panel"
-      :menu-visible="showMenu"
-      :auto-playing="autoPlaying"
-      :page="Math.round(currentPage)"
-      :total="totalPage"
-      :images="images"
-      @jump="(page) => jumpToPage(page, false, { reason: 'thumbs' })"
-    />
-  </div>
+  <ReaderView :reader="reader" :status-text="downloadProgress" />
 </template>
 
 <script setup>
@@ -187,22 +7,24 @@ import { ref, computed, nextTick } from 'vue'
 import { useRecommendationStore } from '@/stores'
 import { recommendationApi } from '@/api/recommendation'
 import {
-  calculateLoadSequence,
   clampPage,
-  getAdaptiveMaxConcurrent,
-  isLikelyLanHost,
   nextAnimationFrame,
   normalizePageDims,
   withTimeout
 } from '@/composables/readerShared'
-import { getVisibilityState } from '@/runtime/browser'
-import { supportsFullscreen } from '@/runtime/browser'
-import ReaderExtras from '@/components/reader/ReaderExtras.vue'
-import { useReaderEngine } from '@/composables/useReaderEngine'
-
-const canFullscreen = supportsFullscreen()
+import { useReaderPage } from '@/composables/useReaderPage'
+import ReaderView from '@/components/reader/ReaderView.vue'
 
 // 阅读引擎（翻页 / 缩放 / 手势 / 预加载 / 进度恢复），与本地漫画阅读器共用
+const reader = useReaderPage({
+  saveProgress: async (page) => {
+    if (recommendationId.value) await recommendationStore.saveProgress(recommendationId.value, page)
+  },
+  pageUrl: (page) => images.value[page - 1] || '',
+  canLoadPage: (page) => cachedPageSet.value.size === 0 || cachedPageSet.value.has(page),
+  loadImages: (...args) => loadImages(...args),
+  onDispose: () => clearCacheStatusPolling()
+})
 const {
   route,
   images,
@@ -210,18 +32,6 @@ const {
   totalPage,
   loading,
   error,
-  showMenu,
-  pageMode,
-  readerStyle,
-  readerClass,
-  panel,
-  openPanel,
-  autoPlaying,
-  toggleAuto,
-  readerRoot,
-  leftRightContainer,
-  upDownContainer,
-  readerContent,
   sliderPage,
   loadedPages,
   loadingPages,
@@ -230,77 +40,29 @@ const {
   PAGE_DIMS_WAIT_MS,
   visiblePageTracker,
   renderedPages,
-  zoomLevel,
-  panX,
-  panY,
-  isZoomMode,
   touchTapLastTime,
   touchTapSuppressImageClickUntil,
-  isMobile,
-  supportsTouch,
-  isSinglePageBrowsing,
   lastCommittedPage,
   lastSavedPage,
   pendingRestorePage,
   isRestoreBootstrap,
   singlePageSwipeActive,
   singlePageSwipeStartAt,
-  currentZoomImage,
-  displayedPageNumbers,
-  getContainerStyle,
-  getContentStyle,
   resetZoomState,
   clearProgrammaticScrollAnimation,
   invalidateScrollObservation,
   nextRestoreSessionToken,
-  scheduleProgressSave,
-  writeDisplayedPage,
-  queueProcessNextTick,
   preloadImages,
-  getPagePlaceholderStyle,
-  isPagePlaceholder,
-  getImageLoading,
   clearRestoreRetry,
   clearRestoreBootstrap,
   startRestoreBootstrap,
   tryRestorePendingPage,
-  handlePageImageLoad,
   jumpToPage,
-  prevPage,
-  nextPage,
-  handleSliderChange,
-  handleScroll,
   clearMobileSingleTapTimer,
-  handleImageClick,
-  toggleMenuVisibility,
-  togglePageMode,
-  toggleSinglePageBrowsing,
-  exitZoomMode,
-  handleWheel,
-  handleReaderTouchStart,
-  handleReaderTouchMove,
-  handleReaderTouchEnd,
-  startDrag,
-  startZoomDrag,
-  toggleFullscreen,
-  startZoomTouch,
-  handleZoomTouchMove,
-  endZoomTouch,
-  handleZoomWheel,
   resetRestoreRetryCount,
   resetScrollDirectionTracking,
-  getRestoreSessionToken,
-  cancelProgressSaveTimer
-} = useReaderEngine({
-  flushProgressSave: (...args) => flushProgressSave(...args),
-  commitReadingPage: (...args) => commitReadingPage(...args),
-  processLoadQueue: (...args) => processLoadQueue(...args),
-  rebuildLoadQueue: (...args) => rebuildLoadQueue(...args),
-  loadImages: (...args) => loadImages(...args),
-  flushProgressBeforeLeave: (...args) => flushProgressBeforeLeave(...args),
-  handleVisibilityChange: (...args) => handleVisibilityChange(...args),
-  onDispose: () => clearCacheStatusPolling()
-})
+  getRestoreSessionToken
+} = reader
 
 const recommendationStore = useRecommendationStore()
 
@@ -360,9 +122,9 @@ const updateDownloadProgressText = (cachedCount, totalCount, running = false) =>
   const safeCached = Math.max(0, Number(cachedCount) || 0)
   const safeTotal = Math.max(safeCached, Number(totalCount) || 0)
   if (safeTotal > 0) {
-    downloadProgress.value = `正在下载漫画到缓存... 已缓存 ${safeCached}/${safeTotal} 页`
+    downloadProgress.value = `正在下载漫画到缓存… 已缓存 ${safeCached}/${safeTotal} 页`
   } else {
-    downloadProgress.value = '正在下载漫画到缓存...'
+    downloadProgress.value = '正在下载漫画到缓存…'
   }
 }
 
@@ -511,116 +273,6 @@ const startCacheDownloadToCompletion = () => {
     })
 
   return downloadPromise
-}
-
-const flushProgressSave = async (page) => {
-  if (!recommendationId.value || totalPage.value <= 0) return
-  const safePage = clampPage(page, totalPage.value)
-  if (safePage === lastSavedPage.value) return
-
-  try {
-    await recommendationStore.saveProgress(recommendationId.value, safePage)
-    lastSavedPage.value = safePage
-  } catch (err) {
-    console.error('保存进度失败:', err)
-  }
-}
-
-const commitReadingPage = (page, immediateProgress = false) => {
-  const safePage = writeDisplayedPage(page)
-
-  if (safePage !== lastCommittedPage.value) {
-    lastCommittedPage.value = safePage
-    preloadImages(safePage)
-  }
-
-  scheduleProgressSave(safePage, immediateProgress)
-  return safePage
-}
-
-const rebuildLoadQueue = (centerPage) => {
-  if (totalPage.value <= 0) {
-    loadQueue.value = []
-    return
-  }
-
-  const focusPage =
-    pendingRestorePage.value != null
-      ? clampPage(pendingRestorePage.value, totalPage.value)
-      : clampPage(centerPage, totalPage.value)
-  const baseSequence = calculateLoadSequence(focusPage, totalPage.value)
-  const sequence = isRestoreBootstrap.value
-    ? baseSequence.filter((pageNum) => {
-        const minPage = Math.max(1, focusPage - 1)
-        const maxPage = Math.min(totalPage.value, focusPage + 24)
-        return pageNum >= minPage && pageNum <= maxPage
-      })
-    : baseSequence
-
-  const nextQueue = []
-  for (const pageNum of sequence) {
-    if (cachedPageSet.value.size > 0 && !cachedPageSet.value.has(pageNum)) {
-      continue
-    }
-    if (loadedPages.value.has(pageNum) || loadingPages.value.has(pageNum)) {
-      continue
-    }
-    nextQueue.push(pageNum)
-  }
-  loadQueue.value = nextQueue
-}
-
-const processLoadQueue = () => {
-  const adaptiveMaxConcurrent = getAdaptiveMaxConcurrent({
-    isMobileViewport: isMobile.value,
-    lanHost: isLikelyLanHost()
-  })
-  const maxConcurrent = isRestoreBootstrap.value
-    ? Math.max(2, Math.min(adaptiveMaxConcurrent, 4))
-    : pendingRestorePage.value != null
-      ? Math.max(3, Math.min(adaptiveMaxConcurrent, 6))
-      : adaptiveMaxConcurrent
-
-  while (loadQueue.value.length > 0 && loadingPages.value.size < maxConcurrent) {
-    const pageNum = loadQueue.value.shift()
-    if (loadedPages.value.has(pageNum) || loadingPages.value.has(pageNum)) {
-      continue
-    }
-
-    loadingPages.value.add(pageNum)
-
-    const img = new Image()
-    const imageUrl = images.value[pageNum - 1] || ''
-
-    img.onload = () => {
-      const markLoaded = () => {
-        loadedPages.value.add(pageNum)
-        loadingPages.value.delete(pageNum)
-        queueProcessNextTick()
-      }
-      // 预加载时顺便解码，翻到这一页时就不用在主线程上临时解码大图（翻页卡顿的来源之一）
-      if (typeof img.decode === 'function') {
-        img.decode().then(markLoaded, markLoaded)
-      } else {
-        markLoaded()
-      }
-    }
-
-    img.onerror = () => {
-      loadingPages.value.delete(pageNum)
-      queueProcessNextTick()
-    }
-
-    img.src = imageUrl
-  }
-}
-
-const getImageSrc = (pageNum) => {
-  const safePage = clampPage(pageNum, totalPage.value)
-  if (!loadedPages.value.has(safePage)) {
-    return ''
-  }
-  return images.value[safePage - 1] || ''
 }
 
 const rebuildPageDims = () => {
@@ -772,54 +424,5 @@ const loadImages = async () => {
   }
 }
 
-const flushProgressBeforeLeave = () => {
-  cancelProgressSaveTimer()
-  if (totalPage.value > 0) {
-    void flushProgressSave(clampPage(currentPage.value, totalPage.value))
-  }
-}
-
-const handleVisibilityChange = () => {
-  if (getVisibilityState() === 'hidden') {
-    flushProgressBeforeLeave()
-  }
-}
 </script>
-
-<style scoped src="@/styles/comic-reader.css"></style>
-
-<style scoped>
-/* 预览库阅读器专有：缓存下载进度提示 */
-.loading,
-.error {
-  color: #fff;
-}
-
-.download-progress {
-  margin-top: 16px;
-  font-size: 14px;
-  color: #999;
-}
-
-.download-progress-inline {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: 0;
-  z-index: 1000;
-  padding: 6px 12px;
-  border-radius: 12px;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.65);
-}
-
-.comic-reader.reader-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 900;
-}
-</style>
-
-
 

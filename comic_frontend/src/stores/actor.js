@@ -137,7 +137,6 @@ export const useActorStore = defineStore('actor', () => {
   
   return {
     actors,
-    allActors,
     loading,
     error,
     subscribedCount,

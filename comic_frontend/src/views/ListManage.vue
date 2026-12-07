@@ -173,7 +173,7 @@
                     <van-icon 
                       v-if="selectedPlatformList?.list_id === list.list_id" 
                       name="success" 
-                      color="#07c160" 
+                      color="var(--success-500)" 
                     />
                   </template>
                 </van-cell>
@@ -213,6 +213,7 @@
 
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue'
+import { onPageReturn } from '@/composables/useKeptPage'
 import { useRouter } from 'vue-router'
 import { useListStore, useModeStore, useImportTaskStore } from '@/stores'
 import { showConfirmDialog, showSuccessToast, showFailToast } from 'vant'
@@ -295,11 +296,10 @@ async function loadAvailablePlatforms() {
   }
 }
 
-async function loadLists() {
-  loading.value = true
+async function loadLists({ silent = false } = {}) {
+  if (!silent) loading.value = true
   await listStore.fetchLists(currentContentType.value)
   lists.value = listStore.lists
-  console.log('清单列表数据:', lists.value)
   loading.value = false
 }
 
@@ -356,7 +356,7 @@ async function updateList() {
 async function confirmDelete(list) {
   showConfirmDialog({
     title: '删除清单',
-    message: `确定要删除清单「${list.name}」吗？清单内的内容不会被删除。`,
+    message: `确定删除清单「${list.name}」吗？清单内的内容不会被删除。`,
   })
     .then(async () => {
       const result = await listStore.deleteList(list.id, currentContentType.value)
@@ -476,7 +476,7 @@ async function syncList(list) {
   try {
     await showConfirmDialog({
       title: '同步清单',
-      message: `确定要同步清单"${list.name}"吗？\n\n将从网络侧获取最新内容，新增的内容将被导入到本地。`
+      message: `确定同步清单「${list.name}」吗？\n\n将从网络侧获取最新内容，新增的内容将被导入到本地。`
     })
   } catch {
     return
@@ -504,6 +504,8 @@ async function syncList(list) {
     syncing.value = false
   }
 }
+
+onPageReturn(() => loadLists({ silent: true }))
 
 onMounted(() => {
   loadLists()
@@ -533,7 +535,7 @@ watch(currentContentType, () => {
   margin: 12px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
@@ -566,7 +568,7 @@ watch(currentContentType, () => {
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: rgb(var(--brand-rgb) / 0.12);
   color: var(--brand-700);
   font-size: 12px;
@@ -696,7 +698,7 @@ watch(currentContentType, () => {
 @media (max-width: 767px) {
   .list-group {
     margin-inline: 10px;
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 
   .list-group :deep(.van-cell) {

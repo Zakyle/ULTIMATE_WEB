@@ -207,8 +207,8 @@ test("library mode switch does not leak comic tag filters into video mode", asyn
     path: "/library",
     comicListPattern: "**/api/v1/comic/list**",
     videoListPattern: "**/api/v1/video/list**",
-    comicSearchText: "实时搜索漫画...",
-    videoSearchText: "实时搜索视频...",
+    comicSearchText: "实时搜索漫画…",
+    videoSearchText: "实时搜索视频…",
   });
 });
 
@@ -217,7 +217,7 @@ test("preview mode switch does not leak comic tag filters into video mode", asyn
     path: "/preview",
     comicListPattern: "**/api/v1/recommendation/list**",
     videoListPattern: "**/api/v1/video/recommendation/list**",
-    comicSearchText: "实时搜索推荐漫画...",
-    videoSearchText: "实时搜索推荐视频...",
+    comicSearchText: "实时搜索预览库漫画…",
+    videoSearchText: "实时搜索预览库视频…",
   });
 });

@@ -3,7 +3,7 @@ import App from './App.vue'
 import router from './router'
 import { createPinia } from 'pinia'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
-import { useAppUpdateStore, useConfigStore } from '@/stores'
+import { useConfigStore } from '@/stores'
 // Vant 组件由 unplugin-vue-components 按需注册（见 vite.config.js），这里只保留懒加载指令
 import { Lazyload } from 'vant'
 // 样式整体引入，放在 style.css 之前，保持原有的覆盖顺序

@@ -358,7 +358,7 @@ class RecommendationAppService:
         try:
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
 
             try:
                 if (not str(getattr(recommendation, "storage_path_relative", "") or "").strip()) or (not str(getattr(recommendation, "storage_path_kind", "") or "").strip()):
@@ -431,7 +431,7 @@ class RecommendationAppService:
         try:
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
 
             total_page = normalize_total_page(recommendation.total_page)
             if total_page != recommendation.total_page:
@@ -460,7 +460,7 @@ class RecommendationAppService:
         try:
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
 
             fallback_total = normalize_total_page(recommendation.total_page)
             normalized_total = normalize_total_page(total_page, default=fallback_total)
@@ -483,7 +483,7 @@ class RecommendationAppService:
         try:
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation or recommendation.is_deleted:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
 
             if self._is_teledrive_recommendation(recommendation):
                 total_page = normalize_total_page(recommendation.total_page, default=0)
@@ -533,21 +533,21 @@ class RecommendationAppService:
 
             return ServiceResult.ok(
                 payload,
-                "推荐漫画更新检查完成",
+                "预览漫画更新检查完成",
             )
         except RuntimeError as e:
             error_logger.error(f"检查推荐漫画更新失败: {recommendation_id}, {e}")
             return ServiceResult.error("当前运行环境未启用第三方库")
         except Exception as e:
             error_logger.error(f"检查推荐漫画更新失败: {recommendation_id}, {e}")
-            return ServiceResult.error("检查推荐漫画更新失败")
+            return ServiceResult.error("检查预览漫画更新失败")
 
     def download_recommendation_update(self, recommendation_id: str, force: bool = False) -> ServiceResult:
         """Download remote update into preview cache and refresh preview metadata."""
         try:
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation or recommendation.is_deleted:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
 
             check_result = self.check_recommendation_update(recommendation_id)
             if not check_result.success:
@@ -624,7 +624,7 @@ class RecommendationAppService:
                 changed_fields.append("storage_path")
 
             if not self._recommendation_repo.save(recommendation):
-                return ServiceResult.error("保存推荐漫画更新失败")
+                return ServiceResult.error("保存预览漫画更新失败")
 
             return ServiceResult.ok({
                 "recommendation_id": recommendation_id,
@@ -633,13 +633,13 @@ class RecommendationAppService:
                 "cached_page_count": local_page_count,
                 "remote_total_page": remote_total_page,
                 "changed_fields": changed_fields,
-            }, "推荐漫画更新完成")
+            }, "预览漫画更新完成")
         except RuntimeError as e:
             error_logger.error(f"下载推荐漫画更新失败: {recommendation_id}, {e}")
             return ServiceResult.error("当前运行环境未启用第三方库")
         except Exception as e:
             error_logger.error(f"下载推荐漫画更新失败: {recommendation_id}, {e}")
-            return ServiceResult.error("下载推荐漫画更新失败")
+            return ServiceResult.error("下载预览漫画更新失败")
 
     def _get_local_comic_dir(self, recommendation: Recommendation) -> Optional[str]:
         platform_key, original_id, manifest = split_prefixed_id(recommendation.id, media_type="comic")
@@ -1042,7 +1042,7 @@ class RecommendationAppService:
             
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
             
             recommendation.score = score
             
@@ -1068,7 +1068,7 @@ class RecommendationAppService:
 
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
             
             recommendation.tag_ids = validated_tag_ids
             
@@ -1086,7 +1086,7 @@ class RecommendationAppService:
         try:
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
             
             if "title" in meta:
                 recommendation.title = meta["title"]
@@ -1330,7 +1330,7 @@ class RecommendationAppService:
             # 检查是否已存在
             existing = self._recommendation_repo.get_by_id(recommendation_id)
             if existing:
-                return ServiceResult.error("推荐漫画已存在")
+                return ServiceResult.error("预览漫画已存在")
             
             recommendation = Recommendation(
                 id=recommendation_id,
@@ -1363,14 +1363,14 @@ class RecommendationAppService:
                 return ServiceResult.error("保存失败")
         except Exception as e:
             error_logger.error(f"添加推荐漫画失败: {e}")
-            return ServiceResult.error("添加推荐漫画失败")
+            return ServiceResult.error("添加预览漫画失败")
     
     def delete_recommendation(self, recommendation_id: str) -> ServiceResult:
         """删除推荐漫画"""
         try:
             recommendation = self._recommendation_repo.get_by_id(recommendation_id)
             if not recommendation:
-                return ServiceResult.error("推荐漫画不存在")
+                return ServiceResult.error("预览漫画不存在")
             
             if self._recommendation_repo.delete(recommendation_id):
                 app_logger.info(f"删除推荐漫画成功: {recommendation_id}")
@@ -1379,7 +1379,7 @@ class RecommendationAppService:
                 return ServiceResult.error("删除失败")
         except Exception as e:
             error_logger.error(f"删除推荐漫画失败: {e}")
-            return ServiceResult.error("删除推荐漫画失败")
+            return ServiceResult.error("删除预览漫画失败")
     
     def get_trash_list(self) -> ServiceResult:
         """获取回收站漫画列表"""

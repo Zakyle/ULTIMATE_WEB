@@ -101,38 +101,6 @@ class FileParser:
         normalized = re.sub(r"\s+", " ", normalized)
         return normalized
     
-    def _fuzzy_match_dir(self, dir_list, target_name):
-        """在目录列表中模糊匹配目标名称"""
-        target_lower = target_name.lower()
-        
-        # 首先尝试精确匹配（忽略大小写）
-        for dir_name in dir_list:
-            if dir_name.lower() == target_lower:
-                return dir_name
-        
-        # 尝试替换分隔符后的匹配
-        target_variants = self._generate_name_variants(target_name)
-        for dir_name in dir_list:
-            dir_lower = dir_name.lower()
-            for variant in target_variants:
-                if variant.lower() == dir_lower:
-                    return dir_name
-        
-        # 尝试部分匹配
-        for dir_name in dir_list:
-            dir_lower = dir_name.lower()
-            # 检查目标名称是否包含在目录名中，或者反过来
-            if target_lower in dir_lower or dir_lower in target_lower:
-                # 进一步验证相似度
-                if len(target_lower) > 0 and len(dir_lower) > 0:
-                    # 计算共同字符比例
-                    common_chars = set(target_lower) & set(dir_lower)
-                    ratio = len(common_chars) / max(len(set(target_lower)), len(set(dir_lower)))
-                    if ratio > 0.8:  # 80% 以上的相似度
-                        return dir_name
-        
-        return None
-    
     def clear_image_cache(self, comic_id: str = ""):
         normalized_id = str(comic_id or "").strip()
         with self._image_cache_lock:

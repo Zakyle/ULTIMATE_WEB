@@ -1,7 +1,8 @@
 <template>
   <div class="video-detail desktop-page-shell" :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile }">
     <van-nav-bar
-      title="推荐视频详情"
+      title="预览视频详情"
+      left-text="返回"
       left-arrow
       @click-left="goBack"
     >
@@ -143,7 +144,7 @@
       <section class="video-info">
         <header class="video-head">
           <div class="video-eyebrow">
-            <span class="eyebrow-chip is-preview">推荐 · 预览库</span>
+            <span class="eyebrow-chip is-preview">预览库</span>
             <span v-if="recommendation.platform" class="eyebrow-text">{{ recommendation.platform }}</span>
             <span v-if="recommendation.date" class="eyebrow-text">{{ recommendation.date }}</span>
           </div>
@@ -286,29 +287,7 @@
         </dl>
       </section>
       
-      <div v-if="recommendation.magnets && recommendation.magnets.length > 0" class="magnets-section">
-        <van-cell
-          class="magnets-toggle"
-          :title="`磁力链接（${recommendation.magnets.length}）`"
-          :value="showMagnets ? '收起' : '展开'"
-          is-link
-          @click="showMagnets = !showMagnets"
-        />
-        <van-cell-group v-show="showMagnets">
-          <van-cell 
-            v-for="(magnet, index) in recommendation.magnets" 
-            :key="index"
-            :title="magnet.size_text || '未知大小'"
-            :label="magnet.magnet.substring(0, 50) + '...'"
-            clickable
-            @click="copyMagnet(magnet.magnet)"
-          >
-            <template #right-icon>
-              <van-icon name="description" />
-            </template>
-          </van-cell>
-        </van-cell-group>
-      </div>
+      <MagnetList :key="`magnets-${recommendation.id}`" :magnets="recommendation.magnets || []" :code="recommendation.code || ''" />
 
       <div v-if="recommendation" class="preview-video-section">
         <van-cell-group title="预览视频">
@@ -395,7 +374,7 @@
       :style="{ height: '60%' }"
     >
       <div class="list-popup">
-        <van-nav-bar title="选择清单">
+        <van-nav-bar title="加入清单">
           <template #right>
             <van-button type="primary" size="small" @click="addToLists">保存</van-button>
           </template>
@@ -474,7 +453,7 @@
       :style="{ height: '60%' }"
     >
       <div class="tag-popup">
-        <van-nav-bar title="绑定标签">
+        <van-nav-bar title="添加标签">
           <template #right>
             <van-button type="primary" size="small" @click="saveTags">保存</van-button>
           </template>
@@ -516,26 +495,25 @@
 </template>
 
 <script setup>
+import { useVideoDetail } from '@/composables/useVideoDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import VideoStats from '@/components/video/VideoStats.vue'
-import { compositeScoreHint, getCompositeScore, mergeActivityScore } from '@/components/video/videoStats'
+import { compositeScoreHint } from '@/components/video/videoStats'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed,   watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview, showLoadingToast, closeToast } from 'vant'
+import {  showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from 'vant'
 import { useVideoRecommendationStore, useListStore, useActorStore } from '@/stores'
 import { tagApi } from '@/api/tag'
-import { historyApi } from '@/api/history'
-import { videoApi } from '@/api/video'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
 import { useSegmentedList } from '@/composables/useSegmentedList'
 import { useDevice } from '@/composables/useDevice'
-import { copyTextToClipboard } from '@/runtime/browser'
-import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from '@/utils'
+import MagnetList from '@/components/video/MagnetList.vue'
+import {   getCoverUrl } from '@/utils'
 import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 
@@ -549,21 +527,14 @@ const { isDesktop, isMobile } = useDevice()
 const recommendation = ref(null)
 const loading = ref(true)
 const showActions = ref(false)
-const showListPopup = ref(false)
 const showEditPopup = ref(false)
 const showTagPopup = ref(false)
-const selectedListIds = ref([])
 const selectedTagIds = ref([])
-const allTags = ref([])
 const scoreValue = ref(0)
-const subscribingActors = ref([])
-const showMagnets = ref(false)
 
-const showAddTag = ref(false)
 const showTagRemove = ref(false)
 
 const refreshingPreviewVideo = ref(false)
-const assetRefreshTimer = ref(null)
 const assetRefreshAttempts = ref(0)
 
 const MAX_ASSET_REFRESH_ATTEMPTS = 4
@@ -582,12 +553,12 @@ const editForm = ref({
 const actions = computed(() => {
   if (recommendation.value?.is_deleted) {
     return [
-      { name: '永久删除', value: 'delete', color: '#ee0a24' }
+      { name: '永久删除', value: 'delete', color: 'var(--danger-500)' }
     ]
   }
   return [
-    { name: '绑定标签', value: 'tags' },
-    { name: '移入回收站', value: 'trash', color: '#ee0a24' }
+    { name: '添加标签', value: 'tags' },
+    { name: '移入回收站', value: 'trash', color: 'var(--danger-500)' }
   ]
 })
 
@@ -598,7 +569,6 @@ const {
   showPlayer,
   showQualityPicker,
   videoPlayer,
-  currentStreams,
   currentQuality,
   activePrimarySourceKey,
   activeProviderKey,
@@ -640,48 +610,6 @@ const unavailablePlayHint = computed(() => (
     : '这里只有信息和预览片段，需要导入视频文件后才能播放正片'
 ))
 
-function handleCoverPlayClick() {
-  if (canPlayPrimary.value) {
-    loadPlayUrls()
-    return
-  }
-  const magnets = document.querySelector('.magnets-section')
-  if (magnets) {
-    magnets.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  } else {
-    showToast(unavailablePlayHint.value)
-  }
-}
-
-// 选集太多时按 40 个一段分页，默认停在正在播放的那一段
-const {
-  segments: episodeSegments,
-  activeSegment: episodeSegment,
-  pagedItems: pagedEpisodeList
-} = useSegmentedList(detailEpisodeList, {
-  pageSize: 40,
-  activeIndex: () => detailEpisodeList.value.findIndex(episode => episode.index === currentEpisodeIndex.value)
-})
-
-// 播放器：断点续播的键（视频 + 集数）与上一集 / 下一集
-const playerStorageKey = computed(() => `video-rec:${recommendationId.value}:${currentEpisodeIndex.value || 1}`)
-
-function adjacentEpisode(step) {
-  const list = detailEpisodeList.value
-  if (list.length < 2) return null
-  const index = list.findIndex(episode => episode.index === currentEpisodeIndex.value)
-  if (index < 0) return null
-  return list[index + step] || null
-}
-
-// 播放器「选集」面板
-const playerEpisodes = computed(() => detailEpisodeList.value.map((ep) => ({ index: ep.index, name: ep.name || '', label: `第${ep.index}集` })))
-
-function playAdjacentEpisode(step) {
-  const episode = adjacentEpisode(step)
-  if (episode) playEpisode(episode)
-}
-
 const {
   previewVideoPlayer,
   activePreviewAssetKey,
@@ -693,46 +621,63 @@ const {
   mountPreviewVideoSource
 } = usePreviewVideo({ media: recommendation, loading })
 
-const isFavoritedVideo = computed(() => {
-  return listStore.isFavoritedVideo(recommendation.value)
+// 与另一个视频详情页共用的部分
+const {
+  showListPopup,
+  selectedListIds,
+  subscribingActors,
+  showAddTag,
+  allTags,
+  episodeSegments,
+  episodeSegment,
+  pagedEpisodeList,
+  playerStorageKey,
+  playerEpisodes,
+  adjacentEpisode,
+  playAdjacentEpisode,
+  handleCoverPlayClick,
+  customLists,
+  isFavoritedVideo,
+  preferredCoverPath,
+  preferredThumbnailImages,
+  clearAssetRefreshTimer,
+  setAssetRefreshTimer,
+  compositeScore,
+  recordReadingHistory,
+  recordWatchSeconds,
+  isActorSubscribed,
+  subscribeActor,
+  toggleFavorite,
+  toggleListItem,
+  openListManager,
+  addToLists,
+  updateScore,
+  goToActor,
+  goToMaker,
+  goToSeries,
+  filterByTag,
+  previewImages,
+  handleMoveToTrash,
+  handleDeletePermanently,
+  openAddTagPopup,
+  goBack
+} = useVideoDetail({
+  media: recommendation,
+  mediaId: recommendationId,
+  store: videoRecommendationStore,
+  source: 'preview',
+  storagePrefix: 'video-rec',
+  canPlay: () => canPlayPrimary.value,
+  unavailableHint: () => unavailablePlayHint.value,
+  loadPlayUrls,
+  playEpisode,
+  detailEpisodeList,
+  currentEpisodeIndex,
+  reload: () => loadVideo(),
+  fetchAllTags: () => fetchAllTags()
 })
 
-const customLists = computed(() => listStore.lists || [])
-
-const preferredCoverPath = computed(() => {
-  const localPath = String(recommendation.value?.cover_path_local || '').trim()
-  const remotePath = String(recommendation.value?.cover_path || '').trim()
-  return localPath || remotePath
-})
 const preferredCoverUrl = computed(() => getCoverUrl(preferredCoverPath.value))
-const preferredThumbnailImages = computed(() => {
-  const local = Array.isArray(recommendation.value?.thumbnail_images_local) ? recommendation.value.thumbnail_images_local : []
-  const remote = Array.isArray(recommendation.value?.thumbnail_images) ? recommendation.value.thumbnail_images : []
-  if (!local.length) {
-    return remote
-  }
-
-  const maxLen = Math.max(local.length, remote.length)
-  const merged = []
-  for (let index = 0; index < maxLen; index += 1) {
-    const localUrl = String(local[index] || '').trim()
-    const remoteUrl = String(remote[index] || '').trim()
-    if (localUrl) {
-      merged.push(localUrl)
-    } else if (remoteUrl) {
-      merged.push(remoteUrl)
-    }
-  }
-  return merged
-})
-
-function clearAssetRefreshTimer() {
-  if (assetRefreshTimer.value) {
-    clearTimeout(assetRefreshTimer.value)
-    assetRefreshTimer.value = null
-  }
-}
-
 function schedulePreviewAssetRefresh() {
   clearAssetRefreshTimer()
 
@@ -745,7 +690,7 @@ function schedulePreviewAssetRefresh() {
   }
 
   assetRefreshAttempts.value += 1
-  assetRefreshTimer.value = setTimeout(async () => {
+  setAssetRefreshTimer(async () => {
     try {
       const detail = await videoRecommendationStore.fetchDetailSnapshot(recommendationId.value)
       if (detail) {
@@ -775,7 +720,7 @@ async function refreshPreviewVideo() {
   assetRefreshAttempts.value = 0
   refreshingPreviewVideo.value = true
   showLoadingToast({
-    message: '正在更新预览视频...',
+    message: '正在更新预览视频…',
     forbidClick: true
   })
 
@@ -789,7 +734,6 @@ async function refreshPreviewVideo() {
     }
 
     recommendation.value = response.data
-    showMagnets.value = false
     syncPrimarySourceSelection(response.data)
     syncPreviewAssetSelection(response.data)
     if (response.data?.score) {
@@ -808,14 +752,13 @@ async function refreshPreviewVideo() {
 }
 
 async function loadVideo() {
-  loading.value = true
+  loading.value = String(recommendation.value?.id ?? '') !== String(recommendationId.value)
   clearAssetRefreshTimer()
   assetRefreshAttempts.value = 0
   try {
     const data = await videoRecommendationStore.fetchDetail(recommendationId.value)
     recommendation.value = data
     recordReadingHistory(data)
-    showMagnets.value = false
     syncPrimarySourceSelection(data)
     syncPreviewAssetSelection(data)
     if (data?.score) {
@@ -836,214 +779,6 @@ async function loadVideo() {
   ]).catch((error) => {
     console.warn('加载附加数据失败:', error)
   })
-}
-
-function recordReadingHistory(detail) {
-  const contentId = detail?.id || recommendationId.value
-  if (!contentId) return
-  historyApi.recordVisit({
-    contentType: 'video',
-    contentId,
-    source: 'preview'
-  }).catch((error) => {
-    console.warn('写入预览视频阅读记录失败:', error)
-  })
-  recordOpenActivity(contentId)
-}
-
-// 首页综合评分用：每个视频每次进入详情页只记一次「点开」，播放器攒够的观看秒数随时上报
-let lastOpenedActivityId = ''
-
-const compositeScore = computed(() => (getCompositeScore(recommendation.value)))
-
-function recordOpenActivity(contentId) {
-  if (!contentId || lastOpenedActivityId === contentId) return
-  lastOpenedActivityId = contentId
-  videoApi.recordActivity({ videoId: contentId, source: 'preview', opened: true }).then((response) => {
-    if (recommendation.value?.id === contentId) mergeActivityScore(recommendation.value, response)
-  }).catch((error) => {
-    console.warn('记录点开次数失败:', error)
-  })
-}
-
-function recordWatchSeconds(seconds) {
-  const contentId = lastOpenedActivityId
-  if (!contentId || !(seconds > 0)) return
-  videoApi.recordActivity({ videoId: contentId, source: 'preview', watchSeconds: seconds }).then((response) => {
-    if (recommendation.value?.id === contentId) mergeActivityScore(recommendation.value, response)
-  }).catch((error) => {
-    console.warn('记录观看时长失败:', error)
-  })
-}
-
-function isActorSubscribed(actorName) {
-  return actorStore.actors.some(actor => actor.name.toLowerCase() === actorName.toLowerCase())
-}
-
-function normalizeActorName(actorName) {
-  return String(actorName || '').trim().toLocaleLowerCase()
-}
-
-function getActorRefForName(actorName) {
-  const targetName = normalizeActorName(actorName)
-  const actorRefs = Array.isArray(recommendation.value?.actor_refs) ? recommendation.value.actor_refs : []
-  return actorRefs.find((ref) => {
-    const refName = normalizeActorName(ref?.actor_name || ref?.name)
-    return refName && refName === targetName
-  })
-}
-
-function buildActorSubscribeOptions(actorName) {
-  const actorRef = getActorRefForName(actorName)
-  return actorRef ? { actorRefs: [actorRef] } : {}
-}
-
-async function subscribeActor(actorName) {
-  if (subscribingActors.value.includes(actorName)) return
-  
-  subscribingActors.value.push(actorName)
-  try {
-    const result = await actorStore.subscribe(actorName, buildActorSubscribeOptions(actorName))
-    if (result.success) {
-      showSuccessToast(`订阅 ${actorName} 成功`)
-    } else {
-      showFailToast(result.message || '订阅失败')
-    }
-  } catch (error) {
-    console.error('订阅演员失败:', error)
-    showFailToast('订阅失败')
-  } finally {
-    const index = subscribingActors.value.indexOf(actorName)
-    if (index > -1) {
-      subscribingActors.value.splice(index, 1)
-    }
-  }
-}
-
-async function toggleFavorite() {
-  const result = await listStore.toggleFavoriteVideo(recommendationId.value, 'preview')
-  if (result !== null) {
-    const FAVORITES_LIST_ID = 'list_favorites_video'
-    if (result) {
-      recommendation.value.list_ids = recommendation.value.list_ids || []
-      if (!recommendation.value.list_ids.includes(FAVORITES_LIST_ID)) {
-        recommendation.value.list_ids.push(FAVORITES_LIST_ID)
-      }
-    } else {
-      recommendation.value.list_ids = (recommendation.value.list_ids || []).filter(id => id !== FAVORITES_LIST_ID)
-    }
-  }
-}
-
-function toggleListItem(listId) {
-  const index = selectedListIds.value.indexOf(listId)
-  if (index > -1) {
-    selectedListIds.value.splice(index, 1)
-  } else {
-    selectedListIds.value.push(listId)
-  }
-}
-
-function openListManager() {
-  selectedListIds.value = [...(recommendation.value?.list_ids || [])]
-  showListPopup.value = true
-}
-
-async function addToLists() {
-  if (selectedListIds.value.length === 0 && (!recommendation.value.list_ids || recommendation.value.list_ids.length === 0)) {
-    showFailToast('请选择清单')
-    return
-  }
-  
-  try {
-    const { addCount, removeCount, unchanged } = await applyListMembershipChanges({
-      listStore,
-      contentType: 'video',
-      selectedListIds: selectedListIds.value,
-      currentListIds: recommendation.value.list_ids || [],
-      itemId: recommendationId.value,
-      source: 'preview'
-    })
-
-    if (addCount > 0 || removeCount > 0) {
-      showListPopup.value = false
-      selectedListIds.value = []
-      await loadVideo()
-      await listStore.fetchLists('video')
-
-      showSuccessToast(buildListChangeMessage(addCount, removeCount))
-    } else if (unchanged) {
-      showSuccessToast('清单无变化')
-    }
-  } catch (error) {
-    console.error('addToLists error:', error)
-    showFailToast('操作失败')
-  }
-}
-
-async function updateScore(value) {
-  const success = await videoRecommendationStore.updateScore(recommendationId.value, value)
-  if (success) {
-    showSuccessToast('评分已更新')
-  } else {
-    showFailToast('评分失败')
-  }
-}
-
-function goToActor(actorName) {
-  router.push({ name: 'Preview', query: { author: actorName } })
-}
-
-function goToMaker(makerName) {
-  const maker = String(makerName || '').trim()
-  if (!maker) return
-  router.push({ name: 'Preview', query: { maker } })
-}
-
-function goToSeries(seriesName) {
-  const series = String(seriesName || '').trim()
-  if (!series) return
-  router.push({ name: 'Preview', query: { series } })
-}
-
-function filterByTag(tagId) {
-  router.push({ name: 'Preview', query: { tagId: tagId } })
-}
-
-function copyMagnet(magnet) {
-  copyTextToClipboard(magnet).then(() => {
-    showSuccessToast('已复制到剪贴板')
-  }).catch(() => {
-    showFailToast('复制失败')
-  })
-}
-
-function previewImages(index) {
-  showImagePreview({
-    images: preferredThumbnailImages.value.map(img => getCoverUrl(img)),
-    startPosition: index,
-    closeable: true,
-    closeIcon: 'close'
-  })
-}
-
-async function handleMoveToTrash() {
-  try {
-    await showConfirmDialog({
-      title: '确认操作',
-      message: '确定将此视频移入回收站吗？'
-    })
-    
-    const success = await videoRecommendationStore.moveToTrash(recommendationId.value)
-    if (success) {
-      showSuccessToast('已移入回收站')
-      router.back()
-    } else {
-      showFailToast('操作失败')
-    }
-  } catch (e) {
-    // 取消操作
-  }
 }
 
 async function openEdit() {
@@ -1073,30 +808,8 @@ async function handleAction(action) {
   } else if (action.value === 'trash') {
     await handleMoveToTrash()
   } else if (action.value === 'delete') {
-    try {
-      await showConfirmDialog({
-        title: '永久删除',
-        message: '确定要永久删除此视频吗？此操作不可恢复！'
-      })
-      
-      const success = await videoRecommendationStore.deletePermanently(recommendationId.value)
-      if (success) {
-        showSuccessToast('已永久删除')
-        router.back()
-      } else {
-        showFailToast('删除失败')
-      }
-    } catch (e) {
-      // 取消操作
-    }
+    await handleDeletePermanently()
   }
-}
-
-async function openAddTagPopup() {
-  if (allTags.value.length === 0) {
-    await fetchAllTags()
-  }
-  showAddTag.value = true
 }
 
 async function bindTagToCurrent(tagId, { created }) {
@@ -1106,10 +819,6 @@ async function bindTagToCurrent(tagId, { created }) {
   }
   await loadVideo()
   if (created) await fetchAllTags()
-}
-
-function goBack() {
-  router.back()
 }
 
 async function handleRemoveTag(tag) {
@@ -1166,7 +875,7 @@ async function saveEdit() {
       recommendation.value.actors = editForm.value.actors.split(',').map(a => a.trim()).filter(a => a)
       recommendation.value.desc = editForm.value.desc
       showEditPopup.value = false
-      showSuccessToast('保存成功')
+      showSuccessToast('已保存')
     } else {
       showFailToast(response.msg || '保存失败')
     }
@@ -1190,7 +899,7 @@ async function saveTags() {
         name: tagMap[id] || id
       }))
       showTagPopup.value = false
-      showSuccessToast('标签绑定成功')
+      showSuccessToast('标签已保存')
     } else {
       showFailToast(response.msg || '标签绑定失败')
     }
@@ -1200,22 +909,6 @@ async function saveTags() {
   }
 }
 
-onMounted(() => {
-  loadVideo()
-})
-
-watch(showListPopup, async (val) => {
-  if (val) {
-    await listStore.fetchLists('video')
-    if (recommendation.value) {
-      selectedListIds.value = [...(recommendation.value.list_ids || [])]
-    }
-  }
-})
-
-onUnmounted(() => {
-  clearAssetRefreshTimer()
-})
 </script>
 
 <style scoped src="@/styles/video-detail.css"></style>

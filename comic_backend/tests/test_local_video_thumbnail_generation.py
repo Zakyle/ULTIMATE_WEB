@@ -61,6 +61,7 @@ def _make_service(tmp_path: Path, video: Video, monkeypatch):
     monkeypatch.setattr(video_app_module, "VIDEO_DIR", str(video_dir))
     monkeypatch.setattr(video_app_module, "VIDEO_RECOMMENDATION_CACHE_DIR", str(data_dir / "recommendation_cache" / "video"))
 
+    monkeypatch.setattr(VideoAppService, "_fetch_remote_detail_for_code", lambda self, code, adapters=None: {})
     return VideoAppService(
         video_repo=_VideoRepo(video),
         video_rec_repo=_EmptyRepo(),
@@ -128,7 +129,8 @@ def test_generate_local_video_thumbnails_persists_assets_and_cover_selection(tmp
     assert payload.get("local_thumbnail_capability", {}).get("show_generate_action") is True
     assert payload.get("local_thumbnail_capability", {}).get("can_select_cover") is True
 
-    asset_dir = Path(service._resolve_video_local_asset_dir(service._video_repo.video))
+    asset_dir = Path(service._build_preview_asset_dir(video.id, "local")[0])
+    assert asset_dir.name == video.id
     assert (asset_dir / "cover.jpg").is_file()
     assert (asset_dir / "thumbs" / "thumb-0001.jpg").is_file()
     assert (asset_dir / "thumbs" / "thumb-0020.jpg").is_file()
@@ -176,7 +178,8 @@ def test_select_local_thumbnail_as_cover_copies_requested_thumbnail_and_updates_
     assert str(payload.get("cover_path_local") or "").endswith("/cover.jpg")
     assert str(payload.get("local_cover_asset_version") or "").isdigit()
     assert str(payload.get("local_cover_asset_version")) != "1000"
-    assert cover_path.read_bytes() == (thumbs_dir / "thumb-0003.jpg").read_bytes()
+    own_cover = Path(service._build_preview_asset_dir(video.id, "local")[0]) / "cover.jpg"
+    assert own_cover.read_bytes() == (thumbs_dir / "thumb-0003.jpg").read_bytes()
 
 
 def test_local_thumbnail_capability_requires_runtime_support_and_existing_source(tmp_path, monkeypatch):
@@ -249,3 +252,146 @@ def test_local_thumbnail_capability_keeps_generate_entry_visible_when_desktop_ru
     assert capability["can_generate"] is False
     assert capability["can_select_cover"] is False
     assert "ffmpeg" in capability["reason"]
+
+
+class _MultiRepo:
+    def __init__(self, videos):
+        self.items = {video.id: video for video in videos}
+
+    def get_by_id(self, video_id):
+        return self.items.get(str(video_id or "").strip())
+
+    def save(self, video):
+        self.items[video.id] = video
+        return True
+
+    def get_all(self):
+        return list(self.items.values())
+
+
+def _jpeg(color):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (32, 18), color).save(buffer, "JPEG")
+    return buffer.getvalue()
+
+
+def _shared_folder_service(tmp_path, monkeypatch, videos):
+    service = _make_service(tmp_path, videos[0], monkeypatch)
+    service._video_repo = _MultiRepo(videos)
+    colors = {"a": (255, 0, 0), "b": (0, 0, 255)}
+    monkeypatch.setattr(
+        VideoAppService,
+        "_download_image_content",
+        lambda self, url, video_id="": _jpeg(colors[url.split("/")[3]]),
+    )
+    return service
+
+
+def _video(key, **extra):
+    return Video(
+        id=f"LOCALV_{key}",
+        code=f"ABC-00{key}",
+        title=key,
+        local_source_path=f"/movies/Actor/{key}.mp4",
+        local_asset_dir_name="Actor",
+        source_origin="local_import",
+        **extra,
+    )
+
+
+def test_preview_images_of_videos_in_same_folder_do_not_overwrite_each_other(tmp_path, monkeypatch):
+    first = _video("a", thumbnail_images=["https://img.test/a/1.jpg"])
+    second = _video("b", thumbnail_images=["https://img.test/b/1.jpg"])
+    service = _shared_folder_service(tmp_path, monkeypatch, [first, second])
+
+    # 站点有预览图：直接用，不截图（ffmpeg 未打桩，走到截图就会失败）
+    assert service.generate_local_video_thumbnails(first.id).success
+    assert service.generate_local_video_thumbnails(second.id).success
+
+    url_a, url_b = first.thumbnail_images_local[0], second.thumbnail_images_local[0]
+    assert url_a != url_b
+    assert Path(service._media_url_to_abs_path(url_a)).read_bytes() != Path(service._media_url_to_abs_path(url_b)).read_bytes()
+
+
+def test_repair_shared_assets_redownloads_and_is_idempotent(tmp_path, monkeypatch):
+    shared = "/media/video/LOCAL/Actor"
+    first = _video(
+        "a",
+        thumbnail_images=["https://img.test/a/1.jpg"],
+        thumbnail_images_local=[f"{shared}/thumbs/thumb-0001.jpg"],
+        cover_path="/static/cover/LOCAL/LOCALV_a.jpg",
+        cover_path_local=f"{shared}/cover.jpg",
+        local_cover_thumbnail_index=10,
+        preview_video_local=f"{shared}/hls/index.m3u8",
+    )
+    second = _video(
+        "b",
+        thumbnail_images=["https://img.test/b/1.jpg"],
+        thumbnail_images_local=[f"{shared}/thumbs/thumb-0001.jpg"],
+        cover_path="/static/cover/LOCAL/LOCALV_b.jpg",
+        cover_path_local=f"{shared}/cover.jpg",
+        local_cover_thumbnail_index=3,
+    )
+    service = _shared_folder_service(tmp_path, monkeypatch, [first, second])
+
+    assert service.repair_shared_video_assets() == 2
+    for video in (first, second):
+        assert video.thumbnail_images_local == [f"/media/video/LOCAL/{video.id}/thumbs/thumb-0001.jpg"]
+        assert video.cover_path_local == ""
+        assert video.local_cover_thumbnail_index == -1
+        assert video.cover_path
+    assert first.preview_video_local == ""
+    assert service.repair_shared_video_assets() == 0
+
+
+def test_repair_keeps_user_chosen_cover_in_shared_folder(tmp_path, monkeypatch):
+    shared = "/media/video/LOCAL/Actor"
+    first = _video("a", thumbnail_images=["https://img.test/a/1.jpg"], thumbnail_images_local=[f"{shared}/thumbs/thumb-0001.jpg"])
+    second = _video(
+        "b",
+        thumbnail_images=["https://img.test/b/1.jpg"],
+        cover_path="/static/cover/LOCAL/LOCALV_b.jpg",
+        cover_path_local=f"{shared}/cover.jpg",
+        local_cover_thumbnail_index=3,
+    )
+    service = _shared_folder_service(tmp_path, monkeypatch, [first, second])
+    cover = Path(service._media_url_to_abs_path(f"{shared}/cover.jpg"))
+    cover.parent.mkdir(parents=True, exist_ok=True)
+    cover.write_bytes(b"chosen")
+
+    service.repair_shared_video_assets()
+    assert second.cover_path_local == f"/media/video/LOCAL/{second.id}/cover.jpg"
+    assert Path(service._media_url_to_abs_path(second.cover_path_local)).read_bytes() == b"chosen"
+
+
+def test_deleting_one_video_keeps_folder_still_used_by_another(tmp_path, monkeypatch):
+    shared = "/media/video/LOCAL/Actor"
+    first = _video("a", thumbnail_images_local=[f"{shared}/thumbs/thumb-0001.jpg"])
+    second = _video("b", thumbnail_images_local=[f"{shared}/thumbs/thumb-0001.jpg"])
+    service = _shared_folder_service(tmp_path, monkeypatch, [first, second])
+    thumb = Path(service._media_url_to_abs_path(f"{shared}/thumbs/thumb-0001.jpg"))
+    thumb.parent.mkdir(parents=True, exist_ok=True)
+    thumb.write_bytes(b"x")
+
+    service._cleanup_video_files(first)
+    assert thumb.is_file()
+
+def test_select_cover_can_go_back_to_site_cover(tmp_path, monkeypatch):
+    video = Video(id="LOCALV_THUMB009", code="DEMO-009", title="Site Cover", source_origin="local_import")
+    service = _make_service(tmp_path, video, monkeypatch)
+    video.cover_path = "/static/cover/LOCAL/LOCALV_THUMB009.jpg"
+    video.cover_path_local = "/media/video/LOCAL/LOCALV_THUMB009/cover.jpg"
+    video.local_cover_thumbnail_index = 0
+
+    result = service.select_local_thumbnail_as_cover(video.id, -1)
+
+    assert result.success is True
+    assert not result.data.get("cover_path_local")
+    assert result.data.get("local_cover_thumbnail_index") == -1
+
+    video.cover_path = ""
+    assert service.select_local_thumbnail_as_cover(video.id, -1).success is False

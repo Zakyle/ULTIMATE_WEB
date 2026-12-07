@@ -57,8 +57,8 @@ function layoutInsets() {
   }
   return {
     top,
-    // 底部导航是悬浮岛，需要避让的是从导航顶边到屏幕底部的整段区域
-    bottom: tabbar ? Math.max(0, window.innerHeight - tabbar.getBoundingClientRect().top) : 0
+    // 用 offsetTop：导航滑入滑出的位移不算在内。底部导航是悬浮岛，需要避让的是从导航顶边到屏幕底部的整段区域
+    bottom: tabbar ? Math.max(0, window.innerHeight - tabbar.offsetTop) : 0
   }
 }
 
@@ -97,7 +97,8 @@ function persistPosition() {
 function placeDefault() {
   const b = bounds()
   pos.x = b.maxX
-  pos.y = Math.round(b.minY + (b.maxY - b.minY) * 0.42)
+  // 默认停在右下角、导航上方，不压住页面上方的按钮和列表
+  pos.y = b.maxY
 }
 
 function restorePosition() {

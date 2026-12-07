@@ -143,7 +143,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
   max-height: min(62vh, 560px);
   margin: 0 auto;
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  border-radius: 18px 18px 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: #1c1c1e;
   color: #f2f2f2;
   box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.45);
@@ -240,7 +240,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
   margin-bottom: 4px;
   overflow: hidden;
   border: 2px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: #2c2c2e;
 }
 
