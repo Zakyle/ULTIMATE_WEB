@@ -1,6 +1,7 @@
 from flask import Blueprint, Response, request, jsonify, send_file, stream_with_context
 from application.recommendation_app_service import RecommendationAppService
 from application.page_dimension_service import page_dimension_service
+from application.page_thumbnail import build_page_thumbnail
 from application.teledrive_app_service import (
     TeleDriveBridgeError,
     get_teledrive_app_service,
@@ -620,6 +621,13 @@ def get_cached_image():
         image_path = recommendation_cache_manager.get_cached_page_path(recommendation_id, page_num)
         
         if image_path and os.path.exists(image_path):
+            if request.args.get('thumb'):
+                thumbnail = build_page_thumbnail(image_path)
+                if thumbnail is not None:
+                    response = send_file(thumbnail, mimetype='image/jpeg')
+                    response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+                    return response
+
             ext = os.path.splitext(image_path)[1].lstrip('.').lower()
             mimetype = 'image/jpeg' if ext in ('', 'jpg', 'jpeg') else f'image/{ext}'
             response = send_file(image_path, mimetype=mimetype, conditional=True, etag=True)

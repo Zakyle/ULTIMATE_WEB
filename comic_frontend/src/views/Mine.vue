@@ -50,6 +50,15 @@
         is-link
         label="端口 · 手机 / 局域网访问 · 数据目录"
       />
+      <!-- 安卓版连接的是电脑上的服务，这里换连别的电脑 -->
+      <van-cell
+        v-if="isAndroidShell"
+        title="切换电脑"
+        icon="exchange"
+        is-link
+        :label="androidServer"
+        @click="openAndroidConnect"
+      />
     </van-cell-group>
 
     <van-cell-group v-if="authEnabled" class="mine-menu" inset>
@@ -108,7 +117,9 @@ import { openReleasePage } from '@/services/appUpdate'
 import { useDevice } from '@/composables/useDevice'
 import { comicApi, videoApi, historyApi } from '@/api'
 import { desktopReady } from '@/runtime/desktopShell'
+import { androidShellInfo, isAndroidShell, openAndroidConnect } from '@/runtime/androidShell'
 
+const androidServer = isAndroidShell ? String(androidShellInfo().server || '').replace(/^https?:\/\//, '') : ''
 const router = useRouter()
 const modeStore = useModeStore()
 const authStore = useAuthStore()

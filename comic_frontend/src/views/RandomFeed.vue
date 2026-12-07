@@ -364,11 +364,8 @@ function toDisplayUrl(rawUrl) {
 }
 
 function getImageStyle(index) {
-  if (index !== activeIndex.value) {
-    return {
-      transform: 'translate3d(0, 0, 0) scale(1)'
-    }
-  }
+  // 没放大的图不单独占合成图层，否则图片多了手机会因显存不足而白屏
+  if (index !== activeIndex.value || zoomState.scale <= 1) return {}
   return {
     transform: `translate3d(${zoomState.x}px, ${zoomState.y}px, 0) scale(${zoomState.scale})`,
     cursor: zoomState.scale > 1 && (zoomState.mouseDragging || zoomState.touchDragging) ? 'grabbing' : zoomState.scale > 1 ? 'grab' : 'default'
@@ -405,6 +402,8 @@ function scheduleReleaseScrollSync() {
   releaseScrollSyncRaf = window.requestAnimationFrame(() => {
     suppressScrollSync.value = false
     releaseScrollSyncRaf = 0
+    // 抑制期间用户滚动的事件被忽略了，放开时补一次，否则停在末尾不会再触发加载
+    handleScroll()
   })
 }
 
@@ -882,7 +881,6 @@ watch(
   object-fit: contain;
   transform-origin: center center;
   transition: transform 0.16s ease;
-  will-change: transform;
   user-select: none;
 }
 
@@ -965,7 +963,7 @@ watch(
   }
 
   .feed-overlay {
-    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px) + 64px);
+    padding-bottom: 14px;
   }
 }
 </style>

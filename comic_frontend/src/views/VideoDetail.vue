@@ -42,6 +42,8 @@
             :current-quality="currentQuality"
             :has-prev="adjacentEpisode(-1) !== null"
             :has-next="adjacentEpisode(1) !== null"
+            :episodes="playerEpisodes"
+            :current-episode="currentEpisodeIndex || 0"
             :media-title="video?.title || ''"
             :media-artist="(video?.actors || []).join(' / ')"
             :media-artwork="preferredCoverUrl || ''"
@@ -50,6 +52,7 @@
             @change-quality="changeQuality"
             @prev="playAdjacentEpisode(-1)"
             @next="playAdjacentEpisode(1)"
+            @select-episode="playEpisode"
             @watch="recordWatchSeconds"
           />
         </div>
@@ -196,6 +199,8 @@
           <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
         </header>
 
+        <VideoStats v-if="!isThirdParty" :video="video" />
+
         <div v-if="!isThirdParty" class="detail-action-strip">
           <van-button
             size="small"
@@ -237,6 +242,14 @@
         </div>
 
         <dl class="info-grid">
+          <div v-if="compositeScore" class="info-row">
+            <dt class="label">综合</dt>
+            <dd class="value">
+              {{ Number(compositeScore.score).toFixed(2) }} / 5
+              <span class="score-hint">{{ compositeScoreHint(video) }}</span>
+            </dd>
+          </div>
+
           <div v-if="video.actors && video.actors.length > 0" class="info-row">
             <dt class="label">演员</dt>
             <dd class="actor-tags">
@@ -704,6 +717,8 @@
 <script setup>
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
+import VideoStats from '@/components/video/VideoStats.vue'
+import { compositeScoreHint, getCompositeScore, mergeActivityScore } from '@/components/video/videoStats'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
@@ -857,6 +872,9 @@ function adjacentEpisode(step) {
   if (index < 0) return null
   return list[index + step] || null
 }
+
+// 播放器「选集」面板
+const playerEpisodes = computed(() => detailEpisodeList.value.map((ep) => ({ index: ep.index, name: ep.name || '', label: isLocalPartsList.value ? `P${ep.index}` : `第${ep.index}集` })))
 
 function playAdjacentEpisode(step) {
   const episode = adjacentEpisode(step)
@@ -1408,10 +1426,14 @@ function recordReadingHistory(detail) {
 // 首页综合评分用：每个视频每次进入详情页只记一次「点开」，播放器攒够的观看秒数随时上报
 let lastOpenedActivityId = ''
 
+const compositeScore = computed(() => (isThirdParty.value ? null : getCompositeScore(video.value)))
+
 function recordOpenActivity(contentId) {
   if (!contentId || lastOpenedActivityId === contentId) return
   lastOpenedActivityId = contentId
-  videoApi.recordActivity({ videoId: contentId, source: 'local', opened: true }).catch((error) => {
+  videoApi.recordActivity({ videoId: contentId, source: 'local', opened: true }).then((response) => {
+    if (video.value?.id === contentId) mergeActivityScore(video.value, response)
+  }).catch((error) => {
     console.warn('记录点开次数失败:', error)
   })
 }
@@ -1419,7 +1441,9 @@ function recordOpenActivity(contentId) {
 function recordWatchSeconds(seconds) {
   const contentId = lastOpenedActivityId
   if (!contentId || !(seconds > 0)) return
-  videoApi.recordActivity({ videoId: contentId, source: 'local', watchSeconds: seconds }).catch((error) => {
+  videoApi.recordActivity({ videoId: contentId, source: 'local', watchSeconds: seconds }).then((response) => {
+    if (video.value?.id === contentId) mergeActivityScore(video.value, response)
+  }).catch((error) => {
     console.warn('记录观看时长失败:', error)
   })
 }

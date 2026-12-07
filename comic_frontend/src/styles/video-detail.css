@@ -1760,3 +1760,9 @@ html[data-theme='dark'] .video-stage .hero-backdrop {
   background: color-mix(in srgb, var(--brand-500, #3b6cf6) 18%, transparent);
   outline: none;
 }
+
+.score-hint {
+  margin-left: 8px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}

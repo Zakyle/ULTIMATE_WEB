@@ -1,0 +1,62 @@
+from application.video_media_info_service import VideoMediaInfoService, parse_ffmpeg_info, to_vtt
+
+FFMPEG_OUTPUT = """
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'RCT-625.mp4':
+  Metadata:
+    major_brand     : isom
+  Duration: 02:06:25.03, start: 0.000000, bitrate: 9402 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9], 9202 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)
+      Metadata:
+        handler_name    : VideoHandler
+  Stream #0:1[0x2](jpn): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 192 kb/s (default)
+      Metadata:
+        title           : Main
+  Stream #0:2[0x3](chi): Audio: ac3, 48000 Hz, 5.1(side), fltp, 384 kb/s
+  Stream #0:3(eng): Subtitle: mov_text (tx3g / 0x67337874), 0 kb/s
+  Stream #0:4: Video: mjpeg (Baseline), yuvj420p(pc), 800x538, 90k tbr, 90k tbn (attached pic)
+At least one output file must be specified
+"""
+
+
+def test_parse_ffmpeg_info_reads_streams():
+    info = parse_ffmpeg_info(FFMPEG_OUTPUT)
+    assert round(info["duration"]) == 2 * 3600 + 6 * 60 + 25
+    assert info["bitrate"] == 9402
+    assert info["container"].startswith("mov")
+    assert info["video"] == {"index": 0, "codec": "h264", "width": 1920, "height": 1080,
+                             "fps": 29.97, "bitrate": 9202, "hdr": False}
+    assert [a["codec"] for a in info["audio"]] == ["aac", "ac3"]
+    assert info["audio"][0]["language"] == "日语" and info["audio"][0]["title"] == "Main"
+    assert info["audio"][0]["default"] is True
+    assert info["audio"][1]["channels"].startswith("5.1")
+    assert info["subtitles"][0]["language"] == "英语"
+
+
+def test_srt_to_vtt():
+    srt = "1\r\n00:00:01,000 --> 00:00:02,500\r\n你好\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n第二句\r\n"
+    vtt = to_vtt(srt, "srt")
+    assert vtt.startswith("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\n你好")
+    assert "\n2\n" not in vtt
+
+
+def test_ass_to_vtt_strips_override_tags():
+    ass = (
+        "[Script Info]\nTitle: x\n\n[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.50,0:00:03.00,Default,,0,0,0,,{\\pos(10,10)}第一行\\N第二行, 带逗号\n"
+    )
+    vtt = to_vtt(ass, "ass")
+    assert "00:00:01.500 --> 00:00:03.000\n第一行\n第二行, 带逗号" in vtt
+
+
+def test_find_subtitles_matches_video_stem(tmp_path):
+    video = tmp_path / "ABC-123.mp4"
+    video.write_bytes(b"x")
+    (tmp_path / "ABC-123.chs.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n", encoding="utf-8")
+    (tmp_path / "ABC-123.ass").write_text("[Events]\n", encoding="utf-8")
+    (tmp_path / "OTHER.srt").write_text("", encoding="utf-8")
+    subs = VideoMediaInfoService.find_subtitles(str(video))
+    assert [s["name"] for s in subs] == ["ABC-123.ass", "ABC-123.chs.srt"]
+    assert subs[1]["label"] == "简体中文"
+    assert VideoMediaInfoService().subtitle_vtt(str(video), 1).startswith("WEBVTT")
+    assert VideoMediaInfoService().subtitle_vtt(str(video), 5) is None

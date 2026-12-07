@@ -25,7 +25,7 @@ from application.list_query_support import (
 )
 from application.config_app_service import ConfigAppService
 from application.persisted_content_metadata import build_persisted_annotation, normalize_data_relative_path
-from application.storage_usage_service import annotate_video_storage_usage
+from application.storage_usage_service import annotate_video_storage_usage, format_storage_size
 from application.video_runtime_support import (
     build_video_host_id as runtime_build_video_host_id,
     execute_video_plugin_capability as runtime_execute_video_plugin_capability,
@@ -183,12 +183,35 @@ def _attach_source_page(video_data: dict) -> dict:
     return video_data
 
 
+def _attach_local_video_file_size(detail: dict) -> dict:
+    """视频正片大小：各集文件求和（含 data 目录之外的原文件），不含封面和预览图。"""
+    video_id = str(detail.get("id") or "").strip()
+    display = detail.get("display")
+    episodes = display.get("local_episodes") if isinstance(display, dict) else None
+    count = len(episodes) if isinstance(episodes, list) else 0
+    sizes = {}
+    try:
+        for index in (range(1, count + 1) if count else [0]):
+            path = video_service.resolve_local_video_file_path(video_id, index)
+            if path and os.path.isfile(path):
+                sizes[os.path.normcase(os.path.abspath(path))] = os.path.getsize(path)
+    except OSError as exc:
+        app_logger.warning(f"统计视频大小失败: {video_id}, {exc}")
+    total = sum(sizes.values())
+    detail["video_file_size_bytes"] = total
+    detail["video_file_size_label"] = format_storage_size(total) if total else ""
+    detail["video_file_count"] = len(sizes)
+    return detail
+
+
 def _decorate_local_video_payload_dict(video_data: dict) -> dict:
     detail = dict(video_data or {})
     detail = _ensure_preview_video_detail(detail, source="local")
     detail = _attach_video_playback_projection(detail, source="local")
     detail = _attach_source_page(detail)
     _attach_name_badges(detail)
+    detail["composite_score"] = build_composite_score(detail)
+    _attach_local_video_file_size(detail)
     _schedule_local_cover_thumbnail_cache(detail, source="local")
     _schedule_preview_video_local_cache(detail, source="local")
     return detail
@@ -1397,6 +1420,51 @@ def get_local_video_storyboard(video_id):
         return error_response(500, "服务器内部错误")
 
 
+@video_bp.route('/local-media-info/<video_id>', methods=['GET'])
+def get_local_video_media_info(video_id):
+    """播放器的「视频信息」：编码 / 分辨率 / 帧率 / 码率 / 音轨，以及同目录的外挂字幕。"""
+    try:
+        from application.video_media_info_service import video_media_info_service
+
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        if not resolved or not os.path.isfile(resolved):
+            return error_response(404, "没有找到本地视频文件")
+        info = dict(video_media_info_service.probe(resolved))
+        query = f"?episode={episode_index}" if episode_index else ""
+        base = f"/api/v1/video/local-subtitle/{quote(str(video_id), safe='')}"
+        info["external_subtitles"] = [
+            {"index": sub["index"], "label": sub["label"], "name": sub["name"], "format": sub["format"],
+             "url": f"{base}/{sub['index']}.vtt{query}"}
+            for sub in video_media_info_service.find_subtitles(resolved)
+        ]
+        return success_response(info)
+    except Exception as e:
+        error_logger.error(f"读取视频信息失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/local-subtitle/<video_id>/<int:index>.vtt', methods=['GET'])
+def get_local_video_subtitle(video_id, index):
+    try:
+        from application.video_media_info_service import video_media_info_service
+
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        if not resolved or not os.path.isfile(resolved):
+            return make_response("Not Found", 404)
+        vtt = video_media_info_service.subtitle_vtt(resolved, index)
+        if vtt is None:
+            return make_response("Not Found", 404)
+        resp = make_response(vtt)
+        resp.headers["Content-Type"] = "text/vtt; charset=utf-8"
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+    except Exception as e:
+        error_logger.error(f"读取字幕失败: {e}")
+        return make_response("Internal Server Error", 500)
+
+
 @video_bp.route('/local-storyboard/<video_id>/<key>/<int:index>.jpg', methods=['GET'])
 def get_local_video_storyboard_sheet(video_id, key, index):
     from application.video_storyboard_service import video_storyboard_service
@@ -2341,6 +2409,7 @@ def _decorate_video_recommendation_item(
     _attach_name_badges(decorated)
     if include_preview_detail:
         decorated = _attach_source_page(decorated)
+        decorated["composite_score"] = build_composite_score(decorated)
         _schedule_preview_video_local_cache(decorated, source="preview")
     return decorated
 

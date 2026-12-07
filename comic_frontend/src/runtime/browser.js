@@ -140,6 +140,11 @@ export function getFullscreenElement() {
   return doc?.fullscreenElement ?? null
 }
 
+/** iPhone 的浏览器没有元素全屏 */
+export function supportsFullscreen() {
+  return typeof getDocumentElement()?.requestFullscreen === 'function'
+}
+
 export async function requestFullscreen(element) {
   if (!element || typeof element.requestFullscreen !== 'function') return
   await element.requestFullscreen()

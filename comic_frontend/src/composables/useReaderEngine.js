@@ -51,6 +51,16 @@ import {
   requestNextFrame
 } from '@/runtime/browser'
 
+import {
+  getSavedReaderMode,
+  readerClasses,
+  readerPrefs,
+  readerStyleVars,
+  resolveTapZone,
+  saveReaderMode
+} from '@/composables/readerPrefs'
+import { useReaderExtras } from '@/composables/useReaderExtras'
+
 export function useReaderEngine(hooks) {
   const flushProgressSave = (...args) => hooks.flushProgressSave(...args)
   const commitReadingPage = (...args) => hooks.commitReadingPage(...args)
@@ -78,9 +88,11 @@ export function useReaderEngine(hooks) {
 
   const showMenu = ref(false)
 
-  const pageMode = ref(resolvePageMode(configStore.defaultPageMode))
+  const pageMode = ref(resolvePageMode(getSavedReaderMode(route.params.id) || configStore.defaultPageMode))
 
-  const background = ref('#000')
+  const readerStyle = computed(() => readerStyleVars(readerPrefs))
+
+  const readerClass = computed(() => readerClasses(readerPrefs))
 
   const readerRoot = ref(null)
 
@@ -1208,8 +1220,8 @@ export function useReaderEngine(hooks) {
   }
 
   const handleMobileTapGesture = (clientX, clientY) => {
-    // 左右两侧的点击直接翻页，不等双击判定（双击放大保留在中间区域）
-    const sideZone = getTapSideZone(clientX)
+    // 翻页区域的点击直接翻页，不等双击判定（双击放大保留在其余区域）
+    const sideZone = getTapZone(clientX, clientY)
     if (sideZone && !showMenu.value && zoomLevel.value <= 1) {
       clearMobileSingleTapTimer()
       touchTapLastTime.value = 0
@@ -1241,28 +1253,27 @@ export function useReaderEngine(hooks) {
     mobileSingleTapTimer = setTimeout(() => {
       mobileSingleTapTimer = null
       if (Date.now() - touchTapLastTime.value >= DOUBLE_TAP_INTERVAL_MS - 8) {
-        handleTapZone(clientX)
+        handleTapZone(clientX, clientY)
         touchTapLastTime.value = 0
       }
     }, DOUBLE_TAP_INTERVAL_MS)
     return false
   }
 
-  // 触屏单击分区：左侧上一页、右侧下一页、中间呼出/收起设置栏
-  const TAP_ZONE_SIDE_RATIO = 0.3
-
-  const getTapSideZone = (clientX) => {
-    const rootRect = readerRoot.value?.getBoundingClientRect?.()
-    const left = rootRect?.width ? rootRect.left : 0
-    const width = rootRect?.width || getViewportWidth() || 0
-    if (!width) return ''
-    const ratio = (Number(clientX) - left) / width
-    if (ratio < TAP_ZONE_SIDE_RATIO) return 'prev'
-    if (ratio > 1 - TAP_ZONE_SIDE_RATIO) return 'next'
-    return ''
+  // 单击分区（布局由阅读设置决定）：prev / next / ''（呼出菜单）
+  const getTapZone = (clientX, clientY) => {
+    const rect = readerRoot.value?.getBoundingClientRect?.()
+    const width = rect?.width || getViewportWidth() || 0
+    const height = rect?.height || getViewportHeight() || 0
+    if (!width || !height) return ''
+    return resolveTapZone(
+      (Number(clientX) - (rect?.left || 0)) / width,
+      (Number(clientY) - (rect?.top || 0)) / height,
+      { rtl: pageMode.value === 'left_right' && isLeftRightReadingReversed.value }
+    )
   }
 
-  const handleTapZone = (clientX) => {
+  const handleTapZone = (clientX, clientY) => {
     // 设置栏开着时，点哪里都先收起，避免误翻页
     if (showMenu.value) {
       showMenu.value = false
@@ -1273,21 +1284,10 @@ export function useReaderEngine(hooks) {
       toggleMenuVisibility()
       return
     }
-    const rootRect = readerRoot.value?.getBoundingClientRect?.()
-    const left = rootRect?.width ? rootRect.left : 0
-    const width = rootRect?.width || getViewportWidth() || 0
-    if (!width) {
-      toggleMenuVisibility()
-      return
-    }
-    const ratio = (Number(clientX) - left) / width
-    if (ratio < TAP_ZONE_SIDE_RATIO) {
-      prevPage()
-    } else if (ratio > 1 - TAP_ZONE_SIDE_RATIO) {
-      nextPage()
-    } else {
-      toggleMenuVisibility()
-    }
+    const zone = getTapZone(clientX, clientY)
+    if (zone === 'prev') prevPage()
+    else if (zone === 'next') nextPage()
+    else toggleMenuVisibility()
   }
 
   const handleImageClick = (event) => {
@@ -1301,7 +1301,8 @@ export function useReaderEngine(hooks) {
       return
     }
 
-    toggleMenuVisibility()
+    if (readerPrefs.clickTurn) handleTapZone(event.clientX, event.clientY)
+    else toggleMenuVisibility()
   }
 
   const toggleMenuVisibility = () => {
@@ -1316,7 +1317,8 @@ export function useReaderEngine(hooks) {
     restoreRetryCount = 0
     clearRestoreRetry()
     pageMode.value = pageMode.value === 'left_right' ? 'up_down' : 'left_right'
-    configStore.setPageMode(pageMode.value)
+    if (readerPrefs.rememberMode) saveReaderMode(route.params.id, pageMode.value)
+    else configStore.setPageMode(pageMode.value)
     writeDisplayedPage(anchorPage)
     preloadImages(anchorPage)
 
@@ -2013,6 +2015,11 @@ export function useReaderEngine(hooks) {
     }
   }
 
+  const { panel, openPanel, autoPlaying, toggleAuto } = useReaderExtras({
+    activeContainer, currentPage, totalPage, pageMode, isSinglePageBrowsing, zoomLevel,
+    showMenu, loading, nextPage, prevPage, jumpToPage
+  })
+
   // 滑动 / 滚动停下后也把前后页解码好，下一次点按翻页就不会闪
   watch(currentPage, (page) => {
     predecodeNeighborPages(page)
@@ -2029,6 +2036,8 @@ export function useReaderEngine(hooks) {
 
   watch(() => route.params.id, async (newId, oldId) => {
     if (newId && newId !== oldId) {
+      const savedMode = getSavedReaderMode(newId)
+      if (savedMode) pageMode.value = resolvePageMode(savedMode)
       await loadImages()
     }
   })
@@ -2115,7 +2124,12 @@ export function useReaderEngine(hooks) {
     error,
     showMenu,
     pageMode,
-    background,
+    readerStyle,
+    readerClass,
+    panel,
+    openPanel,
+    autoPlaying,
+    toggleAuto,
     readerRoot,
     leftRightContainer,
     upDownContainer,

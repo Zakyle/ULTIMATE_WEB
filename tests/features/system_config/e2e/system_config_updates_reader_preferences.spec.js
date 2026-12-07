@@ -8,18 +8,16 @@ const {
 test("system config updates reader preferences including single-page mode", async ({ page }) => {
   const apiRequests = startApiRequestRecorder(page);
 
-  await page.goto("/config");
-  await expect(page).toHaveURL(/\/config$/);
+  await page.goto("/config?tab=comic");
+  await expect(page).toHaveURL(/\/config\?tab=comic$/);
 
   await page.locator(".select-row", { hasText: "默认翻页模式" }).getByText("上下翻页", { exact: true }).click();
-  // 背景色改为下拉选择器，需要先点击打开
-  await page.locator(".select-row", { hasText: "默认背景色" }).click();
-  await page.getByText("深色背景").click();
-
-  await page.locator(".select-row", { hasText: "默认背景色" }).click();
-  await page.getByText("护眼色背景").click();
-  // 界面主题已与阅读背景色解耦（主题由侧边栏主题按钮单独切换），这里只校验背景色本身被保存
-  await expect(page.locator(".select-row", { hasText: "默认背景色" })).toContainText("护眼");
+  // 阅读背景色等偏好只存在本机
+  await page.locator('[data-pref="background"]').getByText("护眼", { exact: true }).click();
+  await expect(page.locator('[data-pref="background"] .is-active')).toHaveText("护眼");
+  await expect
+    .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ultimate.reader.prefs") || "{}").background))
+    .toBe("sepia");
 
   const singlePageSwitch = page
     .locator(".van-cell", { hasText: "单页浏览" })
@@ -42,26 +40,6 @@ test("system config updates reader preferences including single-page mode", asyn
         item.method === "PUT" &&
         item.url.includes("/api/v1/config") &&
         item.body.includes('"default_page_mode":"up_down"'),
-    ),
-  ).toBeTruthy();
-
-  expect(
-    hasApiCall(
-      apiRequests,
-      (item) =>
-        item.method === "PUT" &&
-        item.url.includes("/api/v1/config") &&
-        item.body.includes('"default_background":"dark"'),
-    ),
-  ).toBeTruthy();
-
-  expect(
-    hasApiCall(
-      apiRequests,
-      (item) =>
-        item.method === "PUT" &&
-        item.url.includes("/api/v1/config") &&
-        item.body.includes('"default_background":"sepia"'),
     ),
   ).toBeTruthy();
 

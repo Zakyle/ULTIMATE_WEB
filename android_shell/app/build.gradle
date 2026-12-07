@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 签名参数由 build_apk.ps1 通过 -P 传入（沿用仓库里的 build/android_signing/ultimate-release.keystore）
+def signStore = project.findProperty('ulwStoreFile')
+
+android {
+    namespace 'com.ultimate.remote'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.ultimate.remote'
+        minSdk 26
+        targetSdk 36
+        buildConfigField 'String', 'BUILD_STAMP', "\"${new Date().format('MMdd-HHmm')}\""
+        versionCode Integer.parseInt((project.findProperty('ulwVersionCode') ?: '1').toString())
+        versionName (project.findProperty('ulwVersionName') ?: '1.0.0').toString()
+    }
+
+    signingConfigs {
+        if (signStore) {
+            release {
+                storeFile file(signStore)
+                storePassword project.findProperty('ulwStorePassword')
+                keyAlias project.findProperty('ulwKeyAlias')
+                keyPassword project.findProperty('ulwKeyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signStore) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+}
+
+dependencies {
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    // 扫码库检查相机权限要用，但它自己没声明这个依赖，缺了一点扫码就闪退
+    implementation 'androidx.core:core:1.6.0'
+}

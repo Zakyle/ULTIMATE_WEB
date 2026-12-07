@@ -2,44 +2,20 @@
   <div class="system-config desktop-page-shell">
     <van-nav-bar title="系统设置" left-text="返回" left-arrow @click-left="$router.back()" />
 
-    <section class="settings-section">
-      <div class="section-heading">
-        <div>
-          <span class="section-kicker">READER EXPERIENCE</span>
-          <h2>阅读体验</h2>
-        </div>
-        <span class="section-note">常用设置</span>
-      </div>
-      <van-cell-group inset class="config-group settings-card">
-        <div class="select-row" @click.stop="toggleDropdown('pageMode', $event)">
-          <div class="setting-copy">
-            <span class="select-label">默认翻页模式</span>
-            <span class="setting-description">可选择上下翻页、左→右或右→左翻页</span>
-          </div>
-          <span class="select-value">{{ pageModeLabel }} <van-icon name="arrow-down" size="12" /></span>
-        </div>
-        <van-cell title="单页浏览" label="开启后阅读页每次仅显示一页内容（可继续缩放、滑动与翻页）">
-          <template #right-icon>
-            <van-switch v-model="singlePageBrowsingValue" @change="updateSinglePageBrowsing" />
-          </template>
-        </van-cell>
-        <div class="select-row" @click.stop="toggleDropdown('pageTurn', $event)">
-          <div class="setting-copy">
-            <span class="select-label">翻页效果</span>
-            <span class="setting-description">点按、方向键、按钮和滚轮翻页时的过渡；滑动手势始终跟手。仅保存在当前设备</span>
-          </div>
-          <span class="select-value">{{ pageTurnLabel }} <van-icon name="arrow-down" size="12" /></span>
-        </div>
-        <div class="select-row" @click.stop="toggleDropdown('background', $event)">
-          <div class="setting-copy">
-            <span class="select-label">默认背景色</span>
-            <span class="setting-description">应用于漫画阅读页的默认背景</span>
-          </div>
-          <span class="select-value">{{ backgroundLabel }} <van-icon name="arrow-down" size="12" /></span>
-        </div>
-      </van-cell-group>
-    </section>
+    <div class="settings-tabs" role="tablist" aria-label="设置分类">
+      <button
+        v-for="item in TABS"
+        :key="item.key"
+        type="button"
+        role="tab"
+        class="settings-tab"
+        :class="{ 'is-active': activeTab === item.key }"
+        :aria-selected="activeTab === item.key"
+        @click="selectTab(item.key)"
+      >{{ item.label }}</button>
+    </div>
 
+    <div v-show="activeTab === 'general'" role="tabpanel">
     <section class="settings-section">
       <div class="section-heading">
         <div>
@@ -80,17 +56,221 @@
           </div>
           <span class="select-value">{{ pageSizeLabel }} <van-icon name="arrow-down" size="12" /></span>
         </div>
-        <van-cell
-          title="预览库导入自动下载资源"
-          label="开启后导入到预览库时将自动异步下载高清封面和预览视频（无预览视频时自动跳过）"
-        >
-          <template #right-icon>
-            <van-switch v-model="autoDownloadPreviewImportAssets" @change="updatePreviewImportAssetDownload" />
-          </template>
-        </van-cell>
       </van-cell-group>
     </section>
 
+    <section class="settings-section settings-section--compact">
+      <div class="section-heading">
+        <div>
+          <span class="section-kicker">PLATFORM</span>
+          <h2>平台与诊断</h2>
+        </div>
+      </div>
+      <van-cell-group inset class="config-group settings-card">
+        <van-cell
+          title="Debug 日志模式"
+          label="开启后记录更完整的诊断日志；关闭时保留错误和重要操作日志。"
+        >
+          <template #right-icon>
+            <van-switch v-model="debugModeValue" @change="updateDebugMode" />
+          </template>
+        </van-cell>
+        <van-cell
+          v-if="isNormalSpace"
+          title="第三方平台配置"
+          label="管理搜索、导入和补全信息使用的平台"
+          is-link
+          to="/config/third-party"
+        />
+      </van-cell-group>
+    </section>
+
+    <section class="settings-section settings-section--advanced">
+      <div class="section-heading">
+        <div>
+          <span class="section-kicker">SERVICE & DATA</span>
+          <h2>服务与数据</h2>
+        </div>
+        <span class="section-note">高级设置</span>
+      </div>
+
+      <details class="config-disclosure">
+        <summary class="config-disclosure-summary">
+          <span class="disclosure-icon"><van-icon name="lock" size="17" /></span>
+          <span class="disclosure-copy">
+            <strong>项目密码</strong>
+            <small>{{ canChangeProjectPassword ? '正常空间可修改登录密码' : '仅正常空间可修改' }}</small>
+          </span>
+          <van-icon name="arrow" size="16" class="disclosure-chevron" />
+        </summary>
+        <div class="disclosure-body">
+          <p class="disclosure-note">保存后新密码立即用于后续登录，不会显示当前密码。</p>
+          <van-field
+            v-model="projectPassword"
+            type="password"
+            label="新密码"
+            placeholder="请输入新的登录密码"
+            autocomplete="new-password"
+          />
+          <van-field
+            v-model="projectPasswordConfirm"
+            type="password"
+            label="确认密码"
+            placeholder="再次输入新密码"
+            autocomplete="new-password"
+          />
+          <div class="inline-actions single">
+            <van-button
+              type="primary"
+              block
+              round
+              :disabled="!canChangeProjectPassword"
+              :loading="savingProjectPassword"
+              @click="saveProjectPassword"
+            >
+              {{ canChangeProjectPassword ? '保存项目密码' : '仅正常空间可修改' }}
+            </van-button>
+          </div>
+        </div>
+      </details>
+
+      <details class="config-disclosure">
+        <summary class="config-disclosure-summary">
+          <span class="disclosure-icon"><van-icon name="folder-o" size="17" /></span>
+          <span class="disclosure-copy">
+            <strong>数据目录配置</strong>
+            <small>{{ runtimeDataDir || '正在读取当前运行目录' }}</small>
+          </span>
+          <van-icon name="arrow" size="16" class="disclosure-chevron" />
+        </summary>
+        <div class="disclosure-body">
+          <p class="disclosure-note">修改后会重启后端；迁移模式会同时移动当前 data 目录内容。</p>
+          <div class="path-summary-grid">
+            <div class="path-summary-card">
+              <span class="path-summary-label">当前运行目录</span>
+              <code class="path-summary-value">{{ runtimeDataDir || '读取中...' }}</code>
+            </div>
+            <div v-if="resolvedDataDir && resolvedDataDir !== runtimeDataDir" class="path-summary-card emphasis">
+              <span class="path-summary-label">待生效目录</span>
+              <code class="path-summary-value">{{ resolvedDataDir }}</code>
+            </div>
+          </div>
+          <van-field
+            v-model="systemDataDir"
+            label="data_dir"
+            placeholder="例如 ./comic_backend/data 或 D:\\MyData\\ULTIMATE"
+          />
+          <div class="inline-actions">
+            <van-button
+              type="primary"
+              block
+              round
+              :loading="savingSystemConfigMode === 'migrate'"
+              @click="saveSystemDataDirWithMigration"
+            >
+              保存并迁移 data 目录
+            </van-button>
+            <van-button
+              plain
+              type="primary"
+              block
+              round
+              class="secondary-action"
+              :loading="savingSystemConfigMode === 'rebind'"
+              @click="saveSystemDataDirWithoutMigration"
+            >
+              仅保存 data 目录路径
+            </van-button>
+          </div>
+        </div>
+      </details>
+
+      <details class="config-disclosure">
+        <summary class="config-disclosure-summary">
+          <span class="disclosure-icon"><van-icon name="setting-o" size="17" /></span>
+          <span class="disclosure-copy">
+            <strong>配置文件目录</strong>
+            <small>{{ selectedConfigDir || runtimeConfigDir || '正在读取当前配置目录' }}</small>
+          </span>
+          <van-icon name="arrow" size="16" class="disclosure-chevron" />
+        </summary>
+        <div class="disclosure-body">
+          <p class="disclosure-note">会迁移 server_config.json 与 third_party_config.json，并在保存后自动重启后端。</p>
+          <div class="path-summary-grid">
+            <div class="path-summary-card">
+              <span class="path-summary-label">当前运行目录</span>
+              <code class="path-summary-value">{{ runtimeConfigDir || '读取中...' }}</code>
+            </div>
+            <div v-if="selectedConfigDir" class="path-summary-card" :class="{ emphasis: selectedConfigDir !== runtimeConfigDir }">
+              <span class="path-summary-label">{{ selectedConfigDir === runtimeConfigDir ? '当前选中目录' : '重启后生效目录' }}</span>
+              <code class="path-summary-value">{{ selectedConfigDir }}</code>
+            </div>
+            <div class="path-summary-card">
+              <span class="path-summary-label">默认目录 / 来源</span>
+              <code class="path-summary-value">{{ defaultConfigDir || '-' }}</code>
+              <span class="path-summary-meta">来源：{{ configDirSourceLabel }}</span>
+            </div>
+          </div>
+          <van-field
+            v-model="configDirInput"
+            label="config_dir"
+            placeholder="例如 C:\\Users\\用户名\\AppData\\Roaming\\ULTIMATE_WEB"
+          />
+          <div class="inline-actions">
+            <van-button
+              type="primary"
+              block
+              round
+              :loading="savingConfigDir"
+              @click="saveConfigDir"
+            >
+              保存配置目录并迁移配置文件
+            </van-button>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    </div>
+
+    <div v-show="activeTab === 'comic'" role="tabpanel">
+      <p class="tab-note">画面、色彩、翻页操作和自动阅读只保存在当前设备，阅读时也能在菜单的「设置」里调。</p>
+    <section class="settings-section">
+      <div class="section-heading">
+        <div>
+          <span class="section-kicker">READER</span>
+          <h2>翻页方式</h2>
+        </div>
+      </div>
+      <van-cell-group inset class="config-group settings-card">
+        <div class="select-row" @click.stop="toggleDropdown('pageMode', $event)">
+          <div class="setting-copy">
+            <span class="select-label">默认翻页模式</span>
+            <span class="setting-description">可选择上下翻页、左→右或右→左翻页</span>
+          </div>
+          <span class="select-value">{{ pageModeLabel }} <van-icon name="arrow-down" size="12" /></span>
+        </div>
+        <van-cell title="单页浏览" label="开启后阅读页每次仅显示一页内容（可继续缩放、滑动与翻页）">
+          <template #right-icon>
+            <van-switch v-model="singlePageBrowsingValue" @change="updateSinglePageBrowsing" />
+          </template>
+        </van-cell>
+        <div class="select-row" @click.stop="toggleDropdown('pageTurn', $event)">
+          <div class="setting-copy">
+            <span class="select-label">翻页效果</span>
+            <span class="setting-description">点按、方向键、按钮和滚轮翻页时的过渡；滑动手势始终跟手。仅保存在当前设备</span>
+          </div>
+          <span class="select-value">{{ pageTurnLabel }} <van-icon name="arrow-down" size="12" /></span>
+        </div>
+      </van-cell-group>
+    </section>
+
+      <section v-for="group in READER_SCHEMA" :key="group.title" class="settings-section">
+        <div class="section-heading"><h2>{{ group.title }}</h2></div>
+        <van-cell-group inset class="config-group settings-card">
+          <PrefList :items="group.items" :values="readerPrefs" @change="setReaderPref" />
+        </van-cell-group>
+      </section>
     <section v-if="semanticSupported" class="settings-section">
       <div class="section-heading">
         <div>
@@ -302,181 +482,34 @@
       </van-cell-group>
     </section>
 
-    <section class="settings-section settings-section--compact">
-      <div class="section-heading">
-        <div>
-          <span class="section-kicker">PLATFORM</span>
-          <h2>平台与诊断</h2>
-        </div>
-      </div>
-      <van-cell-group inset class="config-group settings-card">
+    </div>
+
+    <div v-show="activeTab === 'video'" role="tabpanel">
+      <p class="tab-note">播放相关设置只保存在当前设备，和播放器里改的是同一份。</p>
+      <section v-for="group in PLAYER_SCHEMA" :key="group.title" class="settings-section">
+        <div class="section-heading"><h2>{{ group.title }}</h2></div>
+        <van-cell-group inset class="config-group settings-card">
+          <PrefList :items="group.items" :values="playerPrefs" @change="updatePlayerPref" />
+        </van-cell-group>
+      </section>
+      <section class="settings-section">
+        <div class="section-heading"><h2>导入</h2></div>
+        <van-cell-group inset class="config-group settings-card">
         <van-cell
-          title="Debug 日志模式"
-          label="开启后记录更完整的诊断日志；关闭时保留错误和重要操作日志。"
+          title="预览库导入自动下载资源"
+          label="开启后导入到预览库时将自动异步下载高清封面和预览视频（无预览视频时自动跳过）"
         >
           <template #right-icon>
-            <van-switch v-model="debugModeValue" @change="updateDebugMode" />
+            <van-switch v-model="autoDownloadPreviewImportAssets" @change="updatePreviewImportAssetDownload" />
           </template>
         </van-cell>
-        <van-cell
-          v-if="isNormalSpace"
-          title="第三方平台配置"
-          label="管理搜索、导入和补全信息使用的平台"
-          is-link
-          to="/config/third-party"
-        />
-      </van-cell-group>
-    </section>
-
-    <section class="settings-section settings-section--advanced">
-      <div class="section-heading">
-        <div>
-          <span class="section-kicker">SERVICE & DATA</span>
-          <h2>服务与数据</h2>
-        </div>
-        <span class="section-note">高级设置</span>
-      </div>
-
-      <details class="config-disclosure">
-        <summary class="config-disclosure-summary">
-          <span class="disclosure-icon"><van-icon name="lock" size="17" /></span>
-          <span class="disclosure-copy">
-            <strong>项目密码</strong>
-            <small>{{ canChangeProjectPassword ? '正常空间可修改登录密码' : '仅正常空间可修改' }}</small>
-          </span>
-          <van-icon name="arrow" size="16" class="disclosure-chevron" />
-        </summary>
-        <div class="disclosure-body">
-          <p class="disclosure-note">保存后新密码立即用于后续登录，不会显示当前密码。</p>
-          <van-field
-            v-model="projectPassword"
-            type="password"
-            label="新密码"
-            placeholder="请输入新的登录密码"
-            autocomplete="new-password"
-          />
-          <van-field
-            v-model="projectPasswordConfirm"
-            type="password"
-            label="确认密码"
-            placeholder="再次输入新密码"
-            autocomplete="new-password"
-          />
-          <div class="inline-actions single">
-            <van-button
-              type="primary"
-              block
-              round
-              :disabled="!canChangeProjectPassword"
-              :loading="savingProjectPassword"
-              @click="saveProjectPassword"
-            >
-              {{ canChangeProjectPassword ? '保存项目密码' : '仅正常空间可修改' }}
-            </van-button>
-          </div>
-        </div>
-      </details>
-
-      <details class="config-disclosure">
-        <summary class="config-disclosure-summary">
-          <span class="disclosure-icon"><van-icon name="folder-o" size="17" /></span>
-          <span class="disclosure-copy">
-            <strong>数据目录配置</strong>
-            <small>{{ runtimeDataDir || '正在读取当前运行目录' }}</small>
-          </span>
-          <van-icon name="arrow" size="16" class="disclosure-chevron" />
-        </summary>
-        <div class="disclosure-body">
-          <p class="disclosure-note">修改后会重启后端；迁移模式会同时移动当前 data 目录内容。</p>
-          <div class="path-summary-grid">
-            <div class="path-summary-card">
-              <span class="path-summary-label">当前运行目录</span>
-              <code class="path-summary-value">{{ runtimeDataDir || '读取中...' }}</code>
-            </div>
-            <div v-if="resolvedDataDir && resolvedDataDir !== runtimeDataDir" class="path-summary-card emphasis">
-              <span class="path-summary-label">待生效目录</span>
-              <code class="path-summary-value">{{ resolvedDataDir }}</code>
-            </div>
-          </div>
-          <van-field
-            v-model="systemDataDir"
-            label="data_dir"
-            placeholder="例如 ./comic_backend/data 或 D:\\MyData\\ULTIMATE"
-          />
-          <div class="inline-actions">
-            <van-button
-              type="primary"
-              block
-              round
-              :loading="savingSystemConfigMode === 'migrate'"
-              @click="saveSystemDataDirWithMigration"
-            >
-              保存并迁移 data 目录
-            </van-button>
-            <van-button
-              plain
-              type="primary"
-              block
-              round
-              class="secondary-action"
-              :loading="savingSystemConfigMode === 'rebind'"
-              @click="saveSystemDataDirWithoutMigration"
-            >
-              仅保存 data 目录路径
-            </van-button>
-          </div>
-        </div>
-      </details>
-
-      <details class="config-disclosure">
-        <summary class="config-disclosure-summary">
-          <span class="disclosure-icon"><van-icon name="setting-o" size="17" /></span>
-          <span class="disclosure-copy">
-            <strong>配置文件目录</strong>
-            <small>{{ selectedConfigDir || runtimeConfigDir || '正在读取当前配置目录' }}</small>
-          </span>
-          <van-icon name="arrow" size="16" class="disclosure-chevron" />
-        </summary>
-        <div class="disclosure-body">
-          <p class="disclosure-note">会迁移 server_config.json 与 third_party_config.json，并在保存后自动重启后端。</p>
-          <div class="path-summary-grid">
-            <div class="path-summary-card">
-              <span class="path-summary-label">当前运行目录</span>
-              <code class="path-summary-value">{{ runtimeConfigDir || '读取中...' }}</code>
-            </div>
-            <div v-if="selectedConfigDir" class="path-summary-card" :class="{ emphasis: selectedConfigDir !== runtimeConfigDir }">
-              <span class="path-summary-label">{{ selectedConfigDir === runtimeConfigDir ? '当前选中目录' : '重启后生效目录' }}</span>
-              <code class="path-summary-value">{{ selectedConfigDir }}</code>
-            </div>
-            <div class="path-summary-card">
-              <span class="path-summary-label">默认目录 / 来源</span>
-              <code class="path-summary-value">{{ defaultConfigDir || '-' }}</code>
-              <span class="path-summary-meta">来源：{{ configDirSourceLabel }}</span>
-            </div>
-          </div>
-          <van-field
-            v-model="configDirInput"
-            label="config_dir"
-            placeholder="例如 C:\\Users\\用户名\\AppData\\Roaming\\ULTIMATE_WEB"
-          />
-          <div class="inline-actions">
-            <van-button
-              type="primary"
-              block
-              round
-              :loading="savingConfigDir"
-              @click="saveConfigDir"
-            >
-              保存配置目录并迁移配置文件
-            </van-button>
-          </div>
-        </div>
-      </details>
-    </section>
+        </van-cell-group>
+      </section>
+    </div>
 
     <div class="action-area">
       <van-button type="danger" block round @click="confirmReset">
-        重置为默认设置
+        {{ RESET_LABELS[activeTab] }}
       </van-button>
     </div>
 
@@ -503,6 +536,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 
 import { comicApi } from '@/api/comic'
@@ -511,6 +545,9 @@ import { semanticApi } from '@/api/semantic'
 import { reloadPage } from '@/runtime/browser'
 import { useAuthStore, useConfigStore, useRuntimeStore } from '@/stores'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
+import PrefList from '@/components/settings/PrefList.vue'
+import { PLAYER_SCHEMA, readPlayerPrefs, resetPlayerPrefs, writePlayerPrefs } from '@/components/video/player/playerPrefs'
+import { READER_SCHEMA, readerPrefs, resetReaderPrefs, setReaderPref } from '@/composables/readerPrefs'
 import { useDevice } from '@/composables/useDevice'
 
 const configStore = useConfigStore()
@@ -518,9 +555,30 @@ const authStore = useAuthStore()
 const runtimeStore = useRuntimeStore()
 const { isMobile } = useDevice()
 
+// 分类：通用 / 漫画 / 视频，记在地址里，刷新或返回后还在原来的分类
+const TABS = [
+  { key: 'general', label: '通用' },
+  { key: 'comic', label: '漫画' },
+  { key: 'video', label: '视频' }
+]
+const RESET_LABELS = { general: '重置全部设置', comic: '恢复漫画默认设置', video: '恢复播放器默认设置' }
+const route = useRoute()
+const router = useRouter()
+const activeTab = computed(() => (TABS.some((item) => item.key === route.query.tab) ? route.query.tab : 'general'))
+
+function selectTab(key) {
+  closeAllDropdowns()
+  router.replace({ query: { ...route.query, tab: key } })
+}
+
+const playerPrefs = ref(readPlayerPrefs())
+
+function updatePlayerPref(key, value) {
+  playerPrefs.value = writePlayerPrefs({ [key]: value })
+}
+
 const pageModeValue = ref('up_down')
 const singlePageBrowsingValue = ref(false)
-const backgroundValue = ref('white')
 const autoDownloadPreviewImportAssets = ref(true)
 const pageSizeValue = ref(20)
 const leftRightReadingReversedValue = ref(false)
@@ -1012,12 +1070,6 @@ const pageModeColumns = [
 
 const pageSizeColumns = pageSizeOptions.map(s => ({ text: `每页 ${s} 条`, value: s }))
 
-const backgroundColumns = [
-  { text: '白色背景', value: 'white' },
-  { text: '深色背景', value: 'dark' },
-  { text: '护眼色背景', value: 'sepia' },
-]
-
 const appThemeColumns = [
   { text: '跟随系统', value: 'system' },
   { text: '浅色', value: 'light' },
@@ -1035,7 +1087,6 @@ const dropdownColumnMap = {
   pageTurn: pageTurnColumns,
   pageMode: pageModeColumns,
   pageSize: pageSizeColumns,
-  background: backgroundColumns,
   appTheme: appThemeColumns,
 }
 
@@ -1048,21 +1099,17 @@ const dropdownValueMap = computed(() => ({
   pageTurn: configStore.pageTurnEffect,
   pageMode: pageModeSelection.value,
   pageSize: pageSizeValue.value,
-  background: backgroundValue.value,
   appTheme: configStore.appTheme,
 }))
 
 const activeDropdownColumns = computed(() => dropdownColumnMap[activeDropdown.value] || [])
 const activeDropdownValue = computed(() => dropdownValueMap.value[activeDropdown.value])
 
-const backgroundMap = { white: '白色背景', dark: '深色背景', sepia: '护眼色背景' }
-
 const pageModeLabel = computed(() => {
   const selected = pageModeColumns.find(option => option.value === pageModeSelection.value)
   return selected?.text || '上下翻页'
 })
 const pageSizeLabel = computed(() => `每页 ${pageSizeValue.value} 条`)
-const backgroundLabel = computed(() => backgroundMap[backgroundValue.value] || backgroundValue.value)
 const pageTurnLabel = computed(() => (
   pageTurnColumns.find(option => option.value === configStore.pageTurnEffect)?.text || '无动画（即时切换）'
 ))
@@ -1099,7 +1146,6 @@ const configDirSourceLabel = computed(() => {
 function initValues() {
   pageModeValue.value = configStore.defaultPageMode
   singlePageBrowsingValue.value = configStore.singlePageBrowsing
-  backgroundValue.value = configStore.defaultBackground
   autoDownloadPreviewImportAssets.value = configStore.autoDownloadPreviewImportAssets
   pageSizeValue.value = configStore.listPageSize
   leftRightReadingReversedValue.value = configStore.leftRightReadingReversed
@@ -1134,10 +1180,6 @@ async function onDropdownSelect(value) {
     if (pageSizeValue.value === value) return
     pageSizeValue.value = value
     configStore.setListPageSize(pageSizeValue.value)
-  } else if (name === 'background') {
-    if (backgroundValue.value === value) return
-    backgroundValue.value = value
-    updateBackground()
   } else if (name === 'appTheme') {
     if (configStore.appTheme === value) return
     configStore.setAppTheme(value)
@@ -1192,14 +1234,6 @@ async function updateReadingMode(value) {
   const ok = await configStore.saveConfigToServer()
   if (!ok) {
     showFailToast('默认翻页模式保存失败')
-  }
-}
-
-async function updateBackground() {
-  configStore.setBackground(backgroundValue.value)
-  const ok = await configStore.saveConfigToServer()
-  if (!ok) {
-    showFailToast('默认背景色保存失败')
   }
 }
 
@@ -1380,18 +1414,33 @@ async function saveProjectPassword() {
 }
 
 async function confirmReset() {
+  const messages = {
+    general: '确定要将通用、漫画、视频的设置都恢复为默认值吗？',
+    comic: '确定要将漫画阅读设置恢复为默认值吗？语义检索和识图补全不受影响。',
+    video: '确定要将播放器设置恢复为默认值吗？'
+  }
+  const tab = activeTab.value
   try {
-    await showConfirmDialog({
-      title: '重置设置',
-      message: '确定要将所有阅读设置恢复为默认值吗？',
-    })
+    await showConfirmDialog({ title: RESET_LABELS[tab], message: messages[tab] })
   } catch {
     return
   }
 
-  await configStore.resetConfig()
+  if (tab !== 'video') {
+    resetReaderPrefs()
+    configStore.setPageTurnEffect('none')
+  }
+  if (tab !== 'comic') playerPrefs.value = resetPlayerPrefs()
+  if (tab === 'comic') {
+    configStore.setPageMode('up_down')
+    configStore.setLeftRightReadingReversed(false)
+    configStore.setSinglePageBrowsing(false)
+    await configStore.saveConfigToServer()
+  } else if (tab === 'general') {
+    await configStore.resetConfig()
+  }
   initValues()
-  showSuccessToast('已重置为默认设置')
+  showSuccessToast('已恢复默认设置')
 }
 
 async function organizeDatabase() {
@@ -1454,6 +1503,40 @@ onUnmounted(() => {
   min-height: 95dvh;
   background: transparent;
   padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+.settings-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 12px 12px 0;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+}
+
+.settings-tab {
+  flex: 1;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.settings-tab.is-active {
+  background: var(--brand-600);
+  color: #fff;
+  font-weight: 600;
+}
+
+.tab-note {
+  margin: 14px 24px 0;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .settings-section {

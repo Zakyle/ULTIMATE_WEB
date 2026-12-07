@@ -1032,6 +1032,14 @@ async function loadTeleDriveNavState() {
     flex: 1;
   }
 
+  /* 竖排布局里 flex: 1 会让高度随内容撑开，随机流的卡片跟着变成几万像素高；这里必须固定为一屏 */
+  .main-content.random-feed-immersive {
+    flex: none;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+  }
+
   .with-sidebar {
     margin-left: 0;
     width: 100%;

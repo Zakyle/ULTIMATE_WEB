@@ -1405,7 +1405,14 @@ html .comic-reader .control-bar .actions {
   gap: 8px;
 }
 
+@media (max-width: 600px) {
+  html .comic-reader .control-bar .actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 html .comic-reader .control-bar .actions .van-button {
+  white-space: nowrap;
   height: 38px;
   min-width: 0;
   padding: 0 8px;
@@ -1539,4 +1546,29 @@ html .comic-reader .control-bar .actions .van-button:active {
 .van-tag.tag-filter-link:active {
   transform: translateY(0);
   box-shadow: none;
+}
+
+/* iPhone / iPad 主屏幕 App：状态栏高度系统会给准确值，不用再兜底 24px */
+html.ulw-standalone .main-layout {
+  --mobile-safe-top: env(safe-area-inset-top, 0px) !important;
+}
+
+html.ulw-ios.ulw-reader,
+html.ulw-ios.ulw-reader body {
+  background: #000;
+}
+
+/* 长按封面、漫画页时不弹系统的图片预览菜单，交给应用自己的长按 */
+html.ulw-standalone img {
+  -webkit-touch-callout: none;
+}
+
+/* 安卓版外壳已经按系统栏留出了边距，网页里不用再给状态栏预留 */
+html.ulw-android .main-layout {
+  --mobile-safe-top: 0px !important;
+}
+
+html.ulw-android,
+html.ulw-android body {
+  overscroll-behavior: none;
 }

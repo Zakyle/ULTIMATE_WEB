@@ -26,22 +26,23 @@ from infrastructure.logger import app_logger, error_logger
 
 from application.local_video_thumbnail_service import FFmpegLocalVideoThumbnailService, resolve_ffmpeg_path
 
-TILE_WIDTH = 160
+# 每格放进这个正方形里（横屏 320×180，竖屏 180×320），竖屏片的大图才不会过高
+TILE_SIZE = 320
 COLUMNS = 10
 ROWS = 10
 MAX_TILES = 300
 MIN_INTERVAL = 1.0
 MANIFEST_NAME = "storyboard.json"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 def storyboard_root() -> str:
     return os.path.join(str(VIDEO_CACHE_DIR), "storyboards")
 
 
-def storyboard_key(video_path: str) -> str:
+def storyboard_key(video_path: str, version: int = FORMAT_VERSION) -> str:
     stat = os.stat(video_path)
-    raw = f"{FORMAT_VERSION}|{os.path.normcase(os.path.abspath(video_path))}|{stat.st_size}|{int(stat.st_mtime)}"
+    raw = f"{version}|{os.path.normcase(os.path.abspath(video_path))}|{stat.st_size}|{int(stat.st_mtime)}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
 
 
@@ -164,9 +165,10 @@ class VideoStoryboardService:
             "-skip_frame", "nokey",
             "-i", os.path.abspath(video_path),
             "-an", "-sn", "-dn",
-            "-vf", f"fps=1/{interval},scale={TILE_WIDTH}:-2:flags=fast_bilinear,tile={COLUMNS}x{ROWS}",
+            "-vf", f"fps=1/{interval},scale={TILE_SIZE}:{TILE_SIZE}:force_original_aspect_ratio=decrease"
+            f":force_divisible_by=2:flags=bicubic,tile={COLUMNS}x{ROWS}",
             "-fps_mode", "passthrough",
-            "-q:v", "5",
+            "-q:v", "3",
             os.path.join(work_dir, "sheet-%03d.jpg"),
         ]
         kwargs: Dict[str, Any] = {"capture_output": True, "timeout": 900}
@@ -188,7 +190,7 @@ class VideoStoryboardService:
                 os.replace(os.path.join(work_dir, name), os.path.join(work_dir, target))
             renamed.append(target)
 
-        tile_w, tile_h = TILE_WIDTH, 0
+        tile_w, tile_h = TILE_SIZE, 0
         try:
             from PIL import Image
 
@@ -215,6 +217,9 @@ class VideoStoryboardService:
             json.dump(manifest, handle)
         shutil.rmtree(final_dir, ignore_errors=True)
         os.replace(work_dir, final_dir)
+        # 同一个文件旧规格（更小、更糊）的预览图不再用，删掉省空间
+        for version in range(1, FORMAT_VERSION):
+            shutil.rmtree(os.path.join(root, storyboard_key(video_path, version)), ignore_errors=True)
         app_logger.info(f"进度条预览图已生成 {os.path.basename(video_path)}: {count} 张 / {len(renamed)} 页")
         return manifest
 

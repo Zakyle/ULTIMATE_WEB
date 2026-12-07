@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
 import { notifyDesktopTheme } from '@/runtime/desktopShell'
+import { syncThemeColor } from '@/runtime/homeScreen'
+import { notifyAndroidTheme } from '@/runtime/androidShell'
 import { ref, computed } from 'vue'
 import {
   APP_THEME,
@@ -112,6 +114,8 @@ export const useConfigStore = defineStore('config', () => {
     rootElement.setAttribute('data-theme', theme)
     rootElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light'
     notifyDesktopTheme(theme)
+    notifyAndroidTheme(theme)
+    syncThemeColor()
   }
 
   const config = computed(() => ({

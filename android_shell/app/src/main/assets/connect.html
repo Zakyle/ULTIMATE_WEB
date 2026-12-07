@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>连接电脑</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f5f5f7; --card: #ffffff; --text: #18181b; --muted: #6b6b76; --soft: #9a9aa5;
+  --border: rgba(0, 0, 0, .08); --brand: #5b57e6; --brand-soft: rgba(91, 87, 230, .1);
+  --danger: #e5484d; --warn-bg: #fff4e5; --warn: #9a5b00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111114; --card: #1c1c21; --text: #ededf0; --muted: #a1a1aa; --soft: #71717a;
+    --border: rgba(255, 255, 255, .08); --brand: #8b87ff; --brand-soft: rgba(139, 135, 255, .14);
+    --warn-bg: rgba(245, 165, 36, .12); --warn: #f5b74f;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+body { min-height: 100vh; display: flex; justify-content: center; }
+.wrap { width: 100%; max-width: 520px; padding: 28px 18px 32px; }
+.top { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+.logo { width: 44px; height: 44px; border-radius: 14px; flex: none; display: grid; place-items: center;
+  color: #fff; font: 800 23px/1 system-ui, sans-serif;
+  background: radial-gradient(circle at 30% 20%, rgba(255,255,255,.45), transparent 55%),
+              linear-gradient(135deg, #ff9a3c 0%, #ff4f6d 45%, #5b57e6 100%); }
+h1 { margin: 0; font-size: 20px; font-weight: 650; }
+.sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.back { margin-left: auto; border: 0; background: none; color: var(--brand); font: inherit; font-size: 14px; padding: 6px; }
+.alert { padding: 12px 14px; border-radius: 14px; margin-bottom: 16px; font-size: 13.5px; line-height: 1.6;
+  background: var(--warn-bg); color: var(--warn); }
+.alert b { display: block; font-size: 14.5px; margin-bottom: 2px; }
+.alert .row { display: flex; gap: 8px; margin-top: 10px; }
+.section { margin-top: 18px; }
+.section h2 { margin: 0 0 8px 4px; font-size: 13px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+.item { display: flex; align-items: center; gap: 12px; padding: 13px 14px; min-height: 56px; }
+.item + .item { border-top: 1px solid var(--border); }
+.item .icon { width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  background: var(--brand-soft); color: var(--brand); }
+.item .text { flex: 1; min-width: 0; }
+.item .title { font-size: 15px; word-break: break-all; }
+.item .meta { color: var(--soft); font-size: 12px; }
+.item.tap:active { background: var(--brand-soft); }
+.x { border: 0; background: none; color: var(--soft); font-size: 18px; padding: 4px 6px; }
+.empty { padding: 16px 14px; color: var(--soft); font-size: 13px; }
+button.btn { border: 0; border-radius: 12px; padding: 0 16px; height: 42px; font: inherit; font-size: 15px; font-weight: 550;
+  background: var(--brand-soft); color: var(--brand); }
+button.btn.primary { background: var(--brand); color: #fff; }
+button.btn:disabled { opacity: .5; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.actions .btn { height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.manual { display: flex; gap: 8px; padding: 12px; }
+.manual input { flex: 1; min-width: 0; height: 42px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font: inherit; font-size: 15px; outline: none; }
+.manual input:focus { border-color: var(--brand); }
+.hint { margin: 8px 4px 0; color: var(--soft); font-size: 12px; line-height: 1.6; }
+.progress { height: 3px; background: var(--border); border-radius: 3px; overflow: hidden; flex: 1; max-width: 120px; }
+.progress i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
+.port { width: 70px; height: 26px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--card);
+  color: var(--text); font: inherit; font-size: 12px; text-align: center; }
+.error { color: var(--danger); font-size: 13px; margin: 8px 4px 0; min-height: 1em; }
+.spin { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: spin .8s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.hidden { display: none !important; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.foot { margin-top: 26px; text-align: center; color: var(--soft); font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="logo">U</div>
+    <div>
+      <h1>连接电脑</h1>
+      <p class="sub">打开电脑上的 Ultimate，手机和电脑连同一个 Wi-Fi</p>
+    </div>
+    <button id="back" class="back hidden" onclick="UltimateConnect.back()">返回</button>
+  </div>
+
+  <div id="alert" class="alert hidden">
+    <b id="alertTitle"></b>
+    <span id="alertText"></span>
+    <div class="row">
+      <button class="btn primary" id="retryBtn" onclick="retry()">重试</button>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="btn primary" onclick="scan()">
+      <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg>扫码连接
+    </button>
+    <button class="btn" id="discoverBtn" onclick="discover()">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span id="discoverLabel">自动查找</span>
+    </button>
+  </div>
+  <p class="hint">二维码在电脑 Ultimate 托盘菜单的「手机 / 平板访问」里。需要先在「管理 → 服务设置」打开「允许手机等局域网设备访问」。</p>
+
+  <div class="section" id="foundSection">
+    <h2>局域网里的电脑 <span class="progress hidden" id="progress"><i id="progressBar"></i></span>
+      <span style="margin-left:auto;font-weight:400">端口 <input class="port" id="port" inputmode="numeric"></span></h2>
+    <div class="card" id="found"><div class="empty" id="foundEmpty">点「自动查找」搜索同一 Wi-Fi 下的电脑</div></div>
+  </div>
+
+  <div class="section" id="recentSection">
+    <h2>最近连接</h2>
+    <div class="card" id="recent"></div>
+  </div>
+
+  <div class="section">
+    <h2>手动输入地址</h2>
+    <div class="card">
+      <form class="manual" onsubmit="manual(event)">
+        <input id="addr" placeholder="例如 192.168.1.10:5173" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+        <button class="btn primary" id="goBtn" type="submit">连接</button>
+      </form>
+    </div>
+    <p class="error" id="error"></p>
+  </div>
+
+  <pre id="crash" class="hidden" style="white-space:pre-wrap;word-break:break-all;font-size:11px;opacity:.75;user-select:text"></pre>
+  <div class="foot" id="foot"></div>
+</div>
+
+<script>
+var state = {};
+var foundUrls = [];
+var busy = false;
+
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function host(url) { return String(url).replace(/^https?:\/\//, ''); }
+function ago(t) {
+  var m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return '刚刚'; if (m < 60) return m + ' 分钟前';
+  var h = Math.round(m / 60); if (h < 24) return h + ' 小时前';
+  return Math.round(h / 24) + ' 天前';
+}
+var ICON_PC = '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+
+function setBusy(on, label) {
+  busy = on;
+  $('goBtn').disabled = on;
+  $('goBtn').innerHTML = on ? '<span class="spin"></span>' : '连接';
+  if (label) $('error').textContent = '';
+}
+
+function render() {
+  state = JSON.parse(UltimateConnect.state() || '{}');
+  $('back').classList.toggle('hidden', !state.canBack);
+  if (!$('port').value) $('port').value = state.port || 5173;
+  var alert = $('alert');
+  if (state.mode === 'offline') {
+    alert.classList.remove('hidden');
+    $('alertTitle').textContent = '连不上电脑';
+    $('alertText').textContent = host(state.current || '') + ' 没有响应。确认电脑上的 Ultimate 正在运行、手机和电脑在同一个网络。';
+    $('retryBtn').textContent = '重试';
+  } else if (state.mode === 'cert') {
+    alert.classList.remove('hidden');
+    $('alertTitle').textContent = '电脑的证书变了';
+    $('alertText').textContent = state.message;
+    $('retryBtn').textContent = '重新信任';
+  } else {
+    alert.classList.add('hidden');
+  }
+  var recent = state.recent || [];
+  $('recentSection').classList.toggle('hidden', recent.length === 0);
+  $('recent').innerHTML = recent.map(function (r) {
+    return '<div class="item tap" data-url="' + esc(r.url) + '">' +
+      '<div class="icon">' + ICON_PC + '</div>' +
+      '<div class="text"><div class="title">' + esc(host(r.url)) + '</div>' +
+      '<div class="meta">' + (r.url === state.current ? '当前 · ' : '') + (r.url.indexOf('https') === 0 ? 'HTTPS · ' : '') + ago(r.time) + '</div></div>' +
+      '<button class="x" data-forget="' + esc(r.url) + '" aria-label="删除">×</button></div>';
+  }).join('');
+  $('crash').classList.toggle('hidden', !state.crash);
+  $('crash').textContent = state.crash ? '上次闪退的原因（截图发给开发者）：\n' + state.crash : '';
+  $('foot').textContent = 'Ultimate 安卓版 ' + (state.version || '') + (state.ip ? ' · 本机 ' + state.ip : '');
+}
+
+document.addEventListener('click', function (e) {
+  var forget = e.target.closest('[data-forget]');
+  if (forget) { e.stopPropagation(); UltimateConnect.forget(forget.getAttribute('data-forget')); render(); return; }
+  var item = e.target.closest('[data-url]');
+  if (item && !busy) connect(item.getAttribute('data-url'));
+});
+
+function connect(input) {
+  setBusy(true, true);
+  $('addr').blur();
+  UltimateConnect.connect(input);
+}
+function manual(e) { e.preventDefault(); var v = $('addr').value.trim(); if (v) connect(v); }
+function scan() { UltimateConnect.scan(); }
+function retry() { setBusy(true, true); UltimateConnect.retry(); }
+
+var discovering = false;
+function discover() {
+  if (discovering) { UltimateConnect.stopDiscover(); doneDiscover(''); return; }
+  var port = parseInt($('port').value, 10) || 5173;
+  discovering = true;
+  foundUrls = [];
+  $('found').innerHTML = '<div class="empty" id="foundEmpty"><span class="spin"></span>&nbsp; 正在搜索…</div>';
+  $('progress').classList.remove('hidden');
+  $('progressBar').style.width = '0';
+  $('discoverLabel').textContent = '停止';
+  UltimateConnect.discover(port);
+}
+function doneDiscover(message) {
+  discovering = false;
+  $('progress').classList.add('hidden');
+  $('discoverLabel').textContent = '重新查找';
+  if (!foundUrls.length) $('found').innerHTML = '<div class="empty" style="white-space:pre-line">' + esc(message || '已停止') + '</div>';
+}
+
+window.ulw = {
+  onFound: function (url) {
+    if (foundUrls.indexOf(url) >= 0) return;
+    if (!foundUrls.length) $('found').innerHTML = '';
+    foundUrls.push(url);
+    $('found').insertAdjacentHTML('beforeend', '<div class="item tap" data-url="' + esc(url) + '">' +
+      '<div class="icon">' + ICON_PC + '</div><div class="text"><div class="title">' + esc(host(url)) + '</div>' +
+      '<div class="meta">' + (url.indexOf('https') === 0 ? 'HTTPS · ' : '') + '点击连接</div></div></div>');
+  },
+  onProgress: function (p) { $('progressBar').style.width = p + '%'; },
+  onDiscoverDone: function (message) { if (discovering) doneDiscover(message); },
+  onConnectFail: function (message) { setBusy(false); $('error').textContent = message; },
+  onScanned: function (text) { $('addr').value = text; setBusy(true, true); }
+};
+window.ulwRefresh = function () { setBusy(false); render(); };
+
+render();
+// 第一次打开、还没连过任何电脑时直接开始找
+if (!(state.recent || []).length && state.mode === 'pick') discover();
+</script>
+</body>
+</html>

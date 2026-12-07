@@ -1,5 +1,5 @@
 <template>
-  <div class="comic-reader" :style="{ background: background }" ref="readerRoot">
+  <div class="comic-reader" :class="readerClass" :style="readerStyle" ref="readerRoot">
     <van-nav-bar 
       class="reader-nav"
       v-show="showMenu"
@@ -163,9 +163,22 @@
         </van-button>
         <van-button size="small" @click="prevPage">上一页</van-button>
         <van-button size="small" @click="nextPage">下一页</van-button>
-        <van-button size="small" @click="toggleFullscreen">全屏</van-button>
+        <van-button v-if="canFullscreen" size="small" @click="toggleFullscreen">全屏</van-button>
+        <van-button size="small" @click="openPanel('thumbs')">缩略图</van-button>
+        <van-button size="small" @click="toggleAuto">{{ autoPlaying ? '停止自动' : '自动' }}</van-button>
+        <van-button size="small" @click="openPanel('settings')">设置</van-button>
       </div>
     </div>
+
+    <ReaderExtras
+      v-model:panel="panel"
+      :menu-visible="showMenu"
+      :auto-playing="autoPlaying"
+      :page="Math.round(currentPage)"
+      :total="totalPage"
+      :images="images"
+      @jump="(page) => jumpToPage(page, false, { reason: 'thumbs' })"
+    />
   </div>
 </template>
 
@@ -183,7 +196,11 @@ import {
   withTimeout
 } from '@/composables/readerShared'
 import { getVisibilityState } from '@/runtime/browser'
+import { supportsFullscreen } from '@/runtime/browser'
+import ReaderExtras from '@/components/reader/ReaderExtras.vue'
 import { useReaderEngine } from '@/composables/useReaderEngine'
+
+const canFullscreen = supportsFullscreen()
 
 // 阅读引擎（翻页 / 缩放 / 手势 / 预加载 / 进度恢复），与本地漫画阅读器共用
 const {
@@ -195,7 +212,12 @@ const {
   error,
   showMenu,
   pageMode,
-  background,
+  readerStyle,
+  readerClass,
+  panel,
+  openPanel,
+  autoPlaying,
+  toggleAuto,
   readerRoot,
   leftRightContainer,
   upDownContainer,

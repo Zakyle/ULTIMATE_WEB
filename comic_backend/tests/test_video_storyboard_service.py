@@ -23,12 +23,17 @@ def test_generate_storyboard_sheets(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(sb, "storyboard_root", lambda: str(tmp_path / "storyboards"))
 
+    old_dir = tmp_path / "storyboards" / sb.storyboard_key(str(video), 1)
+    old_dir.mkdir(parents=True)
+
     service = sb.VideoStoryboardService()
     manifest = service.generate(str(video))
 
+    assert not old_dir.exists()
+
     assert manifest["interval"] == 1.0
     assert manifest["sheets"] == 2
-    assert manifest["tile_width"] == 160 and manifest["tile_height"] == 90
+    assert manifest["tile_width"] == 320 and manifest["tile_height"] == 180
     # 130 秒每秒一张，关键帧每 2 秒一个，最后一段可能少一两张，但不会把黑色补位算进去
     assert 125 <= manifest["count"] <= 131
     key = manifest["key"]

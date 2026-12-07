@@ -1,0 +1,1092 @@
+package com.ultimate.remote;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.SslErrorHandler;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import android.window.OnBackInvokedDispatcher;
+
+import com.google.zxing.client.android.Intents;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 连接电脑上 Ultimate 的外壳：一个 WebView 打开电脑的网页，另一个（本地页面）负责找电脑、扫码、出错提示。
+ * 系统栏颜色跟随网页主题；网页全屏（视频 / 阅读器）时隐藏系统栏，手机上横版视频自动转横屏。
+ */
+public class MainActivity extends Activity {
+    private static final int REQ_FILE = 11;
+    private static final int REQ_CAMERA = 12;
+    private static final String CONNECT_PAGE = "file:///android_asset/connect.html";
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newCachedThreadPool();
+    private final AtomicInteger discoverRun = new AtomicInteger();
+
+    private ServerStore store;
+    private FrameLayout root;            // 按系统栏 / 刘海 / 键盘留出内边距
+    private FrameLayout fullscreenHost;  // 网页全屏时铺满整个屏幕
+    private WebView web;
+    private WebView connectView;
+
+    private String server;               // 当前连接的电脑 scheme://host:port
+    private String connectMode = "pick"; // pick / offline / cert
+    private String connectMessage = "";
+
+    private View customView;
+    private WebChromeClient.CustomViewCallback customCallback;
+    private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest pendingPermission;
+
+    private int barColor;
+    private boolean darkBars;
+    private long lastBackAt;
+
+    // ------------------------------------------------------------------ 生命周期
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        recordCrashes();
+        store = new ServerStore(this);
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
+
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false);
+        } else {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
+        }
+
+        FrameLayout content = new FrameLayout(this);
+        root = new FrameLayout(this);
+        content.addView(root, match());
+        fullscreenHost = new FrameLayout(this);
+        fullscreenHost.setBackgroundColor(Color.BLACK);
+        fullscreenHost.setVisibility(View.GONE);
+        content.addView(fullscreenHost, match());
+        setContentView(content);
+
+        content.setOnApplyWindowInsetsListener((v, insets) -> {
+            applyInsets(insets);
+            return insets;
+        });
+
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        applyTheme(night ? Color.rgb(0x11, 0x11, 0x14) : Color.rgb(0xF5, 0xF5, 0xF7), night);
+
+        createWebView();
+        createConnectView();
+        setupBack();
+
+        String saved = store.current();
+        if (saved != null) {
+            loadServer(saved);
+        } else {
+            showConnect("pick", "");
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
+    }
+
+    @Override
+    protected void onDestroy() {
+        discoverRun.incrementAndGet();
+        io.shutdownNow();
+        if (web != null) web.destroy();
+        if (connectView != null) connectView.destroy();
+        super.onDestroy();
+    }
+
+    private static FrameLayout.LayoutParams match() {
+        return new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    }
+
+    private boolean isTablet() {
+        return getResources().getConfiguration().smallestScreenWidthDp >= 600;
+    }
+
+    /** 闪退时记下原因，下次打开在连接页显示，方便排查（只存在本机）。 */
+    private void recordCrashes() {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        if (previous instanceof CrashRecorder) return;
+        Thread.setDefaultUncaughtExceptionHandler(new CrashRecorder(getApplicationContext(), previous));
+    }
+
+    private static final class CrashRecorder implements Thread.UncaughtExceptionHandler {
+        private final android.content.Context context;
+        private final Thread.UncaughtExceptionHandler next;
+
+        CrashRecorder(android.content.Context context, Thread.UncaughtExceptionHandler next) {
+            this.context = context;
+            this.next = next;
+        }
+
+        @Override
+        public void uncaughtException(Thread thread, Throwable error) {
+            try {
+                java.io.StringWriter text = new java.io.StringWriter();
+                error.printStackTrace(new java.io.PrintWriter(text));
+                String trace = text.toString();
+                context.getSharedPreferences("crash", MODE_PRIVATE).edit()
+                        .putString("trace", trace.substring(0, Math.min(trace.length(), 3000)))
+                        .putLong("time", System.currentTimeMillis()).commit();
+            } catch (Throwable ignored) {
+            }
+            if (next != null) next.uncaughtException(thread, error);
+        }
+    }
+
+    /** 一天内的闪退原因，没有返回空串。 */
+    private String lastCrash() {
+        long dayAgo = System.currentTimeMillis() - 24L * 3600 * 1000;
+        android.content.SharedPreferences crash = getSharedPreferences("crash", MODE_PRIVATE);
+        if (crash.getLong("time", 0) > dayAgo) return crash.getString("trace", "");
+        // 系统相机等原生代码崩溃不会走上面的记录，问系统要
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                for (android.app.ApplicationExitInfo info : am.getHistoricalProcessExitReasons(getPackageName(), 0, 3)) {
+                    int reason = info.getReason();
+                    if (info.getTimestamp() > dayAgo && (reason == android.app.ApplicationExitInfo.REASON_CRASH
+                            || reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE
+                            || reason == android.app.ApplicationExitInfo.REASON_ANR)) {
+                        return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(info.getTimestamp())
+                                + " reason=" + reason + " " + info.getDescription();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return "";
+    }
+
+    private String appVersion() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName;
+        } catch (Exception e) {
+            return "1.0";
+        }
+    }
+
+    // ------------------------------------------------------------------ 系统栏
+
+    @SuppressWarnings("deprecation")
+    private void applyInsets(WindowInsets insets) {
+        int left;
+        int top;
+        int right;
+        int bottom;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            left = bars.left;
+            top = bars.top;
+            right = bars.right;
+            bottom = Math.max(bars.bottom, ime.bottom);
+        } else {
+            left = insets.getSystemWindowInsetLeft();
+            top = insets.getSystemWindowInsetTop();
+            right = insets.getSystemWindowInsetRight();
+            bottom = insets.getSystemWindowInsetBottom();
+        }
+        root.setPadding(left, top, right, bottom);
+    }
+
+    /** 状态栏 / 导航栏区域用网页背景色，图标深浅跟着主题。 */
+    @SuppressWarnings("deprecation")
+    private void applyTheme(int color, boolean dark) {
+        barColor = color;
+        darkBars = dark;
+        root.setBackgroundColor(color);
+        getWindow().getDecorView().setBackgroundColor(color);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            }
+        } else {
+            View decor = getWindow().getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(dark ? flags & ~light : flags | light);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void setSystemBarsHidden(boolean on) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller == null) return;
+            if (on) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            } else {
+                controller.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            int base = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            int flags = on ? base | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : base;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+            if (!on) applyTheme(barColor, darkBars);
+        }
+    }
+
+    private static int parseColor(String value, int fallback) {
+        if (value == null) return fallback;
+        String v = value.trim();
+        try {
+            if (v.startsWith("#")) return Color.parseColor(v);
+            if (v.startsWith("rgb")) {
+                String[] parts = v.substring(v.indexOf('(') + 1, v.indexOf(')')).split("[,\\s/]+");
+                return Color.rgb(Math.round(Float.parseFloat(parts[0])), Math.round(Float.parseFloat(parts[1])),
+                        Math.round(Float.parseFloat(parts[2])));
+            }
+        } catch (Exception ignored) {
+        }
+        return fallback;
+    }
+
+    // ------------------------------------------------------------------ 电脑网页
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void createWebView() {
+        if (web != null) {
+            root.removeView(web);
+            web.destroy();
+        }
+        web = new WebView(this);
+        web.setBackgroundColor(Color.TRANSPARENT);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setTextZoom(100);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setUserAgentString(s.getUserAgentString() + " UltimateAndroid/" + appVersion()
+                + (isTablet() ? " UltimateTablet" : ""));
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(web, true);
+
+        web.addJavascriptInterface(new PageBridge(), "UltimateAndroid");
+        web.setWebViewClient(new PageClient());
+        web.setWebChromeClient(new PageChrome());
+        web.setDownloadListener((url, userAgent, disposition, mime, length) -> {
+            // blob: 下载由网页端脚本读出内容后交给 UltimateAndroid.saveFile
+            if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                download(url, userAgent, disposition, mime);
+            }
+        });
+        root.addView(web, 0, match());
+    }
+
+    private void loadServer(String origin) {
+        server = ServerStore.origin(origin);
+        hideConnect();
+        web.loadUrl(server + "/");
+    }
+
+    private final class PageClient extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (!request.isForMainFrame()) return false;
+            String url = request.getUrl().toString();
+            if (server != null && ServerStore.sameOrigin(url, server)) return false;
+            openExternal(url);
+            return true;
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+            if (server != null && ServerStore.sameOrigin(error.getUrl(), server)) {
+                String pin = store.pin(server);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    String fingerprint = null;
+                    try {
+                        X509Certificate cert = error.getCertificate().getX509Certificate();
+                        if (cert != null) fingerprint = Net.sha256(cert.getEncoded());
+                    } catch (Exception ignored) {
+                    }
+                    if (pin != null && pin.equals(fingerprint)) {
+                        handler.proceed();
+                        return;
+                    }
+                    handler.cancel();
+                    if (ServerStore.sameOrigin(error.getUrl(), server)) {
+                        showConnect("cert", "电脑的证书和第一次连接时不一样。如果是你在电脑上重新生成了证书，点「重新信任」；否则可能有人冒充你的电脑。");
+                    }
+                    return;
+                }
+                // Android 9 及以下拿不到证书内容，只能按「连过的地址」放行
+                if (pin != null) {
+                    handler.proceed();
+                    return;
+                }
+            }
+            handler.cancel();
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (!request.isForMainFrame()) return;
+            if (!"cert".equals(connectMode) || connectView.getVisibility() != View.VISIBLE) {
+                showConnect("offline", String.valueOf(error.getDescription()));
+            }
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            // 网页进程被系统回收（内存紧张时常见）：重建 WebView 再打开
+            if (view == web) {
+                exitFullscreen();
+                createWebView();
+                if (server != null) web.loadUrl(server + "/");
+            } else {
+                createConnectView();
+            }
+            return true;
+        }
+    }
+
+    private final class PageChrome extends WebChromeClient {
+        @Override
+        public void onShowCustomView(View view, CustomViewCallback callback) {
+            if (customView != null) {
+                callback.onCustomViewHidden();
+                return;
+            }
+            customView = view;
+            customCallback = callback;
+            fullscreenHost.addView(view, match());
+            fullscreenHost.setVisibility(View.VISIBLE);
+            setSystemBarsHidden(true);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (!isTablet() && !orientationByPage) {
+                // 手机上全屏的是横版视频就转横屏；阅读器全屏保持当前方向
+                web.evaluateJavascript("(function(){var e=document.fullscreenElement;"
+                        + "var v=e&&(e.tagName==='VIDEO'?e:e.querySelector('video'));"
+                        + "return v&&v.videoWidth>v.videoHeight*1.1?'landscape':'';})()", value -> {
+                    if (customView != null && value != null && value.contains("landscape")) {
+                        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                    }
+                });
+            }
+        }
+
+        @Override
+        public void onHideCustomView() {
+            exitFullscreenViews();
+        }
+
+        @Override
+        public Bitmap getDefaultVideoPoster() {
+            // 默认是一个灰底播放图标，换成透明
+            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            Intent intent = params.createIntent();
+            if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            }
+            try {
+                startActivityForResult(Intent.createChooser(intent, null), REQ_FILE);
+                return true;
+            } catch (ActivityNotFoundException e) {
+                fileCallback = null;
+                toast("没有可以选择文件的应用");
+                return false;
+            }
+        }
+
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            boolean ours = server != null && ServerStore.sameOrigin(request.getOrigin().toString(), server);
+            boolean wantsCamera = false;
+            for (String resource : request.getResources()) {
+                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) wantsCamera = true;
+            }
+            if (!ours || !wantsCamera) {
+                request.deny();
+                return;
+            }
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            } else {
+                pendingPermission = request;
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            }
+        }
+    }
+
+    private void exitFullscreen() {
+        if (customCallback != null) {
+            customCallback.onCustomViewHidden();
+        }
+        exitFullscreenViews();
+    }
+
+    private void exitFullscreenViews() {
+        if (customView == null) return;
+        fullscreenHost.removeView(customView);
+        fullscreenHost.setVisibility(View.GONE);
+        customView = null;
+        customCallback = null;
+        setSystemBarsHidden(false);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        orientationByPage = false;
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private boolean keepAwake;
+    private volatile boolean volumeKeys;
+
+    /** 电脑网页里能调用的接口（window.UltimateAndroid）。 */
+    private final class PageBridge {
+        @JavascriptInterface
+        public void setTheme(String mode, String color) {
+            boolean dark = "dark".equals(mode);
+            int parsed = parseColor(color, dark ? Color.rgb(0x11, 0x11, 0x14) : Color.rgb(0xF5, 0xF5, 0xF7));
+            ui.post(() -> applyTheme(parsed, dark));
+        }
+
+        @JavascriptInterface
+        public void keepScreenOn(boolean on) {
+            ui.post(() -> {
+                keepAwake = on;
+                if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else if (customView == null) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
+
+        /** 漫画阅读器打开且用户开启了「音量键翻页」时为 true。 */
+        @JavascriptInterface
+        public void setVolumeKeys(boolean on) {
+            volumeKeys = on;
+        }
+
+        @JavascriptInterface
+        public void openConnect() {
+            ui.post(() -> showConnect("pick", ""));
+        }
+
+        @JavascriptInterface
+        public String info() {
+            try {
+                JSONObject out = new JSONObject();
+                out.put("version", appVersion());
+                out.put("server", server);
+                out.put("tablet", isTablet());
+                return out.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void saveFile(String name, String mime, String base64) {
+            io.execute(() -> {
+                try {
+                    byte[] data = Base64.decode(base64, Base64.DEFAULT);
+                    String where = FileSaver.save(MainActivity.this, name, mime,
+                            new ByteArrayInputStream(data), data.length, null);
+                    toast("已保存到 " + where);
+                } catch (Exception e) {
+                    toast("保存失败：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openExternal(String url) {
+            ui.post(() -> MainActivity.this.openExternal(url));
+        }
+
+        // ---- 播放器手势：亮度（只影响本应用窗口）、系统媒体音量、屏幕方向、画中画
+
+        @JavascriptInterface
+        public float getBrightness() {
+            float value = getWindow().getAttributes().screenBrightness;
+            if (value >= 0) return value;
+            try {
+                int system = android.provider.Settings.System.getInt(getContentResolver(),
+                        android.provider.Settings.System.SCREEN_BRIGHTNESS);
+                return Math.max(0f, Math.min(1f, system / 255f));
+            } catch (Exception e) {
+                return 0.5f;
+            }
+        }
+
+        @JavascriptInterface
+        public void setBrightness(float value) {
+            ui.post(() -> {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                // 负数 = 交回系统自动亮度
+                lp.screenBrightness = value < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        : Math.max(0.01f, Math.min(1f, value));
+                getWindow().setAttributes(lp);
+            });
+        }
+
+        /** 本应用累计下载字节数（播放器据此算网速）；系统不支持时返回 -1。 */
+        @JavascriptInterface
+        public double getRxBytes() {
+            return android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid());
+        }
+
+        @JavascriptInterface
+        public float getVolume() {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+            return max <= 0 ? 0f : am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) max;
+        }
+
+        @JavascriptInterface
+        public void setVolume(float value) {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+            int target = Math.round(Math.max(0f, Math.min(1f, value)) * max);
+            try {
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+            } catch (SecurityException ignored) {
+                // 勿扰模式下可能不允许改
+            }
+        }
+
+        /** landscape / portrait / auto */
+        @JavascriptInterface
+        public void setOrientation(String mode) {
+            ui.post(() -> {
+                int value = "landscape".equals(mode) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        : "portrait".equals(mode) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+                orientationByPage = !"auto".equals(mode);
+                setRequestedOrientation(value);
+            });
+        }
+
+        @JavascriptInterface
+        public String getOrientation() {
+            return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE
+                    ? "landscape" : "portrait";
+        }
+
+        @JavascriptInterface
+        public void setVideoSize(int width, int height) {
+            if (width > 0 && height > 0) {
+                videoWidth = width;
+                videoHeight = height;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean pipSupported() {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+        }
+
+        @JavascriptInterface
+        public void enterPip() {
+            ui.post(MainActivity.this::enterPip);
+        }
+    }
+
+    private boolean orientationByPage;
+    private int videoWidth = 16;
+    private int videoHeight = 9;
+
+    private void enterPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+        // 系统要求宽高比在 1:2.39 ~ 2.39:1 之间
+        float ratio = Math.max(1 / 2.39f, Math.min(2.39f, videoWidth / (float) videoHeight));
+        android.util.Rational rational = new android.util.Rational(Math.round(ratio * 1000), 1000);
+        try {
+            enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder().setAspectRatio(rational).build());
+        } catch (Exception e) {
+            toast("当前系统不支持小窗播放");
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // 全屏播放中按 Home：自动转小窗接着放
+        if (customView != null && keepAwake) enterPip();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        if (web != null) {
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('ulw-pip',{detail:" + inPip + "}))", null);
+        }
+    }
+
+    private void openExternal(String url) {
+        try {
+            Intent intent = url.startsWith("intent:")
+                    ? Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                    : new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            intent.setComponent(null);
+            intent.setSelector(null);
+            startActivity(intent);
+        } catch (Exception e) {
+            toast(url.startsWith("magnet:") ? "没有可以打开磁力链接的应用" : "没有可以打开这个链接的应用");
+        }
+    }
+
+    // ------------------------------------------------------------------ 下载
+
+    private void download(String url, String userAgent, String disposition, String mime) {
+        toast("开始下载…");
+        io.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                boolean ours = server != null && ServerStore.sameOrigin(url, server);
+                conn = Net.open(url, ours ? store.pin(server) : null, 30000);
+                if (!ours && conn instanceof javax.net.ssl.HttpsURLConnection) {
+                    // 外部网站走系统默认的证书校验
+                    ((javax.net.ssl.HttpsURLConnection) conn).setSSLSocketFactory(
+                            javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory());
+                    ((javax.net.ssl.HttpsURLConnection) conn).setHostnameVerifier(
+                            javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier());
+                }
+                conn.setInstanceFollowRedirects(true);
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null) conn.setRequestProperty("Cookie", cookie);
+                if (userAgent != null) conn.setRequestProperty("User-Agent", userAgent);
+                int code = conn.getResponseCode();
+                if (code >= 400) throw new IllegalStateException("HTTP " + code);
+                String cd = conn.getHeaderField("Content-Disposition");
+                String type = conn.getContentType() != null ? conn.getContentType() : mime;
+                String name = URLUtil.guessFileName(url, cd != null ? cd : disposition, type);
+                if (type != null && type.contains(";")) type = type.substring(0, type.indexOf(';')).trim();
+                long total = conn.getContentLengthLong();
+                toast("正在下载 " + name);
+                InputStream in = conn.getInputStream();
+                String where = FileSaver.save(this, name, type, in, total, null);
+                toast("已保存到 " + where);
+            } catch (Exception e) {
+                toast("下载失败：" + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ 连接页
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void createConnectView() {
+        if (connectView != null) {
+            root.removeView(connectView);
+            connectView.destroy();
+        }
+        connectView = new WebView(this);
+        connectView.setBackgroundColor(Color.TRANSPARENT);
+        connectView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s = connectView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setTextZoom(100);
+        s.setAllowFileAccess(false); // file:///android_asset 不受这个开关影响
+        connectView.addJavascriptInterface(new ConnectBridge(), "UltimateConnect");
+        connectView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !request.getUrl().toString().startsWith(CONNECT_PAGE);
+            }
+        });
+        connectView.setVisibility(View.GONE);
+        root.addView(connectView, match());
+    }
+
+    private void showConnect(String mode, String message) {
+        exitFullscreen();
+        connectMode = mode;
+        connectMessage = message == null ? "" : message;
+        if (connectView.getVisibility() != View.VISIBLE || connectView.getUrl() == null) {
+            connectView.loadUrl(CONNECT_PAGE);
+        } else {
+            connectView.evaluateJavascript("window.ulwRefresh && ulwRefresh()", null);
+        }
+        connectView.setVisibility(View.VISIBLE);
+        web.setVisibility(View.INVISIBLE);
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        applyTheme(night ? Color.rgb(0x11, 0x11, 0x14) : Color.rgb(0xF5, 0xF5, 0xF7), night);
+    }
+
+    private void hideConnect() {
+        discoverRun.incrementAndGet();
+        connectView.setVisibility(View.GONE);
+        web.setVisibility(View.VISIBLE);
+        web.evaluateJavascript("window.__ulwSyncTheme && __ulwSyncTheme()", null);
+    }
+
+    private void connectJs(String fn, Object arg) {
+        String payload = arg == null ? "" : (arg instanceof String ? JSONObject.quote((String) arg) : String.valueOf(arg));
+        String js = "window.ulw && ulw." + fn + " && ulw." + fn + "(" + payload + ")";
+        ui.post(() -> {
+            if (connectView != null) connectView.evaluateJavascript(js, null);
+        });
+    }
+
+    /** 把用户输入 / 扫到的内容变成候选地址：带协议的就用它，否则先 https 后 http，没写端口补上次的端口。 */
+    private List<String> candidates(String input) {
+        List<String> out = new ArrayList<>();
+        String s = input == null ? "" : input.trim();
+        if (s.isEmpty()) return out;
+        if (s.matches("(?i)^https?://.*")) {
+            String origin = ServerStore.origin(s);
+            if (origin != null) out.add(origin);
+            return out;
+        }
+        String hostPort = s.split("[/?#]")[0];
+        boolean hasPort = hostPort.startsWith("[") ? hostPort.contains("]:") : hostPort.contains(":");
+        if (!hasPort) hostPort = hostPort + ":" + store.lastPort();
+        out.add("https://" + hostPort);
+        out.add("http://" + hostPort);
+        return out;
+    }
+
+    private void connectTo(String input) {
+        List<String> list = candidates(input);
+        if (list.isEmpty()) {
+            connectJs("onConnectFail", "请输入电脑的地址");
+            return;
+        }
+        io.execute(() -> {
+            Net.Probe last = null;
+            for (String url : list) {
+                Net.Probe probe = Net.probe(url, 4000);
+                if (probe.ok) {
+                    store.remember(probe.url, probe.fingerprint);
+                    ui.post(() -> loadServer(probe.url));
+                    return;
+                }
+                if (last == null || !"SSL".equals(probe.error)) last = probe;
+            }
+            String reason = last == null || last.error == null ? "连接失败" : last.error;
+            if (reason.startsWith("SocketTimeoutException") || reason.startsWith("ConnectException")
+                    || reason.startsWith("NoRouteToHostException") || "SSL".equals(reason)) {
+                reason = "连不上这个地址。确认电脑上的 Ultimate 正在运行，并在「服务设置」里打开了局域网访问";
+            }
+            connectJs("onConnectFail", reason);
+        });
+    }
+
+    private void discover(int port) {
+        final int run = discoverRun.incrementAndGet();
+        store.setLastPort(port);
+        final android.net.Network lan = Net.lanNetwork(this);
+        List<String> known = new ArrayList<>();
+        org.json.JSONArray recent = store.recent();
+        for (int i = 0; i < recent.length(); i++) {
+            org.json.JSONObject item = recent.optJSONObject(i);
+            String host = item == null ? null : Uri.parse(item.optString("url")).getHost();
+            if (host != null && !known.contains(host)) known.add(host);
+        }
+        List<String> hosts = Net.searchHosts(this, known);
+        if (hosts.isEmpty()) {
+            connectJs("onDiscoverDone", "没有连接 Wi-Fi，无法搜索");
+            return;
+        }
+        final ExecutorService pool = Executors.newFixedThreadPool(48);
+        final AtomicInteger done = new AtomicInteger();
+        final AtomicInteger found = new AtomicInteger();
+        final int total = hosts.size();
+        for (String host : hosts) {
+            pool.execute(() -> {
+                if (discoverRun.get() != run) return;
+                // 先绕开代理直连，不通再按普通方式连（和手动输入走的是同一条路）
+                if (Net.portOpen(host, port, 1000, lan) || (lan != null && Net.portOpen(host, port, 1000, null))) {
+                    Net.Probe probe = Net.probeBoth(host + ":" + port, 2500);
+                    if (probe.ok && discoverRun.get() == run) {
+                        found.incrementAndGet();
+                        connectJs("onFound", probe.url);
+                    }
+                }
+                int n = done.incrementAndGet();
+                if (discoverRun.get() != run) return;
+                if (n % 6 == 0 || n == total) connectJs("onProgress", Math.round(n * 100f / total));
+                if (n == total) {
+                    connectJs("onDiscoverDone", found.get() == 0 ? "没有找到，确认电脑和手机在同一个 Wi-Fi，或者扫码 / 手动输入。\n[诊断] 试了 " + total + " 个地址；" + Net.describe(this) : "");
+                }
+            });
+        }
+        pool.shutdown();
+    }
+
+    /** 本地连接页能调用的接口（window.UltimateConnect），只注入到连接页那个 WebView。 */
+    private final class ConnectBridge {
+        @JavascriptInterface
+        public String state() {
+            try {
+                JSONObject out = new JSONObject();
+                out.put("mode", connectMode);
+                out.put("message", connectMessage);
+                out.put("current", server == null ? JSONObject.NULL : server);
+                out.put("recent", store.recent());
+                out.put("port", store.lastPort());
+                String ip = Net.localIpv4(MainActivity.this);
+                out.put("ip", ip == null ? JSONObject.NULL : ip);
+                out.put("crash", lastCrash());
+                out.put("canBack", server != null && "pick".equals(connectMode));
+                out.put("version", appVersion() + " (" + BuildConfig.BUILD_STAMP + ")");
+                return out.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void connect(String input) {
+            ui.post(() -> connectTo(input));
+        }
+
+        @JavascriptInterface
+        public void discover(int port) {
+            ui.post(() -> MainActivity.this.discover(port));
+        }
+
+        @JavascriptInterface
+        public void stopDiscover() {
+            discoverRun.incrementAndGet();
+        }
+
+        @JavascriptInterface
+        public void scan() {
+            ui.post(MainActivity.this::startScan);
+        }
+
+        @JavascriptInterface
+        public void forget(String url) {
+            store.forget(url);
+            if (ServerStore.sameOrigin(url, server)) server = null;
+        }
+
+        @JavascriptInterface
+        public void back() {
+            ui.post(() -> {
+                if (server != null) hideConnect();
+            });
+        }
+
+        @JavascriptInterface
+        public void retry() {
+            ui.post(() -> {
+                if (server == null) return;
+                if ("cert".equals(connectMode)) {
+                    connectTo(server); // 重新信任：重新探测并记下新指纹
+                } else {
+                    loadServer(server);
+                }
+            });
+        }
+    }
+
+    private void startScan() {
+        IntentIntegrator integrator = new IntentIntegrator(this);
+        integrator.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE);
+        integrator.setPrompt("扫描电脑上「手机 / 平板访问」里的二维码");
+        integrator.setBeepEnabled(false);
+        integrator.setOrientationLocked(false);
+        integrator.addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN);
+        try {
+            integrator.initiateScan();
+        } catch (Exception e) {
+            connectJs("onConnectFail", "打不开扫码：" + e);
+        }
+    }
+
+    // ------------------------------------------------------------------ 返回键
+
+    private void setupBack() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
+        if (customView != null) {
+            exitFullscreen();
+            return;
+        }
+        if (connectView.getVisibility() == View.VISIBLE) {
+            if (server != null && "pick".equals(connectMode)) {
+                hideConnect();
+            } else {
+                exitOnDoubleBack();
+            }
+            return;
+        }
+        // 先让网页关掉弹层；没有弹层再按网页历史后退
+        web.evaluateJavascript("window.__ulwBack ? window.__ulwBack() : false", value -> {
+            if ("true".equals(value)) return;
+            if (web.canGoBack()) {
+                web.goBack();
+            } else {
+                exitOnDoubleBack();
+            }
+        });
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if (volumeKeys && connectView.getVisibility() != View.VISIBLE
+                && (key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_UP)) {
+            // 按住不放只翻一页；抬起事件也要吃掉，否则会弹出系统音量条
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                String dir = key == KeyEvent.KEYCODE_VOLUME_DOWN ? "down" : "up";
+                web.evaluateJavascript("window.dispatchEvent(new CustomEvent('ulw-volume-key',{detail:'" + dir + "'}))", null);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void exitOnDoubleBack() {
+        long now = System.currentTimeMillis();
+        if (now - lastBackAt < 2000) {
+            finish();
+        } else {
+            lastBackAt = now;
+            toast("再按一次退出");
+        }
+    }
+
+    // ------------------------------------------------------------------ 回调
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            if (fileCallback != null) {
+                Uri[] result = null;
+                if (resultCode == RESULT_OK && data != null) {
+                    ClipData clip = data.getClipData();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        result = new Uri[clip.getItemCount()];
+                        for (int i = 0; i < clip.getItemCount(); i++) result[i] = clip.getItemAt(i).getUri();
+                    } else if (data.getData() != null) {
+                        result = new Uri[]{data.getData()};
+                    }
+                }
+                fileCallback.onReceiveValue(result);
+                fileCallback = null;
+            }
+            return;
+        }
+        IntentResult scan = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
+        if (scan != null) {
+            String text = scan.getContents();
+            if (text != null) {
+                connectJs("onScanned", text);
+                connectTo(text);
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == REQ_CAMERA && pendingPermission != null) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingPermission.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            } else {
+                pendingPermission.deny();
+            }
+            pendingPermission = null;
+        }
+    }
+
+    private void toast(String text) {
+        ui.post(() -> Toast.makeText(this, text, Toast.LENGTH_SHORT).show());
+    }
+}

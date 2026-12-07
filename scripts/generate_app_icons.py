@@ -8,7 +8,8 @@
 
 输出到 comic_frontend/public：
   app-icon.png       1024px，透明圆角（控制中心窗口/标题图、安卓图标源）
-  app-icon-192.png   标签页 favicon / iOS 主屏幕图标
+  app-icon-192.png   标签页 favicon
+  apple-touch-icon.png  180px，iOS 主屏幕图标（不透明直角，圆角由系统裁）
   ultimate_web.ico   Windows exe / 窗口图标（16~256 多尺寸）
 
 用法：python scripts/generate_app_icons.py
@@ -88,7 +89,7 @@ def _load_font(px: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
-def render_icon(size: int = 1024) -> Image.Image:
+def render_icon(size: int = 1024, rounded: bool = True) -> Image.Image:
     """渲染一张带透明圆角的品牌图标（RGBA）。"""
     work = size * 2 if size < 512 else size  # 小尺寸超采样，边缘更平滑
     tile = _linear_gradient(work).convert("RGBA")
@@ -103,7 +104,7 @@ def render_icon(size: int = 1024) -> Image.Image:
     y = (work - (bottom - top)) / 2 - top
     draw.text((x, y), "U", font=font, fill=(255, 255, 255, 255))
 
-    mask = Image.new("L", (work, work), 0)
+    mask = Image.new("L", (work, work), 0 if rounded else 255)
     ImageDraw.Draw(mask).rounded_rectangle(
         (0, 0, work - 1, work - 1), radius=round(work * RADIUS_RATIO), fill=255
     )
@@ -118,6 +119,9 @@ def main() -> int:
     master = render_icon(1024)
     master.save(PUBLIC_DIR / "app-icon.png", optimize=True)
     master.resize((192, 192), Image.Resampling.LANCZOS).save(PUBLIC_DIR / "app-icon-192.png", optimize=True)
+    render_icon(720, rounded=False).resize((180, 180), Image.Resampling.LANCZOS).convert("RGB").save(
+        PUBLIC_DIR / "apple-touch-icon.png", optimize=True
+    )
     ico_sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     # 小尺寸单独渲染（比直接缩小 1024 图更清楚）
     frames = [render_icon(s) for s in ico_sizes]

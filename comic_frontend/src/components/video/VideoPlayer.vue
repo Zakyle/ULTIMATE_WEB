@@ -2,18 +2,16 @@
   <div
     ref="rootRef"
     class="vp"
-    :class="{
-      'vp--idle': idle && playing && !menu,
-      'vp--fullscreen': fullscreen,
-      'vp--paused': !playing
-    }"
+    :class="rootClasses"
     tabindex="0"
-    @pointermove="wake"
+    @pointermove="onRootPointerMove"
     @pointerleave="onPointerLeave"
+    @wheel="onWheel"
   >
     <video
       ref="videoRef"
       class="vp-video"
+      :style="videoStyle"
       playsinline
       preload="metadata"
       @play="playing = true"
@@ -30,115 +28,170 @@
       @suspend="onSuspend"
       @playing="loading = false"
       @canplay="loading = false"
-      @seeked="loading = false"
+      @seeked="onSeeked"
       @volumechange="onVolumeChange"
-      @ratechange="rate = videoRef?.playbackRate || 1"
+      @ratechange="onRateChange"
       @enterpictureinpicture="pip = true"
       @leavepictureinpicture="pip = false"
       @error="emit('error', $event)"
     ></video>
 
-    <!-- 点击层：鼠标单击播放/暂停、双击全屏；触屏单击切换控制栏。
-         用 click 而不是 pointerup：iOS Safari 只把 click/touchend 算作用户手势，pointerup 里调 play() 会被拦 -->
+    <!-- 网页里没法改屏幕亮度：调暗用一层黑色蒙版 -->
+    <div v-if="darkness > 0" class="vp-dim" :style="{ opacity: darkness }" aria-hidden="true"></div>
+
+    <div v-if="subLines.length" class="vp-subs" :class="`vp-subs--${subSize}`" aria-live="off">
+      <div v-for="(line, i) in subLines" :key="i" class="vp-sub-line">{{ line }}</div>
+    </div>
+
+    <!-- 点击层：鼠标单击播放 / 暂停、双击全屏；触屏手势交给 useTouchGestures。
+         鼠标用 click 而不是 pointerup：iOS Safari 只把 click/touchend 算作用户手势 -->
     <div
       class="vp-surface"
-      @pointerdown="lastPointerType = $event.pointerType || ''"
+      @pointerdown="onSurfacePointerDown"
+      @pointermove="gestures.onPointerMove"
+      @pointerup="gestures.onPointerUp"
+      @pointercancel="gestures.onPointerCancel"
       @click="onSurfaceClick"
-      @dblclick="toggleFullscreen"
+      @dblclick="onSurfaceDblClick"
+      @contextmenu="onSurfaceContextMenu"
     ></div>
 
-    <div v-if="loading && hasSource" class="vp-spinner" aria-hidden="true"></div>
+    <div v-if="loading && hasSource && !hud" class="vp-spinner" aria-hidden="true"></div>
 
     <button
-      v-if="!playing && !loading && hasSource"
+      v-if="!playing && !loading && hasSource && !locked && !hud && !scrubbing"
       type="button"
       class="vp-big-play"
       aria-label="播放"
       @click="togglePlay"
     >
-      <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
+      <PlayerIcon name="play" />
     </button>
 
     <transition name="vp-fade">
-      <div v-if="feedback" :key="feedbackKey" class="vp-feedback">{{ feedback }}</div>
+      <div v-if="feedback && !hud" :key="feedbackKey" class="vp-feedback">{{ feedback }}</div>
     </transition>
 
-    <div class="vp-gradient" aria-hidden="true"></div>
+    <!-- 手势 / 长按倍速的中央提示 -->
+    <div v-if="hud" class="vp-hud" :class="`vp-hud--${hud.type}`" aria-hidden="true">
+      <template v-if="hud.type === 'seek'">
+        <!-- 缩略图用进度条上的那张，这里只显示时间 -->
+        <div class="vp-hud-time">{{ formatTime(hud.time) }} / {{ formatTime(hud.duration) }}</div>
+        <div class="vp-hud-delta">{{ hud.delta >= 0 ? '+' : '-' }}{{ formatTime(Math.abs(hud.delta)) }}</div>
+      </template>
+      <template v-else-if="hud.type === 'press'">
+        <div class="vp-hud-press"><PlayerIcon name="forward" /> {{ hud.rate }}x 倍速播放中</div>
+        <div v-if="hud.rates" class="vp-hud-rates">
+          <span v-for="r in hud.rates" :key="r" :class="{ on: r === hud.rate }">{{ r }}x</span>
+        </div>
+      </template>
+      <template v-else>
+        <PlayerIcon :name="hud.type === 'brightness' ? 'brightness' : hud.value === 0 ? 'mute' : hud.value < 0.5 ? 'volumeLow' : 'volume'" class="vp-hud-icon" />
+        <div class="vp-hud-bar"><i :style="{ width: `${hud.value * 100}%` }"></i></div>
+        <span class="vp-hud-value">{{ Math.round(hud.value * 100) }}</span>
+      </template>
+    </div>
 
-    <div class="vp-controls" @pointerup.stop @dblclick.stop>
-      <!-- 进度条 -->
-      <div
-        ref="trackRef"
-        class="vp-progress"
-        :class="{ 'vp-progress--drag': scrubbing }"
-        @pointerdown="onScrubStart"
-        @pointermove="onTrackHover"
-        @pointerleave="hoverRatio = -1"
-      >
-        <div class="vp-progress-rail">
-          <div class="vp-progress-buffer" :style="{ width: `${bufferedRatio * 100}%` }"></div>
-          <div class="vp-progress-played" :style="{ width: `${playedRatio * 100}%` }"></div>
-          <div class="vp-progress-thumb" :style="{ left: `${playedRatio * 100}%` }"></div>
+    <div class="vp-shade vp-shade--top" aria-hidden="true"></div>
+    <div class="vp-shade vp-shade--bottom" aria-hidden="true"></div>
+
+    <!-- 顶部：全屏时的状态栏（时间 / 标题 / 电量）+ 工具按钮 -->
+    <div class="vp-top" @pointerdown="wake" @dblclick.stop>
+      <div v-if="fullscreen" class="vp-status">
+        <span class="vp-status-clock">{{ clock }}<em v-if="netSpeed">{{ netSpeed }}</em></span>
+        <span class="vp-status-title">{{ displayTitle }}</span>
+        <span v-if="battery" class="vp-status-battery" :class="{ 'vp-status-battery--low': battery.level < 0.2 && !battery.charging }">
+          {{ Math.round(battery.level * 100) }}%
+          <i :style="{ '--level': `${battery.level * 100}%` }"></i>
+        </span>
+        <span v-else></span>
+      </div>
+      <div class="vp-toolbar">
+        <div class="vp-group">
+          <button v-if="fullscreen" type="button" class="vp-btn" title="退出全屏" @click="toggleFullscreen"><PlayerIcon name="close" /></button>
+          <button v-if="castAvailable" type="button" class="vp-btn" title="投屏" @click="startCast"><PlayerIcon name="cast" /></button>
+          <button type="button" class="vp-btn" :title="`画面比例：${aspectLabel}`" @click="cycleAspect"><PlayerIcon name="aspect" /></button>
+          <button type="button" class="vp-btn" :title="rotateTitle" @click="rotateAction"><PlayerIcon name="rotate" /></button>
+          <span v-if="!fullscreen && displayTitle && !compact" class="vp-inline-title">{{ displayTitle }}</span>
         </div>
-        <!-- 悬停缩略图：本地视频优先用后端预生成的雪碧图（即时切换）；还没生成好时退回第二个 video 跳帧 -->
-        <div
-          v-show="previewVisible"
-          class="vp-preview"
-          :style="{ left: `${previewLeft}px` }"
-          aria-hidden="true"
-        >
-          <div
-            v-if="storyboardReady"
-            class="vp-preview-sprite"
-            :style="storyboardStyle"
-          ></div>
-          <video
-            v-show="!storyboardReady"
-            ref="previewRef"
-            class="vp-preview-video"
-            :class="{ 'vp-preview-video--ready': previewReady }"
-            muted
-            playsinline
-            preload="metadata"
-            disablepictureinpicture
-            @loadedmetadata="onPreviewLoaded"
-            @seeked="onPreviewSeeked"
-            @error="onPreviewError"
-          ></video>
-          <span class="vp-preview-time">{{ formatTime(hoverRatio * duration) }}</span>
+        <div class="vp-group">
+          <button v-if="pipAvailable" type="button" class="vp-btn" :class="{ 'vp-btn--on': pip }" title="小窗播放 (P)" @click="pipAction"><PlayerIcon name="pip" /></button>
+          <button v-if="miniAvailable" type="button" class="vp-btn" title="置顶小窗：在单独的置顶窗口里接着播放" @click="openMiniWindow"><PlayerIcon name="mini" /></button>
+          <button type="button" class="vp-btn" title="截图" @click="captureFrame"><PlayerIcon name="camera" /></button>
+          <button type="button" class="vp-btn vp-btn--speed" :class="{ 'vp-btn--on': panel === 'speed' }" title="倍速" @click="openPanel('speed')">
+            <PlayerIcon name="speed" />
+            <small v-if="rate !== 1">{{ rate }}x</small>
+          </button>
         </div>
-        <div
-          v-if="hoverRatio >= 0 && duration && !previewVisible"
-          class="vp-progress-tip"
-          :style="{ left: `${hoverRatio * 100}%` }"
-        >
-          {{ formatTime(hoverRatio * duration) }}
+      </div>
+    </div>
+
+    <!-- 底部控制区 -->
+    <div class="vp-controls" @pointerdown="wake" @pointerup.stop @dblclick.stop>
+      <div class="vp-row vp-row--meta">
+        <div class="vp-chips">
+          <span v-for="chip in infoChips" :key="chip">{{ chip }}</span>
+        </div>
+        <div class="vp-group">
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'audio' }" title="音轨" @click="openPanel('audio')"><PlayerIcon name="music" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'subtitle' || Boolean(activeSub) }" title="字幕" @click="openPanel('subtitle')"><PlayerIcon name="subtitle" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'mode' }" :title="`播放模式：${modeLabel}`" @click="openPanel('mode')"><PlayerIcon :name="modeIcon" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel && !['speed', 'playlist', 'quality', 'audio', 'subtitle', 'mode'].includes(panel) }" title="更多" @click="openPanel('more')"><PlayerIcon name="more" /></button>
         </div>
       </div>
 
-      <div class="vp-bar">
-        <div class="vp-group">
-          <button v-if="hasPrev" type="button" class="vp-btn" title="上一集" @click="emit('prev')">
-            <svg viewBox="0 0 24 24"><path d="M7 6v12M18 6l-9 6 9 6z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
-          </button>
-          <button type="button" class="vp-btn vp-btn--main" :title="playing ? '暂停 (空格)' : '播放 (空格)'" @click="togglePlay">
-            <svg v-if="playing" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.8" height="14" rx="1.2" fill="currentColor" /><rect x="13.7" y="5" width="3.8" height="14" rx="1.2" fill="currentColor" /></svg>
-            <svg v-else viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
-          </button>
-          <button v-if="hasNext" type="button" class="vp-btn" title="下一集" @click="emit('next')">
-            <svg viewBox="0 0 24 24"><path d="M17 6v12M6 6l9 6-9 6z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
-          </button>
+      <div class="vp-row vp-row--progress">
+        <span class="vp-time">{{ formatTime(shownTime) }}</span>
+        <div
+          ref="trackRef"
+          class="vp-progress"
+          :class="{ 'vp-progress--drag': scrubbing }"
+          @pointerdown="onScrubStart"
+          @pointermove="onTrackHover"
+          @pointerleave="onTrackLeave"
+        >
+          <div class="vp-progress-rail">
+            <div class="vp-progress-buffer" :style="{ width: `${bufferedRatio * 100}%` }"></div>
+            <div class="vp-progress-played" :style="{ width: `${playedRatio * 100}%` }"></div>
+            <i v-if="skipMarks.intro" class="vp-progress-mark" :style="{ left: `${skipMarks.intro}%` }"></i>
+            <i v-if="skipMarks.outro" class="vp-progress-mark" :style="{ left: `${skipMarks.outro}%` }"></i>
+            <div class="vp-progress-thumb" :style="{ left: `${playedRatio * 100}%` }"></div>
+          </div>
+          <!-- 预览图：本地视频用后端预生成的雪碧图（悬停 / 拖动都即时）；还没生成好时鼠标悬停退回第二个 video 跳帧 -->
+          <div v-show="previewVisible" class="vp-preview" :style="{ left: `${previewLeft}px`, width: `${previewBox.w}px`, height: `${previewBox.h}px` }" aria-hidden="true">
+            <div v-if="storyboardReady" class="vp-preview-sprite" :style="storyboardStyleAt(previewRatio * duration, previewBox.w)"></div>
+            <video
+              v-show="!storyboardReady"
+              ref="previewRef"
+              class="vp-preview-video"
+              :class="{ 'vp-preview-video--ready': previewReady }"
+              muted
+              playsinline
+              preload="metadata"
+              disablepictureinpicture
+              @loadedmetadata="onPreviewLoaded"
+              @seeked="onPreviewSeeked"
+              @error="onPreviewError"
+            ></video>
+            <span v-if="!swipeSeek" class="vp-preview-time">{{ formatTime(previewRatio * duration) }}</span>
+          </div>
+          <div
+            v-if="hoverRatio >= 0 && duration && !previewVisible"
+            class="vp-progress-tip"
+            :style="{ left: `${hoverRatio * 100}%` }"
+          >
+            {{ formatTime(hoverRatio * duration) }}
+          </div>
+        </div>
+        <span class="vp-time">{{ formatTime(duration) }}</span>
+      </div>
 
-          <div class="vp-volume">
+      <div class="vp-row vp-row--main">
+        <div class="vp-group vp-group--side">
+          <button v-if="isTouch" type="button" class="vp-btn" title="锁定" @click="toggleLock"><PlayerIcon name="lock" /></button>
+          <div v-else class="vp-volume">
             <button type="button" class="vp-btn" :title="muted ? '取消静音 (M)' : '静音 (M)'" @click="toggleMute">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" />
-                <template v-if="muted || volume === 0"><path d="M16 9.5l5 5M21 9.5l-5 5" /></template>
-                <template v-else>
-                  <path d="M15.5 9a4 4 0 0 1 0 6" />
-                  <path v-if="volume > 0.5" d="M18.5 6.5a7.5 7.5 0 0 1 0 11" />
-                </template>
-              </svg>
+              <PlayerIcon :name="muted || volume === 0 ? 'mute' : volume < 0.5 ? 'volumeLow' : 'volume'" />
             </button>
             <input
               class="vp-volume-slider"
@@ -152,124 +205,53 @@
               @input="setVolume(Number($event.target.value))"
             />
           </div>
-
-          <span class="vp-time">{{ formatTime(currentTime) }} <i>/</i> {{ formatTime(duration) }}</span>
+          <span class="vp-compact-time">{{ formatTime(shownTime) }} / {{ formatTime(duration) }}</span>
         </div>
 
-        <div class="vp-group">
-          <div class="vp-menu-anchor">
-            <button type="button" class="vp-btn vp-btn--text" title="倍速" @click="toggleMenu('rate')">
-              {{ rate === 1 ? '倍速' : `${rate}x` }}
-            </button>
-            <div v-if="menu === 'rate'" class="vp-menu">
-              <button
-                v-for="item in RATES"
-                :key="item"
-                type="button"
-                :class="{ active: item === rate }"
-                @click="setRate(item); menu = ''"
-              >
-                {{ item }}x
-              </button>
-            </div>
-          </div>
-
-          <div v-if="qualityOptions.length > 1" class="vp-menu-anchor">
-            <button type="button" class="vp-btn vp-btn--text" title="画质" @click="toggleMenu('quality')">
-              {{ qualityOptions[currentQuality]?.name || '画质' }}
-            </button>
-            <div v-if="menu === 'quality'" class="vp-menu">
-              <button
-                v-for="option in qualityOptions"
-                :key="option.value"
-                type="button"
-                :class="{ active: option.value === currentQuality }"
-                @click="emit('change-quality', option.value); menu = ''"
-              >
-                {{ option.name }}
-              </button>
-            </div>
-          </div>
-
-          <div class="vp-menu-anchor">
-            <button
-              type="button"
-              class="vp-btn"
-              :class="{ 'vp-btn--on': menu === 'settings' }"
-              title="播放器设置"
-              @click="toggleMenu('settings')"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-              </svg>
-            </button>
-            <div v-if="menu === 'settings'" class="vp-menu vp-menu--settings">
-              <button type="button" class="vp-setting" role="switch" :aria-checked="hoverPreview" @click="toggleHoverPreview">
-                <span class="vp-setting-text">
-                  <span>进度条预览图</span>
-                  <small>鼠标悬停进度条时显示画面，会额外读取视频</small>
-                </span>
-                <span class="vp-switch" :class="{ 'vp-switch--on': hoverPreview }"><i></i></span>
-              </button>
-              <button type="button" class="vp-setting" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
-                <span class="vp-setting-text">
-                  <span>自动连播</span>
-                  <small>播完自动播放下一集</small>
-                </span>
-                <span class="vp-switch" :class="{ 'vp-switch--on': autoNext }"><i></i></span>
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            class="vp-btn"
-            :class="{ 'vp-btn--on': autoNext }"
-            :title="autoNext ? '自动连播：开' : '自动连播：关'"
-            @click="toggleAutoNext"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M17 2.5l3.5 3.5-3.5 3.5" /><path d="M3.5 11V9.5a3.5 3.5 0 0 1 3.5-3.5h13.5" />
-              <path d="M7 21.5L3.5 18 7 14.5" /><path d="M20.5 13v1.5a3.5 3.5 0 0 1-3.5 3.5H3.5" />
-            </svg>
+        <div class="vp-group vp-group--center">
+          <button type="button" class="vp-btn vp-btn--transport" :disabled="!hasPrev" title="上一集" @click="emit('prev')"><PlayerIcon name="prev" /></button>
+          <button type="button" class="vp-btn vp-btn--transport vp-btn--step" :title="`快退 ${seekStep} 秒 (←)`" @click="seekBy(-seekStep)">
+            <PlayerIcon name="back10" />
           </button>
-
-          <button type="button" class="vp-btn" title="截图" @click="captureFrame">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" />
-              <circle cx="12" cy="12.5" r="3.2" />
-            </svg>
+          <button type="button" class="vp-btn vp-btn--main" :title="playing ? '暂停 (空格)' : '播放 (空格)'" @click="togglePlay">
+            <PlayerIcon :name="playing ? 'pause' : 'play'" />
           </button>
-
-          <button v-if="pipSupported" type="button" class="vp-btn" :class="{ 'vp-btn--on': pip }" title="画中画 (P)" @click="togglePip">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" />
-              <rect x="12" y="11.5" width="7" height="5.5" rx="1" fill="currentColor" stroke="none" />
-            </svg>
+          <button type="button" class="vp-btn vp-btn--transport vp-btn--step" :title="`快进 ${seekStep} 秒 (→)`" @click="seekBy(seekStep)">
+            <PlayerIcon name="fwd10" />
           </button>
+          <button type="button" class="vp-btn vp-btn--transport" :disabled="!hasNext" title="下一集" @click="emit('next')"><PlayerIcon name="next" /></button>
+        </div>
 
-          <button v-if="miniAvailable" type="button" class="vp-btn" title="置顶小窗：在单独的置顶窗口里接着播放" @click="openMiniWindow">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="5" width="13" height="10" rx="2" />
-              <path d="M13 19h6a2 2 0 0 0 2-2v-5" />
-              <path d="M18 3.5l2.5 2.5M20.5 3.5L18 6" />
-            </svg>
+        <div class="vp-group vp-group--side vp-group--end">
+          <button v-if="qualityOptions.length > 1" type="button" class="vp-btn vp-btn--text" title="画质" @click="openPanel('quality')">
+            {{ qualityOptions[currentQuality]?.name || '画质' }}
           </button>
-
+          <button v-if="episodes.length > 1" type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'playlist' }" title="选集" @click="openPanel('playlist')"><PlayerIcon name="playlist" /></button>
+          <template v-if="compact && !extrasInMore">
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'audio' }" title="音轨" @click="openPanel('audio')"><PlayerIcon name="music" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'subtitle' || Boolean(activeSub) }" title="字幕" @click="openPanel('subtitle')"><PlayerIcon name="subtitle" /></button>
+          <button type="button" class="vp-btn" :class="{ 'vp-btn--on': panel === 'mode' }" :title="`播放模式：${modeLabel}`" @click="openPanel('mode')"><PlayerIcon :name="modeIcon" /></button>
+          </template>
+          <button type="button" class="vp-btn vp-compact-only" title="更多" @click="openPanel('more')"><PlayerIcon name="more" /></button>
           <button type="button" class="vp-btn" :title="fullscreen ? '退出全屏 (F)' : '全屏 (F)'" @click="toggleFullscreen">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <template v-if="fullscreen">
-                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
-              </template>
-              <template v-else>
-                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-              </template>
-            </svg>
+            <PlayerIcon :name="fullscreen ? 'exitFullscreen' : 'fullscreen'" />
           </button>
         </div>
       </div>
     </div>
+
+    <!-- 锁定后只留一个解锁按钮 -->
+    <button v-if="locked" type="button" class="vp-lock-float" title="解锁" @click.stop="toggleLock" @pointerup.stop>
+      <PlayerIcon name="unlock" />
+    </button>
+
+    <transition name="vp-panel">
+      <div v-if="panel" class="vp-panel-wrap" :class="{ 'vp-panel-wrap--top': panel === 'speed' }" @pointerdown.self="closePanel" @click.self="closePanel">
+        <PlayerPanel />
+      </div>
+    </transition>
+
+    <input ref="subFileRef" type="file" accept=".srt,.vtt,.ass,.ssa,text/vtt" hidden @change="onSubFileChosen">
   </div>
 </template>
 
@@ -280,35 +262,60 @@
  * 播放源的装载（hls.js / 直链）仍由 useVideoPlayback 负责：组件挂载后通过 element 事件
  * 把内部 <video> 交给页面，页面再赋给 useVideoPlayback 的 videoPlayer。
  *
- * 功能：进度条（缓冲/悬停时间/拖动）、音量、倍速、画质、上一集/下一集、自动连播、
- * 截图、画中画、全屏、快捷键、断点续播（按 storageKey 记忆）。
+ * 版式参考常见的安卓本地播放器：顶部工具（投屏 / 比例 / 旋转 / 小窗 / 截图 / 倍速），
+ * 底部左侧视频参数、右侧音轨 / 字幕 / 更多，进度条两侧时间，下排锁定 + 上一集 / 快退 / 播放 / 快进 / 下一集 + 选集 / 全屏。
+ * 「更多」里：视频信息、播放模式、片头片尾、画质增强、画面（比例 / 旋转 / 镜像）、字幕、音轨、定时关闭、更多设置。
+ * 触屏手势见 player/useTouchGestures.js；在安卓版外壳里亮度 / 音量 / 方向 / 小窗走原生接口。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { desktopReady, openDesktopMiniPlayer } from '@/runtime/desktopShell'
+import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT } from './player/playerPrefs'
+import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, watch } from 'vue'
+import { desktopReady, openDesktopMiniPlayer, openLocalItem } from '@/runtime/desktopShell'
+import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
+import PlayerIcon from './player/PlayerIcon.vue'
+import PlayerPanel from './player/PlayerPanel.vue'
+import { useTouchGestures } from './player/useTouchGestures'
+import { activeCues, parseSubtitles, readSubtitleFile } from './player/subtitles'
 
 const props = defineProps({
   /** 断点续播的存储键（区分视频与集数）；为空则不记忆进度 */
   storageKey: { type: String, default: '' },
+  /** 片头片尾等「整部视频共用」设置的键，默认取 storageKey 去掉最后一段（集数） */
+  seriesKey: { type: String, default: '' },
   qualityOptions: { type: Array, default: () => [] },
   currentQuality: { type: Number, default: 0 },
   hasPrev: { type: Boolean, default: false },
   hasNext: { type: Boolean, default: false },
-  /** 系统媒体控制（媒体键、Win11 音量弹窗）里显示的标题 / 演员 / 封面 */
+  /** 选集面板：[{ index, name, label? }] */
+  episodes: { type: Array, default: () => [] },
+  currentEpisode: { type: Number, default: 0 },
+  /** 系统媒体控制（媒体键、Win11 音量弹窗）里显示的标题 / 演员 / 封面；全屏时顶部也显示标题 */
   mediaTitle: { type: String, default: '' },
   mediaArtist: { type: String, default: '' },
   mediaArtwork: { type: String, default: '' },
-  /** 桌面端置顶小窗里使用：不再显示「置顶小窗」按钮 */
+  /** 桌面端置顶小窗里使用：精简版式，不再显示「置顶小窗」按钮 */
   miniMode: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['element', 'error', 'change-quality', 'prev', 'next', 'watch'])
+const emit = defineEmits(['element', 'error', 'change-quality', 'prev', 'next', 'watch', 'select-episode'])
 
-const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
-const PREF_KEY = 'ultimate.player.prefs'
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
+const PRESS_RATES = [1.5, 2, 3, 4]
+const ASPECTS = [
+  { value: 'fit', label: '适应' },
+  { value: 'fill', label: '填充' },
+  { value: 'stretch', label: '拉伸' },
+  { value: '16:9', label: '16:9' },
+  { value: '4:3', label: '4:3' },
+  { value: '21:9', label: '21:9' },
+  { value: '1:1', label: '1:1' }
+]
+const PREF_KEY = PLAYER_PREF_KEY
 const PROGRESS_PREFIX = 'ultimate.player.progress:'
+const SKIP_PREFIX = 'ultimate.player.skip:'
 const IDLE_MS = 2600
 const RESUME_MIN_SECONDS = 10
 const RESUME_TAIL_SECONDS = 15
+const ENHANCE_DEFAULT = { brightness: 1, contrast: 1, saturation: 1 }
 // 观看时长：按真实经过的时间累计（倍速不多算、拖进度不算），攒够一段就通过 watch 事件交给页面上报
 const WATCH_FLUSH_SECONDS = 20
 const WATCH_MAX_TICK_SECONDS = 2
@@ -336,6 +343,7 @@ function flushWatch() {
 const rootRef = ref(null)
 const videoRef = ref(null)
 const trackRef = ref(null)
+const subFileRef = ref(null)
 
 const playing = ref(false)
 const loading = ref(false)
@@ -345,23 +353,59 @@ const bufferedEnd = ref(0)
 const volume = ref(1)
 const muted = ref(false)
 const rate = ref(1)
-const autoNext = ref(true)
-/** 进度条悬停缩略图（播放器设置里可关，省流量/性能） */
-const hoverPreview = ref(true)
+const tempRate = ref(null)
 const fullscreen = ref(false)
 const pip = ref(false)
 const idle = ref(false)
-const menu = ref('')
+const panel = ref('')
+const panelFromMore = ref(false)
 const scrubbing = ref(false)
 const hoverRatio = ref(-1)
 const feedback = ref('')
 const feedbackKey = ref(0)
 const hasSource = ref(false)
+const locked = ref(false)
+const rootSize = ref({ w: 0, h: 0 })
+const naturalSize = ref({ w: 0, h: 0 })
 
+// 偏好（localStorage 记住）
+const playMode = ref('next')
+const hoverPreview = ref(true)
+const showInfo = ref(true)
+const gesturesOn = ref(true)
+const pressRate = ref(2)
+const seekStep = ref(10)
+const aspect = ref('fit')
+const enhance = ref({ ...ENHANCE_DEFAULT })
+const enhancePreset = ref(false)
+const subSize = ref('m')
+
+// 当前视频的临时设置
+const rotation = ref(0)
+const mirror = ref(false)
+const webBrightness = ref(1)
+
+const isTouch = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || isAndroidShell)
 const pipSupported = typeof document !== 'undefined' && document.pictureInPictureEnabled === true
+const androidPip = androidPlayer.available && androidPlayer.pipSupported()
+const pipAvailable = (pipSupported && !isAndroidShell) || androidPip
 
-const playedRatio = computed(() => (duration.value ? Math.min(1, currentTime.value / duration.value) : 0))
+// 左右滑拖进度时，进度条和时间跟着手指走（松手才真正跳）
+const swipeSeek = computed(() => (gestures.hud.value?.type === 'seek' ? gestures.hud.value : null))
+const shownTime = computed(() => swipeSeek.value?.time ?? currentTime.value)
+const playedRatio = computed(() => (duration.value ? Math.min(1, shownTime.value / duration.value) : 0))
 const bufferedRatio = computed(() => (duration.value ? Math.min(1, bufferedEnd.value / duration.value) : 0))
+const compact = computed(() => props.miniMode || (!fullscreen.value && rootSize.value.w > 0 && rootSize.value.w < 600))
+// 音轨 / 字幕 / 播放模式直接放在右下角；播放器窄到放不下时才收进「更多」
+const extrasInMore = computed(() => compact.value
+  && rootSize.value.w < 340 + (props.qualityOptions.length > 1 ? 64 : 0))
+const modeIcon = computed(() => ({ next: 'order', loop: 'loopOne', pause: 'playOnce' }[playMode.value]))
+const modeLabel = computed(() => ({ next: '顺序播放', loop: '单集循环', pause: '播完暂停' }[playMode.value]))
+const displayTitle = computed(() => {
+  const ep = props.episodes.find((item) => item.index === props.currentEpisode)
+  const suffix = ep && props.episodes.length > 1 ? ` · ${ep.label || `P${ep.index}`}` : ''
+  return `${props.mediaTitle || ''}${suffix}`
+})
 
 let idleTimer = 0
 let feedbackTimer = 0
@@ -369,8 +413,9 @@ let lastSavedAt = 0
 let lastKnownTime = 0
 let lastLoadedKey = ''
 let lastPointerType = ''
+let lastTouchAt = 0
 
-// ---------- 偏好（音量 / 倍速 / 连播）
+// ---------- 偏好
 
 function readPrefs() {
   try {
@@ -386,12 +431,60 @@ function writePrefs() {
       volume: volume.value,
       muted: muted.value,
       rate: rate.value,
-      autoNext: autoNext.value,
-      hoverPreview: hoverPreview.value
+      playMode: playMode.value,
+      hoverPreview: hoverPreview.value,
+      showInfo: showInfo.value,
+      gestures: gesturesOn.value,
+      pressRate: pressRate.value,
+      seekStep: seekStep.value,
+      aspect: aspect.value,
+      enhance: enhance.value,
+      enhancePreset: enhancePreset.value,
+      subSize: subSize.value
     }))
   } catch (_) {
     // 存储不可用时忽略
   }
+}
+
+function applyPrefs() {
+  const prefs = readPrefs()
+  if (Number.isFinite(prefs.volume)) volume.value = Math.max(0, Math.min(1, prefs.volume))
+  muted.value = Boolean(prefs.muted)
+  if (RATES.includes(prefs.rate)) rate.value = prefs.rate
+  if (['next', 'loop', 'pause'].includes(prefs.playMode)) playMode.value = prefs.playMode
+  else if (prefs.autoNext === false) playMode.value = 'pause' // 旧版「自动连播」开关
+  if (typeof prefs.hoverPreview === 'boolean') hoverPreview.value = prefs.hoverPreview
+  if (typeof prefs.showInfo === 'boolean') showInfo.value = prefs.showInfo
+  if (typeof prefs.gestures === 'boolean') gesturesOn.value = prefs.gestures
+  if (PRESS_RATES.includes(prefs.pressRate)) pressRate.value = prefs.pressRate
+  if ([5, 10, 15, 30].includes(prefs.seekStep)) seekStep.value = prefs.seekStep
+  if (ASPECTS.some((a) => a.value === prefs.aspect)) aspect.value = prefs.aspect
+  if (prefs.enhance && typeof prefs.enhance === 'object') enhance.value = { ...ENHANCE_DEFAULT, ...prefs.enhance }
+  enhancePreset.value = Boolean(prefs.enhancePreset)
+  if (['s', 'm', 'l', 'xl'].includes(prefs.subSize)) subSize.value = prefs.subSize
+}
+
+// 系统设置页改了播放器偏好
+function onPrefsChanged() {
+  applyPrefs()
+  const el = videoRef.value
+  if (el) el.playbackRate = rate.value
+}
+
+function setPref(key, value) {
+  const refs = { pressRate, seekStep, subSize, aspect, playMode }
+  if (refs[key]) refs[key].value = value
+  writePrefs()
+}
+
+function togglePref(key) {
+  const refs = { hoverPreview, showInfo, gestures: gesturesOn }
+  const target = refs[key]
+  if (!target) return
+  target.value = !target.value
+  writePrefs()
+  if (key === 'hoverPreview') onHoverPreviewToggled()
 }
 
 // ---------- 断点续播
@@ -440,7 +533,7 @@ function flash(text) {
   feedback.value = text
   feedbackKey.value += 1
   clearTimeout(feedbackTimer)
-  feedbackTimer = setTimeout(() => { feedback.value = '' }, 900)
+  feedbackTimer = setTimeout(() => { feedback.value = '' }, 1000)
 }
 
 function wake() {
@@ -449,15 +542,33 @@ function wake() {
   idleTimer = setTimeout(() => { idle.value = true }, IDLE_MS)
 }
 
-function onPointerLeave(event) {
-  // 触屏/触控笔抬起手指时浏览器也会发 pointerleave，若当作“鼠标移出”立即隐藏控制栏，
-  // 平板上控制栏一出现就消失且不可点击。只有真正的鼠标移出才立即隐藏，触屏交给空闲计时器。
-  if (event && event.pointerType && event.pointerType !== 'mouse') return
-  if (!scrubbing.value) {
-    clearTimeout(idleTimer)
-    idle.value = true
-  }
+function hideControls() {
+  clearTimeout(idleTimer)
+  idle.value = true
 }
+
+// iOS 点一下之后会补发假的鼠标事件，不能当成鼠标移动 / 移出
+const isGhostMouse = () => Date.now() - lastTouchAt < 1500
+
+function onRootPointerMove(event) {
+  if (event.pointerType === 'mouse' && !isGhostMouse()) wake()
+}
+
+function onPointerLeave(event) {
+  // 触屏抬起手指时浏览器也会发 pointerleave：只有真正的鼠标移出才立即隐藏，触屏交给空闲计时器
+  if (event && event.pointerType && event.pointerType !== 'mouse') return
+  if (isGhostMouse()) return
+  if (!scrubbing.value && !panel.value) hideControls()
+}
+
+const rootClasses = computed(() => ({
+  'vp--idle': idle.value && (playing.value || isTouch) && !panel.value && !scrubbing.value && !hud.value,
+  'vp--fullscreen': fullscreen.value,
+  'vp--paused': !playing.value,
+  'vp--compact': compact.value,
+  'vp--touch': isTouch,
+  'vp--locked': locked.value
+}))
 
 // ---------- 播放控制
 
@@ -536,9 +647,27 @@ function onVolumeChange() {
 function setRate(value) {
   const el = videoRef.value
   rate.value = value
-  if (el) el.playbackRate = value
+  if (el && tempRate.value == null) el.playbackRate = value
   writePrefs()
   flash(`${value}x 倍速`)
+}
+
+function onRateChange() {
+  // 长按临时倍速期间不改记住的倍速
+  if (tempRate.value == null) rate.value = videoRef.value?.playbackRate || 1
+}
+
+/** 长按 / 按住 → 键：临时倍速；传 null 恢复。 */
+function setTempRate(value) {
+  const el = videoRef.value
+  if (!el) return
+  if (value == null) {
+    tempRate.value = null
+    el.playbackRate = rate.value
+    return
+  }
+  tempRate.value = value
+  el.playbackRate = value
 }
 
 function stepRate(direction) {
@@ -547,44 +676,221 @@ function stepRate(direction) {
   setRate(next)
 }
 
-function toggleAutoNext() {
-  autoNext.value = !autoNext.value
+function setPlayMode(value) {
+  playMode.value = value
   writePrefs()
-  flash(autoNext.value ? '自动连播已开启' : '自动连播已关闭')
+  flash(modeLabel.value)
 }
 
-function toggleHoverPreview() {
-  hoverPreview.value = !hoverPreview.value
-  writePrefs()
-  flash(hoverPreview.value ? '进度条预览图：开' : '进度条预览图：关')
-  if (hoverPreview.value) loadStoryboard(previewSrc.value)
-  else resetStoryboard()
-  if (!hoverPreview.value && previewRef.value && previewLoadedSrc) {
-    // 关掉时顺便停止已加载的预览视频，下次打开再重新加载
-    previewRef.value.removeAttribute('src')
-    previewRef.value.load()
-    previewLoadedSrc = ''
-    previewReady.value = false
+function openPanel(name, fromMore = false) {
+  if (panel.value === name && !fromMore) {
+    closePanel()
+    return
   }
-}
-
-function toggleMenu(name) {
-  menu.value = menu.value === name ? '' : name
+  panel.value = name
+  panelFromMore.value = fromMore
+  if (name === 'info' || name === 'audio') loadMediaInfo(previewSrc.value)
   wake()
 }
 
-async function toggleFullscreen() {
+function closePanel() {
+  panel.value = ''
+  wake()
+}
+
+let pageFullscreen = false
+
+function setPageFullscreen(on) {
   const root = rootRef.value
-  if (!root) return
-  try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen()
-    } else {
-      await root.requestFullscreen()
+  if (!root || pageFullscreen === on) return
+  if (on) {
+    root.setAttribute('popover', 'manual')
+    try {
+      root.showPopover()
+    } catch (_) {
+      root.removeAttribute('popover')
+      videoRef.value?.webkitEnterFullscreen?.()
+      return
     }
+  } else {
+    // 去掉属性时浏览器会自动收起 popover
+    root.removeAttribute('popover')
+  }
+  pageFullscreen = on
+  onFullscreenChange()
+}
+
+// 页面被缓存（右滑返回）时播放器已离开文档，不收起的话再进来会是隐藏的
+onDeactivated(() => setPageFullscreen(false))
+
+async function enterFullscreen() {
+  const root = rootRef.value
+  if (!root || document.fullscreenElement || pageFullscreen) return
+  // iPhone 没有元素全屏：用 popover 把播放器放到最顶层铺满页面，自己的控制栏和手势都还在
+  if (typeof root.requestFullscreen !== 'function' && typeof root.showPopover === 'function') {
+    setPageFullscreen(true)
+    return
+  }
+  try {
+    await root.requestFullscreen({ navigationUI: 'hide' })
   } catch (_) {
     // 部分 WebView 不支持全屏 API，退回到原生视频全屏
     videoRef.value?.webkitEnterFullscreen?.()
+  }
+}
+
+async function toggleFullscreen() {
+  if (pageFullscreen) {
+    setPageFullscreen(false)
+  } else if (document.fullscreenElement) {
+    try { await document.exitFullscreen() } catch (_) { /* 忽略 */ }
+  } else {
+    await enterFullscreen()
+  }
+}
+
+// ---------- 画面：比例 / 旋转 / 镜像 / 画质增强
+
+const aspectLabel = computed(() => ASPECTS.find((a) => a.value === aspect.value)?.label || '适应')
+
+function setAspect(value) {
+  aspect.value = value
+  writePrefs()
+  flash(`画面比例：${aspectLabel.value}`)
+}
+
+function cycleAspect() {
+  const order = ['fit', 'fill', 'stretch', '16:9', '4:3']
+  const index = order.indexOf(aspect.value)
+  setAspect(order[(index + 1) % order.length])
+}
+
+function rotatePicture(step) {
+  rotation.value = ((rotation.value + step) % 360 + 360) % 360
+  flash(rotation.value ? `画面旋转 ${rotation.value}°` : '画面已复原')
+}
+
+function toggleMirror() {
+  mirror.value = !mirror.value
+  flash(mirror.value ? '左右镜像' : '取消镜像')
+}
+
+function resetPicture() {
+  rotation.value = 0
+  mirror.value = false
+}
+
+const enhanceActive = computed(() => enhancePreset.value
+  || Object.keys(ENHANCE_DEFAULT).some((k) => Math.abs(enhance.value[k] - ENHANCE_DEFAULT[k]) > 0.005))
+
+function setEnhance(patch) {
+  enhance.value = { ...enhance.value, ...patch }
+  writePrefs()
+}
+
+function resetEnhance() {
+  enhance.value = { ...ENHANCE_DEFAULT }
+  enhancePreset.value = false
+  writePrefs()
+}
+
+function toggleEnhancePreset() {
+  enhancePreset.value = !enhancePreset.value
+  writePrefs()
+  flash(enhancePreset.value ? '画质增强：开' : '画质增强：关')
+}
+
+const videoFilter = computed(() => {
+  const e = enhance.value
+  const contrast = e.contrast * (enhancePreset.value ? 1.08 : 1)
+  const saturation = e.saturation * (enhancePreset.value ? 1.2 : 1)
+  if (!enhanceActive.value) return ''
+  return `brightness(${e.brightness.toFixed(2)}) contrast(${contrast.toFixed(2)}) saturate(${saturation.toFixed(2)})`
+})
+
+function parseRatio(value) {
+  const match = String(value).match(/^(\d+):(\d+)$/)
+  return match ? Number(match[1]) / Number(match[2]) : 0
+}
+
+const videoStyle = computed(() => {
+  const { w: W, h: H } = rootSize.value
+  const filter = videoFilter.value
+  if (!W || !H || (aspect.value === 'fit' && !rotation.value && !mirror.value)) {
+    return filter ? { filter } : {}
+  }
+  const rotated = rotation.value % 180 !== 0
+  const fw = rotated ? H : W
+  const fh = rotated ? W : H
+  let bw = fw
+  let bh = fh
+  let fit = 'contain'
+  const ratio = parseRatio(aspect.value)
+  if (aspect.value === 'fill') fit = 'cover'
+  else if (aspect.value === 'stretch') fit = 'fill'
+  else if (ratio) {
+    fit = 'fill'
+    if (fw / fh > ratio) bw = fh * ratio
+    else bh = fw / ratio
+  }
+  return {
+    position: 'absolute',
+    width: `${bw}px`,
+    height: `${bh}px`,
+    left: `${(W - bw) / 2}px`,
+    top: `${(H - bh) / 2}px`,
+    objectFit: fit,
+    transform: `rotate(${rotation.value}deg)${mirror.value ? ' scaleX(-1)' : ''}`,
+    filter: filter || undefined
+  }
+})
+
+// ---------- 旋转屏幕 / 小窗 / 投屏
+
+const rotateTitle = computed(() => (isTouch ? '旋转屏幕' : '画面向右旋转 90°'))
+
+async function rotateAction() {
+  if (androidPlayer.available) {
+    if (!fullscreen.value) {
+      await enterFullscreen()
+      androidPlayer.setOrientation('landscape')
+      return
+    }
+    androidPlayer.setOrientation(androidPlayer.getOrientation() === 'landscape' ? 'portrait' : 'landscape')
+    return
+  }
+  const orientation = typeof screen !== 'undefined' ? screen.orientation : null
+  if (isTouch && orientation?.lock) {
+    try {
+      if (!fullscreen.value) await enterFullscreen()
+      await orientation.lock(orientation.type.startsWith('landscape') ? 'portrait' : 'landscape')
+    } catch (_) {
+      flash('当前浏览器不支持旋转屏幕')
+    }
+    return
+  }
+  rotatePicture(90)
+}
+
+let pipViaFullscreen = false
+
+async function pipAction() {
+  if (androidPip) {
+    if (!fullscreen.value) {
+      pipViaFullscreen = true
+      await enterFullscreen()
+    }
+    setTimeout(() => androidPlayer.enterPip(), 250)
+    return
+  }
+  await togglePip()
+}
+
+function onAndroidPip(event) {
+  pip.value = Boolean(event.detail)
+  if (!event.detail && pipViaFullscreen) {
+    pipViaFullscreen = false
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
   }
 }
 
@@ -600,6 +906,21 @@ async function togglePip() {
   } catch (_) {
     flash('当前视频无法开启画中画')
   }
+}
+
+const castAvailable = ref(false)
+let castWatchId = null
+
+function watchCast() {
+  const remote = videoRef.value?.remote
+  if (!remote?.watchAvailability) return
+  remote.watchAvailability((available) => { castAvailable.value = available })
+    .then((id) => { castWatchId = id })
+    .catch(() => { castAvailable.value = false })
+}
+
+function startCast() {
+  videoRef.value?.remote?.prompt?.().catch(() => {})
 }
 
 function captureFrame() {
@@ -632,6 +953,127 @@ function captureFrame() {
   }
 }
 
+// ---------- 锁定
+
+function toggleLock() {
+  locked.value = !locked.value
+  if (locked.value) {
+    panel.value = ''
+    flash('已锁定，点左侧锁图标解锁')
+    hideControls()
+  } else {
+    flash('已解锁')
+    wake()
+  }
+}
+
+// ---------- 亮度 / 音量（手势）
+
+const darkness = computed(() => (androidPlayer.available ? 0 : Math.max(0, (1 - webBrightness.value) * 0.8)))
+let androidBrightnessTouched = false
+
+const brightnessControl = {
+  get() {
+    if (androidPlayer.available) return Number(androidPlayer.getBrightness() ?? 0.5)
+    return webBrightness.value
+  },
+  set(value) {
+    if (androidPlayer.available) {
+      androidBrightnessTouched = true
+      androidPlayer.setBrightness(value)
+    } else {
+      webBrightness.value = value
+    }
+  }
+}
+
+const volumeControl = {
+  get() {
+    if (androidPlayer.available) return Number(androidPlayer.getVolume() ?? 1)
+    return muted.value ? 0 : volume.value
+  },
+  set(value) {
+    if (androidPlayer.available) androidPlayer.setVolume(value)
+    else setVolume(value)
+  }
+}
+
+// ---------- 触屏手势
+
+const gestures = useTouchGestures({
+  getRect: () => rootRef.value?.getBoundingClientRect(),
+  locked: () => locked.value,
+  canSeek: () => gesturesOn.value && duration.value > 0,
+  canVertical: () => gesturesOn.value && fullscreen.value,
+  canPress: () => hasSource.value && playing.value,
+  duration: () => duration.value,
+  currentTime: () => videoRef.value?.currentTime || 0,
+  pressRates: () => PRESS_RATES,
+  pressRate: () => pressRate.value,
+  setTempRate,
+  brightness: brightnessControl,
+  volume: volumeControl,
+  commitSeek: (time) => seekTo(time),
+  onSeekPreview: () => { trackWidth.value = trackRef.value?.getBoundingClientRect().width || 0 },
+  onTap() {
+    if (panel.value) {
+      closePanel()
+      return
+    }
+    if (idle.value || locked.value) {
+      if (idle.value) wake()
+      else hideControls()
+    } else {
+      hideControls()
+    }
+  },
+  onDoubleTap(zone) {
+    if (zone === 'left') seekBy(-seekStep.value)
+    else if (zone === 'right') seekBy(seekStep.value)
+    else togglePlay()
+  }
+})
+
+const keyHud = ref(null)
+const hud = computed(() => gestures.hud.value || keyHud.value)
+
+function onSurfacePointerDown(event) {
+  lastPointerType = event.pointerType || ''
+  if (lastPointerType !== 'mouse') lastTouchAt = Date.now()
+  gestures.onPointerDown(event)
+}
+
+function onSurfaceClick(event) {
+  // 以按下时记的类型为准：iOS 18.2 起手指点击的 click 也报 pointerType 'mouse'（WebKit bug 282988）
+  const pointerType = lastPointerType || event.pointerType
+  if (pointerType && pointerType !== 'mouse') return // 触屏交给手势
+  if (panel.value) {
+    closePanel()
+    return
+  }
+  if (event.button === 0) togglePlay()
+}
+
+function onSurfaceDblClick(event) {
+  const pointerType = lastPointerType || event.pointerType
+  if (pointerType && pointerType !== 'mouse') return
+  toggleFullscreen()
+}
+
+function onSurfaceContextMenu(event) {
+  // 触屏长按会触发系统右键菜单，打断长按倍速
+  const pointerType = lastPointerType || event.pointerType
+  if (pointerType && pointerType !== 'mouse') event.preventDefault()
+}
+
+function onWheel(event) {
+  // 全屏时滚轮调音量；平时让页面正常滚动
+  if (!fullscreen.value || panel.value || event.ctrlKey) return
+  event.preventDefault()
+  changeVolumeBy(event.deltaY < 0 ? 0.05 : -0.05)
+  wake()
+}
+
 // ---------- 进度条
 
 function ratioFromEvent(event) {
@@ -650,32 +1092,80 @@ function onTrackHover(event) {
   if (previewByMouse.value) requestPreview(hoverRatio.value * duration.value)
 }
 
-// ---------- 进度条悬停缩略图
+function onTrackLeave(event) {
+  if (event.pointerType === 'mouse' || !scrubbing.value) hoverRatio.value = -1
+}
 
-const PREVIEW_WIDTH = 168
+function onScrubStart(event) {
+  if (!duration.value || event.button > 0) return
+  scrubbing.value = true
+  trackRef.value?.setPointerCapture?.(event.pointerId)
+  hoverRatio.value = ratioFromEvent(event)
+  trackWidth.value = trackRef.value?.getBoundingClientRect().width || 0
+  currentTime.value = hoverRatio.value * duration.value
+  const finish = (endEvent) => {
+    scrubbing.value = false
+    // 手势被系统打断时坐标不可信，保持原来的位置
+    if (endEvent.type === 'pointerup') seekTo(ratioFromEvent(endEvent) * duration.value)
+    else currentTime.value = videoRef.value?.currentTime || 0
+    trackRef.value?.removeEventListener('pointerup', finish)
+    trackRef.value?.removeEventListener('pointercancel', finish)
+    if (endEvent.pointerType !== 'mouse') hoverRatio.value = -1
+    wake()
+  }
+  trackRef.value?.addEventListener('pointerup', finish)
+  trackRef.value?.addEventListener('pointercancel', finish)
+}
+
+function updateBuffered() {
+  const el = videoRef.value
+  if (!el) return
+  const { buffered } = el
+  let end = 0
+  for (let i = 0; i < buffered.length; i += 1) {
+    if (buffered.start(i) <= el.currentTime + 0.5) end = Math.max(end, buffered.end(i))
+  }
+  bufferedEnd.value = end
+}
+
+// ---------- 进度条预览（鼠标悬停时的第二个 video 兜底）
+
+// 缩略图按画面比例放进这个框里：横屏最宽 240，竖屏最高 200；小播放器里再按高度缩小
+const PREVIEW_MAX_W = 240
+const PREVIEW_MAX_H = 200
 const previewRef = ref(null)
 const previewSrc = ref('')
 const previewReady = ref(false)
 const previewFailed = ref(false)
 const trackWidth = ref(0)
-// 只给鼠标悬停用：触屏拖动时第二个 video 在 iOS 上不会加载画面，也白白耗流量
+// 第二个 video 只给鼠标悬停用：触屏拖动时 iOS 上不会加载画面，也白白耗流量（触屏只用雪碧图）
 const previewByMouse = ref(false)
 let previewLoadedSrc = ''
 let previewSeeking = false
 let previewPending = -1
 
+const previewRatio = computed(() => (swipeSeek.value && duration.value ? swipeSeek.value.time / duration.value : hoverRatio.value))
+
+const previewBox = computed(() => {
+  const sb = storyboardReady.value ? storyboard.value : null
+  const { w, h } = naturalSize.value
+  const ratio = sb ? sb.tile_width / sb.tile_height : (w && h ? w / h : 16 / 9)
+  const maxH = Math.min(PREVIEW_MAX_H, (rootSize.value.h || 400) * 0.45)
+  const width = Math.min(PREVIEW_MAX_W, maxH * ratio)
+  return { w: Math.round(width), h: Math.round(width / ratio) }
+})
+
 const previewVisible = computed(() => (
-  hoverPreview.value && previewByMouse.value &&
-  hoverRatio.value >= 0 && duration.value > 0 && !!previewSrc.value &&
-  (storyboardReady.value || !previewFailed.value)
+  hoverPreview.value && previewRatio.value >= 0 && duration.value > 0 && !!previewSrc.value &&
+  (storyboardReady.value || (!swipeSeek.value && previewByMouse.value && !previewFailed.value))
 ))
 
 // 缩略图框居中对准悬停位置，但不超出进度条两端
 const previewLeft = computed(() => {
   const width = trackWidth.value
-  const half = PREVIEW_WIDTH / 2
-  const x = hoverRatio.value * width
-  if (width <= PREVIEW_WIDTH) return width / 2
+  const half = previewBox.value.w / 2
+  const x = previewRatio.value * width
+  if (width <= previewBox.value.w) return width / 2
   return Math.max(half, Math.min(width - half, x))
 })
 
@@ -687,6 +1177,7 @@ function syncPreviewSource() {
   if (next !== previewSrc.value) {
     previewSrc.value = next
     loadStoryboard(next)
+    loadMediaInfo(next)
     previewReady.value = false
     previewFailed.value = false
     previewLoadedSrc = ''
@@ -702,8 +1193,7 @@ function syncPreviewSource() {
 
 function requestPreview(time) {
   if (!hoverPreview.value || !previewSrc.value || !(time >= 0)) return
-  if (storyboardReady.value) return
-  if (previewFailed.value) return
+  if (storyboardReady.value || previewFailed.value) return
   const el = previewRef.value
   if (!el) return
   // 粒度：长视频按 1/400 总时长取整，短视频按 1 秒，减少无意义的 seek
@@ -745,26 +1235,51 @@ function onPreviewSeeked() {
   if (previewPending >= 0) runPreviewSeek()
 }
 
-// ---------- 进度条预览雪碧图（本地视频）
+function onPreviewError() {
+  if (!previewLoadedSrc) return
+  previewFailed.value = true
+  previewSeeking = false
+}
+
+function onHoverPreviewToggled() {
+  flash(hoverPreview.value ? '进度条预览图：开' : '进度条预览图：关')
+  if (hoverPreview.value) loadStoryboard(previewSrc.value)
+  else resetStoryboard()
+  if (!hoverPreview.value && previewRef.value && previewLoadedSrc) {
+    // 关掉时顺便停止已加载的预览视频，下次打开再重新加载
+    previewRef.value.removeAttribute('src')
+    previewRef.value.load()
+    previewLoadedSrc = ''
+    previewReady.value = false
+  }
+}
+
+// ---------- 本地视频接口（雪碧图 / 视频信息 / 外挂字幕 / 外部播放器）
+
+function localStreamInfo(src) {
+  try {
+    const url = new URL(src, window.location.href)
+    const match = url.pathname.match(/^(.*\/video)\/local-stream\/([^/]+)$/)
+    if (!match) return null
+    const episode = url.searchParams.get('episode')
+    return {
+      base: `${url.origin}${match[1]}`,
+      id: decodeURIComponent(match[2]),
+      rawId: match[2],
+      episode: Number(episode) || 0,
+      query: episode ? `?episode=${encodeURIComponent(episode)}` : '',
+      origin: url.origin
+    }
+  } catch (_) {
+    return null
+  }
+}
 
 const storyboard = ref(null)
 const storyboardReady = ref(false)
 let storyboardToken = 0
 let storyboardTimer = 0
 let storyboardImages = []
-
-function storyboardEndpoint(src) {
-  try {
-    const url = new URL(src, window.location.href)
-    const match = url.pathname.match(/^(.*\/video)\/local-stream\/([^/]+)$/)
-    if (!match) return null
-    const episode = url.searchParams.get('episode')
-    const query = episode ? `?episode=${encodeURIComponent(episode)}` : ''
-    return { url: `${url.origin}${match[1]}/local-storyboard/${match[2]}${query}`, origin: url.origin }
-  } catch (_) {
-    return null
-  }
-}
 
 function resetStoryboard() {
   storyboardToken += 1
@@ -776,12 +1291,12 @@ function resetStoryboard() {
 
 async function loadStoryboard(src, attempt = 0) {
   if (attempt === 0) resetStoryboard()
-  const endpoint = src && hoverPreview.value ? storyboardEndpoint(src) : null
-  if (!endpoint) return
+  const local = src && hoverPreview.value ? localStreamInfo(src) : null
+  if (!local) return
   const token = storyboardToken
   let data = null
   try {
-    const resp = await fetch(endpoint.url, { credentials: 'include' })
+    const resp = await fetch(`${local.base}/local-storyboard/${local.rawId}${local.query}`, { credentials: 'include' })
     data = resp.ok ? (await resp.json())?.data : null
   } catch (_) {
     data = null
@@ -793,7 +1308,7 @@ async function loadStoryboard(src, attempt = 0) {
     return
   }
   if (data.status !== 'ready' || !data.sheet_urls?.length || !data.tile_width || !data.tile_height) return
-  const urls = data.sheet_urls.map((path) => new URL(path, endpoint.origin).href)
+  const urls = data.sheet_urls.map((path) => new URL(path, local.origin).href)
   // 先把每一页都下好再切换，悬停时不会闪白
   const loaded = await Promise.all(urls.map((url) => new Promise((resolve) => {
     const img = new Image()
@@ -807,25 +1322,358 @@ async function loadStoryboard(src, attempt = 0) {
   storyboardReady.value = true
 }
 
-const storyboardStyle = computed(() => {
+function storyboardStyleAt(time, width) {
   const sb = storyboard.value
   if (!sb) return {}
-  const width = PREVIEW_WIDTH - 6
   const height = width * sb.tile_height / sb.tile_width
   const perSheet = sb.columns * sb.rows
-  const time = Math.max(0, hoverRatio.value * duration.value)
-  const index = Math.min(sb.count - 1, Math.floor(time / sb.interval))
+  const index = Math.min(sb.count - 1, Math.floor(Math.max(0, time) / sb.interval))
   const sheet = Math.min(sb.urls.length - 1, Math.floor(index / perSheet))
   const cell = index - sheet * perSheet
   const col = cell % sb.columns
   const row = Math.floor(cell / sb.columns)
   return {
+    width: `${width}px`,
     height: `${height}px`,
     backgroundImage: `url("${sb.urls[sheet]}")`,
     backgroundSize: `${width * sb.columns}px ${height * sb.rows}px`,
     backgroundPosition: `${-col * width}px ${-row * height}px`
   }
+}
+
+const mediaInfo = ref(null)
+let mediaInfoFor = ''
+let autoSubtitleFor = ''
+
+async function loadMediaInfo(src) {
+  const local = src ? localStreamInfo(src) : null
+  const key = local ? `${local.rawId}${local.query}` : ''
+  if (key === mediaInfoFor && (mediaInfo.value || !key)) return
+  mediaInfoFor = key
+  if (!local) {
+    mediaInfo.value = null
+    rebuildSubSources()
+    return
+  }
+  try {
+    const resp = await fetch(`${local.base}/local-media-info/${local.rawId}${local.query}`, { credentials: 'include' })
+    const data = resp.ok ? (await resp.json())?.data : null
+    if (mediaInfoFor !== key) return
+    mediaInfo.value = data || null
+  } catch (_) {
+    if (mediaInfoFor === key) mediaInfo.value = null
+  }
+  rebuildSubSources()
+  // 同目录有字幕文件就默认打开第一个
+  const first = subSources.value.find((s) => s.kind === 'external')
+  if (first && autoSubtitleFor !== key && !activeSub.value) {
+    autoSubtitleFor = key
+    selectSub(first.id, true)
+  }
+}
+
+const RES_LABEL = (w, h) => {
+  const short = Math.min(w, h)
+  if (short >= 2000) return '4K'
+  if (short >= 1400) return '2K'
+  return short ? `${short}P` : ''
+}
+
+const infoChips = computed(() => {
+  if (!showInfo.value) return []
+  const v = mediaInfo.value?.video
+  const chips = []
+  if (v?.codec) chips.push(v.codec.toUpperCase().replace('HEVC', 'H265'))
+  const w = v?.width || naturalSize.value.w
+  const h = v?.height || naturalSize.value.h
+  if (w && h) chips.push(RES_LABEL(w, h))
+  if (v?.fps) chips.push(`${Math.round(v.fps)}FPS`)
+  if (v?.hdr) chips.push('HDR')
+  const kbps = v?.bitrate || mediaInfo.value?.bitrate
+  if (kbps) chips.push(`${kbps}kbps`)
+  return chips
 })
+
+const infoBrief = computed(() => infoChips.value.slice(0, 2).join(' · '))
+
+function playerStats() {
+  const el = videoRef.value
+  const quality = el?.getVideoPlaybackQuality?.()
+  return {
+    width: el?.videoWidth || 0,
+    height: el?.videoHeight || 0,
+    displayWidth: Math.round(el?.clientWidth || 0),
+    displayHeight: Math.round(el?.clientHeight || 0),
+    bufferedAhead: Math.max(0, bufferedEnd.value - (el?.currentTime || 0)),
+    droppedFrames: quality?.droppedVideoFrames || 0,
+    totalFrames: quality?.totalVideoFrames || 0
+  }
+}
+
+const canExternal = computed(() => desktopReady.value && Boolean(localStreamInfo(previewSrc.value)))
+
+async function openExternal() {
+  const local = localStreamInfo(previewSrc.value)
+  if (!local) return
+  videoRef.value?.pause()
+  const result = await openLocalItem('video', local.id, { episode: local.episode, action: 'play' })
+  flash(result?.ok ? '已用外部播放器打开' : (result?.message || '打开失败'))
+}
+
+// ---------- 音轨
+
+const audioTracks = ref([])
+
+function refreshAudioTracks() {
+  const list = videoRef.value?.audioTracks
+  if (!list || list.length < 2) {
+    audioTracks.value = []
+    return
+  }
+  audioTracks.value = Array.from(list).map((track, i) => ({
+    id: track.id || String(i),
+    label: [track.label, track.language].filter(Boolean).join(' · ') || `音轨 ${i + 1}`,
+    enabled: track.enabled
+  }))
+}
+
+function selectAudio(id) {
+  const list = videoRef.value?.audioTracks
+  if (!list) return
+  Array.from(list).forEach((track, i) => { track.enabled = (track.id || String(i)) === id })
+  refreshAudioTracks()
+}
+
+const audioSummary = computed(() => {
+  const n = audioTracks.value.length || mediaInfo.value?.audio?.length || 0
+  return n ? `${n} 条` : ''
+})
+
+// ---------- 字幕
+
+const subSources = ref([])
+const activeSub = ref('')
+const subOffset = ref(0)
+const subLines = ref([])
+let localSubs = []
+let subCues = []
+let subTimer = 0
+
+function rebuildSubSources() {
+  const list = []
+  for (const sub of mediaInfo.value?.external_subtitles || []) {
+    list.push({ id: `ext:${sub.index}`, kind: 'external', label: sub.label, detail: sub.name, url: sub.url })
+  }
+  const tracks = videoRef.value?.textTracks
+  if (tracks) {
+    Array.from(tracks).forEach((track, i) => {
+      if (track.kind !== 'subtitles' && track.kind !== 'captions') return
+      if (track.label === '__ulw') return
+      list.push({ id: `track:${i}`, kind: 'track', label: track.label || track.language || `内嵌字幕 ${i + 1}`, detail: '视频内的字幕轨' })
+    })
+  }
+  for (const sub of localSubs) list.push(sub)
+  subSources.value = list
+  if (activeSub.value && !list.some((s) => s.id === activeSub.value)) selectSub('')
+}
+
+async function selectSub(id, silent = false) {
+  // 先关掉之前打开的内嵌轨
+  const tracks = videoRef.value?.textTracks
+  if (tracks) Array.from(tracks).forEach((t) => { if (t.mode !== 'disabled') t.mode = 'disabled' })
+  activeSub.value = id
+  subCues = []
+  subLines.value = []
+  if (!id) {
+    stopSubTimer()
+    if (!silent) flash('字幕：关')
+    return
+  }
+  const source = subSources.value.find((s) => s.id === id)
+  if (!source) return
+  if (source.kind === 'external') {
+    try {
+      const text = await fetch(source.url, { credentials: 'include' }).then((r) => (r.ok ? r.text() : ''))
+      if (activeSub.value !== id) return
+      subCues = parseSubtitles(text, 'vtt')
+    } catch (_) {
+      flash('字幕加载失败')
+      return
+    }
+  } else if (source.kind === 'local') {
+    subCues = source.cues
+  } else if (source.kind === 'track') {
+    const track = tracks?.[Number(id.split(':')[1])]
+    if (track) track.mode = 'hidden'
+  }
+  if (!silent) flash(`字幕：${source.label}`)
+  startSubTimer()
+}
+
+function currentSubLines() {
+  const el = videoRef.value
+  if (!el || !activeSub.value) return []
+  const time = el.currentTime - subOffset.value
+  if (activeSub.value.startsWith('track:')) {
+    const track = el.textTracks?.[Number(activeSub.value.split(':')[1])]
+    // 内嵌轨的偏移：直接用 activeCues 不好平移，按 cues 自己算
+    const cues = track?.cues ? Array.from(track.cues).map((c) => ({ start: c.startTime, end: c.endTime, text: c.text })) : []
+    return activeCues(cues, time).map((c) => c.text.replace(/<[^>]+>/g, ''))
+  }
+  return activeCues(subCues, time).map((c) => c.text.replace(/<[^>]+>/g, ''))
+}
+
+function updateSubLines() {
+  const next = currentSubLines()
+  if (next.join('\n') !== subLines.value.join('\n')) subLines.value = next
+}
+
+function startSubTimer() {
+  stopSubTimer()
+  updateSubLines()
+  subTimer = setInterval(updateSubLines, 120)
+}
+
+function stopSubTimer() {
+  clearInterval(subTimer)
+  subTimer = 0
+}
+
+function setSubOffset(value) {
+  subOffset.value = Math.round(value * 10) / 10
+  updateSubLines()
+}
+
+function loadSubFile() {
+  subFileRef.value?.click()
+}
+
+async function onSubFileChosen(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  try {
+    const cues = await readSubtitleFile(file)
+    if (!cues.length) {
+      flash('没有读到字幕内容')
+      return
+    }
+    const id = `local:${Date.now()}`
+    localSubs = [...localSubs, { id, kind: 'local', label: file.name.replace(/\.[^.]+$/, ''), detail: `本地文件 · ${cues.length} 条`, cues }]
+    rebuildSubSources()
+    selectSub(id)
+  } catch (_) {
+    flash('字幕文件读取失败')
+  }
+}
+
+// ---------- 片头片尾（整部视频共用）
+
+const skip = ref({ enabled: true, intro: 0, outro: 0 })
+let finishedHandled = false
+const effectiveSeriesKey = computed(() => props.seriesKey || String(props.storageKey || '').replace(/:[^:]*$/, ''))
+
+function loadSkip() {
+  const key = effectiveSeriesKey.value
+  let value = null
+  try {
+    value = key ? JSON.parse(localStorage.getItem(SKIP_PREFIX + key) || 'null') : null
+  } catch (_) {
+    value = null
+  }
+  skip.value = { enabled: true, intro: 0, outro: 0, ...(value || {}) }
+}
+
+function setSkip(patch) {
+  skip.value = { ...skip.value, ...patch }
+  skip.value.intro = Math.max(0, Math.round(skip.value.intro))
+  skip.value.outro = Math.max(0, Math.round(skip.value.outro))
+  const key = effectiveSeriesKey.value
+  if (!key) return
+  try {
+    if (!skip.value.intro && !skip.value.outro && skip.value.enabled) localStorage.removeItem(SKIP_PREFIX + key)
+    else localStorage.setItem(SKIP_PREFIX + key, JSON.stringify(skip.value))
+  } catch (_) {
+    // 忽略
+  }
+}
+
+function markSkip(part) {
+  const t = videoRef.value?.currentTime || 0
+  if (part === 'intro') setSkip({ intro: Math.floor(t) })
+  else setSkip({ outro: Math.ceil(Math.max(0, duration.value - t)) })
+  flash(part === 'intro' ? `片头：${formatTime(skip.value.intro)}` : `片尾：最后 ${formatTime(skip.value.outro)}`)
+}
+
+const skipMarks = computed(() => {
+  if (!skip.value.enabled || !duration.value) return {}
+  return {
+    intro: skip.value.intro ? (skip.value.intro / duration.value) * 100 : 0,
+    outro: skip.value.outro ? (1 - skip.value.outro / duration.value) * 100 : 0
+  }
+})
+
+function outroReached(el) {
+  const s = skip.value
+  return s.enabled && s.outro > 0 && duration.value > s.outro + 10 && el.currentTime >= duration.value - s.outro
+}
+
+// ---------- 定时关闭
+
+const sleepMode = ref('off')
+const sleepRemaining = ref('')
+let sleepTimer = 0
+let sleepEndsAt = 0
+
+function setSleep(value) {
+  sleepMode.value = value
+  clearInterval(sleepTimer)
+  sleepRemaining.value = ''
+  if (typeof value === 'number') {
+    sleepEndsAt = Date.now() + value * 60_000
+    const tick = () => {
+      const left = Math.max(0, sleepEndsAt - Date.now())
+      sleepRemaining.value = formatTime(left / 1000)
+      if (left <= 0) {
+        clearInterval(sleepTimer)
+        sleepMode.value = 'off'
+        sleepRemaining.value = ''
+        videoRef.value?.pause()
+        flash('定时关闭：已暂停')
+      }
+    }
+    tick()
+    sleepTimer = setInterval(tick, 1000)
+    flash(`${value} 分钟后暂停`)
+  } else if (value === 'episode') {
+    flash('播完这集后暂停')
+  } else {
+    flash('定时关闭：关')
+  }
+}
+
+// ---------- 播放完
+
+function handleFinished() {
+  const el = videoRef.value
+  if (sleepMode.value === 'episode') {
+    el?.pause()
+    sleepMode.value = 'off'
+    flash('定时关闭：已暂停')
+    return
+  }
+  if (playMode.value === 'loop') {
+    seekTo(0)
+    el?.play().catch(() => {})
+    return
+  }
+  if (playMode.value === 'next' && props.hasNext) {
+    flash('播放下一集')
+    emit('next')
+    return
+  }
+  if (!el?.ended) el?.pause()
+}
 
 // ---------- 系统媒体控制（媒体键 / Win11 音量弹窗 / 浏览器媒体中心）
 
@@ -863,8 +1711,8 @@ function bindMediaSession() {
   setMediaAction('play', () => { if (videoRef.value?.paused) togglePlay() })
   setMediaAction('pause', () => { if (videoRef.value && !videoRef.value.paused) togglePlay() })
   setMediaAction('stop', () => videoRef.value?.pause())
-  setMediaAction('seekbackward', (details) => seekBy(-(details?.seekOffset || 10)))
-  setMediaAction('seekforward', (details) => seekBy(details?.seekOffset || 10))
+  setMediaAction('seekbackward', () => seekBy(-seekStep.value))
+  setMediaAction('seekforward', () => seekBy(seekStep.value))
   setMediaAction('seekto', (details) => { if (Number.isFinite(details?.seekTime)) seekTo(details.seekTime) })
   bindTrackActions()
 }
@@ -922,39 +1770,6 @@ function onMiniPlayerClosed() {
   if (resumeAt > 0 && duration.value) seekTo(resumeAt)
 }
 
-function onPreviewError() {
-  if (!previewLoadedSrc) return
-  previewFailed.value = true
-  previewSeeking = false
-}
-
-function onScrubStart(event) {
-  if (!duration.value || event.button > 0) return
-  scrubbing.value = true
-  trackRef.value?.setPointerCapture?.(event.pointerId)
-  currentTime.value = ratioFromEvent(event) * duration.value
-  const finish = (endEvent) => {
-    scrubbing.value = false
-    seekTo(ratioFromEvent(endEvent) * duration.value)
-    trackRef.value?.removeEventListener('pointerup', finish)
-    trackRef.value?.removeEventListener('pointercancel', finish)
-    if (endEvent.pointerType !== 'mouse') hoverRatio.value = -1
-  }
-  trackRef.value?.addEventListener('pointerup', finish)
-  trackRef.value?.addEventListener('pointercancel', finish)
-}
-
-function updateBuffered() {
-  const el = videoRef.value
-  if (!el) return
-  const { buffered } = el
-  let end = 0
-  for (let i = 0; i < buffered.length; i += 1) {
-    if (buffered.start(i) <= el.currentTime + 0.5) end = Math.max(end, buffered.end(i))
-  }
-  bufferedEnd.value = end
-}
-
 // ---------- 媒体事件
 
 function onTimeUpdate() {
@@ -965,6 +1780,19 @@ function onTimeUpdate() {
   updateBuffered()
   saveProgress()
   tickWatch()
+  if (!finishedHandled && outroReached(el)) {
+    finishedHandled = true
+    flash('已跳过片尾')
+    handleFinished()
+  }
+}
+
+function onSeeked() {
+  loading.value = false
+  const el = videoRef.value
+  // 往回拖出片尾区间后，允许再次触发跳过片尾
+  if (el && finishedHandled && !outroReached(el) && !el.ended) finishedHandled = false
+  updateSubLines()
 }
 
 function onLoadStart() {
@@ -991,17 +1819,29 @@ function onLoadedMetadata() {
   if (!el) return
   hasSource.value = true
   duration.value = el.duration || 0
-  el.playbackRate = rate.value
+  naturalSize.value = { w: el.videoWidth || 0, h: el.videoHeight || 0 }
+  if (el.videoWidth && el.videoHeight) androidPlayer.setVideoSize(el.videoWidth, el.videoHeight)
+  el.playbackRate = tempRate.value ?? rate.value
+  finishedHandled = false
   syncPreviewSource()
+  refreshAudioTracks()
+  rebuildSubSources()
   // 同一集换画质：接着刚才的位置；换了一集/一个视频：读记忆的进度
   const key = props.storageKey
-  const resumeAt = key && key === lastLoadedKey && lastKnownTime > 1 ? lastKnownTime : readProgress()
+  const sameEpisode = key && key === lastLoadedKey && lastKnownTime > 1
+  let resumeAt = sameEpisode ? lastKnownTime : readProgress()
   lastLoadedKey = key
   lastKnownTime = 0
+  let skipped = false
+  if (!sameEpisode && skip.value.enabled && skip.value.intro > 0 && resumeAt < skip.value.intro && skip.value.intro < (el.duration || 0) - 10) {
+    resumeAt = skip.value.intro
+    skipped = true
+  }
   if (resumeAt > 1 && resumeAt < (el.duration || Infinity) - RESUME_TAIL_SECONDS) {
     el.currentTime = resumeAt
     currentTime.value = resumeAt
-    if (resumeAt >= RESUME_MIN_SECONDS) flash(`从 ${formatTime(resumeAt)} 继续播放`)
+    if (skipped) flash('已跳过片头')
+    else if (resumeAt >= RESUME_MIN_SECONDS) flash(`从 ${formatTime(resumeAt)} 继续播放`)
   }
 }
 
@@ -1020,29 +1860,10 @@ function onEnded() {
   if (key) {
     try { localStorage.removeItem(key) } catch (_) { /* 忽略 */ }
   }
-  if (autoNext.value && props.hasNext) {
-    flash('播放下一集')
-    emit('next')
+  if (!finishedHandled) {
+    finishedHandled = true
+    handleFinished()
   }
-}
-
-function onSurfaceClick(event) {
-  if (menu.value) {
-    menu.value = ''
-    return
-  }
-  // Chrome 的 click 是 PointerEvent 带 pointerType；Safari 的 click 是 MouseEvent，用按下时记的类型
-  const pointerType = event.pointerType || lastPointerType
-  if (pointerType === 'touch' || pointerType === 'pen') {
-    // 触屏：第一次点亮控制栏，控制栏可见时再点才切换播放
-    if (idle.value && playing.value) {
-      wake()
-    } else {
-      togglePlay()
-    }
-    return
-  }
-  if (event.button === 0) togglePlay()
 }
 
 // ---------- 快捷键
@@ -1053,25 +1874,50 @@ function isEditableTarget(target) {
   return Boolean(target.closest('input, textarea, select, [contenteditable="true"]')) && !target.closest('.vp')
 }
 
-function onKeydown(event) {
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
-  if (isEditableTarget(event.target)) return
-  if (document.querySelector('.van-overlay:not([style*="display: none"])')) return
-  if (!hasSource.value) return
+let arrowTimer = 0
+let arrowHeld = false
+let arrowRateActive = false
 
+function keyShortcutAllowed(event) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return false
+  if (isEditableTarget(event.target)) return false
+  if (document.querySelector('.van-overlay:not([style*="display: none"])')) return false
+  return hasSource.value
+}
+
+function onKeydown(event) {
+  if (!keyShortcutAllowed(event)) return
   const key = event.key
+  if (key === 'Escape' && panel.value) {
+    event.preventDefault()
+    closePanel()
+    return
+  }
+  // → 键：点按快进，按住临时倍速（松开恢复）
+  if (key === 'ArrowRight') {
+    event.preventDefault()
+    if (!event.repeat && !arrowHeld) {
+      arrowHeld = true
+      arrowTimer = setTimeout(() => {
+        if (!playing.value) return
+        arrowRateActive = true
+        setTempRate(pressRate.value)
+        keyHud.value = { type: 'press', rate: pressRate.value }
+      }, 350)
+    }
+    return
+  }
   const handlers = {
     ' ': togglePlay,
     k: togglePlay,
-    ArrowLeft: () => seekBy(-5),
-    ArrowRight: () => seekBy(5),
-    j: () => seekBy(-10),
-    l: () => seekBy(10),
+    ArrowLeft: () => seekBy(-seekStep.value),
+    j: () => seekBy(-seekStep.value),
+    l: () => seekBy(seekStep.value),
     ArrowUp: () => changeVolumeBy(0.05),
     ArrowDown: () => changeVolumeBy(-0.05),
     m: toggleMute,
     f: toggleFullscreen,
-    p: togglePip,
+    p: () => (pipAvailable ? pipAction() : null),
     '<': () => stepRate(-1),
     '>': () => stepRate(1)
   }
@@ -1088,12 +1934,106 @@ function onKeydown(event) {
   wake()
 }
 
+function onKeyup(event) {
+  if (event.key !== 'ArrowRight' || !arrowHeld) return
+  arrowHeld = false
+  clearTimeout(arrowTimer)
+  if (arrowRateActive) {
+    arrowRateActive = false
+    setTempRate(null)
+    keyHud.value = null
+  } else if (keyShortcutAllowed(event)) {
+    seekBy(seekStep.value)
+    wake()
+  }
+}
+
+// 按住 → 时切走窗口收不到 keyup，避免一直停在倍速
+function onWindowBlur() {
+  arrowHeld = false
+  clearTimeout(arrowTimer)
+  if (!arrowRateActive) return
+  arrowRateActive = false
+  setTempRate(null)
+  keyHud.value = null
+}
+
+// ---------- 全屏 / 状态栏
+
+const clock = ref('')
+const battery = ref(null)
+let clockTimer = 0
+
+function updateClock() {
+  const now = new Date()
+  clock.value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+}
+
+// 安卓版：每秒读一次本应用的累计下载量算网速（网页里拿不到，旧版外壳没有这个接口就不显示）
+const netSpeed = ref('')
+let netTimer = 0
+let netLast = null
+
+function formatSpeed(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB/s`
+  return `${Math.round(bytes / 1024)} KB/s`
+}
+
+function updateNetSpeed() {
+  const total = Number(androidPlayer.getRxBytes() ?? -1)
+  const now = performance.now()
+  if (!(total >= 0)) {
+    netSpeed.value = ''
+    return
+  }
+  const seconds = netLast ? (now - netLast.now) / 1000 : 0
+  netSpeed.value = formatSpeed(seconds > 0 ? Math.max(0, total - netLast.total) / seconds : 0)
+  netLast = { total, now }
+}
+
+function stopNetSpeed() {
+  clearInterval(netTimer)
+  netLast = null
+  netSpeed.value = ''
+}
+
+async function initBattery() {
+  try {
+    const manager = await navigator.getBattery?.()
+    if (!manager) return
+    const sync = () => { battery.value = { level: manager.level, charging: manager.charging } }
+    sync()
+    manager.addEventListener('levelchange', sync)
+    manager.addEventListener('chargingchange', sync)
+  } catch (_) {
+    battery.value = null
+  }
+}
+
 function onFullscreenChange() {
-  fullscreen.value = document.fullscreenElement === rootRef.value
+  fullscreen.value = pageFullscreen || document.fullscreenElement === rootRef.value
+  clearInterval(clockTimer)
+  if (fullscreen.value) {
+    updateClock()
+    clockTimer = setInterval(updateClock, 15_000)
+    stopNetSpeed()
+    if (androidPlayer.available) {
+      updateNetSpeed()
+      netTimer = setInterval(updateNetSpeed, 1000)
+    }
+    // 手机浏览器里横版视频全屏时转横屏（安卓版外壳由原生处理）
+    const { w, h } = naturalSize.value
+    if (isTouch && !isAndroidShell && w > h * 1.1) screen.orientation?.lock?.('landscape').catch(() => {})
+  } else {
+    stopNetSpeed()
+    if (isTouch && !isAndroidShell) screen.orientation?.unlock?.()
+    locked.value = false
+  }
+  wake()
 }
 
 function onDocumentPointerDown(event) {
-  if (menu.value && !event.target.closest?.('.vp-menu-anchor')) menu.value = ''
+  if (panel.value && !event.target.closest?.('.vp-panel-wrap, .vp-btn')) closePanel()
 }
 
 watch(() => props.storageKey, (next, prev) => {
@@ -1104,25 +2044,116 @@ watch(() => props.storageKey, (next, prev) => {
   }
 })
 
+watch(effectiveSeriesKey, loadSkip, { immediate: true })
+
+// ---------- 给设置面板用的上下文
+
+provide('vpPanel', reactive({
+  page: panel,
+  fromMore: panelFromMore,
+  go: (page, fromMore = false) => openPanel(page, fromMore),
+  RATES,
+  PRESS_RATES,
+  ASPECTS,
+  rate,
+  setRate,
+  playMode,
+  setPlayMode,
+  skip,
+  setSkip,
+  markSkip,
+  skipScopeLabel: '对这个视频的所有分集生效，进度条上会标出位置',
+  duration,
+  formatTime,
+  enhance,
+  enhancePreset,
+  enhanceActive,
+  setEnhance,
+  resetEnhance,
+  toggleEnhancePreset,
+  aspect,
+  setAspect,
+  rotation,
+  mirror,
+  rotatePicture,
+  toggleMirror,
+  resetPicture,
+  subSources,
+  activeSub,
+  selectSub: (id) => selectSub(id),
+  loadSubFile,
+  subSize,
+  setSubSize: (v) => setPref('subSize', v),
+  subOffset,
+  setSubOffset,
+  audioTracks,
+  selectAudio,
+  audioSummary,
+  extrasInMore,
+  modeIcon,
+  mediaInfo,
+  infoBrief,
+  canExternal,
+  openExternal,
+  sleepMode,
+  sleepRemaining,
+  setSleep,
+  stats: playerStats,
+  episodes: computed(() => props.episodes),
+  currentEpisode: computed(() => props.currentEpisode),
+  selectEpisode: (ep) => {
+    closePanel()
+    emit('select-episode', ep)
+  },
+  qualityOptions: computed(() => props.qualityOptions),
+  currentQuality: computed(() => props.currentQuality),
+  selectQuality: (value) => {
+    closePanel()
+    emit('change-quality', value)
+  },
+  hoverPreview,
+  showInfo,
+  gestures: gesturesOn,
+  pressRate,
+  seekStep,
+  isTouch,
+  toggle: togglePref,
+  setPref
+}))
+
+// ---------- 生命周期
+
+let resizeObserver = null
+
 onMounted(() => {
+  applyPrefs()
   bindMediaSession()
   window.addEventListener('ulw-mini-player-closed', onMiniPlayerClosed)
   // 小窗直接关窗口时组件来不及卸载，靠 pagehide 存进度
   window.addEventListener('pagehide', onPageHide)
-  const prefs = readPrefs()
+  window.addEventListener('ulw-pip', onAndroidPip)
+  window.addEventListener(PLAYER_PREFS_EVENT, onPrefsChanged)
   const el = videoRef.value
-  if (Number.isFinite(prefs.volume)) volume.value = Math.max(0, Math.min(1, prefs.volume))
-  muted.value = Boolean(prefs.muted)
-  if (RATES.includes(prefs.rate)) rate.value = prefs.rate
-  if (typeof prefs.autoNext === 'boolean') autoNext.value = prefs.autoNext
-  if (typeof prefs.hoverPreview === 'boolean') hoverPreview.value = prefs.hoverPreview
   if (el) {
     el.volume = volume.value
     el.muted = muted.value
     el.playbackRate = rate.value
+    el.textTracks?.addEventListener?.('addtrack', rebuildSubSources)
+    el.audioTracks?.addEventListener?.('addtrack', refreshAudioTracks)
+  }
+  if (typeof ResizeObserver !== 'undefined' && rootRef.value) {
+    resizeObserver = new ResizeObserver(([entry]) => {
+      const box = entry.contentRect
+      rootSize.value = { w: box.width, h: box.height }
+    })
+    resizeObserver.observe(rootRef.value)
   }
   emit('element', el)
+  watchCast()
+  initBattery()
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('keyup', onKeyup)
+  window.addEventListener('blur', onWindowBlur)
   document.addEventListener('fullscreenchange', onFullscreenChange)
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
   wake()
@@ -1137,17 +2168,31 @@ onBeforeUnmount(() => {
   unbindMediaSession()
   window.removeEventListener('ulw-mini-player-closed', onMiniPlayerClosed)
   window.removeEventListener('pagehide', onPageHide)
+  window.removeEventListener('ulw-pip', onAndroidPip)
+  window.removeEventListener(PLAYER_PREFS_EVENT, onPrefsChanged)
   tickWatch()
   flushWatch()
   clearTimeout(idleTimer)
   clearTimeout(feedbackTimer)
+  clearTimeout(arrowTimer)
+  clearInterval(clockTimer)
+  stopNetSpeed()
+  clearInterval(sleepTimer)
+  stopSubTimer()
+  gestures.dispose()
   resetStoryboard()
+  resizeObserver?.disconnect()
+  if (castWatchId != null) videoRef.value?.remote?.cancelWatchAvailability?.(castWatchId).catch(() => {})
+  // 离开播放器时把亮度交还系统
+  if (androidBrightnessTouched) androidPlayer.setBrightness(-1)
   // 停掉缩略图用的第二个 video 的下载
   if (previewRef.value) {
     previewRef.value.removeAttribute('src')
     previewRef.value.load()
   }
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('keyup', onKeyup)
+  window.removeEventListener('blur', onWindowBlur)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
   emit('element', null)
@@ -1165,8 +2210,31 @@ onBeforeUnmount(() => {
   outline: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   --vp-accent: rgb(var(--brand-rgb, 99 102 241));
+  --vp-pad: 14px;
+  --vp-text-shadow: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 8px rgba(0, 0, 0, 0.55);
 }
+
+.vp--fullscreen {
+  --vp-pad: max(22px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+}
+
+/* iPhone 的页内全屏（popover 顶层），覆盖浏览器给 popover 的默认外观 */
+.vp[popover] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.vp--fullscreen .vp-top { padding-top: max(6px, env(safe-area-inset-top, 0px)); }
 
 .vp-video {
   width: 100%;
@@ -1176,51 +2244,224 @@ onBeforeUnmount(() => {
   background: #000;
 }
 
+.vp-dim {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+}
+
 .vp-surface {
   position: absolute;
   inset: 0;
   cursor: pointer;
 }
 
+/* 触屏：非全屏时竖向滑动留给页面滚动，横向留给拖进度；全屏时手势全归播放器 */
+.vp--touch .vp-surface { touch-action: pan-y; }
+.vp--touch.vp--fullscreen .vp-surface { touch-action: none; }
+
 .vp--idle,
 .vp--idle .vp-surface {
   cursor: none;
 }
 
-.vp-gradient {
+.vp--touch.vp--idle,
+.vp--touch.vp--idle .vp-surface {
+  cursor: auto;
+}
+
+/* 上下渐变 */
+.vp-shade {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
-  height: 120px;
-  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72));
   pointer-events: none;
   transition: opacity 260ms ease;
 }
 
+.vp-shade--top {
+  top: 0;
+  height: 110px;
+  background: linear-gradient(0deg, transparent, rgba(0, 0, 0, 0.6));
+}
+
+.vp-shade--bottom {
+  bottom: 0;
+  height: 190px;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.78));
+}
+
+/* 顶部 */
+.vp-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 6px var(--vp-pad) 0;
+  transition: opacity 260ms ease, transform 260ms ease;
+}
+
+.vp-status {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px 2px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-status-clock em {
+  margin-left: 12px;
+  font-style: normal;
+  opacity: 0.85;
+}
+
+.vp-status-title {
+  max-width: 50vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.vp-status-battery {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vp-status-battery i {
+  position: relative;
+  width: 22px;
+  height: 11px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: 3px;
+}
+
+.vp-status-battery i::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  width: calc(var(--level) - 2px);
+  max-width: calc(100% - 2px);
+  border-radius: 1px;
+  background: #4ade80;
+}
+
+.vp-status-battery i::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  right: -4px;
+  width: 2px;
+  height: 4px;
+  border-radius: 0 1px 1px 0;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.vp-status-battery--low i::before { background: #f87171; }
+
+.vp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.vp-inline-title {
+  margin-left: 6px;
+  max-width: 36vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+/* 底部 */
 .vp-controls {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 0 14px 8px;
+  padding: 0 var(--vp-pad) 8px;
   transition: opacity 260ms ease, transform 260ms ease;
 }
 
+.vp--fullscreen .vp-controls { padding-bottom: max(14px, env(safe-area-inset-bottom, 0px)); }
+
+.vp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  min-width: 0;
+  padding-left: 4px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-row--progress {
+  gap: 14px;
+  padding: 2px 4px;
+}
+
+.vp-time {
+  flex: none;
+  min-width: 42px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.vp-time:last-child { text-align: right; }
+
+.vp-row--main {
+  position: relative;
+  min-height: 52px;
+}
+
+.vp-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vp-group--side { flex: 1 1 0; }
+.vp-group--end { justify-content: flex-end; }
+.vp-group--center { flex: none; gap: 14px; }
+
 .vp--idle .vp-controls,
-.vp--idle .vp-gradient {
+.vp--idle .vp-top,
+.vp--idle .vp-shade,
+.vp--locked .vp-controls,
+.vp--locked .vp-top,
+.vp--locked .vp-shade {
   opacity: 0;
   pointer-events: none;
 }
 
-.vp--idle .vp-controls {
-  transform: translateY(6px);
-}
+.vp--idle .vp-controls { transform: translateY(8px); }
+.vp--idle .vp-top { transform: translateY(-8px); }
 
 /* 进度条 */
 .vp-progress {
   position: relative;
-  height: 18px;
+  flex: 1;
+  height: 22px;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -1232,7 +2473,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.25);
   transition: height 140ms ease;
 }
 
@@ -1250,12 +2491,17 @@ onBeforeUnmount(() => {
   border-radius: inherit;
 }
 
-.vp-progress-buffer {
-  background: rgba(255, 255, 255, 0.38);
-}
+.vp-progress-buffer { background: rgba(255, 255, 255, 0.38); }
+.vp-progress-played { background: var(--vp-accent); }
 
-.vp-progress-played {
-  background: var(--vp-accent);
+.vp-progress-mark {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 3px;
+  border-radius: 2px;
+  background: #fbbf24;
+  transform: translateX(-50%);
 }
 
 .vp-progress-thumb {
@@ -1270,6 +2516,8 @@ onBeforeUnmount(() => {
   transition: transform 140ms ease;
 }
 
+.vp--touch .vp-progress-thumb { transform: translate(-50%, -50%) scale(0.8); }
+
 .vp-progress:hover .vp-progress-thumb,
 .vp-progress--drag .vp-progress-thumb {
   transform: translate(-50%, -50%) scale(1);
@@ -1277,7 +2525,7 @@ onBeforeUnmount(() => {
 
 .vp-progress-tip {
   position: absolute;
-  bottom: 20px;
+  bottom: 24px;
   padding: 3px 7px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.78);
@@ -1290,125 +2538,88 @@ onBeforeUnmount(() => {
 
 .vp-preview {
   position: absolute;
-  bottom: 22px;
-  width: 168px;
-  padding: 3px;
+  bottom: 28px;
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.82);
+  overflow: hidden;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   transform: translateX(-50%);
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
+  z-index: 2;
 }
 
 .vp-preview-video {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: contain;
-  border-radius: 5px;
-  background: #000;
+  height: 100%;
+  object-fit: cover;
   opacity: 0;
   transition: opacity 0.12s ease;
 }
 
+.vp-preview-video--ready { opacity: 1; }
+
 .vp-preview-sprite {
-  width: 100%;
-  border-radius: 5px;
-  background-color: #000;
   background-repeat: no-repeat;
 }
 
-.vp-preview-video--ready {
-  opacity: 1;
-}
-
 .vp-preview-time {
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  transform: translateX(-50%);
   font-size: 12px;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-/* 控制栏 */
-.vp-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.vp-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
+/* 按钮 */
 .vp-btn {
   appearance: none;
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 36px;
-  min-width: 36px;
-  padding: 0 7px;
+  height: 40px;
+  min-width: 40px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.95);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
 }
 
-.vp-btn svg {
-  width: 21px;
-  height: 21px;
+.vp-btn svg { width: 24px; height: 24px; }
+.vp-btn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.vp-btn:disabled { opacity: 0.35; cursor: default; background: none; }
+.vp-btn--on { color: var(--vp-accent); }
+.vp-btn--text { padding: 0 10px; }
+
+.vp-btn--main { width: 52px; height: 52px; border-radius: 50%; }
+.vp-btn--main svg { width: 32px; height: 32px; }
+
+.vp-btn--speed small {
+  position: absolute;
+  font-size: 8.5px;
+  font-weight: 700;
+  pointer-events: none;
 }
 
-.vp-btn--main svg {
-  width: 24px;
-  height: 24px;
-}
+.vp-btn--speed small { right: 1px; bottom: 3px; font-size: 9px; color: var(--vp-accent); }
 
-.vp-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
-}
-
-.vp-btn--on {
-  color: var(--vp-accent);
-}
-
-.vp-btn--text {
-  padding: 0 10px;
-}
-
-.vp-time {
-  margin-left: 6px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.9);
-  white-space: nowrap;
-}
-
-.vp-time i {
-  font-style: normal;
-  opacity: 0.55;
-  margin: 0 2px;
-}
+.vp-compact-time,
+.vp-compact-only { display: none; }
 
 /* 音量 */
-.vp-volume {
-  display: flex;
-  align-items: center;
-}
+.vp-volume { display: flex; align-items: center; }
 
 .vp-volume-slider {
   appearance: none;
@@ -1425,7 +2636,7 @@ onBeforeUnmount(() => {
 
 .vp-volume:hover .vp-volume-slider,
 .vp-volume-slider:focus-visible {
-  width: 72px;
+  width: 80px;
   margin: 0 6px 0 2px;
   opacity: 1;
 }
@@ -1446,107 +2657,91 @@ onBeforeUnmount(() => {
   background: #fff;
 }
 
-/* 菜单 */
-.vp-menu-anchor {
-  position: relative;
-}
-
-.vp-menu {
+/* 设置面板：右下角浮出，点空白处关闭 */
+.vp-panel-wrap {
   position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  min-width: 96px;
-  max-height: 260px;
-  overflow-y: auto;
-  padding: 6px;
-  border-radius: 12px;
-  background: rgba(22, 22, 28, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(12px);
-  display: grid;
-  gap: 2px;
-  z-index: 3;
-}
-
-.vp-menu button {
-  appearance: none;
-  border: 0;
-  border-radius: 8px;
-  padding: 7px 12px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.86);
-  font: inherit;
-  font-size: 13px;
-  text-align: center;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.vp-menu button:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-}
-
-.vp-menu button.active {
-  color: var(--vp-accent);
-  font-weight: 700;
-}
-
-.vp-menu--settings {
-  width: 248px;
-  max-width: calc(100vw - 32px);
-}
-
-.vp-menu button.vp-setting {
+  inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  text-align: left;
-  white-space: normal;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 56px var(--vp-pad) 112px;
+  z-index: 5;
 }
 
-.vp-setting-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+/* 倍速按钮在右上角，菜单也从右上角弹出 */
+.vp-panel-wrap--top {
+  --vp-panel-shift: -8px;
+  align-items: flex-start;
+  padding-bottom: 12px;
 }
 
-.vp-setting-text small {
-  font-size: 11px;
-  line-height: 1.35;
-  color: rgba(255, 255, 255, 0.5);
+.vp--fullscreen .vp-panel-wrap--top { padding-top: 88px; }
+
+.vp--compact .vp-panel-wrap {
+  align-items: stretch;
+  padding: 8px;
 }
 
-.vp-switch {
-  flex-shrink: 0;
-  position: relative;
-  width: 34px;
-  height: 20px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
-  transition: background 0.18s ease;
-}
+.vp-panel-enter-active,
+.vp-panel-leave-active { transition: opacity 180ms ease, transform 180ms ease; }
+.vp-panel-enter-from,
+.vp-panel-leave-to { opacity: 0; transform: translateY(var(--vp-panel-shift, 8px)); }
 
-.vp-switch i {
+/* 锁定 */
+.vp-lock-float {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
+  left: var(--vp-pad);
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin-top: -23px;
+  border: 0;
   border-radius: 50%;
-  background: #fff;
-  transition: transform 0.18s ease;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  transition: opacity 260ms ease;
+  z-index: 4;
 }
 
-.vp-switch--on {
-  background: var(--vp-accent);
+.vp-lock-float svg { width: 24px; height: 24px; }
+.vp--idle .vp-lock-float { opacity: 0; pointer-events: none; }
+
+/* 字幕：控制栏出现时上移，避免被挡 */
+.vp-subs {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 7%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  transition: bottom 260ms ease;
+  --sub-size: clamp(15px, 3.2vmin, 30px);
 }
 
-.vp-switch--on i {
-  transform: translateX(14px);
+.vp:not(.vp--idle):not(.vp--locked) .vp-subs { bottom: 150px; }
+.vp.vp--compact:not(.vp--idle):not(.vp--locked) .vp-subs { bottom: 76px; }
+
+.vp-subs--s { --sub-size: clamp(13px, 2.5vmin, 24px); }
+.vp-subs--l { --sub-size: clamp(18px, 4vmin, 38px); }
+.vp-subs--xl { --sub-size: clamp(21px, 5vmin, 46px); }
+
+.vp-sub-line {
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: var(--sub-size);
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-line;
+  text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000;
 }
 
 /* 中央播放键 / 加载 / 提示 */
@@ -1561,6 +2756,7 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.38);
   color: #fff;
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   transform: translate(-50%, -50%);
   cursor: pointer;
@@ -1569,15 +2765,15 @@ onBeforeUnmount(() => {
   transition: transform 220ms ease, background-color 220ms ease;
 }
 
-.vp-big-play svg {
-  width: 32px;
-  height: 32px;
-}
+.vp-big-play svg { width: 32px; height: 32px; }
 
 .vp-big-play:hover {
   background: rgb(var(--brand-rgb, 99 102 241) / 0.75);
   transform: translate(-50%, -50%) scale(1.06);
 }
+
+/* 非紧凑版式下中间已经有播放键，暂停时不再盖一个大按钮 */
+.vp:not(.vp--compact):not(.vp--idle) .vp-big-play { opacity: 0; pointer-events: none; }
 
 .vp-spinner {
   position: absolute;
@@ -1599,47 +2795,150 @@ onBeforeUnmount(() => {
 
 .vp-feedback {
   position: absolute;
-  top: 16%;
+  top: 12px;
   left: 50%;
-  padding: 8px 16px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.62);
-  font-size: 14px;
+  font-size: 20px;
   font-weight: 600;
+  line-height: 1.3;
+  text-shadow: var(--vp-text-shadow);
   transform: translateX(-50%);
   pointer-events: none;
   white-space: nowrap;
+  z-index: 3;
+}
+
+.vp-hud {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.62);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  z-index: 3;
+}
+
+.vp-hud--brightness,
+.vp-hud--volume {
+  flex-direction: row;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+}
+
+.vp-hud--press {
+  top: 12px;
+  padding: 0;
+  background: none;
+  text-shadow: var(--vp-text-shadow);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* 拖进度：时间在视频上方正中间，缩略图在进度条上 */
+.vp-hud--seek {
+  top: 12px;
+  gap: 2px;
+  padding: 0;
+  background: none;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-shadow: var(--vp-text-shadow);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.vp--fullscreen .vp-hud--seek,
+.vp--fullscreen .vp-hud--press,
+.vp--fullscreen .vp-feedback { top: 46px; }
+.vp--compact .vp-hud--press,
+.vp--compact .vp-feedback { top: 6px; font-size: 15px; }
+.vp--compact .vp-hud--seek { top: 6px; gap: 0; font-size: 15px; }
+
+.vp-hud-icon { width: 22px; height: 22px; }
+
+.vp-hud-bar {
+  width: 140px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+
+.vp-hud-bar i { display: block; height: 100%; background: #fff; }
+.vp-hud-value { min-width: 26px; font-size: 13px; text-align: right; }
+
+.vp-hud-press {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.vp--compact .vp-hud-press { font-size: 15px; }
+.vp-hud-press svg { width: 20px; height: 20px; filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55)); }
+
+.vp-hud-rates {
+  display: flex;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.vp-hud-rates span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.vp-hud-rates span.on {
+  background: var(--vp-accent);
+  color: #fff;
+  font-weight: 700;
 }
 
 .vp-fade-enter-active,
-.vp-fade-leave-active {
-  transition: opacity 200ms ease;
-}
-
+.vp-fade-leave-active { transition: opacity 200ms ease; }
 .vp-fade-enter-from,
-.vp-fade-leave-to {
-  opacity: 0;
+.vp-fade-leave-to { opacity: 0; }
+
+/* 紧凑版式（页面里的小播放器、手机竖屏、小窗）：一排控制 */
+.vp--compact { --vp-pad: 8px; }
+.vp--compact .vp-top { display: none; }
+.vp--compact .vp-row--meta { display: none; }
+.vp--compact .vp-shade--bottom { height: 110px; }
+.vp--compact .vp-row--progress { gap: 0; padding: 0 2px; }
+.vp--compact .vp-row--progress .vp-time { display: none; }
+.vp--compact .vp-row--main { min-height: 40px; }
+.vp--compact .vp-group--center { position: absolute; left: 0; gap: 2px; }
+.vp--compact .vp-btn--transport { display: none; }
+.vp--compact .vp-btn--main { width: 40px; height: 40px; }
+.vp--compact .vp-btn--main svg { width: 26px; height: 26px; }
+.vp--compact .vp-group--side:first-child { padding-left: 44px; }
+.vp--compact .vp-group--side:first-child .vp-btn,
+.vp--compact .vp-volume { display: none; }
+.vp--compact .vp-compact-time { display: inline; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vp--compact .vp-compact-only { display: inline-flex; }
+.vp--compact .vp-btn { height: 36px; min-width: 36px; padding: 0 6px; }
+.vp--compact .vp-group--end { gap: 0; }
+.vp--compact .vp-group--end .vp-btn { min-width: 33px; padding: 0 5px; }
+.vp--compact .vp-btn svg { width: 22px; height: 22px; }
+
+@media (max-width: 480px) {
+  .vp--fullscreen .vp-group--center { gap: 4px; }
+  .vp--fullscreen .vp-chips { gap: 10px; font-size: 12px; }
 }
 
-@media (max-width: 640px) {
-  .vp-controls {
-    padding: 0 8px 4px;
-  }
-
-  .vp-btn {
-    height: 32px;
-    min-width: 32px;
-    padding: 0 5px;
-  }
-
-  .vp-volume-slider,
-  .vp-time i,
-  .vp-btn[title='截图'] {
-    display: none;
-  }
-
-  .vp-time {
-    font-size: 12px;
-  }
+/* 竖屏全屏太窄，收起快进快退按钮（双击左右两侧等效），避免和右侧按钮重叠 */
+@media (max-width: 480px) {
+  .vp--fullscreen .vp-btn--step { display: none; }
 }
 </style>

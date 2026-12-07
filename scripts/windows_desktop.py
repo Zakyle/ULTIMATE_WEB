@@ -824,7 +824,9 @@ def build_mobile_html(info: dict) -> str:
     if info["https"]:
         notes.append('<div class="note"><b>首次打开会提示「连接不是私密连接」：</b>这是电脑自己生成的证书，'
                      'iPhone 点「显示详细信息 → 访问此网站」，安卓 Chrome 点「高级 → 继续前往」即可。</div>')
-    notes.append('<div class="note"><b>添加到主屏幕：</b>Safari 点分享按钮 →「添加到主屏幕」，之后像 App 一样从桌面打开。</div>')
+    notes.append('<div class="note"><b>安卓手机 / 平板：</b>装 Ultimate 安卓版后点「扫码连接」扫这个码，'
+                 '之后打开 App 就直接连到这台电脑。</div>')
+    notes.append('<div class="note"><b>iPhone / iPad：</b>用 Safari 打开上面的地址，点分享按钮 →「添加到主屏幕」（有「作为网页 App 打开」开关时保持打开），之后像 App 一样从桌面打开。电脑地址变了需要重新添加，建议在路由器里给电脑固定 IP。</div>')
     copy_js = html.escape(f"pywebview.api.copy_text({json.dumps(primary)}).then(() => {{ this.textContent = '已复制' }})")
     others_block = f'<div class="others">其他地址：{others}</div>' if others else ""
     body = (

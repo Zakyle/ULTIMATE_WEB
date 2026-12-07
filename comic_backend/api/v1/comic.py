@@ -3,6 +3,7 @@ from application.comic_app_service import ComicAppService
 from application.database_organize_service import DatabaseOrganizeService
 from application.local_comic_import_service import local_comic_import_service
 from application.page_dimension_service import page_dimension_service
+from application.page_thumbnail import build_page_thumbnail
 from application.persisted_content_metadata import build_persisted_annotation, normalize_data_relative_path
 from application.recommendation_app_service import RecommendationAppService
 from application.softref_comic_reader import (
@@ -614,6 +615,10 @@ def comic_image():
                 return error_response(404, str(exc))
             except ValueError as exc:
                 return error_response(404, str(exc))
+            if request.args.get('thumb'):
+                thumbnail = build_page_thumbnail(stream)
+                if thumbnail is not None:
+                    stream, mimetype = thumbnail, 'image/jpeg'
             response = send_file(stream, mimetype=mimetype or 'image/jpeg')
             response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
             return response
@@ -631,6 +636,13 @@ def comic_image():
             image_path = image_paths[page_num - 1]
             if not os.path.isfile(image_path):
                 return error_response(404, "图片不存在")
+
+        if request.args.get('thumb'):
+            thumbnail = build_page_thumbnail(image_path)
+            if thumbnail is not None:
+                response = send_file(thumbnail, mimetype='image/jpeg')
+                response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+                return response
 
         ext = os.path.splitext(image_path)[1].lstrip('.').lower()
         mimetype = f"image/{ext}" if ext else 'image/jpeg'
