@@ -92,9 +92,11 @@ def parse_ffmpeg_info(text: str) -> Dict[str, Any]:
                 continue  # 只取第一路真正的视频（封面图也算 Video 流）
             res = _RESOLUTION.search(rest)
             fps = _FPS.search(rest)
+            pix_fmt = re.search(r",\s*(yuvj?\d\w+)", rest)
             info["video"] = {
                 "index": index,
                 "codec": codec,
+                "pix_fmt": pix_fmt.group(1) if pix_fmt else "",
                 "width": int(res.group(1)) if res else 0,
                 "height": int(res.group(2)) if res else 0,
                 "fps": round(float(fps.group(1)), 3) if fps else 0,

@@ -1,0 +1,36 @@
+// 运行在 iOS App（ios_app/，连接电脑的 WKWebView 外壳）里时和外壳通信：
+// 视频交给原生播放器、底部导航换成系统的 Liquid Glass、主题跟随、切换电脑。
+// 其他环境里 isIosApp 为 false，所有函数都是空操作。
+
+const handler = typeof window !== 'undefined' ? window.webkit?.messageHandlers?.ultimate || null : null
+
+export const isIosApp = Boolean(handler)
+
+const listeners = new Set()
+
+if (isIosApp) {
+  document.documentElement.classList.add('ulw-app')
+  // App 那边通过 window.__ulwApp.emit 通知网页
+  window.__ulwApp = { emit: (type, data) => listeners.forEach((fn) => fn(type, data || {})) }
+}
+
+export function iosPost(type, data = {}) {
+  // 转一遍 JSON，去掉 Vue 的响应式代理（消息只能传普通对象）
+  handler?.postMessage(JSON.parse(JSON.stringify({ ...data, type })))
+}
+
+/** 监听 App 的通知：fn(type, data)，返回取消监听的函数。 */
+export function onIosEvent(fn) {
+  listeners.add(fn)
+  return () => listeners.delete(fn)
+}
+
+/** followSystem：主题跟随系统时不指定深浅，否则系统换了深浅色网页收不到。 */
+export function notifyIosTheme(theme, followSystem) {
+  if (!isIosApp) return
+  // data-theme 切换后等样式生效再取色
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const color = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.slice(0, 3).map(Number)
+    iosPost('theme', { dark: followSystem ? null : theme === 'dark', color: color?.length === 3 ? color : null })
+  }))
+}

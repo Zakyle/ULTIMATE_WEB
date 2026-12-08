@@ -1543,7 +1543,8 @@ html .comic-reader .control-bar .actions .van-button:active {
 }
 
 /* iPhone / iPad 主屏幕 App：状态栏高度系统会给准确值，不用再兜底 24px */
-html.ulw-standalone .main-layout {
+html.ulw-standalone .main-layout,
+html.ulw-app .main-layout {
   --mobile-safe-top: env(safe-area-inset-top, 0px) !important;
 }
 
@@ -1553,7 +1554,8 @@ html.ulw-ios.ulw-reader body {
 }
 
 /* 长按封面、漫画页时不弹系统的图片预览菜单，交给应用自己的长按 */
-html.ulw-standalone img {
+html.ulw-standalone img,
+html.ulw-app img {
   -webkit-touch-callout: none;
 }
 

@@ -9,6 +9,7 @@
  */
 import { computed, nextTick, onUnmounted, ref } from 'vue'
 import { closeToast, showFailToast, showLoadingToast } from 'vant'
+import { isIosApp } from '@/runtime/iosShell'
 import { toBackendUrl } from '@/utils/url'
 import {
   buildEpisodeListFromPlayableSources,
@@ -334,7 +335,8 @@ export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, l
     el.src = ''
     el.load()
 
-    if (!isM3u8Url(absoluteUrl)) {
+    // iOS App 的原生播放器自己会放 m3u8
+    if (isIosApp || !isM3u8Url(absoluteUrl)) {
       el.src = absoluteUrl
       el.play().catch((e) => console.warn('播放启动失败:', e))
       return

@@ -50,14 +50,14 @@
         is-link
         label="端口 · 手机 / 局域网访问 · 数据目录"
       />
-      <!-- 安卓版连接的是电脑上的服务，这里换连别的电脑 -->
+      <!-- 安卓版、iOS 版连接的是电脑上的服务，这里换连别的电脑 -->
       <van-cell
-        v-if="isAndroidShell"
+        v-if="isAndroidShell || isIosApp"
         title="切换电脑"
         icon="exchange"
         is-link
-        :label="androidServer"
-        @click="openAndroidConnect"
+        :label="connectedServer"
+        @click="switchServer"
       />
     </van-cell-group>
 
@@ -94,8 +94,16 @@ import { useDevice } from '@/composables/useDevice'
 import { comicApi, videoApi, historyApi } from '@/api'
 import { desktopReady } from '@/runtime/desktopShell'
 import { androidShellInfo, isAndroidShell, openAndroidConnect } from '@/runtime/androidShell'
+import { iosPost, isIosApp } from '@/runtime/iosShell'
 
-const androidServer = isAndroidShell ? String(androidShellInfo().server || '').replace(/^https?:\/\//, '') : ''
+const connectedServer = isAndroidShell
+  ? String(androidShellInfo().server || '').replace(/^https?:\/\//, '')
+  : window.location.host
+
+function switchServer() {
+  if (isIosApp) iosPost('connect')
+  else openAndroidConnect()
+}
 const router = useRouter()
 const modeStore = useModeStore()
 const authStore = useAuthStore()

@@ -14,7 +14,7 @@
       :style="videoStyle"
       playsinline
       preload="metadata"
-      @play="playing = true"
+      @play="onPlay"
       @pause="onPause"
       @ended="onEnded"
       @timeupdate="onTimeUpdate"
@@ -275,6 +275,7 @@ import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePre
 import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, watch } from 'vue'
 import { desktopReady, openDesktopMiniPlayer, openLocalItem, openNvidiaApp, openWindowsDisplaySettings } from '@/runtime/desktopShell'
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
+import { iosPost, isIosApp, onIosEvent } from '@/runtime/iosShell'
 import PlayerIcon from './player/PlayerIcon.vue'
 import PlayerPanel from './player/PlayerPanel.vue'
 import { HDR_LEVELS, hdrAvailable, hdrUnavailableReason } from './player/hdrVideo'
@@ -421,6 +422,10 @@ let feedbackTimer = 0
 let lastSavedAt = 0
 let lastKnownTime = 0
 let lastLoadedKey = ''
+// iOS App：正在用原生播放器放，以及放到了哪
+let nativeOn = false
+let nativeTime = 0
+let nativeKey = ''
 let lastPointerType = ''
 let lastTouchAt = 0
 
@@ -515,14 +520,17 @@ function saveProgress(force = false) {
   const key = progressKey()
   const el = videoRef.value
   if (!key || !el || !duration.value) return
+  // 正在换集：原生播放器还停在上一集，位置不能记到新的一集上
+  if (nativeOn && nativeKey !== props.storageKey) return
   const now = Date.now()
   if (!force && now - lastSavedAt < 3000) return
   lastSavedAt = now
   try {
-    if (el.currentTime < RESUME_MIN_SECONDS || el.currentTime > duration.value - RESUME_TAIL_SECONDS) {
+    const time = nativeOn ? nativeTime : el.currentTime
+    if (time < RESUME_MIN_SECONDS || time > duration.value - RESUME_TAIL_SECONDS) {
       localStorage.removeItem(key)
     } else {
-      localStorage.setItem(key, String(Math.floor(el.currentTime)))
+      localStorage.setItem(key, String(Math.floor(time)))
     }
   } catch (_) {
     // 忽略
@@ -1333,7 +1341,8 @@ async function loadStoryboard(src) {
       count: data.count
     }
     framesMode.value = true
-    if (playing.value) startFrames()
+    if (nativeOn) pushNativeInfo()
+    else if (playing.value) startFrames()
     return
   }
   if (data.status !== 'ready' || !data.sheet_urls?.length || !data.tile_width || !data.tile_height) return
@@ -1704,6 +1713,7 @@ function rebuildSubSources() {
   }
   for (const sub of localSubs) list.push(sub)
   subSources.value = list
+  pushNativeSubs()
   if (activeSub.value && !list.some((s) => s.id === activeSub.value)) selectSub('', { silent: true })
 }
 
@@ -1758,6 +1768,7 @@ async function fetchSubCues(source, token) {
       if (token !== subToken) return
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       subCues = parseSubtitles(text, 'vtt')
+      pushNativeSubs()
       updateSubLines()
       // 202：内嵌字幕还在提取，先用已经出来的部分
       if (resp.status !== 202) break
@@ -1787,6 +1798,7 @@ function selectSub(id, { silent = false } = {}) {
   subLines.value = []
   stopSubTimer()
   if (!silent) saveSubChoice({ id: activeSub.value })
+  pushNativeSubs()
   if (!source) {
     if (!silent) flash('字幕：关')
     return
@@ -1984,6 +1996,7 @@ function setSleep(value) {
         sleepMode.value = 'off'
         sleepRemaining.value = ''
         videoRef.value?.pause()
+        if (nativeOn) iosPost('player.pause')
         flash('定时关闭：已暂停')
       }
     }
@@ -2003,8 +2016,14 @@ function handleFinished() {
   const el = videoRef.value
   if (sleepMode.value === 'episode') {
     el?.pause()
+    if (nativeOn) iosPost('player.pause')
     sleepMode.value = 'off'
     flash('定时关闭：已暂停')
+    return
+  }
+  if (playMode.value === 'loop' && nativeOn) {
+    iosPost('player.seek', { time: 0 })
+    iosPost('player.play')
     return
   }
   if (playMode.value === 'loop') {
@@ -2017,7 +2036,8 @@ function handleFinished() {
     emit('next')
     return
   }
-  if (!el?.ended) el?.pause()
+  if (nativeOn) iosPost('player.pause')
+  else if (!el?.ended) el?.pause()
 }
 
 // ---------- 系统媒体控制（媒体键 / Win11 音量弹窗 / 浏览器媒体中心）
@@ -2115,11 +2135,143 @@ function onMiniPlayerClosed() {
   if (resumeAt > 0 && duration.value) seekTo(resumeAt)
 }
 
+// ---------- iOS App：开始播放时交给原生播放器（插帧、超分、HDR 都在那边）；它放不了的再由网页播放
+
+const nativeFailed = new Set()
+let nativeSubTimer = 0
+
+function onPlay() {
+  if (openNative()) return
+  playing.value = true
+}
+
+function openNative() {
+  const el = videoRef.value
+  const url = String(el?.src || el?.currentSrc || '')
+  if (!isIosApp || !/^https?:/.test(url) || nativeFailed.has(url)) return false
+  const key = props.storageKey || url
+  let start = nativeKey === key ? el.currentTime || nativeTime : readProgress()
+  if (nativeKey !== key && skip.value.enabled && start < skip.value.intro) start = skip.value.intro
+  if (nativeKey !== key) duration.value = 0
+  nativeOn = true
+  nativeKey = key
+  nativeTime = start
+  finishedHandled = false
+  el.pause()
+  syncPreviewSource()
+  // 系统播放器放不了的格式（mkv / avi 等），App 会改用这个地址：电脑实时换封装
+  const local = localStreamInfo(url)
+  const fallback = local ? `${local.base}/local-hls/${local.rawId}/index.m3u8${local.query}` : ''
+  iosPost('player.open', { ...nativeInfo(), url, fallback, start, rate: rate.value })
+  pushNativeSubs()
+  return true
+}
+
+function nativeInfo() {
+  return {
+    title: props.mediaTitle,
+    artist: props.mediaArtist,
+    hasPrev: props.hasPrev,
+    hasNext: props.hasNext,
+    episodes: props.episodes.map((ep) => ({ index: ep.index, name: ep.label || ep.name })),
+    currentEpisode: props.currentEpisode,
+    seekStep: seekStep.value,
+    pressRate: pressRate.value,
+    subScale: subPrefs.value.subScale,
+    ...(framesInfo ? { thumbBase: framesInfo.base, thumbQuery: framesInfo.query } : {})
+  }
+}
+
+function pushNativeInfo() {
+  if (nativeOn) iosPost('player.update', nativeInfo())
+}
+
+function pushNativeSubs() {
+  if (!isIosApp) return
+  clearTimeout(nativeSubTimer)
+  nativeSubTimer = setTimeout(() => {
+    if (!nativeOn) return
+    iosPost('player.subtitles', {
+      list: subSources.value.filter((s) => !s.disabled && s.kind !== 'track').map((s) => ({ id: s.id, label: s.label })),
+      active: activeSub.value,
+      offset: subOffset.value,
+      cues: activeSub.value ? subCues.map((cue) => ({ start: cue.start, end: cue.end, text: cueText(cue) })) : []
+    })
+  }, 100)
+}
+
+function closeNative() {
+  if (nativeOn) iosPost('player.close')
+}
+
+function onNativeEvent(type, data) {
+  if (!nativeOn) return
+  const el = videoRef.value
+  switch (type) {
+    case 'player.time':
+      nativeTime = data.time
+      currentTime.value = data.time
+      lastKnownTime = data.time
+      if (data.duration > 0) duration.value = data.duration
+      playing.value = data.playing
+      saveProgress(!data.playing)
+      watchAccum += data.watched
+      if (!data.playing || watchAccum >= WATCH_FLUSH_SECONDS) flushWatch()
+      if (outroReached({ currentTime: data.time })) {
+        if (!finishedHandled && data.playing) {
+          finishedHandled = true
+          handleFinished()
+        }
+      } else if (data.time < data.duration - 1) {
+        finishedHandled = false
+      }
+      break
+    case 'player.ended':
+      onEnded()
+      break
+    case 'player.prev':
+      emit('prev')
+      break
+    case 'player.next':
+      emit('next')
+      break
+    case 'player.episode': {
+      const episode = props.episodes.find((ep) => ep.index === data.index)
+      if (episode) emit('select-episode', episode)
+      break
+    }
+    case 'player.rate':
+      setRate(data.rate)
+      break
+    case 'player.subtitle':
+      selectSub(data.id)
+      break
+    case 'player.error':
+      // 原生放不了这个视频：网页接着放
+      nativeFailed.add(String(el?.src || el?.currentSrc || ''))
+      nativeOn = false
+      console.warn('原生播放器放不了，改用网页播放:', data.message)
+      if (el && nativeTime > 1) el.currentTime = nativeTime
+      el?.play().catch(() => {})
+      break
+    case 'player.close':
+      nativeOn = false
+      playing.value = false
+      nativeTime = data.time
+      flushWatch()
+      if (el) el.currentTime = data.time
+      break
+  }
+}
+
+watch(() => [props.mediaTitle, props.hasPrev, props.hasNext, props.currentEpisode, props.episodes], pushNativeInfo)
+onDeactivated(closeNative)
+
 // ---------- 媒体事件
 
 function onTimeUpdate() {
   const el = videoRef.value
-  if (!el) return
+  if (!el || nativeOn) return
   if (!scrubbing.value) currentTime.value = el.currentTime
   if (el.currentTime > 0) lastKnownTime = el.currentTime
   updateBuffered()
@@ -2167,6 +2319,11 @@ function onLoadedMetadata() {
   naturalSize.value = { w: el.videoWidth || 0, h: el.videoHeight || 0 }
   if (el.videoWidth && el.videoHeight) androidPlayer.setVideoSize(el.videoWidth, el.videoHeight)
   el.playbackRate = tempRate.value ?? rate.value
+  // 正用原生播放器放：进度以那边为准
+  if (nativeOn) {
+    lastLoadedKey = props.storageKey
+    return
+  }
   finishedHandled = false
   syncPreviewSource()
   refreshAudioTracks()
@@ -2191,6 +2348,7 @@ function onLoadedMetadata() {
 }
 
 function onPause() {
+  if (nativeOn) return
   playing.value = false
   idle.value = false
   saveProgress(true)
@@ -2476,6 +2634,7 @@ provide('vpPanel', reactive({
 // ---------- 生命周期
 
 let resizeObserver = null
+const stopNativeEvents = onIosEvent(onNativeEvent)
 
 onMounted(() => {
   applyPrefs()
@@ -2517,6 +2676,9 @@ function onPageHide() {
 
 onBeforeUnmount(() => {
   saveProgress(true)
+  closeNative()
+  stopNativeEvents()
+  clearTimeout(nativeSubTimer)
   unbindMediaSession()
   window.removeEventListener('ulw-mini-player-closed', onMiniPlayerClosed)
   window.removeEventListener('pagehide', onPageHide)

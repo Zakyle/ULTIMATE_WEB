@@ -1488,6 +1488,50 @@ def get_local_video_media_info(video_id):
         return error_response(500, "服务器内部错误")
 
 
+@video_bp.route('/local-hls/<video_id>/index.m3u8', methods=['GET'])
+def get_local_video_hls(video_id):
+    """苹果播放器放不了的视频（mkv / avi 等）：实时换成 HLS。"""
+    try:
+        from application.video_remux_service import video_remux_service
+        from application.video_storyboard_service import storyboard_key
+
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        if not resolved or not os.path.isfile(resolved) or not video_remux_service.supported():
+            return make_response("Not Found", 404)
+        query = f"?episode={episode_index}" if episode_index else ""
+        resp = make_response(video_remux_service.playlist(resolved, f"{storyboard_key(resolved)}/", query))
+        resp.headers["Content-Type"] = "application/vnd.apple.mpegurl"
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+    except Exception as e:
+        error_logger.error(f"视频换封装失败: {e}")
+        return make_response("Internal Server Error", 500)
+
+
+@video_bp.route('/local-hls/<video_id>/<key>/<name>', methods=['GET'])
+def get_local_video_hls_part(video_id, key, name):
+    try:
+        from application.video_remux_service import video_remux_service
+        from application.video_storyboard_service import storyboard_key
+
+        matched = re.fullmatch(r"init\.mp4|(\d{1,6})\.m4s", name)
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        if not matched or not resolved or not os.path.isfile(resolved) or storyboard_key(resolved) != key:
+            return make_response("Not Found", 404)
+        session = video_remux_service.session(resolved)
+        path = session.get_segment(int(matched.group(1))) if matched.group(1) else session.get_init()
+        if not path:
+            return make_response("Not Found", 404)
+        resp = send_file(path, mimetype="video/mp4", conditional=True)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    except Exception as e:
+        error_logger.error(f"视频换封装失败: {e}")
+        return make_response("Internal Server Error", 500)
+
+
 @video_bp.route('/local-subtitle/<video_id>/<int:index>.vtt', methods=['GET'])
 def get_local_video_subtitle(video_id, index):
     try:

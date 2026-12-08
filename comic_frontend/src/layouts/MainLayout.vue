@@ -177,6 +177,7 @@ import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import FloatingModeSwitch from '@/components/common/FloatingModeSwitch.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { isDesktopShell, onDesktopNavigate, openDesktopMobileAccess } from '@/runtime/desktopShell'
+import { iosPost, isIosApp, onIosEvent } from '@/runtime/iosShell'
 import { comicApi } from '@/api/comic'
 import { useConfigStore, useModeStore, useRuntimeStore } from '@/stores'
 import { APP_THEME } from '@/utils/constants'
@@ -389,6 +390,41 @@ function onGlobalKeydown(event) {
 
 let stopDesktopNavigate = () => {}
 
+// ---------- iOS App：底部导航由系统的 Liquid Glass 画，网页自己那条透明留在原处占位
+let stopIosEvents = () => {}
+let iosTabbarTimer = 0
+let iosNavSent = ''
+
+/** 弹层盖住底部导航时，系统画的那条也要收起来。 */
+function tabbarCovered() {
+  const bar = document.querySelector('.app-tabbar')
+  if (!bar) return true
+  const box = bar.getBoundingClientRect()
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+  return !top || !bar.contains(top)
+}
+
+function syncIosNav() {
+  const nav = {
+    items: visibleNavItems.value.map((item) => ({ path: item.path, label: item.shortLabel || item.label, icon: item.icon })),
+    active: activeNavPath.value,
+    visible: isMobile.value && mobileChromeEnabled.value && !mobileChromeHidden.value && !tabbarCovered()
+  }
+  const text = JSON.stringify(nav)
+  if (text === iosNavSent) return
+  iosNavSent = text
+  iosPost('nav', nav)
+}
+
+function bindIosNav() {
+  if (!isIosApp) return
+  stopIosEvents = onIosEvent((type, data) => {
+    if (type !== 'navigate') return
+    onNavClick(data.path, () => router.push(data.path), { preventDefault() {} })
+  })
+  iosTabbarTimer = setInterval(syncIosNav, 200)
+}
+
 onMounted(() => {
   loadTeleDriveNavState()
   prefetchPages()
@@ -396,6 +432,7 @@ onMounted(() => {
   window.addEventListener('resize', scheduleIndicatorUpdate, { passive: true })
   window.addEventListener('keydown', onGlobalKeydown)
   stopDesktopNavigate = onDesktopNavigate((path) => router.push(path))
+  bindIosNav()
   scheduleIndicatorUpdate()
 })
 
@@ -481,6 +518,9 @@ onUnmounted(() => {
   sidebarNavObserver?.disconnect()
   window.removeEventListener('keydown', onGlobalKeydown)
   stopDesktopNavigate()
+  stopIosEvents()
+  clearInterval(iosTabbarTimer)
+  if (isIosApp) iosPost('nav', { items: [], active: '', visible: false })
 })
 
 let chromeHoldUntil = 0
@@ -1040,6 +1080,13 @@ async function loadTeleDriveNavState() {
   z-index: 100;
   transition: transform 360ms var(--ease-out), opacity 240ms var(--ease-standard);
   will-change: transform;
+}
+
+/* iOS App：系统的 Liquid Glass 导航盖在上面，这条只占位 */
+:global(html.ulw-app .app-tabbar) {
+  opacity: 0;
+  transform: none !important;
+  transition: none;
 }
 
 .tabbar-track {

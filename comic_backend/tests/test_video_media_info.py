@@ -31,7 +31,7 @@ def test_parse_ffmpeg_info_reads_streams():
     assert round(info["duration"]) == 2 * 3600 + 6 * 60 + 25
     assert info["bitrate"] == 9402
     assert info["container"].startswith("mov")
-    assert info["video"] == {"index": 0, "codec": "h264", "width": 1920, "height": 1080,
+    assert info["video"] == {"index": 0, "codec": "h264", "pix_fmt": "yuv420p", "width": 1920, "height": 1080,
                              "fps": 29.97, "bitrate": 9202, "hdr": False}
     assert [a["codec"] for a in info["audio"]] == ["aac", "ac3"]
     assert info["audio"][0]["language"] == "日语" and info["audio"][0]["title"] == "Main"
