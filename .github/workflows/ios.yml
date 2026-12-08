@@ -36,7 +36,9 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project Ultimate.xcodeproj -scheme Ultimate -derivedDataPath build -resolvePackageDependencies
-          python3 patch_packages.py build/SourcePackages/checkouts
+          # 跑分用的文件，播放用不到，Xcode 26 又编译不过，清空
+          bench=build/SourcePackages/checkouts/AetherEngine/Sources/AetherEngine/Diagnostics/PerFrameBenchmark.swift
+          chmod u+w "$bench" && echo > "$bench"
           xcodebuild -IDEBuildingContinueBuildingAfterErrors=YES -project Ultimate.xcodeproj -scheme Ultimate -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 | tee build.log
