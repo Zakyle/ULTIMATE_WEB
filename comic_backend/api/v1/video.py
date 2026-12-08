@@ -780,6 +780,14 @@ def video_list():
             badges=badges,
             reading_status=reading_status,
             unrated_only=unrated_only,
+            video_filter={
+                'kind': request.args.get('video_kind', ''),
+                'folder': request.args.get('folder', ''),
+                'folder_direct': _parse_bool_arg('folder_direct'),
+                'durations': request.args.getlist('durations'),
+                'resolutions': request.args.getlist('resolutions'),
+                'orientations': request.args.getlist('orientations'),
+            },
             page=page,
             page_size=page_size,
             paginate=paginate,
@@ -793,6 +801,31 @@ def video_list():
             return error_response(500, result.message)
     except Exception as e:
         error_logger.error(f"获取视频列表失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/folders', methods=['GET'])
+def general_video_folders():
+    """普通视频某一级下的文件夹。"""
+    try:
+        return success_response(video_service.list_general_folders(request.args.get('parent', '')).data)
+    except Exception as e:
+        error_logger.error(f"获取视频文件夹失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/kind', methods=['PUT'])
+def update_video_kind():
+    """把视频改成影片 / 普通视频。"""
+    try:
+        data = request.json or {}
+        video_ids = data.get('video_ids')
+        if not isinstance(video_ids, list) or data.get('kind') not in ('movie', 'general'):
+            return error_response(400, "参数错误")
+        result = video_service.set_video_kind(video_ids, data['kind'])
+        return success_response(result.data, result.message)
+    except Exception as e:
+        error_logger.error(f"修改视频分类失败: {e}")
         return error_response(500, "服务器内部错误")
 
 
@@ -915,7 +948,9 @@ def generate_local_video_thumbnails():
         if not video_id:
             return error_response(400, "缺少参数: video_id")
 
-        result = video_service.generate_local_video_thumbnails(video_id)
+        # auto：打开详情页时自动截图，不联网
+        options = {"fetch_remote": False, "only_missing": True} if data.get('auto') else {}
+        result = video_service.generate_local_video_thumbnails(video_id, **options)
         if result.success:
             payload = _decorate_local_video_payload_dict(result.data or {}) if isinstance(result.data, dict) else result.data
             return success_response(payload, result.message or "缩略图生成成功")
@@ -1284,6 +1319,7 @@ def local_import_from_path():
             source_path,
             import_mode=import_mode,
             grouping_mode=grouping_mode,
+            kind=str(data.get('kind') or ''),
         )
         if result.success:
             return success_response(result.data, result.message)
@@ -1404,16 +1440,19 @@ def stream_local_video(video_id):
 
 @video_bp.route('/local-storyboard/<video_id>', methods=['GET'])
 def get_local_video_storyboard(video_id):
-    """进度条预览雪碧图的清单；还没生成就在后台排队，前端稍后再取。"""
+    """进度条预览图：以前生成过雪碧图就用，否则告诉前端按需取单张截图。"""
     try:
         from application.video_storyboard_service import video_storyboard_service
 
         episode_index = request.args.get("episode", default=0, type=int) or 0
         resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
-        result = video_storyboard_service.get_or_schedule(resolved or "")
+        result = video_storyboard_service.describe(resolved or "")
         if result.get("status") == "ready":
             base = f"/api/v1/video/local-storyboard/{quote(str(video_id), safe='')}/{result['key']}"
             result["sheet_urls"] = [f"{base}/{index}.jpg" for index in range(int(result.get("sheets") or 0))]
+        elif result.get("status") == "frames":
+            # 播放器在后面拼「/毫秒数.jpg」
+            result["frame_base"] = f"/api/v1/video/local-frame/{quote(str(video_id), safe='')}/{result['key']}"
         return success_response(result)
     except Exception as e:
         error_logger.error(f"获取进度条预览图失败: {e}")
@@ -1500,6 +1539,28 @@ def get_local_video_storyboard_sheet(video_id, key, index):
         return make_response("Not Found", 404)
     resp = send_file(path, mimetype="image/jpeg", conditional=True)
     # 缓存键里带了文件大小和修改时间，内容不会变
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
+
+
+@video_bp.route('/local-frame/<video_id>/<key>/<int:milliseconds>.jpg', methods=['GET'])
+def get_local_video_frame(video_id, key, milliseconds):
+    from application.video_storyboard_service import storyboard_key, video_storyboard_service
+
+    try:
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        path = None
+        if resolved and os.path.isfile(resolved) and storyboard_key(resolved) == key:
+            path = video_storyboard_service.frame_path(resolved, milliseconds, request.args.get("exact") == "1")
+    except Exception as e:
+        error_logger.error(f"获取进度条截图失败: {e}")
+        path = None
+    if not path:
+        resp = make_response("Not Found", 404)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    resp = send_file(path, mimetype="image/jpeg", conditional=True)
     resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
     return resp
 

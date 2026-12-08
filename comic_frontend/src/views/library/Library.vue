@@ -66,6 +66,7 @@ const browse = useMediaBrowse({
   scope: 'library',
   source: 'local',
   enhancedFilters: true,
+  videoKinds: true,
   getStore: (isVideo) => (isVideo ? videoStore : comicStore),
   getItems: (isVideo) => (isVideo ? videoStore.videoList : comicStore.comicList),
   fetchList: (isVideo, force, params) => (
@@ -161,6 +162,11 @@ async function handleBatchTaskAction(action) {
     return
   }
 
+  if (action.taskType === 'video_kind') {
+    await changeSelectedKind(action)
+    return
+  }
+
   try {
     await showConfirmDialog({
       title: action.name,
@@ -177,6 +183,27 @@ async function handleBatchTaskAction(action) {
   if (created) {
     showBatchTaskSheet.value = false
     exitManageMode()
+  }
+}
+
+async function changeSelectedKind({ name, kind, eligibleIds }) {
+  try {
+    await showConfirmDialog({
+      title: name,
+      message: kind === 'general'
+        ? `把 ${eligibleIds.length} 个视频改为普通视频？以后不再按番号联网，按文件夹浏览。标题、封面和标签不变。`
+        : `把 ${eligibleIds.length} 个视频改为影片？能识别出番号的会按番号补全信息。`
+    })
+  } catch {
+    return
+  }
+  try {
+    const response = await videoApi.setKind(eligibleIds, kind)
+    showToast(response?.msg || '已修改')
+    exitManageMode()
+    await loadData(true)
+  } catch (error) {
+    showToast(error?.message || '修改失败')
   }
 }
 

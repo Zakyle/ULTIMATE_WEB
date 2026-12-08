@@ -161,6 +161,7 @@ class UserConfig:
     auto_download_preview_assets_for_preview_import: bool = False
     single_page_browsing: bool = False
     debug_mode: bool = False
+    video_preview_count: int = 10  # 没有站点预览图的视频，详情页从视频里截几张
     search_engine: str = SEARCH_ENGINE_CATALOG
     cache_config: CacheConfig = None
     vision_config: VisionConfig = None
@@ -171,6 +172,7 @@ class UserConfig:
         if self.vision_config is None:
             self.vision_config = VisionConfig()
     
+    VIDEO_PREVIEW_COUNT_RANGE = (1, 60)
     VALID_PAGE_MODES = ["left_right", "up_down"]
     VALID_BACKGROUNDS = ["white", "dark", "sepia"]
     
@@ -193,6 +195,7 @@ class UserConfig:
             ),
             single_page_browsing=data.get("single_page_browsing", False),
             debug_mode=bool(data.get("debug_mode", False)),
+            video_preview_count=_normalize_preview_count(data.get("video_preview_count")) or 10,
             search_engine=_normalize_search_engine(data.get("search_engine")) or SEARCH_ENGINE_CATALOG,
             cache_config=cache_config,
             vision_config=VisionConfig.from_dict(data.get("vision_config") or {}),
@@ -207,6 +210,7 @@ class UserConfig:
             "auto_download_preview_assets_for_preview_import": self.auto_download_preview_assets_for_preview_import,
             "single_page_browsing": self.single_page_browsing,
             "debug_mode": self.debug_mode,
+            "video_preview_count": self.video_preview_count,
             "search_engine": self.search_engine,
             "cache_config": self.cache_config.to_dict() if self.cache_config else CacheConfig().to_dict(),
             "vision_config": self.vision_config.to_dict() if self.vision_config else VisionConfig().to_dict(),
@@ -242,6 +246,12 @@ class UserConfig:
         if 'debug_mode' in kwargs:
             self.debug_mode = bool(kwargs['debug_mode'])
 
+        if 'video_preview_count' in kwargs:
+            value = _normalize_preview_count(kwargs['video_preview_count'])
+            if not value:
+                return False
+            self.video_preview_count = value
+
         if 'search_engine' in kwargs:
             value = _normalize_search_engine(kwargs['search_engine'])
             if value not in VALID_SEARCH_ENGINES:
@@ -274,9 +284,20 @@ class UserConfig:
         self.auto_download_preview_assets_for_preview_import = False
         self.single_page_browsing = False
         self.debug_mode = False
+        self.video_preview_count = 10
         self.search_engine = SEARCH_ENGINE_CATALOG
         self.cache_config = CacheConfig()
         self.vision_config = VisionConfig()
+
+
+def _normalize_preview_count(value) -> int:
+    """不合法返回 0。"""
+    low, high = UserConfig.VIDEO_PREVIEW_COUNT_RANGE
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return number if low <= number <= high else 0
 
 
 def _normalize_search_engine(value) -> str:

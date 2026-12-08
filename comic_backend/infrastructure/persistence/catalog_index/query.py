@@ -36,6 +36,8 @@ SUPPORTED_SORT_TYPES = {
     "read_time",
     "date",
     "custom",
+    "duration",
+    "resolution",
 }
 
 # 查询路径触发的全量重建保护：singleflight 锁保证并发 stale 请求只会触发一次重建，
@@ -296,6 +298,7 @@ class CatalogIndex:
         badges: Iterable[Any] | None = None,
         reading_status: Iterable[Any] | None = None,
         unrated_only: bool = False,
+        video_filter: Dict[str, Any] | None = None,
         page: int = 1,
         page_size: int = 24,
         include_available_authors: bool = False,
@@ -319,6 +322,7 @@ class CatalogIndex:
             badges=badges,
             reading_status=reading_status,
             unrated_only=unrated_only,
+            video_filter=video_filter,
             page=page,
             page_size=page_size,
             include_available_authors=include_available_authors,
@@ -345,6 +349,7 @@ class CatalogIndex:
         badges: Iterable[Any] | None = None,
         reading_status: Iterable[Any] | None = None,
         unrated_only: bool = False,
+        video_filter: Dict[str, Any] | None = None,
     ) -> CatalogQueryResult | None:
         """Return every matching row while still doing filtering/sorting in SQLite."""
         return self._query_items(
@@ -366,6 +371,7 @@ class CatalogIndex:
             badges=badges,
             reading_status=reading_status,
             unrated_only=unrated_only,
+            video_filter=video_filter,
             page=None,
             page_size=None,
             include_available_authors=False,
@@ -392,6 +398,7 @@ class CatalogIndex:
         badges: Iterable[Any] | None = None,
         reading_status: Iterable[Any] | None = None,
         unrated_only: bool = False,
+        video_filter: Dict[str, Any] | None = None,
         page: int | None,
         page_size: int | None,
         include_available_authors: bool,
@@ -426,6 +433,7 @@ class CatalogIndex:
                 badges=badges,
                 reading_status=reading_status,
                 unrated_only=unrated_only,
+                video_filter=video_filter,
                 search_available=search_available,
             )
             total = int(conn.execute(f"SELECT COUNT(*) FROM catalog_item i WHERE {where}", params).fetchone()[0])
@@ -550,6 +558,7 @@ class CatalogIndex:
         badges: Iterable[Any] | None = None,
         reading_status: Iterable[Any] | None = None,
         unrated_only: bool = False,
+        video_filter: Dict[str, Any] | None = None,
         search_available: bool,
     ) -> tuple[str, List[Any], str]:
         clauses: List[str] = ["i.media_type = ?", "i.source = ?"]
@@ -580,6 +589,10 @@ class CatalogIndex:
         if wanted_badges:
             clauses.append("ulw_has_badge(i.media_type, i.payload_json, ?) = 1")
             params.append(join_sql_list(wanted_badges))
+
+        if video_filter:
+            clauses.append("ulw_video_kind_match(i.payload_json, ?) = 1")
+            params.append(json.dumps(video_filter, ensure_ascii=False))
 
         normalized_include_tags = normalize_string_list(include_tags)
         if normalized_include_tags:
@@ -678,6 +691,17 @@ class CatalogIndex:
             return f"i.total_units {direction}, i.title {direction}, i.item_id {direction}"
         if normalized_sort_type == "date":
             return f"i.date {direction}, i.title {direction}, i.item_id {direction}"
+        if normalized_sort_type == "duration":
+            return (
+                f"COALESCE(json_extract(i.payload_json, '$.media_duration'), 0) {direction}, "
+                f"i.title_sort_key ASC, i.item_id ASC"
+            )
+        if normalized_sort_type == "resolution":
+            return (
+                "COALESCE(json_extract(i.payload_json, '$.media_width'), 0) * "
+                f"COALESCE(json_extract(i.payload_json, '$.media_height'), 0) {direction}, "
+                "i.title_sort_key ASC, i.item_id ASC"
+            )
         if normalized_sort_type == "custom":
             return "CASE WHEN i.custom_order IS NULL THEN 1 ELSE 0 END ASC, i.custom_order ASC, i.create_time DESC, i.title ASC, i.item_id ASC"
         return "i.source_order ASC"

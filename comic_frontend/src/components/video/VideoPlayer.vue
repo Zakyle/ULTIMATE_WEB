@@ -26,7 +26,7 @@
       @waiting="onBuffering"
       @stalled="onBuffering"
       @suspend="onSuspend"
-      @playing="loading = false"
+      @playing="onPlaying"
       @canplay="loading = false"
       @seeked="onSeeked"
       @volumechange="onVolumeChange"
@@ -160,11 +160,12 @@
             <i v-if="skipMarks.outro" class="vp-progress-mark" :style="{ left: `${skipMarks.outro}%` }"></i>
             <div class="vp-progress-thumb" :style="{ left: `${playedRatio * 100}%` }"></div>
           </div>
-          <!-- 预览图：本地视频用后端预生成的雪碧图（悬停 / 拖动都即时）；还没生成好时鼠标悬停退回第二个 video 跳帧 -->
+          <!-- 预览图：本地视频用后端截的图（以前生成过雪碧图的用雪碧图）；其它来源鼠标悬停时用第二个 video 跳帧 -->
           <div v-show="previewVisible" class="vp-preview" :style="{ left: `${previewLeft}px`, width: `${previewBox.w}px`, height: `${previewBox.h}px`, '--preview-font': `${previewFont}px` }" aria-hidden="true">
             <div v-if="storyboardReady" class="vp-preview-sprite" :style="storyboardStyleAt(previewRatio * duration, previewBox.w)"></div>
+            <img v-else-if="shownFrame" class="vp-preview-frame" :src="shownFrame.url" alt="">
             <video
-              v-show="!storyboardReady"
+              v-show="!storyboardReady && !framesMode"
               ref="previewRef"
               class="vp-preview-video"
               :class="{ 'vp-preview-video--ready': previewReady }"
@@ -1158,7 +1159,7 @@ const previewSrc = ref('')
 const previewReady = ref(false)
 const previewFailed = ref(false)
 const trackWidth = ref(0)
-// 第二个 video 只给鼠标悬停用：触屏拖动时 iOS 上不会加载画面，也白白耗流量（触屏只用雪碧图）
+// 第二个 video 只给鼠标悬停用：触屏拖动时 iOS 上不会加载画面，也白白耗流量
 const previewByMouse = ref(false)
 let previewLoadedSrc = ''
 let previewSeeking = false
@@ -1181,7 +1182,7 @@ const previewFont = computed(() => Math.max(11, Math.min(16, Math.round(previewB
 
 const previewVisible = computed(() => (
   hoverPreview.value && previewRatio.value >= 0 && duration.value > 0 && !!previewSrc.value &&
-  (storyboardReady.value || (!swipeSeek.value && previewByMouse.value && !previewFailed.value))
+  (storyboardReady.value || (framesMode.value ? !!shownFrame.value : !swipeSeek.value && previewByMouse.value && !previewFailed.value))
 ))
 
 // 缩略图框居中对准悬停位置，但不超出进度条两端
@@ -1217,7 +1218,7 @@ function syncPreviewSource() {
 
 function requestPreview(time) {
   if (!hoverPreview.value || !previewSrc.value || !(time >= 0)) return
-  if (storyboardReady.value || previewFailed.value) return
+  if (storyboardReady.value || framesMode.value || previewFailed.value) return
   const el = previewRef.value
   if (!el) return
   // 粒度：长视频按 1/400 总时长取整，短视频按 1 秒，减少无意义的 seek
@@ -1278,7 +1279,7 @@ function onHoverPreviewToggled() {
   }
 }
 
-// ---------- 本地视频接口（雪碧图 / 视频信息 / 外挂字幕 / 外部播放器）
+// ---------- 本地视频接口（进度条截图 / 视频信息 / 外挂字幕 / 外部播放器）
 
 function localStreamInfo(src) {
   try {
@@ -1302,19 +1303,18 @@ function localStreamInfo(src) {
 const storyboard = ref(null)
 const storyboardReady = ref(false)
 let storyboardToken = 0
-let storyboardTimer = 0
 let storyboardImages = []
 
 function resetStoryboard() {
   storyboardToken += 1
-  clearTimeout(storyboardTimer)
+  resetFrames()
   storyboard.value = null
   storyboardReady.value = false
   storyboardImages = []
 }
 
-async function loadStoryboard(src, attempt = 0) {
-  if (attempt === 0) resetStoryboard()
+async function loadStoryboard(src) {
+  resetStoryboard()
   const local = src && hoverPreview.value ? localStreamInfo(src) : null
   if (!local) return
   const token = storyboardToken
@@ -1326,9 +1326,14 @@ async function loadStoryboard(src, attempt = 0) {
     data = null
   }
   if (token !== storyboardToken || !data) return
-  if (data.status === 'pending') {
-    // 后台生成中：长片要读完整个文件，逐步放慢轮询，最多等几分钟
-    if (attempt < 40) storyboardTimer = setTimeout(() => loadStoryboard(src, attempt + 1), Math.min(2000 + attempt * 500, 8000))
+  if (data.status === 'frames') {
+    framesInfo = {
+      base: new URL(data.frame_base, local.origin).href,
+      query: local.episode ? `&episode=${local.episode}` : '',
+      count: data.count
+    }
+    framesMode.value = true
+    if (playing.value) startFrames()
     return
   }
   if (data.status !== 'ready' || !data.sheet_urls?.length || !data.tile_width || !data.tile_height) return
@@ -1364,6 +1369,126 @@ function storyboardStyleAt(time, width) {
     backgroundPosition: `${-col * width}px ${-row * height}px`
   }
 }
+
+// ---------- 按需截图：开始播放后均匀截几十张，指针停下来再补当前位置的那一张
+
+// 短视频可能整段只有一两个关键帧，每张都要精确到帧
+const EXACT_FRAME_MAX_DURATION = 120
+const FRAME_REST_MS = 160
+const framesMode = ref(false)
+// 已经下好的截图，按时间排好
+const frames = ref([])
+let framesInfo = null
+let framesStarted = false
+let frameRestTimer = 0
+let exactLoading = false
+let exactPending = -1
+let frameImages = []
+const exactTried = new Set()
+
+const previewTime = computed(() => (previewRatio.value >= 0 ? previewRatio.value * duration.value : -1))
+
+const shownFrame = computed(() => {
+  const time = previewTime.value
+  if (time < 0) return null
+  let best = null
+  for (const frame of frames.value) {
+    if (!best || Math.abs(frame.time - time) < Math.abs(best.time - time)) best = frame
+  }
+  return best
+})
+
+function resetFrames() {
+  clearTimeout(frameRestTimer)
+  framesMode.value = false
+  frames.value = []
+  framesInfo = null
+  framesStarted = false
+  exactLoading = false
+  exactPending = -1
+  frameImages = []
+  exactTried.clear()
+}
+
+function onPlaying() {
+  loading.value = false
+  startFrames()
+}
+
+function loadFrame(time, exact) {
+  const token = storyboardToken
+  const url = `${framesInfo.base}/${Math.round(time * 1000)}.jpg?exact=${exact ? 1 : 0}${framesInfo.query}`
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      if (token === storyboardToken) {
+        // 留着引用，切换时直接用内存里的
+        frameImages.push(img)
+        frames.value = [...frames.value, { time, url }]
+      }
+      resolve()
+    }
+    img.onerror = () => resolve()
+    img.src = url
+  })
+}
+
+/** 0..count-1 按「先两头中间、再逐步加密」排，刚开始截就能覆盖全片 */
+function spreadOrder(count) {
+  const order = []
+  for (let step = 2 ** Math.ceil(Math.log2(count)); step >= 1; step /= 2) {
+    for (let index = 0; index < count; index += step) {
+      if (!order.includes(index)) order.push(index)
+    }
+  }
+  return order
+}
+
+async function startFrames() {
+  if (!framesInfo || framesStarted || !(duration.value > 0) || !Number.isFinite(duration.value)) return
+  framesStarted = true
+  const token = storyboardToken
+  const total = duration.value
+  const count = Math.max(1, Math.min(framesInfo.count, Math.floor(total)))
+  for (const index of spreadOrder(count)) {
+    // 一张一张来：视频多半在机械硬盘上，不能抢正在播放的视频；指针停着要看的那张先截
+    while (exactLoading && token === storyboardToken) await new Promise((resolve) => setTimeout(resolve, 100))
+    if (token !== storyboardToken) return
+    await loadFrame((index + 0.5) * total / count, total <= EXACT_FRAME_MAX_DURATION)
+    if (token !== storyboardToken) return
+  }
+}
+
+async function loadExactFrame(time) {
+  if (exactLoading) {
+    exactPending = time
+    return
+  }
+  // 挨得很近的位置共用一张
+  const step = Math.max(0.5, duration.value / 600)
+  const snapped = Math.round(Math.min(time, Math.max(0, duration.value - 0.2)) / step) * step
+  if (exactTried.has(snapped)) return
+  exactTried.add(snapped)
+  const token = storyboardToken
+  exactLoading = true
+  await loadFrame(snapped, true)
+  if (token !== storyboardToken) return
+  exactLoading = false
+  if (exactPending >= 0) {
+    const next = exactPending
+    exactPending = -1
+    loadExactFrame(next)
+  }
+}
+
+watch(previewTime, (time) => {
+  clearTimeout(frameRestTimer)
+  exactPending = -1
+  if (!framesMode.value || time < 0) return
+  frameRestTimer = setTimeout(() => {
+    if (framesInfo) loadExactFrame(time)
+  }, FRAME_REST_MS)
+})
 
 const mediaInfo = ref(null)
 let mediaInfoFor = ''
@@ -2793,6 +2918,13 @@ onBeforeUnmount(() => {
 }
 
 .vp-preview-video--ready { opacity: 1; }
+
+.vp-preview-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 
 .vp-preview-sprite {
   background-repeat: no-repeat;

@@ -104,7 +104,7 @@ def test_generate_local_video_thumbnails_persists_assets_and_cover_selection(tmp
 
         def generate_thumbnails(self, *, video_path, output_dir, count, width):
             assert Path(video_path) == source_file
-            assert int(count) == service.LOCAL_THUMBNAIL_TARGET_COUNT
+            assert int(count) == 10
             assert int(width) == service.LOCAL_THUMBNAIL_WIDTH
             Path(output_dir).mkdir(parents=True, exist_ok=True)
             for index in range(1, count + 1):
@@ -112,7 +112,7 @@ def test_generate_local_video_thumbnails_persists_assets_and_cover_selection(tmp
             return {
                 "duration_seconds": 120.0,
                 "thumbnail_count": count,
-                "default_cover_index": 10,
+                "default_cover_index": 5,
                 "timestamps": [float(index) for index in range(count)],
             }
 
@@ -122,8 +122,8 @@ def test_generate_local_video_thumbnails_persists_assets_and_cover_selection(tmp
 
     assert result.success is True
     payload = dict(result.data or {})
-    assert len(payload.get("thumbnail_images_local") or []) == 20
-    assert payload.get("local_cover_thumbnail_index") == 10
+    assert len(payload.get("thumbnail_images_local") or []) == 10
+    assert payload.get("local_cover_thumbnail_index") == service.AUTO_COVER_INDEX
     assert str(payload.get("cover_path_local") or "").endswith("/cover.jpg")
     assert str(payload.get("local_cover_asset_version") or "").isdigit()
     assert payload.get("local_thumbnail_capability", {}).get("show_generate_action") is True
@@ -133,8 +133,8 @@ def test_generate_local_video_thumbnails_persists_assets_and_cover_selection(tmp
     assert asset_dir.name == video.id
     assert (asset_dir / "cover.jpg").is_file()
     assert (asset_dir / "thumbs" / "thumb-0001.jpg").is_file()
-    assert (asset_dir / "thumbs" / "thumb-0020.jpg").is_file()
-    assert (asset_dir / "cover.jpg").read_bytes() == (asset_dir / "thumbs" / "thumb-0011.jpg").read_bytes()
+    assert (asset_dir / "thumbs" / "thumb-0010.jpg").is_file()
+    assert (asset_dir / "cover.jpg").read_bytes() == (asset_dir / "thumbs" / "thumb-0006.jpg").read_bytes()
 
 
 def test_select_local_thumbnail_as_cover_copies_requested_thumbnail_and_updates_index(tmp_path, monkeypatch):

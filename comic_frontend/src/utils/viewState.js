@@ -112,7 +112,7 @@ export function decodeSortSelection(rawValue) {
   }
 }
 
-export function buildSortOptions(isVideoMode = false) {
+export function buildSortOptions(isVideoMode = false, isGeneral = false) {
   const options = [
     { text: '默认顺序', value: encodeSortSelection('', DEFAULT_SORT_ORDER) },
     { text: '最近导入', value: encodeSortSelection('create_time', SORT_ORDER.DESC) },
@@ -126,8 +126,16 @@ export function buildSortOptions(isVideoMode = false) {
   ]
   if (isVideoMode) {
     options.push(
-      { text: '最新发布', value: encodeSortSelection('date', SORT_ORDER.DESC) },
-      { text: '最早发布', value: encodeSortSelection('date', SORT_ORDER.ASC) },
+      { text: isGeneral ? '文件日期最新' : '最新发布', value: encodeSortSelection('date', SORT_ORDER.DESC) },
+      { text: isGeneral ? '文件日期最早' : '最早发布', value: encodeSortSelection('date', SORT_ORDER.ASC) },
+    )
+  }
+  if (isGeneral) {
+    options.push(
+      { text: '时长最长', value: encodeSortSelection('duration', SORT_ORDER.DESC) },
+      { text: '时长最短', value: encodeSortSelection('duration', SORT_ORDER.ASC) },
+      { text: '清晰度最高', value: encodeSortSelection('resolution', SORT_ORDER.DESC) },
+      { text: '清晰度最低', value: encodeSortSelection('resolution', SORT_ORDER.ASC) },
     )
   }
   return options

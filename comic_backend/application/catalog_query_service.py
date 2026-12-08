@@ -32,6 +32,7 @@ class CatalogQueryService:
         badges: Iterable[Any] | None = None,
         reading_status: Iterable[Any] | None = None,
         unrated_only: bool = False,
+        video_filter: Dict[str, Any] | None = None,
         page: int = 1,
         page_size: int = 24,
         include_available_authors: bool = False,
@@ -55,6 +56,7 @@ class CatalogQueryService:
                 badges=badges,
                 reading_status=reading_status,
                 unrated_only=unrated_only,
+                video_filter=video_filter,
                 page=page,
                 page_size=page_size,
                 include_available_authors=include_available_authors,
@@ -102,6 +104,7 @@ class CatalogQueryService:
         badges: Iterable[Any] | None = None,
         reading_status: Iterable[Any] | None = None,
         unrated_only: bool = False,
+        video_filter: Dict[str, Any] | None = None,
     ) -> Dict[str, Any] | None:
         try:
             result = self._index.query_matching_items(
@@ -122,6 +125,7 @@ class CatalogQueryService:
                 badges=badges,
                 reading_status=reading_status,
                 unrated_only=unrated_only,
+                video_filter=video_filter,
             )
             if result is None:
                 return None

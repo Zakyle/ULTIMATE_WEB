@@ -14,6 +14,7 @@ from application.storage_usage_service import (
     build_storage_ranking,
     build_storage_overview,
     invalidate_storage_usage_cache,
+    video_cache_dir,
 )
 from core.constants import (
     CACHE_ROOT_DIR,
@@ -188,6 +189,7 @@ def _clear_cache_root():
 
     - comic_local_import_workspace 里可恢复的导入会话（准备中 / 待标记 / 提交中 / 失败可重试）
     - sync_exports / sync_assets 里 1 小时内生成的同步包（可能正在传输）
+    - 视频播放缓存（单独一项清理）
     """
     root = str(CACHE_ROOT_DIR)
     file_count = 0
@@ -227,6 +229,8 @@ def _clear_cache_root():
                     kept += 1
                     continue
                 drop(child.path)
+            continue
+        if os.path.normcase(entry.path) == os.path.normcase(video_cache_dir()):
             continue
         drop(entry.path)
 
@@ -837,6 +841,7 @@ def clear_specific_cache():
         supported_types = {
             'all',
             'cache',
+            'video_cache',
             'comic_preview_cache',
             'video_preview_page_cache',
             'local_video_preview',
@@ -860,6 +865,9 @@ def clear_specific_cache():
             deleted_count += 1
             deleted_file_count += result["file_count"]
             freed_size_bytes += result["size_bytes"]
+
+        if cache_type in ('all', 'video_cache'):
+            clear_directory(video_cache_dir())
 
         if cache_type in ('all', 'comic_preview_cache'):
             clear_directory(COMIC_RECOMMENDATION_CACHE_DIR)

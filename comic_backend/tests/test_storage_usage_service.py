@@ -131,6 +131,11 @@ def test_storage_overview_does_not_count_recommendation_cache_parent_twice(tmp_p
     files = {
         roots["COMIC_DIR"] / "comic.bin": 10,
         roots["VIDEO_DIR"] / "video.bin": 20,
+        roots["VIDEO_DIR"] / "LOCAL" / "v1" / "cover.jpg": 25,
+        roots["RECOMMENDATION_CACHE_DIR"] / "index.json": 5,
+        roots["CACHE_ROOT_DIR"] / "video" / "frames" / "0.jpg": 55,
+        tmp_path / "app" / "Ultimate.exe": 60,
+        tmp_path / "app" / "stage_manifest.json": 10,
         roots["COMIC_RECOMMENDATION_CACHE_DIR"] / "comic-cache.bin": 30,
         roots["VIDEO_RECOMMENDATION_CACHE_DIR"] / "video-cache.bin": 40,
         roots["CACHE_ROOT_DIR"] / "cache.bin": 50,
@@ -146,6 +151,9 @@ def test_storage_overview_does_not_count_recommendation_cache_parent_twice(tmp_p
     monkeypatch.setattr(storage_usage_service, "DATA_DIR", str(data_dir))
     for name, root in roots.items():
         monkeypatch.setattr(storage_usage_service, name, str(root))
+    monkeypatch.setenv("FRONTEND_DIST_DIR", str(tmp_path / "app" / "frontend_dist"))
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.setattr(storage_usage_service, "_load_deleted_items", lambda _factory: [])
     monkeypatch.setattr(storage_usage_service, "_load_storage_overview_items", lambda: ([], [], [], []))
     monkeypatch.setattr(storage_usage_service, "_load_local_video_items", lambda: [])
     monkeypatch.setattr(storage_usage_service, "_load_local_comic_items", lambda: [])
@@ -154,8 +162,14 @@ def test_storage_overview_does_not_count_recommendation_cache_parent_twice(tmp_p
     overview = storage_usage_service.build_storage_overview()
 
     assert overview["total"]["size_bytes"] == sum(files.values())
+    modules = {item["key"]: item["size_bytes"] for item in overview["modules"]}
+    assert (modules["local_videos"], modules["video_images"]) == (20, 25)
+    assert (modules["cache"], modules["video_cache"]) == (50, 55)
+    assert (modules["program"], overview["total"]["program_size_bytes"]) == (70, 70)
+    assert overview["total"]["data_size_bytes"] == sum(files.values()) - 70
+    assert overview["disk"]["free_bytes"] > 0
     other = next(item for item in overview["modules"] if item["key"] == "other")
-    assert other["size_bytes"] == 90
+    assert other["size_bytes"] == 90 + 5
 
 
 class _FakeVideo:
@@ -318,6 +332,15 @@ def test_overview_splits_local_content_into_hard_and_soft_links(tmp_path, monkey
         monkeypatch.setattr(storage_usage_service, name, str(root))
     monkeypatch.setattr(storage_usage_service, "_load_local_comic_items", lambda: comics)
     monkeypatch.setattr(storage_usage_service, "_load_local_video_items", lambda: videos)
+    monkeypatch.setattr(storage_usage_service, "_program_paths", lambda: [])
+    trashed = outside / "trashed.mkv"
+    trashed.write_bytes(b"x" * 900)
+    monkeypatch.setattr(
+        storage_usage_service, "_load_deleted_items",
+        # 一个只有回收站引用，一个和在库视频是同一文件
+        lambda factory: [{"id": "D1", "local_source_path": str(trashed)}, {"id": "D2", "local_source_path": str(video_src)}]
+        if factory is storage_usage_service.VideoJsonRepository else [],
+    )
     storage_usage_service.invalidate_storage_usage_cache()
 
     overview = storage_usage_service.build_storage_overview()
@@ -333,8 +356,9 @@ def test_overview_splits_local_content_into_hard_and_soft_links(tmp_path, monkey
     video_parts = {part["key"]: part for part in video["breakdown"]}
     assert video_parts["hard_link"]["size_bytes"] == 300
     assert video_parts["soft_link"]["size_bytes"] == 700
-    assert video["size_bytes"] == 1000
+    assert video_parts["trash"]["size_bytes"] == 900
+    assert video["size_bytes"] == 1900
 
-    assert overview["total"]["soft_ref_size_bytes"] == 1300
+    assert overview["total"]["soft_ref_size_bytes"] == 2200
     assert overview["total"]["data_size_bytes"] == 400
-    assert overview["total"]["size_bytes"] == 1700
+    assert overview["total"]["size_bytes"] == 2600

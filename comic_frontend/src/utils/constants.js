@@ -39,6 +39,7 @@ export const DEFAULT_CONFIG = {
   SINGLE_PAGE_BROWSING: false,
   SHOW_FLOATING_MODE_SWITCH: true,
   LIST_PAGE_SIZE: 20,
+  VIDEO_PREVIEW_COUNT: 10,
   LEFT_RIGHT_READING_REVERSED: false,
   PAGE_TURN_EFFECT: 'none',
   DEBUG_MODE: false
@@ -48,6 +49,9 @@ export const DEFAULT_CONFIG = {
 export const PAGE_TURN_EFFECTS = ['none', 'fade', 'slide']
 
 export const LIST_PAGE_SIZE_OPTIONS = [20, 40, 60]
+
+// 详情页从视频里截几张预览图
+export const VIDEO_PREVIEW_COUNT_OPTIONS = [5, 10, 15, 20, 30]
 
 // 缓存过期时间（毫秒）
 export const CACHE_EXPIRY = {

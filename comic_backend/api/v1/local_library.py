@@ -61,6 +61,7 @@ def add_watch_folder():
             data.get("content_type"),
             data.get("path"),
             grouping_mode=data.get("grouping_mode") or "",
+            video_kind=data.get("video_kind") or "",
         ),
         "添加监视文件夹",
     )
@@ -74,6 +75,7 @@ def update_watch_folder(folder_id):
             folder_id,
             enabled=data.get("enabled"),
             grouping_mode=data.get("grouping_mode"),
+            video_kind=data.get("video_kind"),
         ),
         "更新监视文件夹",
     )

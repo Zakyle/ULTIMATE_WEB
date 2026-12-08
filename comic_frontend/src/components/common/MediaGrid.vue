@@ -24,7 +24,7 @@
             :src="getGridCoverUrl(item)"
             :fit="resolveCoverFit(item)"
             :position="getCoverPosition(item)"
-            v-cover-crop="item.display?.cover_crop"
+            v-cover-crop="landscape ? null : item.display?.cover_crop"
             class="cover-image"
             :show-loading="false"
             :lazy-load="shouldLazyLoadCover(renderStartIndex + index)"
@@ -72,7 +72,7 @@
             >{{ badge }}</span>
           </div>
 
-          <div v-if="getCompositeScore(item) || (item.score && !isVideoItem(item))" class="cover-scores">
+          <div v-if="(getCompositeScore(item) && !isGeneralVideo(item)) || (item.score && !isVideoItem(item))" class="cover-scores">
             <!-- 封面只放综合评分，自评不上封面；没有综合评分的旧数据仍显示评分 -->
             <div
               v-if="item.score && !isVideoItem(item) && !getCompositeScore(item)"
@@ -90,6 +90,8 @@
               <span class="media-score__star">★</span>{{ getCompositeScore(item).score.toFixed(2) }}
             </div>
           </div>
+
+          <span v-if="isGeneralVideo(item) && formatClock(item.media_duration)" class="cover-duration">{{ formatClock(item.media_duration) }}</span>
 
           <div v-if="!selectable" class="cover-tools">
             <button
@@ -139,9 +141,10 @@
         <div class="media-info">
           <div class="media-title" :title="item.title">{{ item.title }}</div>
 
-          <div class="media-who">
+          <div v-if="!landscape" class="media-who">
             <div class="media-people">
-              <template v-if="getPeople(item).names.length">
+              <span v-if="isGeneralVideo(item)" class="media-muted" :title="item.library_folder">{{ folderName(item) }}</span>
+              <template v-else-if="getPeople(item).names.length">
                 <button
                   v-for="name in getPeople(item).names"
                   :key="name"
@@ -161,7 +164,12 @@
           </div>
 
           <div class="media-subline">
-            <template v-if="isVideoItem(item)">
+            <template v-if="isGeneralVideo(item)">
+              <span v-if="item.date" class="media-date">{{ item.date }}</span>
+              <span v-if="item.date && resolutionLabel(item)" class="media-dot">·</span>
+              <span class="media-date">{{ resolutionLabel(item) }}</span>
+            </template>
+            <template v-else-if="isVideoItem(item)">
               <span v-if="item.date" class="media-date">{{ item.date }}</span>
               <span v-if="item.date && item.creator" class="media-dot">·</span>
               <button
@@ -196,7 +204,17 @@
           </div>
 
           <div v-if="showCardActions" class="media-actions">
-            <template v-if="isVideoItem(item)">
+            <button
+              v-if="isGeneralVideo(item)"
+              type="button"
+              class="card-action is-primary is-wide"
+              :disabled="selectable"
+              @click.stop="$emit('play', item)"
+            >
+              <AppIcon name="play" :size="11" />
+              <span class="card-action__label">播放</span>
+            </button>
+            <template v-else-if="isVideoItem(item)">
               <button
                 type="button"
                 class="card-action"
@@ -301,6 +319,7 @@ import { copyTextToClipboard } from '@/runtime/browser'
 import { useModeStore } from '@/stores'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { getCoverCrop } from '@/utils/coverCrop'
+import { folderName, formatClock, isGeneralVideo, isPortraitVideo, resolutionLabel } from '@/utils/videoKind'
 import {
   buildDisplayCoverStyle,
   getCoverUrl as resolveCoverUrl,
@@ -346,6 +365,11 @@ const props = defineProps({
     validator: (value) => ['', 'comic', 'video'].includes(String(value || '').trim().toLowerCase())
   },
   virtual: {
+    type: Boolean,
+    default: false
+  },
+  // 横版封面卡片（普通视频）
+  landscape: {
     type: Boolean,
     default: false
   },
@@ -439,6 +463,9 @@ function getCoverPosition(item) {
 }
 
 function getGridCoverStyle(item) {
+  if (props.landscape) {
+    return { '--media-cover-aspect-ratio': '16 / 9', '--media-cover-aspect-ratio-mobile': '16 / 9' }
+  }
   if (!isPosterCover(item)) return getCoverStyle(item)
   return {
     '--media-cover-aspect-ratio': POSTER_ASPECT_RATIO,
@@ -685,6 +712,7 @@ const priorityCoverCount = computed(() => {
 const gridClassList = computed(() => ({
   'grid-mobile': isMobile.value,
   'grid-desktop': isDesktop.value,
+  'is-landscape': props.landscape,
   'mode-large': resolvedViewMode.value === 'large',
   'mode-medium': resolvedViewMode.value === 'medium',
   'mode-small': resolvedViewMode.value === 'small',
@@ -698,6 +726,7 @@ const virtualEnabled = computed(() => {
 const columnCount = computed(() => {
   if (isListMode.value) return 1
   if (isMobile.value) {
+    if (props.landscape) return { large: 1, medium: 2 }[resolvedViewMode.value] || 3
     if (resolvedViewMode.value === 'large') return 2
     return resolvedViewMode.value === 'small' ? 4 : 3
   }
@@ -718,7 +747,7 @@ const estimatedRowHeight = computed(() => {
   const usableWidth = Math.max(1, gridWidth.value - config.padding * 2 - config.gap * Math.max(0, columns - 1))
   const cardWidth = Math.max(60, usableWidth / columns)
   // 卡片有 1px 边框；视频是 7:10 竖版海报，漫画默认 2:3
-  const coverHeight = (cardWidth - 2) * (props.contentType === 'video' ? 10 / 7 : 1.5)
+  const coverHeight = (cardWidth - 2) * (props.landscape ? 9 / 16 : props.contentType === 'video' ? 10 / 7 : 1.5)
   const infoHeight = getInfoHeight()
   return Math.ceil(coverHeight + infoHeight + 2 + (config.rowGap ?? config.gap))
 })
@@ -791,6 +820,7 @@ function isVideoItem(item) {
 }
 
 function resolveCoverFit(item) {
+  if (props.landscape) return isPortraitVideo(item) ? 'contain' : 'cover'
   return resolveDisplayCoverFit(item) || 'cover'
 }
 
@@ -815,6 +845,9 @@ function formatScore(score) {
 }
 
 function displaySubtitle(item) {
+  if (isGeneralVideo(item)) {
+    return [folderName(item), formatClock(item.media_duration), resolutionLabel(item)].filter(Boolean).join(' · ')
+  }
   if (isVideoItem(item)) {
     const actorText = Array.isArray(item.actors) && item.actors.length > 0
       ? item.actors.slice(0, 2).join(', ')
@@ -831,13 +864,17 @@ function displaySubtitle(item) {
 
 // 桌面 大/中 与 手机 大 图模式下显示底部操作按钮；小图只留标题、人名和信息行
 const showCardActions = computed(() => {
-  if (isListMode.value) return false
+  if (isListMode.value || props.landscape) return false
   if (isMobile.value) return resolvedViewMode.value === 'large'
   return resolvedViewMode.value !== 'small'
 })
 
 // 与样式中 .media-info 的固定高度保持一致，虚拟滚动据此估算行高
 function getInfoHeight() {
+  if (props.landscape) {
+    if (isMobile.value) return { large: 70, small: 42 }[resolvedViewMode.value] || 61
+    return resolvedViewMode.value === 'small' ? 67 : 78
+  }
   if (isMobile.value) {
     return { large: 132, small: 42 }[resolvedViewMode.value] || 64
   }
@@ -866,12 +903,12 @@ function displayMeta(item) {
 
 function getDesktopGridConfig() {
   if (resolvedViewMode.value === 'small') {
-    return { minWidth: 136, gap: 10, rowGap: 12, padding: 12 }
+    return { minWidth: props.landscape ? 180 : 128, gap: 10, rowGap: 12, padding: 12 }
   }
   if (resolvedViewMode.value === 'medium') {
-    return { minWidth: 172, gap: 14, rowGap: 16, padding: 16 }
+    return { minWidth: props.landscape ? 280 : 176, gap: 14, rowGap: 16, padding: 16 }
   }
-  return { minWidth: 208, gap: 16, rowGap: 18, padding: 16 }
+  return { minWidth: props.landscape ? 420 : 280, gap: 16, rowGap: 18, padding: 16 }
 }
 
 function getMobileGridConfig() {
@@ -960,19 +997,19 @@ watch(
 }
 
 .grid-desktop.mode-large {
-  grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 18px 16px;
   padding: 16px;
 }
 
 .grid-desktop.mode-medium {
-  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 16px 14px;
   padding: 16px;
 }
 
 .grid-desktop.mode-small {
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 12px 10px;
   padding: 12px;
 }
@@ -981,6 +1018,70 @@ watch(
   max-width: 1100px;
   margin: 0 auto;
   padding: 12px;
+}
+
+/* 横版封面（普通视频），尺寸与 getDesktopGridConfig / getInfoHeight 一致 */
+.grid-mobile.is-landscape.mode-large {
+  grid-template-columns: 1fr;
+}
+
+.grid-mobile.is-landscape.mode-medium {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.grid-mobile.is-landscape.mode-small {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.grid-desktop.is-landscape.mode-large {
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+}
+
+.grid-desktop.is-landscape.mode-medium {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+
+.grid-desktop.is-landscape.mode-small {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.grid-desktop.is-landscape .media-info {
+  height: 78px;
+}
+
+.grid-desktop.is-landscape.mode-small .media-info {
+  height: 67px;
+}
+
+.grid-mobile.is-landscape.mode-large .media-info {
+  height: 70px;
+}
+
+.grid-mobile.is-landscape.mode-medium .media-info {
+  height: 61px;
+}
+
+.grid-mobile.is-landscape.mode-medium .media-info .media-subline {
+  display: flex;
+}
+
+.grid-mobile.is-landscape.mode-small .media-info {
+  height: 42px;
+}
+
+.cover-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  z-index: 4;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(10, 10, 14, 0.7);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  pointer-events: none;
 }
 
 /* ============================== 卡片 ============================== */

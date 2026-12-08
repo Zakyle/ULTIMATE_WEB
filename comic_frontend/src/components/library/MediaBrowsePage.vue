@@ -105,6 +105,38 @@
       </div>
     </div>
 
+    <div v-if="showKinds" class="kind-bar">
+      <div class="kind-tabs" role="tablist" aria-label="视频分类">
+        <button
+          v-for="kind in kindOptions"
+          :key="kind.value"
+          type="button"
+          role="tab"
+          class="kind-tab"
+          :class="{ 'is-active': videoKind === kind.value }"
+          :aria-selected="videoKind === kind.value"
+          @click="setVideoKind(kind.value)"
+        >
+          {{ kind.label }}<span v-if="kind.count !== undefined" class="kind-tab__count">{{ kind.count }}</span>
+        </button>
+      </div>
+      <button v-if="isGeneral" type="button" class="folder-toggle" @click="setFlatFolders(!flatFolders)">
+        <van-icon :name="flatFolders ? 'cluster-o' : 'apps-o'" />{{ flatFolders ? '按文件夹看' : '平铺全部' }}
+      </button>
+    </div>
+
+    <nav v-if="folderCrumbs.length > 1" class="folder-crumbs" aria-label="当前文件夹">
+      <template v-for="(crumb, index) in folderCrumbs" :key="crumb.path">
+        <van-icon v-if="index" name="arrow" class="folder-crumbs__arrow" />
+        <button
+          type="button"
+          class="folder-crumb"
+          :disabled="index === folderCrumbs.length - 1"
+          @click="openFolder(crumb.path)"
+        >{{ crumb.name }}</button>
+      </template>
+    </nav>
+
     <!-- Active Filters -->
     <div v-if="activeFilters.length > 0" class="active-filters">
       <van-tag 
@@ -131,19 +163,24 @@
     <!-- Content Area -->
     <van-pull-refresh v-model="pullRefreshing" class="browse-pull" :success-text="pullText" @refresh="emit('pull')">
     <div class="content-area" :class="{ 'is-refreshing': isRefreshing }">
-      <!-- 漫画 / 视频各留一份网格，来回切换不用重新生成卡片和加载封面 -->
+      <KeepAlive>
+        <FolderGrid v-if="isVideoMode && folders.length" :folders="folders" :mode="mediaViewMode" @open="openFolder" />
+      </KeepAlive>
+
+      <!-- 漫画、各类视频各留一份网格，来回切换不用重新生成卡片和加载封面 -->
       <KeepAlive include="MediaGrid">
       <MediaGridSkeleton v-if="isLoading" />
       
       <EmptyState 
-        v-else-if="displayItems.length === 0" 
+        v-else-if="displayItems.length === 0 && !folders.length" 
         :title="emptyTitle" 
         :description="emptyDescription"
       />
 
-      <MediaGrid 
-        v-else 
-        :key="isVideoMode ? 'video' : 'comic'"
+      <MediaGrid
+        v-else-if="displayItems.length > 0"
+        :key="isVideoMode ? `video-${shownKind}` : 'comic'"
+        :landscape="isVideoMode && shownKind === 'general'"
         :items="pagedItems" 
         :content-type="isVideoMode ? 'video' : 'comic'"
         :show-favorite="true"
@@ -231,11 +268,13 @@
           v-model:unread-only="unreadOnly"
           :enhanced="enhancedFilters"
           :facets="filterFacets"
-          :tags="availableTags"
+          :tags="filterTags"
           :authors="availableAuthors"
           :makers="availableMakers"
           :lists="availableLists"
           :is-video-mode="isVideoMode"
+          :general="isGeneral"
+          v-model:media="mediaFilters"
         />
       </div>
     </van-popup>
@@ -291,6 +330,7 @@
 
 <script setup>
 import SortPanel from '@/components/common/SortPanel.vue'
+import FolderGrid from '@/components/library/FolderGrid.vue'
 import MediaGrid from '@/components/common/MediaGrid.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import AdvancedFilter from '@/components/filter/AdvancedFilter.vue'
@@ -328,6 +368,18 @@ const {
   readingStatus,
   selectedBadges,
   unratedOnly,
+  showKinds,
+  isGeneral,
+  videoKind,
+  shownKind,
+  kindOptions,
+  setVideoKind,
+  mediaFilters,
+  folders,
+  folderCrumbs,
+  flatFolders,
+  setFlatFolders,
+  openFolder,
   currentSortField,
   currentSortOrder,
   mediaViewMode,
@@ -351,7 +403,7 @@ const {
   onSortConfirm,
   openCustomOrderEditor,
   saveCustomOrder,
-  availableTags,
+  filterTags,
   availableMakers,
   filterFacets,
   availableAuthors,
@@ -401,6 +453,102 @@ const {
 
 .media-browse.is-manage-mode .content-pagination {
   margin-bottom: 92px;
+}
+
+/* ---------- 影片 / 普通视频 ---------- */
+.kind-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 10px 12px;
+}
+
+.kind-tabs {
+  display: flex;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+
+.kind-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.kind-tab.is-active {
+  background: var(--surface-3);
+  color: var(--brand-600);
+  box-shadow: var(--shadow-xs);
+}
+
+.kind-tab__count {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-toggle,
+.folder-crumb {
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.folder-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  white-space: nowrap;
+}
+
+.folder-toggle:hover,
+.folder-crumb:hover:not(:disabled) {
+  color: var(--brand-600);
+}
+
+.folder-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px 10px;
+}
+
+.folder-crumb {
+  padding: 4px 6px;
+}
+
+.folder-crumb:disabled {
+  color: var(--text-strong);
+  font-weight: 600;
+  cursor: default;
+}
+
+.folder-crumbs__arrow {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+@media (max-width: 767px) {
+  .kind-tab {
+    padding: 5px 10px;
+  }
 }
 
 /* 撑满剩余高度，列表短的时候也能下拉 */

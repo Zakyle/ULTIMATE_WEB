@@ -27,6 +27,7 @@ export const useConfigStore = defineStore('config', () => {
   const singlePageBrowsing = ref(DEFAULT_CONFIG.SINGLE_PAGE_BROWSING)
   const showFloatingModeSwitch = ref(DEFAULT_CONFIG.SHOW_FLOATING_MODE_SWITCH)
   const listPageSize = ref(DEFAULT_CONFIG.LIST_PAGE_SIZE)
+  const videoPreviewCount = ref(DEFAULT_CONFIG.VIDEO_PREVIEW_COUNT)
   const leftRightReadingReversed = ref(DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED)
   // 翻页效果：只保存在本机（手机 / 电脑可以各自选）
   const pageTurnEffect = ref(DEFAULT_CONFIG.PAGE_TURN_EFFECT)
@@ -203,6 +204,7 @@ export const useConfigStore = defineStore('config', () => {
         serverConfig.leftRightReadingReversed ??
         leftRightReadingReversed.value
       )
+      videoPreviewCount.value = Number(serverConfig.video_preview_count) || DEFAULT_CONFIG.VIDEO_PREVIEW_COUNT
       debugMode.value = Boolean(serverConfig.debug_mode ?? DEFAULT_CONFIG.DEBUG_MODE)
       saveConfig()
       return true
@@ -294,6 +296,13 @@ export const useConfigStore = defineStore('config', () => {
     saveConfig()
   }
 
+  // 截图在后端做，这一项只存在后端，所有设备共用
+  async function setVideoPreviewCount(count) {
+    const res = await configApi.update({ video_preview_count: count })
+    if (res.code !== 200) throw new Error(res.msg || '保存失败')
+    videoPreviewCount.value = count
+  }
+
   function setLeftRightReadingReversed(value) {
     leftRightReadingReversed.value = !!value
     saveConfig()
@@ -309,6 +318,7 @@ export const useConfigStore = defineStore('config', () => {
     singlePageBrowsing.value = DEFAULT_CONFIG.SINGLE_PAGE_BROWSING
     showFloatingModeSwitch.value = DEFAULT_CONFIG.SHOW_FLOATING_MODE_SWITCH
     listPageSize.value = DEFAULT_CONFIG.LIST_PAGE_SIZE
+    await setVideoPreviewCount(DEFAULT_CONFIG.VIDEO_PREVIEW_COUNT).catch(() => {})
     leftRightReadingReversed.value = DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED
     debugMode.value = DEFAULT_CONFIG.DEBUG_MODE
     saveConfig()
@@ -362,6 +372,7 @@ export const useConfigStore = defineStore('config', () => {
     singlePageBrowsing,
     showFloatingModeSwitch,
     listPageSize,
+    videoPreviewCount,
     leftRightReadingReversed,
     pageTurnEffect,
     debugMode,
@@ -382,6 +393,7 @@ export const useConfigStore = defineStore('config', () => {
     setPageTurnEffect,
     setShowFloatingModeSwitch,
     setListPageSize,
+    setVideoPreviewCount,
     setLeftRightReadingReversed,
     resetConfig,
     updateConfig

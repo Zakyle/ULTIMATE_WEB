@@ -114,6 +114,10 @@
               <DirectoryPicker v-model="drafts[section.type]" />
             </template>
           </van-field>
+          <select v-if="section.type === 'video'" v-model="draftKind" class="settings-select" aria-label="视频类型">
+            <option value="">影片</option>
+            <option value="general">普通视频</option>
+          </select>
           <van-button type="primary" size="small" :loading="adding === section.type" @click="addFolder(section.type)">
             添加文件夹
           </van-button>
@@ -148,6 +152,17 @@
             <div class="folder-actions">
               <select
                 v-if="section.type === 'video'"
+                :key="`kind-${kindSelectKey}`"
+                class="settings-select compact"
+                :value="folder.video_kind || ''"
+                title="视频类型"
+                @change="changeFolderKind(folder, $event.target.value)"
+              >
+                <option value="">影片</option>
+                <option value="general">普通视频</option>
+              </select>
+              <select
+                v-if="section.type === 'video' && folder.video_kind !== 'general'"
                 class="settings-select compact"
                 :value="folder.grouping_mode || 'smart'"
                 title="导入粒度"
@@ -217,7 +232,7 @@ const SECTIONS = [
     type: 'video',
     label: '视频',
     title: '视频文件夹',
-    hint: '默认把「xxx P1 / P2」「第1集」「上 / 下」等文件合并为同一视频的分P。',
+    hint: '影片：按番号联网补全，「xxx P1 / P2」「上 / 下」等文件合并为分P。普通视频：不联网，标题用文件名，按文件夹浏览。',
     placeholder: '例如 D:\\Videos'
   }
 ]
@@ -244,7 +259,9 @@ const overview = ref({
   folders: []
 })
 const drafts = reactive({ comic: '', video: '' })
+const draftKind = ref('')
 const adding = ref('')
+const kindSelectKey = ref(0)
 const syncingId = ref('')
 const syncingAll = ref(false)
 const checking = ref('')
@@ -356,7 +373,7 @@ async function addFolder(type) {
   }
   adding.value = type
   try {
-    const response = await localLibraryApi.addWatchFolder({ contentType: type, path })
+    const response = await localLibraryApi.addWatchFolder({ contentType: type, path, videoKind: type === 'video' ? draftKind.value : '' })
     drafts[type] = ''
     await load()
     showSuccessToast('已添加，开始首次同步')
@@ -375,6 +392,24 @@ async function updateFolder(folder, patch) {
   } catch (error) {
     showFailToast(error?.message || '保存失败')
   }
+}
+
+async function changeFolderKind(folder, kind) {
+  try {
+    await showConfirmDialog({
+      title: kind ? '改为普通视频' : '改为影片',
+      message: kind
+        ? '这个文件夹里已经导入的视频也会改成普通视频：不再按番号联网，按文件夹浏览。标题、封面和标签不变。'
+        : '这个文件夹里已经导入的视频也会改成影片，能识别出番号的会按番号联网补全。',
+      confirmButtonText: '修改'
+    })
+  } catch {
+    // 取消：重新生成下拉框，变回原来的值
+    kindSelectKey.value += 1
+    return
+  }
+  await updateFolder(folder, { videoKind: kind || 'movie' })
+  await afterImport(new Set(['video']))
 }
 
 async function removeFolder(folder) {

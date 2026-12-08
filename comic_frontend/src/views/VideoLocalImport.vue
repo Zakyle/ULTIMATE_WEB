@@ -58,6 +58,23 @@
 
       <div class="grouping-mode-switch">
         <div class="section-title inline-title">
+          <h3>视频类型</h3>
+        </div>
+        <div class="grouping-mode-buttons">
+          <van-button size="small" :type="videoKind === '' ? 'primary' : 'default'" class="grouping-button" @click="videoKind = ''">
+            影片
+          </van-button>
+          <van-button size="small" :type="videoKind === 'general' ? 'primary' : 'default'" class="grouping-button" @click="videoKind = 'general'">
+            普通视频
+          </van-button>
+        </div>
+        <div class="switch-desc">
+          {{ videoKind === 'general' ? '普通视频：不联网，标题用文件名，每个文件一条，按文件夹浏览' : '影片：按文件名里的番号联网补全标题、封面、演员' }}
+        </div>
+      </div>
+
+      <div v-if="videoKind !== 'general'" class="grouping-mode-switch">
+        <div class="section-title inline-title">
           <h3>导入粒度</h3>
           <span class="hint">默认智能识别分P</span>
         </div>
@@ -190,6 +207,7 @@ const importing = ref(false)
 const result = ref(null)
 const importMode = ref('softlink_ref') // 默认引用导入：不动源文件，直接引用源路径
 const groupingMode = ref('smart')
+const videoKind = ref('')
 const groupingModeHints = {
   smart: '智能识别分P：同一目录里「xxx P1 / xxx P2」「第1集」「(1)」「上 / 下」这类文件合并成一个视频的多个分P，其余视频各自独立；已导入过的文件会自动跳过，新增的分P会追加到原视频。',
   per_file: '逐文件导入：每个视频默认是一个独立条目；识别到相同番号时，会并入已有本地视频并作为新分集。',
@@ -243,7 +261,8 @@ async function runImport() {
   try {
     const response = await videoApi.localImportFromPath(path, {
       importMode: importMode.value,
-      groupingMode: groupingMode.value
+      groupingMode: groupingMode.value,
+      kind: videoKind.value
     })
     closeToast()
     if (response?.code !== 200) {
@@ -254,11 +273,11 @@ async function runImport() {
     result.value = response.data || {}
     await videoStore.fetchList()
     const queued = Number(result.value.auto_processing_queued || 0)
-    showSuccessToast(queued ? `导入完成，${queued} 个视频正在后台补全信息 / 生成封面` : '导入任务执行完成')
+    showSuccessToast(queued ? `导入完成，${queued} 个视频正在后台${videoKind.value ? '生成封面' : '补全信息 / 生成封面'}` : '导入任务执行完成')
     importing.value = false
 
     if (importMode.value === 'softlink_ref' && !Number(result.value.failed_count || 0)) {
-      const added = await offerWatchFolder({ contentType: 'video', path, groupingMode: groupingMode.value })
+      const added = await offerWatchFolder({ contentType: 'video', path, groupingMode: groupingMode.value, videoKind: videoKind.value })
       if (added) emit('watch-folder')
     }
   } catch (error) {

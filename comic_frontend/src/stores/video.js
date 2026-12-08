@@ -29,6 +29,29 @@ export const useVideoStore = defineStore('video', () => {
   const trashCount = computed(() => trashList.value.length)
   const videoList = computed(() => isFiltering.value ? filteredVideos.value : videos.value)
   
+  function snapshotList() {
+    return {
+      items: videos.value,
+      total: totalCountState.value,
+      page: currentPageState.value,
+      pageSize: pageSizeState.value,
+      totalPages: totalPagesState.value
+    }
+  }
+
+  function restoreList(snapshot) {
+    // 还没回来的请求作废，免得盖掉
+    listFetchSeq += 1
+    loading.value = false
+    isFiltering.value = false
+    filteredVideos.value = []
+    videos.value = snapshot.items
+    totalCountState.value = snapshot.total
+    currentPageState.value = snapshot.page
+    pageSizeState.value = snapshot.pageSize
+    totalPagesState.value = snapshot.totalPages
+  }
+
   async function fetchList(params = {}) {
     const requestSeq = ++listFetchSeq
     loading.value = true
@@ -50,7 +73,9 @@ export const useVideoStore = defineStore('video', () => {
       if (res.code === 200) {
         const payload = res.data
         if (payload && typeof payload === 'object' && Array.isArray(payload.items)) {
-          videos.value = payload.items || []
+          // 内容没变就不换，卡片不用重新渲染
+          const nextItems = payload.items || []
+          if (JSON.stringify(nextItems) !== JSON.stringify(videos.value)) videos.value = nextItems
           totalCountState.value = Number(payload.total) || videos.value.length
           currentPageState.value = Number(payload.page) || 1
           pageSizeState.value = Number(payload.page_size) || videos.value.length || 0
@@ -476,6 +501,8 @@ export const useVideoStore = defineStore('video', () => {
     refreshPreviewVideo,
     refreshLocalMetadata,
     generateLocalThumbnails,
+    snapshotList,
+    restoreList,
     selectLocalThumbnailCover,
     getPlayUrls,
     thirdPartySearch,

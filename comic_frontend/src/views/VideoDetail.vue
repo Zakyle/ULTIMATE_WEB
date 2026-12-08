@@ -177,7 +177,11 @@
           </div>
           <h1 class="video-title">{{ video.title }}</h1>
           <div class="meta-chips">
-            <span class="meta-chip meta-chip--mono" :title="'番号 ' + (video.code || '-')">{{ video.code || '-' }}</span>
+            <template v-if="isGeneral">
+              <span v-if="formatClock(video.media_duration)" class="meta-chip meta-chip--mono">{{ formatClock(video.media_duration) }}</span>
+              <span v-if="video.media_width" class="meta-chip meta-chip--mono">{{ video.media_width }}×{{ video.media_height }}</span>
+            </template>
+            <span v-else class="meta-chip meta-chip--mono" :title="'番号 ' + (video.code || '-')">{{ video.code || '-' }}</span>
             <span
               v-for="badge in (video.name_badges || [])"
               :key="badge"
@@ -243,7 +247,12 @@
         </div>
 
         <dl class="info-grid">
-          <div v-if="compositeScore" class="info-row">
+          <div v-if="isGeneral && video.library_folder" class="info-row">
+            <dt class="label">文件夹</dt>
+            <dd class="value">{{ video.library_folder.split('/').join(' / ') }}</dd>
+          </div>
+
+          <div v-if="compositeScore && !isGeneral" class="info-row">
             <dt class="label">综合</dt>
             <dd class="value">
               {{ Number(compositeScore.score).toFixed(2) }} / 5
@@ -369,9 +378,9 @@
         </div>
       </section>
       
-      <MagnetList :key="`magnets-${video.id}`" :magnets="video.magnets || []" :code="video.code || ''" />
+      <MagnetList v-if="!isGeneral" :key="`magnets-${video.id}`" :magnets="video.magnets || []" :code="video.code || ''" />
 
-      <div v-if="video" class="preview-video-section">
+      <div v-if="!isGeneral" class="preview-video-section">
         <van-cell-group title="预览视频">
           <div class="preview-video-actions">
             <van-button
@@ -425,7 +434,7 @@
             plain
             size="small"
             class="thumbnail-heading-action"
-            :loading="generatingLocalThumbnails"
+            :loading="generatingLocalThumbnails || autoThumbnailsFor === videoId"
             :disabled="!localThumbnailCapability.can_generate"
             :title="!localThumbnailCapability.can_generate ? localThumbnailCapability.reason : ''"
             @click="generateLocalThumbnails"
@@ -455,7 +464,7 @@
             </div>
           </div>
           <div v-else class="thumbnail-empty">
-            暂无预览图
+            {{ autoThumbnailsFor === videoId ? '正在截取预览图…' : '暂无预览图' }}
           </div>
         </van-cell-group>
       </div>
@@ -556,15 +565,17 @@
 
         <van-cell-group inset>
           <van-field v-model="editForm.title" label="标题" placeholder="请输入标题" />
-          <van-field v-model="editForm.code" label="番号" placeholder="请输入番号" />
-          <van-field v-model="editForm.date" label="日期" placeholder="请输入发布日期" />
-          <van-field v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
-          <van-field v-model="editForm.maker" label="片商" placeholder="请输入片商（制作商）" />
+          <van-field v-if="!isGeneral" v-model="editForm.code" label="番号" placeholder="请输入番号" />
+          <van-field v-model="editForm.date" label="日期" :placeholder="isGeneral ? '请输入日期' : '请输入发布日期'" />
+          <van-field v-if="!isGeneral" v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
+          <van-field v-if="!isGeneral" v-model="editForm.maker" label="片商" placeholder="请输入片商（制作商）" />
           <VersionBadgeEditor
+            v-if="!isGeneral"
             v-model="editForm.versionBadges"
             :auto-badges="video.name_badges_auto || []"
           />
           <van-field
+            v-if="!isGeneral"
             v-model="editForm.actors"
             label="演员"
             placeholder="多个演员请用逗号分隔"
@@ -577,7 +588,7 @@
             placeholder="请输入简介"
           />
         </van-cell-group>
-        <div v-if="isLocalVideo" style="padding: 0 16px 16px;">
+        <div v-if="isLocalVideo && !isGeneral" style="padding: 0 16px 16px;">
           <van-button
             type="primary"
             plain
@@ -669,12 +680,13 @@ import { videoApi } from '@/api/video'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
 import CoverCropEditor from '@/components/common/CoverCropEditor.vue'
+import { formatClock, isGeneralVideo } from '@/utils/videoKind'
 import { cardCoverAspect } from '@/utils/coverCrop'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
 import { useSegmentedList } from '@/composables/useSegmentedList'
 import { useDevice } from '@/composables/useDevice'
 import MagnetList from '@/components/video/MagnetList.vue'
-import {   getCoverUrl } from '@/utils'
+import { getCoverUrl, isLocalVideoCandidateId } from '@/utils'
 import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 import { isLocalPreviewAssetPath } from '@/utils/videoStream'
@@ -723,6 +735,7 @@ const ASSET_REFRESH_DELAY_MS = 2500
 
 const videoId = computed(() => route.params.id)
 const isLocalVideo = computed(() => video.value?.source !== 'preview')
+const isGeneral = computed(() => isGeneralVideo(video.value))
 
 // ---------- 桌面端：外部播放器 / 在资源管理器中显示
 const desktopLocalFiles = computed(() => Boolean(desktopCaps.value?.local_files))
@@ -870,6 +883,9 @@ const actions = computed(() => {
   if (preferredCoverUrl.value) {
     menuActions.push({ name: '调整封面显示区域', value: 'cover_crop' })
   }
+  if (isLocalVideo.value && isLocalVideoCandidateId(videoId.value)) {
+    menuActions.push({ name: isGeneral.value ? '改为影片' : '改为普通视频', value: 'kind' })
+  }
   menuActions.push(
     { name: '移入回收站', value: 'trash', color: 'var(--danger-500)' }
   )
@@ -912,7 +928,7 @@ const localThumbnailCapability = computed(() => {
       can_generate: false,
       can_select_cover: false,
       generated_count: 0,
-      target_count: 20,
+      target_count: 10,
       selected_index: -1,
       reason: ''
     }
@@ -1115,6 +1131,33 @@ async function refreshLocalMetadata() {
   }
 }
 
+// 正在自动截预览图的视频
+const autoThumbnailsFor = ref('')
+
+/** 打开详情页时没有预览图就截，导入时不截 */
+async function autoGenerateThumbnails() {
+  const id = videoId.value
+  if (
+    !isLocalVideo.value || autoThumbnailsFor.value === id ||
+    preferredThumbnailImages.value.length > 0 || !localThumbnailCapability.value.can_generate
+  ) return
+  autoThumbnailsFor.value = id
+  try {
+    const { data } = await videoApi.generateLocalThumbnails(id, { auto: true })
+    if (!data || videoId.value !== id || !video.value) return
+    // 只更新图片，不动可能正在编辑的其它内容
+    for (const key of [
+      'thumbnail_images', 'thumbnail_images_local', 'cover_path_local',
+      'local_cover_thumbnail_index', 'local_cover_asset_version', 'local_thumbnail_capability'
+    ]) video.value[key] = data[key]
+    syncThumbnailSelectionState(video.value)
+  } catch (error) {
+    console.warn('自动截取预览图失败:', error)
+  } finally {
+    if (autoThumbnailsFor.value === id) autoThumbnailsFor.value = ''
+  }
+}
+
 async function generateLocalThumbnails() {
   if (!videoId.value || generatingLocalThumbnails.value) {
     return
@@ -1310,6 +1353,7 @@ async function loadVideo() {
       syncPreviewAssetSelection(data)
       syncThumbnailSelectionState(data)
       scheduleLocalAssetRefresh()
+      autoGenerateThumbnails()
     }
   } finally {
     loading.value = false
@@ -1409,10 +1453,34 @@ async function handleAction(action) {
     openThumbnailPicker()
   } else if (action.value === 'cover_crop') {
     showCoverCrop.value = true
+  } else if (action.value === 'kind') {
+    await switchKind()
   } else if (action.value === 'trash') {
     await handleMoveToTrash()
   } else if (action.value === 'delete') {
     await handleDeletePermanently()
+  }
+}
+
+async function switchKind() {
+  const kind = isGeneral.value ? 'movie' : 'general'
+  try {
+    await showConfirmDialog({
+      title: kind === 'general' ? '改为普通视频' : '改为影片',
+      message: kind === 'general'
+        ? '以后不再按番号联网，按文件夹浏览。标题、封面和标签不变。'
+        : '能识别出番号的话会按番号补全信息。'
+    })
+  } catch {
+    return
+  }
+  try {
+    const response = await videoApi.setKind([videoId.value], kind)
+    await loadVideo()
+    videoStore.patchCachedVideo(videoId.value, { video_kind: video.value?.video_kind, code: video.value?.code })
+    showSuccessToast(response?.msg || '已修改')
+  } catch (error) {
+    showFailToast(error?.message || '修改失败')
   }
 }
 

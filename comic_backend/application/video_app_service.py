@@ -2,7 +2,7 @@
 视频应用服务
 """
 
-from typing import List, Dict, Optional, Any, Tuple, Callable
+from typing import List, Dict, Iterable, Optional, Any, Tuple, Callable
 import base64
 import math
 import os
@@ -55,6 +55,7 @@ from infrastructure.persistence.cache import CacheManager
 from infrastructure.common.result import ServiceResult
 from infrastructure.logger import app_logger, error_logger
 from core.host_platform_fallback import infer_host_video_platform, merge_host_video_display
+from application import video_kind
 from application.card_magnet import build_card_magnet
 from application.composite_score import build_composite_score
 from application.catalog_filters import build_filter_facets, matches_derived_filters, normalize_badge_filter
@@ -200,7 +201,6 @@ class VideoAppService(BaseContentAppService):
     LOCAL_IMPORT_GROUPING_SMART = "smart"
     SOURCE_ORIGIN_LOCAL_IMPORT = "local_import"
     SOURCE_ORIGIN_MAGNET_DOWNLOAD = "magnet_download"
-    LOCAL_THUMBNAIL_TARGET_COUNT = DEFAULT_LOCAL_VIDEO_THUMBNAIL_COUNT
     LOCAL_THUMBNAIL_WIDTH = DEFAULT_LOCAL_VIDEO_THUMBNAIL_WIDTH
     VIDEO_FILE_EXTENSIONS = (
         ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm",
@@ -438,6 +438,11 @@ class VideoAppService(BaseContentAppService):
             "watch_seconds": video.watch_seconds,
             "composite_score": build_composite_score(video),
             "name_badges": video_name_badges(video),
+            "video_kind": video.video_kind,
+            "library_folder": video.library_folder,
+            "media_duration": video.media_duration,
+            "media_width": video.media_width,
+            "media_height": video.media_height,
             "source": "local",
         }
         payload.update(cls._storage_fields_from_item(video))
@@ -585,8 +590,10 @@ class VideoAppService(BaseContentAppService):
         badges: List[str] = None,
         reading_status: List[str] = None,
         unrated_only: bool = False,
+        video_filter: Dict[str, Any] = None,
     ) -> ServiceResult:
         try:
+            video_filter = video_kind.normalize_filter(video_filter)
             if paginate and not include_storage_usage:
                 tags = self._tag_repo.get_all()
                 tag_map = {t.id: t.name for t in tags}
@@ -620,6 +627,7 @@ class VideoAppService(BaseContentAppService):
                     badges=badges,
                     reading_status=reading_status,
                     unrated_only=unrated_only,
+                    video_filter=video_filter,
                     page=page,
                     page_size=page_size,
                     include_available_authors=include_available_authors,
@@ -675,6 +683,8 @@ class VideoAppService(BaseContentAppService):
                     v for v in videos
                     if matches_derived_filters("video", v, badges=wanted_badges, unrated_only=unrated_only)
                 ]
+            if video_filter:
+                videos = [v for v in videos if video_kind.matches(v, video_filter)]
             if keyword:
                 videos = [v for v in videos if matches_keyword(v, keyword, tag_map=tag_map)]
             if sort_type:
@@ -832,7 +842,7 @@ class VideoAppService(BaseContentAppService):
             "can_generate": can_generate,
             "can_select_cover": can_select_cover,
             "generated_count": generated_count,
-            "target_count": self.LOCAL_THUMBNAIL_TARGET_COUNT,
+            "target_count": self._preview_count(),
             "selected_index": self._normalize_local_cover_thumbnail_index(
                 getattr(video, "local_cover_thumbnail_index", -1),
                 generated_count,
@@ -869,8 +879,23 @@ class VideoAppService(BaseContentAppService):
         os.replace(cover_tmp_path, cover_abs_path)
         return cover_abs_path, cover_relative_path
 
+    @staticmethod
+    def _preview_count() -> int:
+        try:
+            from application.config_app_service import ConfigAppService
+
+            return int(ConfigAppService().get_config().data["video_preview_count"])
+        except Exception:
+            return DEFAULT_LOCAL_VIDEO_THUMBNAIL_COUNT
+
     # 选封面时传这个序号表示用回站点（JavDB）封面
     SITE_COVER_INDEX = -1
+    # local_cover_thumbnail_index 取这个值：封面是自动截的，不是用户选的
+    AUTO_COVER_INDEX = -2
+    # 以前自动封面固定是 20 张截图里的第 11 张
+    LEGACY_AUTO_COVER_INDEX = 10
+    # 自动封面取视频的哪个位置
+    AUTO_COVER_POSITION = 0.5
 
     @staticmethod
     def _build_local_cover_asset_version() -> str:
@@ -887,7 +912,7 @@ class VideoAppService(BaseContentAppService):
         """封面是生成截图时自动挑的那一张（不是用户自己选的）。"""
         return bool(str(getattr(video, "cover_path_local", "") or "").strip()) and int(
             getattr(video, "local_cover_thumbnail_index", -1)
-        ) == cls.LOCAL_THUMBNAIL_TARGET_COUNT // 2
+        ) in (cls.AUTO_COVER_INDEX, cls.LEGACY_AUTO_COVER_INDEX)
 
     @staticmethod
     def _clear_local_cover(video: Any) -> None:
@@ -896,6 +921,8 @@ class VideoAppService(BaseContentAppService):
 
     def _use_remote_preview_images(self, video: Any, fetch_remote: bool) -> bool:
         """站点有预览图就下载使用，返回是否成功。还没有记录时（fetch_remote）按番号去查一次。"""
+        if video_kind.is_general(video):
+            return False
         remote = self._remote_thumbnail_urls(video)
         code = str(getattr(video, "code", "") or "").strip()
         if not remote and fetch_remote and code and not self._is_abnormal_code(code):
@@ -910,8 +937,17 @@ class VideoAppService(BaseContentAppService):
             return False
         return self._cache_thumbnail_images(video.id, remote, "local")
 
-    def generate_local_video_thumbnails(self, video_id: str, fetch_remote: bool = True) -> ServiceResult:
-        """更新预览图：站点（JavDB）有就用站点的，没有才从视频里截图。"""
+    _thumbnail_locks: Dict[str, threading.Lock] = {}
+
+    def generate_local_video_thumbnails(
+        self, video_id: str, fetch_remote: bool = True, only_missing: bool = False
+    ) -> ServiceResult:
+        """更新预览图：站点（JavDB）有就用站点的，没有才从视频里截图。only_missing：已经有了就不动。"""
+        # 同一个视频同时只截一次（几个设备一起打开详情页）
+        with self._thumbnail_locks.setdefault(str(video_id or "").strip(), threading.Lock()):
+            return self._generate_local_video_thumbnails(video_id, fetch_remote, only_missing)
+
+    def _generate_local_video_thumbnails(self, video_id: str, fetch_remote: bool, only_missing: bool) -> ServiceResult:
         try:
             normalized_video_id = str(video_id or "").strip()
             if not normalized_video_id:
@@ -920,6 +956,9 @@ class VideoAppService(BaseContentAppService):
             video = self._video_repo.get_by_id(normalized_video_id)
             if not video:
                 return ServiceResult.error("视频不存在")
+
+            if only_missing and self._video_has_preview_images(video):
+                return self.get_video_detail(normalized_video_id)
 
             if self._use_remote_preview_images(video, fetch_remote):
                 detail_result = self.get_video_detail(normalized_video_id)
@@ -948,7 +987,7 @@ class VideoAppService(BaseContentAppService):
                 generation_result = generator.generate_thumbnails(
                     video_path=resolved_video_path,
                     output_dir=temp_thumbs_dir,
-                    count=self.LOCAL_THUMBNAIL_TARGET_COUNT,
+                    count=self._preview_count(),
                     width=self.LOCAL_THUMBNAIL_WIDTH,
                 )
 
@@ -982,13 +1021,18 @@ class VideoAppService(BaseContentAppService):
                 if str(video.cover_path or "").strip():
                     # 已有站点封面：截图只当预览图，不换封面
                     video.local_cover_thumbnail_index = -1
+                elif str(video.cover_path_local or "").strip():
+                    # 已有封面（自动截的或用户选的）：保留，只是不再对应第几张截图
+                    video.local_cover_thumbnail_index = (
+                        self.AUTO_COVER_INDEX if self._is_auto_frame_cover(video) else -1
+                    )
                 else:
                     _cover_abs, cover_relative_path = self._copy_thumbnail_file_to_cover(
                         normalized_video_id,
                         default_cover_abs,
                     )
                     video.cover_path_local = cover_relative_path
-                    video.local_cover_thumbnail_index = default_cover_index
+                    video.local_cover_thumbnail_index = self.AUTO_COVER_INDEX
                     video.local_cover_asset_version = self._build_local_cover_asset_version()
 
                 if not self._video_repo.save(video):
@@ -1003,6 +1047,41 @@ class VideoAppService(BaseContentAppService):
         except Exception as e:
             error_logger.error(f"generate local video thumbnails failed: id={video_id}, error={e}")
             return ServiceResult.error("生成缩略图失败")
+
+    def capture_local_cover(self, video_id: str) -> Dict[str, Any]:
+        """从视频里截一张当封面，返回要写进记录的字段；截不到会抛异常。"""
+        from application.video_media_info_service import video_media_info_service
+
+        path = self.resolve_local_video_file_path(video_id)
+        if not path or not os.path.isfile(path):
+            raise RuntimeError("未找到可用的本地视频文件")
+        duration = float(video_media_info_service.probe(path).get("duration") or 0)
+        cover_abs, cover_relative = self._build_preview_cover_save_paths(video_id, "local")
+        FFmpegLocalVideoThumbnailService().capture_frame(
+            path, duration * self.AUTO_COVER_POSITION, cover_abs, scale=f"{self.LOCAL_THUMBNAIL_WIDTH}:-2"
+        )
+        return {
+            "cover_path_local": cover_relative,
+            "local_cover_thumbnail_index": self.AUTO_COVER_INDEX,
+            "local_cover_asset_version": self._build_local_cover_asset_version(),
+        }
+
+    def apply_processed_fields(self, pending: Dict[str, Dict[str, Any]]) -> None:
+        """把导入后处理得到的字段一次写进库（每写一次都要重写整个库文件）。"""
+        if not pending:
+            return
+
+        def apply(target):
+            fields = dict(pending.get(target.id) or {})
+            if self._video_has_cover(target):
+                # 处理期间已经有了封面（站点的或用户选的），不覆盖
+                for key in ("cover_path_local", "local_cover_thumbnail_index", "local_cover_asset_version"):
+                    fields.pop(key, None)
+            for key, value in fields.items():
+                setattr(target, key, value)
+            return bool(fields)
+
+        self._video_repo.update_many_by_ids(list(pending), apply)
 
     def select_local_thumbnail_as_cover(self, video_id: str, thumbnail_index: int) -> ServiceResult:
         try:
@@ -1852,15 +1931,18 @@ class VideoAppService(BaseContentAppService):
         source_dir: str,
         *,
         grouping_mode: str,
+        exclude_dirs: Iterable[str] = (),
     ) -> Dict[str, Any]:
+        excluded = {os.path.normcase(os.path.abspath(path)) for path in exclude_dirs}
         scanned_files = 0
         scanned_video_files = 0
         skipped_count = 0
         skipped_items: List[Dict[str, str]] = []
         units: List[Dict[str, Any]] = []
 
-        for root, _dirs, files in os.walk(source_dir):
+        for root, dirs, files in os.walk(source_dir):
             root_abs = os.path.abspath(root)
+            dirs[:] = [name for name in dirs if os.path.normcase(os.path.join(root_abs, name)) not in excluded]
             sorted_files = sorted(files, key=self._natural_filename_key)
             video_files: List[str] = []
 
@@ -2179,20 +2261,23 @@ class VideoAppService(BaseContentAppService):
         code_hint: str = "",
         local_video_cache: Optional[Dict[str, Dict[str, Video]]] = None,
         preserve_order: bool = False,
+        general_root: str = "",
     ) -> Dict[str, Any]:
+        """general_root 非空：按普通视频导入，值是文件夹分组的根目录。"""
         cleaned_filenames = [str(filename or "").strip() for filename in (filenames or []) if str(filename or "").strip()]
         sorted_filenames = cleaned_filenames if preserve_order else sorted(cleaned_filenames, key=self._natural_filename_key)
         if not sorted_filenames:
             return {"status": "skipped", "reason": "empty_group", "duplicate_files": []}
 
         normalized_root = os.path.abspath(root)
+        # 托管导入会移动文件，日期要先取
+        general_date = self._file_date(os.path.join(normalized_root, sorted_filenames[0])) if general_root else ""
         fallback_title = title_hint or os.path.splitext(sorted_filenames[0])[0].strip() or os.path.basename(normalized_root) or "本地视频"
         normalized_code_hint = self._normalize_code_for_storage(code_hint)
-        code = normalized_code_hint or self._extract_or_generate_code(fallback_title)
+        code = "" if general_root else (normalized_code_hint or self._extract_or_generate_code(fallback_title))
         bind_existing_video = None
-        if not str(code or "").startswith(self.ABNORMAL_CODE_PREFIX):
-            bind_existing_video = self._find_local_video_duplicate_entity("", code, local_video_cache=local_video_cache)
-        if bind_existing_video is None and local_video_cache is not None:
+        # 先按路径认：文件已经在库里（可能手动改过番号或分类），就不再按文件名猜
+        if local_video_cache is not None:
             by_path = local_video_cache.get("by_path", {})
             for filename in sorted_filenames:
                 path_key = self._normalize_local_path_key(os.path.join(normalized_root, filename))
@@ -2200,6 +2285,8 @@ class VideoAppService(BaseContentAppService):
                     bind_existing_video = by_path[path_key]
                     code = str(getattr(bind_existing_video, "code", "") or code)
                     break
+        if bind_existing_video is None and not code.startswith(self.ABNORMAL_CODE_PREFIX):
+            bind_existing_video = self._find_local_video_duplicate_entity("", code, local_video_cache=local_video_cache)
 
         video_id = str(getattr(bind_existing_video, "id", "") or "").strip() or self._generate_local_video_id()
         existing_entries = self._get_local_episode_entries(bind_existing_video)
@@ -2313,7 +2400,9 @@ class VideoAppService(BaseContentAppService):
                 "id": video_id,
                 "title": fallback_title,
                 "code": code,
-                "date": "",
+                "video_kind": video_kind.GENERAL if general_root else "",
+                "library_folder": video_kind.folder_for(normalized_root, [general_root]) if general_root else "",
+                "date": general_date,
                 "series": "",
                 "creator": "",
                 "actors": [],
@@ -2370,7 +2459,10 @@ class VideoAppService(BaseContentAppService):
         source_path: str,
         import_mode: str = "",
         grouping_mode: str = "",
+        kind: str = "",
+        exclude_dirs: Iterable[str] = (),
     ) -> ServiceResult:
+        """kind=general：当普通视频导入，每个文件一条，不识别番号、不联网。"""
         try:
             source_dir = os.path.abspath(os.path.expandvars(os.path.expanduser(str(source_path or "").strip())))
             if not source_dir:
@@ -2381,8 +2473,13 @@ class VideoAppService(BaseContentAppService):
                 return ServiceResult.error("source_path 必须是目录")
             normalized_mode = self.normalize_local_import_mode(import_mode)
             normalized_grouping_mode = self.normalize_local_import_grouping_mode(grouping_mode)
+            is_general = video_kind.normalize_kind(kind) == video_kind.GENERAL
+            if is_general:
+                normalized_grouping_mode = self.LOCAL_IMPORT_GROUPING_PER_FILE
 
-            import_plan = self._build_video_import_units(source_dir, grouping_mode=normalized_grouping_mode)
+            import_plan = self._build_video_import_units(
+                source_dir, grouping_mode=normalized_grouping_mode, exclude_dirs=exclude_dirs
+            )
             scanned_files = int(import_plan.get("scanned_files") or 0)
             scanned_video_files = int(import_plan.get("scanned_video_files") or 0)
             imported_count = 0
@@ -2411,6 +2508,7 @@ class VideoAppService(BaseContentAppService):
                             code_hint=str(unit.get("code_hint") or "").strip(),
                             local_video_cache=local_video_cache,
                             preserve_order=bool(unit.get("ordered")),
+                            general_root=source_dir if is_general else "",
                         )
                         if group_result.get("status") == "imported":
                             imported_count += 1
@@ -2473,7 +2571,7 @@ class VideoAppService(BaseContentAppService):
                         app_logger.warning(
                             f"update recent import tags failed after local video import: {recent_result.message}"
                         )
-            auto_processing_queued = self._queue_post_import_processing(imported_ids)
+            auto_processing_queued = self._queue_post_import_processing(imported_ids, force=is_general)
             sync_elapsed_ms = (time.perf_counter() - sync_started_at) * 1000
             app_logger.info(
                 "本地视频导入写入与索引同步完成: "
@@ -2518,14 +2616,17 @@ class VideoAppService(BaseContentAppService):
             return ServiceResult.error("导入本地视频失败")
 
     @staticmethod
-    def _queue_post_import_processing(video_ids: List[str]) -> int:
-        """导入完成后把新视频交给后台补全/截图队列（开关在「文件夹同步」设置里）。"""
+    def _queue_post_import_processing(video_ids: List[str], force: bool = False) -> int:
+        """导入完成后把新视频交给后台补全/截图队列（开关在「文件夹同步」设置里）。
+
+        普通视频传 force：只在本机截图、读时长，不联网，不受开关影响。
+        """
         if not video_ids:
             return 0
         try:
             from application.local_library_watch_service import get_local_library_watch_service
 
-            return get_local_library_watch_service().enqueue_video_post_processing(video_ids)
+            return get_local_library_watch_service().enqueue_video_post_processing(video_ids, force=force)
         except Exception as exc:
             app_logger.warning(f"queue local video post-import processing failed: {exc}")
             return 0
@@ -2637,10 +2738,11 @@ class VideoAppService(BaseContentAppService):
 
         for video_id in fixed:
             video = self._video_repo.get_by_id(video_id)
-            if video and not bool(video.is_deleted) and (
-                not self._video_has_cover(video) or not self._video_has_preview_images(video)
-            ):
-                self.generate_local_video_thumbnails(video_id, fetch_remote=False)
+            if video and not bool(video.is_deleted) and not self._video_has_cover(video):
+                try:
+                    self.apply_processed_fields({video_id: self.capture_local_cover(video_id)})
+                except Exception as exc:
+                    error_logger.warning(f"截取封面失败: id={video_id}, error={exc}")
         if fixed:
             app_logger.info(f"repaired preview images of {len(fixed)} videos that shared an asset folder")
         return len(fixed)
@@ -2733,9 +2835,104 @@ class VideoAppService(BaseContentAppService):
         return (
             self._can_enrich_local_video(video)
             or not self._video_has_cover(video)
-            or not self._video_has_preview_images(video)
             or self._needs_maker_backfill(video)
+            or (video_kind.is_general(video) and not video.media_width)
         )
+
+    @staticmethod
+    def _file_date(path: str) -> str:
+        try:
+            return time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(path)))
+        except OSError:
+            return ""
+
+    def read_media_fields(self, video: Video) -> Dict[str, Any]:
+        """普通视频的时长和画面尺寸，筛选、排序用。"""
+        if not video_kind.is_general(video) or video.media_width:
+            return {}
+        path = self.resolve_local_video_file_path(video.id)
+        if not path or not os.path.isfile(path):
+            return {}
+        from application.video_media_info_service import video_media_info_service
+
+        fields = video_kind.media_fields(video_media_info_service.probe(path))
+        return fields if fields["media_width"] else {}
+
+    def list_general_folders(self, parent: str = "") -> ServiceResult:
+        videos = [v for v in self._video_repo.get_all() if not v.is_deleted and video_kind.is_general(v)]
+        folders = video_kind.list_folders(videos, parent)
+        for folder in folders:
+            cards = [self._video_to_card_dict(video) for video in folder.pop("items")]
+            folder["covers"] = [url for url in (
+                card.get("cover_thumbnail_url") or card.get("cover_url") for card in cards
+            ) if url]
+        return ServiceResult.ok(folders)
+
+    def _watch_roots(self) -> List[str]:
+        from application.local_library_watch_service import get_local_library_watch_service
+
+        return get_local_library_watch_service().video_folder_paths()
+
+    def set_video_kind(self, video_ids: Iterable[str], kind: str) -> ServiceResult:
+        """把视频改成影片 / 普通视频。番号先存起来，改回影片时还原。"""
+        target_kind = video_kind.normalize_kind(kind)
+        ids = {str(item or "").strip() for item in video_ids or []}
+        all_videos = self._video_repo.get_all()
+        targets = [
+            v for v in all_videos
+            if v.id in ids and self._is_local_video_id(v.id) and video_kind.normalize_kind(v.video_kind) != target_kind
+        ]
+        wanted = [v.id for v in targets]
+        if not wanted:
+            return ServiceResult.ok({"updated_ids": []}, "分类没有变化")
+        used_codes = {self._normalize_code_for_compare(v.code) for v in all_videos if v.id not in wanted}
+        roots = self._watch_roots()
+        sources = {v.id: self._local_source_of(v) for v in targets}
+
+        def apply(video) -> None:
+            display = dict(video.display or {})
+            source = sources[video.id]
+            if target_kind:
+                if video.code:
+                    display["movie_code"] = video.code
+                video.code = ""
+                if not video.library_folder and source:
+                    video.library_folder = video_kind.folder_for(os.path.dirname(source), roots)
+                if not video.date and source:
+                    video.date = self._file_date(source)
+            else:
+                stem = os.path.splitext(os.path.basename(source))[0]
+                code = str(display.pop("movie_code", "") or "") or self.extract_code_from_filename(stem)
+                key = self._normalize_code_for_compare(code)
+                # 番号已经被别的视频占用就不还原，免得两条撞号
+                video.code = code if key and key not in used_codes else ""
+                used_codes.add(key)
+                # 文件日期不是发行日期
+                if source and video.date == self._file_date(source):
+                    video.date = ""
+            video.video_kind = target_kind
+            video.display = display
+
+        self._video_repo.update_many_by_ids(wanted, apply)
+        self._queue_post_import_processing(wanted, force=bool(target_kind))
+        label = "普通视频" if target_kind else "影片"
+        return ServiceResult.ok({"updated_ids": wanted}, f"已把 {len(wanted)} 个视频改为{label}")
+
+    def _local_source_of(self, video: Video) -> str:
+        path = str(video.local_source_path or "").strip()
+        return path if path and os.path.isabs(path) else str(self.resolve_local_video_file_path(video.id) or "")
+
+    def set_folder_video_kind(self, folder: str, kind: str, exclude_dirs: Iterable[str] = ()) -> ServiceResult:
+        """同步文件夹改了类型：里面已经导入的视频跟着改。"""
+        excluded = list(exclude_dirs)
+        ids = []
+        for video in self._video_repo.get_all():
+            source = str(video.local_source_path or "")
+            if video_kind.is_path_inside(source, folder) and not any(
+                video_kind.is_path_inside(source, path) for path in excluded
+            ):
+                ids.append(video.id)
+        return self.set_video_kind(ids, kind)
 
     def auto_process_local_video(
         self,
@@ -2744,9 +2941,12 @@ class VideoAppService(BaseContentAppService):
         adapters: Optional[Dict[str, Any]] = None,
         enrich: bool = True,
         thumbnail: bool = True,
+        pending: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """导入后的自动处理：有番号先按番号补全信息；补全后仍没有封面就用 ffmpeg 截图生成封面。
+        """导入后的自动处理：有番号先按番号补全信息；补全后仍没有封面就从视频里截一张。
 
+        预览图、进度条截图都不在这里生成，打开详情页 / 播放时才截。
+        pending：传了就只把要写的字段攒进去，由调用方用 apply_processed_fields 一次写入。
         adapters 由调用方传入可在一批视频间复用（建一次插件适配器开销不小）。
         """
         result: Dict[str, Any] = {"video_id": str(video_id or ""), "enriched": False, "thumbnail": False, "message": ""}
@@ -2788,18 +2988,25 @@ class VideoAppService(BaseContentAppService):
             except Exception as exc:
                 error_logger.error(f"backfill video maker failed: id={video_id}, error={exc}")
 
+        fields = self.read_media_fields(video)
+
         if thumbnail:
-            video = self._video_repo.get_by_id(video.id) or video
-            if not self._video_has_cover(video) or not self._video_has_preview_images(video):
+            if not self._video_has_cover(video):
                 capability = self._build_local_thumbnail_capability(video)
                 if bool(capability.get("can_generate")):
-                    # 上面刚按番号查过站点，没有才走到这里，不用再查一遍
-                    generated = self.generate_local_video_thumbnails(video.id, fetch_remote=False)
-                    result["thumbnail"] = bool(generated.success)
-                    if not generated.success:
-                        result["message"] = str(generated.message or "")
+                    try:
+                        fields.update(self.capture_local_cover(video.id))
+                        result["thumbnail"] = True
+                    except Exception as exc:
+                        error_logger.warning(f"截取封面失败: id={video.id}, error={exc}")
+                        result["message"] = str(exc)
                 else:
                     result["message"] = str(capability.get("reason") or "")
+        if fields:
+            if pending is None:
+                self.apply_processed_fields({video.id: fields})
+            else:
+                pending[video.id] = fields
         return result
 
     def merge_local_videos(self, target_id: str, source_ids: List[str]) -> ServiceResult:
@@ -3118,6 +3325,8 @@ class VideoAppService(BaseContentAppService):
             source_origin=video_data.get("source_origin", ""),
             source_updated_time=video_data.get("source_updated_time", ""),
             local_metadata_enriched=bool(video_data.get("local_metadata_enriched", False)),
+            video_kind=video_kind.normalize_kind(video_data.get("video_kind")),
+            library_folder=video_kind.normalize_folder(video_data.get("library_folder")),
             actor_refs=[
                 dict(item or {})
                 for item in (video_data.get("actor_refs") or [])
@@ -3967,6 +4176,8 @@ class VideoAppService(BaseContentAppService):
             if not is_third_party_enabled():
                 return ServiceResult.error("当前运行模式未启用第三方集成")
 
+            if video_kind.is_general(video):
+                return ServiceResult.error("普通视频不联网获取资料")
             code = str(video.code or "").strip()
             if not code:
                 return ServiceResult.error("视频番号为空")
@@ -4724,7 +4935,7 @@ class VideoAppService(BaseContentAppService):
             if not video:
                 return ServiceResult.error("视频不存在")
 
-            target_code = meta.get("code")
+            target_code = None if video_kind.is_general(video) else meta.get("code")
             if target_code is not None:
                 target_code = str(target_code).strip()
                 if target_code:
@@ -6116,10 +6327,11 @@ class VideoAppService(BaseContentAppService):
         if source_key != "local":
             return
         video = self._video_repo.get_by_id(video_id)
-        if video and int(getattr(video, "local_cover_thumbnail_index", -1)) >= 0:
+        if video and int(getattr(video, "local_cover_thumbnail_index", -1)) != -1:
             if str(video.cover_path or "").strip() and self._is_auto_frame_cover(video):
                 self._clear_local_cover(video)
-            video.local_cover_thumbnail_index = -1
+            elif int(video.local_cover_thumbnail_index) >= 0:
+                video.local_cover_thumbnail_index = -1
             self._video_repo.save(video)
 
     def _remove_preview_video_file(self, preview_video_url: str):

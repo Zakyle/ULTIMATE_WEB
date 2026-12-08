@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from application.comic_name_badges import COMIC_VERSION_BADGES, comic_name_badges
 from application.comic_reading_status import READ, READING, UNREAD, comic_reading_status
+from application import video_kind
 from application.video_name_badges import VERSION_BADGES as VIDEO_VERSION_BADGES, video_name_badges
 
 # 「没有任何版本标签」在筛选参数里的写法
@@ -112,6 +113,9 @@ def build_filter_facets(media_type: str, items: Iterable[Any]) -> Dict[str, Any]
     badge_counts: Dict[str, int] = {badge: 0 for badge in version_badge_options(media_type)}
     badge_counts[NO_BADGE] = 0
     status_counts: Dict[str, int] = {status: 0 for status in READING_STATUSES} if media_type == "comic" else {}
+    kind_counts = {video_kind.MOVIE: 0, video_kind.GENERAL: 0} if media_type == "video" else {}
+    # 每一类视频各用到哪些标签、各多少个
+    kind_tags: Dict[str, Dict[str, int]] = {kind: {} for kind in kind_counts}
     unrated = 0
     total = 0
     for item in items:
@@ -127,6 +131,12 @@ def build_filter_facets(media_type: str, items: Iterable[Any]) -> Dict[str, Any]
                 badge_counts[badge] += 1
         if media_type == "comic":
             status_counts[item_reading_status(media_type, item)] += 1
+        if media_type == "video":
+            kind = video_kind.GENERAL if video_kind.is_general(item) else video_kind.MOVIE
+            kind_counts[kind] += 1
+            tag_ids = item.get("tag_ids") if isinstance(item, dict) else getattr(item, "tag_ids", None)
+            for tag_id in tag_ids or []:
+                kind_tags[kind][tag_id] = kind_tags[kind].get(tag_id, 0) + 1
         if is_unrated(item):
             unrated += 1
     series = sorted(series_counts.items(), key=lambda pair: (-pair[1], pair[0]))
@@ -136,6 +146,8 @@ def build_filter_facets(media_type: str, items: Iterable[Any]) -> Dict[str, Any]
         "badges": [{"name": name, "count": count} for name, count in badge_counts.items()],
         "reading_status": status_counts,
         "unrated": unrated,
+        "video_kinds": kind_counts,
+        "video_kind_tags": kind_tags,
     }
 
 
@@ -165,6 +177,10 @@ def sql_reading_status(media_type: Any, payload_json: Any) -> str:
 
 def sql_effective_series(media_type: Any, payload_json: Any) -> str:
     return item_effective_series(str(media_type or ""), _load_payload(payload_json))
+
+
+def sql_video_kind_match(payload_json: Any, condition_json: Any) -> int:
+    return 1 if video_kind.matches(_load_payload(payload_json), _load_payload(condition_json)) else 0
 
 
 def join_sql_list(values: Iterable[str]) -> str:

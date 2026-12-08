@@ -7,6 +7,8 @@ import { useDevice } from '@/composables/useDevice'
 import { usePersistentPage } from '@/composables/useClientPagination'
 import { toBackendUrl } from '@/utils/url'
 import { getItem, setItem } from '@/utils/storage'
+import { videoApi } from '@/api/video'
+import { MEDIA_FILTERS, VIDEO_KINDS, emptyMediaFilters } from '@/utils/videoKind'
 import {
   clearBrowseState,
   buildSortOptions,
@@ -31,6 +33,7 @@ import {
  * config：
  * - scope             状态记忆用的名字（library / preview）
  * - source            加清单、收藏时的来源（local / preview）
+ * - videoKinds        视频分成影片 / 普通视频，普通视频按文件夹浏览
  * - enhancedFilters   后端是否支持阅读状态三态、版本标签、未评分
  * - getStore(isVideo) / getItems(isVideo) / fetchList(isVideo, force, params)
  * - detailRoutes      { comic, video } 详情页路由名
@@ -76,6 +79,18 @@ export function useMediaBrowse(config) {
   const unratedOnly = ref(false)
 
   const READING_STATUS_TEXT = { unread: '未读', reading: '在读', read: '已读' }
+
+  // 视频分类（空 = 全部）；普通视频独有的：平铺 / 按文件夹、时长等筛选
+  const videoKind = ref('')
+  const flatFolders = ref(false)
+  const mediaFilters = ref(emptyMediaFilters())
+  // 列表取回来以后才换成新的版式和文件夹，免得旧内容先用新版式闪一下
+  const shownKind = ref('')
+  const folders = ref([])
+  // 每一类各记一份：条件（filters / page / folder）和列表
+  let kindStates = {}
+  const kindLists = {}
+
   const currentSortField = ref('')
   const currentSortOrder = ref('desc')
   const suppressSearchStateWatch = ref(false)
@@ -123,11 +138,15 @@ export function useMediaBrowse(config) {
     if (normalized === 'date') {
       return isVideoMode.value
     }
+    if (normalized === 'duration' || normalized === 'resolution') {
+      return isGeneral.value
+    }
     return normalized === 'create_time' || normalized === 'score'
   }
 
-  function buildPersistedStatePayload() {
-    const payload = {
+  /** 当前这一类的搜索、筛选和排序 */
+  function currentFilterState() {
+    const state = {
       searchKeyword: String(searchKeyword.value || '').trim(),
       includeTags: includeTags.value,
       excludeTags: excludeTags.value,
@@ -141,26 +160,60 @@ export function useMediaBrowse(config) {
       unratedOnly: unratedOnly.value
     }
     if (!isDefaultSortState(currentSortField.value, currentSortOrder.value)) {
-      payload.sortField = currentSortField.value
-      payload.sortOrder = currentSortOrder.value
+      state.sortField = currentSortField.value
+      state.sortOrder = currentSortOrder.value
     }
-    if (
-      payload.includeTags.length === 0 &&
-      payload.excludeTags.length === 0 &&
-      payload.selectedAuthors.length === 0 &&
-      payload.selectedMakers.length === 0 &&
-      payload.selectedSeries.length === 0 &&
-      payload.selectedListIds.length === 0 &&
-      Number(payload.minScore) <= 0 &&
-      payload.readingStatus.length === 0 &&
-      payload.badges.length === 0 &&
-      !payload.unratedOnly &&
-      !payload.searchKeyword &&
-      !payload.sortField
-    ) {
-      return null
+    if (showKinds.value && flatFolders.value) state.flatFolders = true
+    if (isGeneral.value) state.mediaFilters = mediaFilters.value
+    return state
+  }
+
+  function isEmptyFilterState(state) {
+    const { searchKeyword: keyword, mediaFilters: media, minScore: score, ...rest } = state
+    return !keyword && !(Number(score) > 0) &&
+      Object.values(media || {}).every((value) => value.length === 0) &&
+      Object.values(rest).every((value) => (Array.isArray(value) ? value.length === 0 : !value))
+  }
+
+  function buildPersistedStatePayload() {
+    const payload = currentFilterState()
+    let empty = isEmptyFilterState(payload)
+    if (showKinds.value) {
+      if (videoKind.value) {
+        payload.videoKind = videoKind.value
+        empty = false
+      }
+      const others = {}
+      Object.entries(kindStates).forEach(([kind, state]) => {
+        if (kind !== videoKind.value && !isEmptyFilterState(state.filters)) others[kind] = { filters: state.filters }
+      })
+      if (Object.keys(others).length > 0) {
+        payload.kindStates = others
+        empty = false
+      }
     }
-    return payload
+    return empty ? null : payload
+  }
+
+  function applyFilterState(state) {
+    searchKeyword.value = String(state.searchKeyword || '').trim()
+    includeTags.value = state.includeTags || []
+    excludeTags.value = state.excludeTags || []
+    selectedAuthors.value = state.selectedAuthors || []
+    selectedMakers.value = Array.isArray(state.selectedMakers) ? state.selectedMakers : []
+    selectedSeries.value = Array.isArray(state.selectedSeries) ? state.selectedSeries : []
+    selectedListIds.value = state.selectedListIds || []
+    minScore.value = Number(state.minScore) > 0 ? Number(state.minScore) : 0
+    readingStatus.value = Array.isArray(state.readingStatus)
+      ? state.readingStatus
+      : (state.unreadOnly ? ['unread'] : [])
+    selectedBadges.value = Array.isArray(state.badges) ? state.badges : []
+    unratedOnly.value = Boolean(state.unratedOnly)
+    flatFolders.value = Boolean(state.flatFolders)
+    mediaFilters.value = { ...emptyMediaFilters(), ...state.mediaFilters }
+    currentSortField.value = isSortFieldSupported(state.sortField) ? String(state.sortField || '').trim() : ''
+    currentSortOrder.value = normalizeSortOrder(state.sortOrder)
+    setStoreSort(currentSortField.value || null, currentSortOrder.value)
   }
 
   function buildLocalBrowseStatePayload() {
@@ -197,45 +250,19 @@ export function useMediaBrowse(config) {
       const response = await uiStateApi.get(getUiStateScope(), uiStateClientId)
       parsed = response?.data?.state
     }
-    if (!parsed) {
-      searchKeyword.value = ''
-      includeTags.value = []
-      excludeTags.value = []
-      selectedAuthors.value = []
-      selectedMakers.value = []
-      selectedSeries.value = []
-      selectedListIds.value = []
-      minScore.value = 0
-      readingStatus.value = []
-      selectedBadges.value = []
-      unratedOnly.value = false
-      currentSortField.value = ''
-      currentSortOrder.value = 'desc'
-      setStoreSort(null, currentSortOrder.value)
-      suppressSearchStateWatch.value = false
-      return false
+    const state = parsed || {}
+    if (showKinds.value) {
+      videoKind.value = VIDEO_KINDS.some((kind) => kind.value === state.videoKind) ? state.videoKind : ''
+      kindStates = { ...state.kindStates, ...kindStates }
+    } else {
+      videoKind.value = ''
     }
-    searchKeyword.value = String(parsed.searchKeyword || '').trim()
-    includeTags.value = parsed.includeTags || []
-    excludeTags.value = parsed.excludeTags || []
-    selectedAuthors.value = parsed.selectedAuthors || []
-    selectedMakers.value = Array.isArray(parsed.selectedMakers) ? parsed.selectedMakers : []
-    selectedSeries.value = Array.isArray(parsed.selectedSeries) ? parsed.selectedSeries : []
-    selectedListIds.value = parsed.selectedListIds || []
-    minScore.value = Number(parsed.minScore) > 0 ? Number(parsed.minScore) : 0
-    readingStatus.value = Array.isArray(parsed.readingStatus)
-      ? parsed.readingStatus
-      : (parsed.unreadOnly ? ['unread'] : [])
-    selectedBadges.value = Array.isArray(parsed.badges) ? parsed.badges : []
-    unratedOnly.value = Boolean(parsed.unratedOnly)
-    currentSortField.value = isSortFieldSupported(parsed.sortField) ? String(parsed.sortField || '').trim() : ''
-    currentSortOrder.value = normalizeSortOrder(parsed.sortOrder)
-    if (Number(parsed.currentPage) >= 1) {
-      currentPage.value = Math.max(1, Math.floor(Number(parsed.currentPage)))
+    applyFilterState(state)
+    if (Number(state.currentPage) >= 1) {
+      currentPage.value = Math.max(1, Math.floor(Number(state.currentPage)))
     }
-    setStoreSort(currentSortField.value || null, currentSortOrder.value)
     suppressSearchStateWatch.value = false
-    return true
+    return Boolean(parsed)
   }
 
   function sanitizeFilterStateForCurrentMode() {
@@ -293,6 +320,16 @@ export function useMediaBrowse(config) {
     if (unratedOnly.value) {
       params.unrated_only = 1
     }
+    if (showKinds.value && videoKind.value) {
+      params.video_kind = videoKind.value
+    }
+    if (isGeneral.value) {
+      if (folder.value) params.folder = folder.value
+      if (folderView.value) params.folder_direct = 1
+      MEDIA_FILTERS.forEach(({ key }) => {
+        if (mediaFilters.value[key].length > 0) params[key] = [...mediaFilters.value[key]]
+      })
+    }
     return params
   }
 
@@ -313,6 +350,29 @@ export function useMediaBrowse(config) {
   }
 
   const isVideoMode = computed(() => modeStore.isVideoMode)
+
+  const showKinds = computed(() => Boolean(config.videoKinds) && isVideoMode.value)
+  const isGeneral = computed(() => showKinds.value && videoKind.value === 'general')
+  // 当前文件夹放在地址栏里，系统的返回键就能退回上一级
+  const folder = computed(() => (isGeneral.value ? String(route.query.folder || '') : ''))
+  // 一级一级看文件夹；搜索、筛选时改成把当前文件夹里的（含子文件夹）全列出来
+  const folderView = computed(() => (
+    isGeneral.value && !flatFolders.value && !String(searchKeyword.value || '').trim() && activeFilters.value.length === 0
+  ))
+  const kindOptions = computed(() => {
+    const counts = filterFacets.value.video_kinds
+    return VIDEO_KINDS.map((kind) => ({
+      ...kind,
+      count: counts ? (kind.value ? counts[kind.value] : counts.movie + counts.general) : undefined
+    }))
+  })
+  const folderCrumbs = computed(() => {
+    const parts = folder.value.split('/').filter(Boolean)
+    return [
+      { name: '全部文件夹', path: '' },
+      ...parts.map((name, index) => ({ name, path: parts.slice(0, index + 1).join('/') }))
+    ]
+  })
 
   const currentStore = computed(() => config.getStore(isVideoMode.value))
 
@@ -383,18 +443,20 @@ export function useMediaBrowse(config) {
   // 有内容时搜索、翻页、刷新都留着旧内容，等得久了才变淡；切换漫画 / 视频时连变淡都不用
   const initializing = ref(true)
   const keepContent = ref(false)
-  const isLoading = computed(() => items.value.length === 0 && (currentStore.value.loading || initializing.value))
+  const isLoading = computed(() => items.value.length === 0 && !(isVideoMode.value && folders.value.length) && (currentStore.value.loading || initializing.value))
   const isRefreshing = computed(() => items.value.length > 0 && currentStore.value.loading && !keepContent.value)
 
   const searchPlaceholder = computed(() => config.texts.searchPlaceholder(isVideoMode.value))
 
-  const emptyTitle = computed(() => config.texts.emptyTitle(isVideoMode.value))
+  const emptyTitle = computed(() => (isGeneral.value ? '暂无普通视频' : config.texts.emptyTitle(isVideoMode.value)))
 
   const emptyDescription = computed(() => (
-    String(searchKeyword.value || '').trim() ? '没有找到匹配的内容' : config.texts.emptyHint
+    String(searchKeyword.value || '').trim() || activeFilters.value.length > 0
+      ? '没有找到匹配的内容'
+      : (isGeneral.value ? '在「导入 → 文件夹同步」里添加文件夹时，类型选「普通视频」' : config.texts.emptyHint)
   ))
 
-  const sortOptions = computed(() => buildSortOptions(isVideoMode.value))
+  const sortOptions = computed(() => buildSortOptions(isVideoMode.value, isGeneral.value))
 
   async function onSortConfirm({ selectedOptions }) {
     showSortPanel.value = false
@@ -461,6 +523,15 @@ export function useMediaBrowse(config) {
 
   const availableTags = computed(() => {
     return isVideoMode.value ? tagStore.videoTags : tagStore.tags
+  })
+
+  // 筛选面板里的标签：影片、普通视频各自只列用到的
+  const filterTags = computed(() => {
+    const counts = showKinds.value && videoKind.value ? filterFacets.value.video_kind_tags?.[videoKind.value] : null
+    if (!counts) return availableTags.value
+    return availableTags.value
+      .filter(({ id }) => counts[id] || includeTags.value.includes(id) || excludeTags.value.includes(id))
+      .map((tag) => ({ ...tag, video_count: counts[tag.id] || 0 }))
   })
 
   const availableMakers = computed(() => (isVideoMode.value ? (currentStore.value.availableMakers || []) : []))
@@ -569,6 +640,14 @@ export function useMediaBrowse(config) {
       })
     })
 
+    if (isGeneral.value) {
+      MEDIA_FILTERS.forEach(({ key, label, options }) => {
+        options.filter((option) => mediaFilters.value[key].includes(option.value)).forEach((option) => {
+          filters.push({ id: `${key}-${option.value}`, type: 'media', key, value: option.value, label: `${label}: ${option.label}` })
+        })
+      })
+    }
+
     if (unratedOnly.value) {
       filters.push({
         id: 'unrated-only',
@@ -606,6 +685,9 @@ export function useMediaBrowse(config) {
   })
 
   const filterTip = computed(() => {
+    if (isGeneral.value) {
+      return activeFilters.value.length ? `筛选（已生效 ${activeFilters.value.length} 项）` : '筛选：按时长、清晰度、横竖屏、标签、评分、清单组合筛选'
+    }
     const people = isVideoMode.value ? '演员、片商' : '作者'
     const status = isVideoMode.value ? '' : '、阅读状态'
     const base = `筛选：按标签、${people}、系列、版本${status}、评分、清单组合筛选`
@@ -796,6 +878,7 @@ export function useMediaBrowse(config) {
     readingStatus.value = []
     selectedBadges.value = []
     unratedOnly.value = false
+    mediaFilters.value = emptyMediaFilters()
     clearSelection()
     skipNextPageFetch.value = currentPage.value !== 1
     goFirst()
@@ -827,6 +910,8 @@ export function useMediaBrowse(config) {
       readingStatus.value = readingStatus.value.filter(status => status !== filter.value)
     } else if (filter.type === 'badge') {
       selectedBadges.value = selectedBadges.value.filter(badge => badge !== filter.value)
+    } else if (filter.type === 'media') {
+      mediaFilters.value = { ...mediaFilters.value, [filter.key]: mediaFilters.value[filter.key].filter(value => value !== filter.value) }
     } else if (filter.type === 'unratedOnly') {
       unratedOnly.value = false
     }
@@ -851,13 +936,110 @@ export function useMediaBrowse(config) {
     }
   }
 
+  let loadVersion = 0
+  let loadedFolder = ''
+
+  async function fetchFolders(path) {
+    try {
+      return (await videoApi.getFolders(path))?.data || []
+    } catch (error) {
+      console.warn('读取文件夹失败:', error)
+      return []
+    }
+  }
+
+  /** 记下当前这一类的条件、页码、文件夹和列表，切回来时原样恢复 */
+  function stashKind() {
+    if (!showKinds.value) return
+    const kind = videoKind.value
+    kindStates[kind] = { filters: currentFilterState(), page: currentPage.value, folder: folder.value }
+    // 列表还没换成这一类的（正在加载）就不记，下次重新取
+    if (shownKind.value === kind && !currentStore.value.loading) {
+      kindLists[kind] = { list: currentStore.value.snapshotList(), folders: folders.value }
+    } else {
+      delete kindLists[kind]
+    }
+  }
+
+  let kindSwitch = 0
+  let switchingKind = false
+
+  async function setVideoKind(kind) {
+    if (kind === videoKind.value) return
+    const token = ++kindSwitch
+    stashKind()
+    clearSelection()
+    const state = kindStates[kind] || {}
+    switchingKind = true
+    suppressSearchStateWatch.value = true
+    videoKind.value = kind
+    applyFilterState(state.filters || {})
+    const page = state.page || 1
+    skipNextPageFetch.value = currentPage.value !== page
+    currentPage.value = page
+
+    const cached = kindLists[kind]
+    if (cached) {
+      loadVersion += 1
+      currentStore.value.restoreList(cached.list)
+      folders.value = cached.folders
+      shownKind.value = kind
+      keepContent.value = true
+    }
+
+    // 点卡片带过来的一次性条件不再适用；文件夹换成这一类上次所在的
+    const query = { ...route.query }
+    MODE_SCOPED_JUMP_KEYS.forEach((key) => delete query[key])
+    if (kind === 'general' && state.folder) query.folder = state.folder
+    loadedFolder = kind === 'general' ? state.folder || '' : ''
+    await router.replace({ path: route.path, query })
+    await nextTick()
+    if (token !== kindSwitch) return
+    switchingKind = false
+    suppressSearchStateWatch.value = false
+    skipNextPageFetch.value = false
+
+    try {
+      // 有存着的就已经显示出来了，后台核对一遍有没有变化；随机排序再取一次顺序会变，不取
+      if (!cached || currentSortField.value !== 'random') await loadData()
+    } finally {
+      if (token === kindSwitch) keepContent.value = false
+    }
+    if (token === kindSwitch) await persistViewState()
+  }
+
+  async function setFlatFolders(value) {
+    flatFolders.value = value
+    await applyFilters({ closePanel: false })
+  }
+
+  function openFolder(path) {
+    const query = { ...route.query }
+    delete query.folder
+    if (path) query.folder = path
+    router.push({ path: route.path, query })
+  }
+
   async function loadData(force = false, options = {}) {
     const isVideo = isVideoMode.value
     const params = buildListQueryParams({
       includeAvailableAuthors: options.includeAvailableAuthors === true || shouldRequestAvailableAuthors(),
     })
     setItem(lastQueryKey(isVideo), params)
-    await Promise.all([loadSupportData(force), config.fetchList(isVideo, force, params)])
+    const kind = showKinds.value ? videoKind.value : ''
+    const version = ++loadVersion
+    loadedFolder = folder.value
+    const [nextFolders] = await Promise.all([
+      folderView.value ? fetchFolders(folder.value) : [],
+      loadSupportData(force),
+      config.fetchList(isVideo, force, params)
+    ])
+    // 看漫画时留着视频那边的，切回来不用重新生成
+    if (version === loadVersion && isVideo) {
+      // 没变就不换，文件夹不用重新渲染
+      if (JSON.stringify(nextFolders) !== JSON.stringify(folders.value)) folders.value = nextFolders
+      shownKind.value = kind
+    }
     if (isVideo === isVideoMode.value) ensureWithinRange(currentStore.value.queryTotalPages)
   }
 
@@ -919,7 +1101,7 @@ export function useMediaBrowse(config) {
 
   // 从详情页 / 卡片跳过来的一次性筛选（?author= / ?maker= / ?series= / ?tagId=）只属于当时的漫画或视频，
   // 切换漫画 / 视频时要从地址栏去掉，否则会被带到另一边去筛选，结果为空
-  const MODE_SCOPED_JUMP_KEYS = ['author', 'maker', 'series', 'tagId']
+  const MODE_SCOPED_JUMP_KEYS = ['author', 'maker', 'series', 'tagId', 'folder']
 
   async function dropModeScopedJumpQuery() {
     if (!MODE_SCOPED_JUMP_KEYS.some((key) => key in route.query)) return
@@ -949,7 +1131,15 @@ export function useMediaBrowse(config) {
   onActivated(() => {
     pageActive = true
     if (loadedMode !== modeStore.currentMode) applyMode()
+    else onFolderChange()
   })
+
+  function onFolderChange() {
+    if (!pageActive || switchingKind || !pageWatchReady.value || folder.value === loadedFolder) return
+    window.scrollTo({ top: 0 })
+    return applyFilters({ closePanel: false })
+  }
+  watch(folder, onFolderChange)
 
   // 从详情页点击演员/片商跳转过来：只按该演员/片商筛选，清掉之前残留的其它条件，
   // 避免与旧的标签/清单/评分条件叠加后结果对不上
@@ -967,6 +1157,11 @@ export function useMediaBrowse(config) {
       await nextTick()
       suppressSearchStateWatch.value = false
     }
+    if (videoKind.value) {
+      stashKind()
+      videoKind.value = ''
+    }
+    mediaFilters.value = emptyMediaFilters()
     includeTags.value = []
     excludeTags.value = []
     selectedListIds.value = []
@@ -1057,6 +1252,18 @@ export function useMediaBrowse(config) {
     readingStatus,
     selectedBadges,
     unratedOnly,
+    showKinds,
+    isGeneral,
+    videoKind,
+    shownKind,
+    kindOptions,
+    setVideoKind,
+    mediaFilters,
+    folders,
+    folderCrumbs,
+    flatFolders,
+    setFlatFolders,
+    openFolder,
     currentSortField,
     currentSortOrder,
     mediaViewMode,
@@ -1080,7 +1287,7 @@ export function useMediaBrowse(config) {
     onSortConfirm,
     openCustomOrderEditor,
     saveCustomOrder,
-    availableTags,
+    filterTags,
     availableMakers,
     filterFacets,
     availableAuthors,

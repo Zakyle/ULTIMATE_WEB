@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import threading
 import time
 from typing import Any, Dict, Iterable, List, Sequence, Tuple
@@ -531,8 +532,6 @@ def collect_local_video_preview_assets(videos: Sequence[Any]) -> List[str]:
 
 
 def _remove_path(path: str) -> None:
-    import shutil
-
     if os.path.isdir(path) and not os.path.islink(path):
         shutil.rmtree(path, ignore_errors=True)
     elif os.path.isfile(path):
@@ -791,14 +790,19 @@ def _usage_module_payload(
     }
 
 
-def _with_link_breakdown(module: Dict[str, Any], soft_usage: Dict[str, Any], *, hard_hint: str) -> Dict[str, Any]:
+def _with_link_breakdown(
+    module: Dict[str, Any], soft_usage: Dict[str, Any], trash_usage: Dict[str, Any], *, hard_hint: str
+) -> Dict[str, Any]:
     hard_bytes = int(module.get("size_bytes") or 0)
     hard_files = int(module.get("file_count") or 0)
     soft_bytes = int(soft_usage.get("size_bytes") or 0)
     soft_files = int(soft_usage.get("file_count") or 0)
-    module["size_bytes"] = hard_bytes + soft_bytes
-    module["size_label"] = format_storage_size(hard_bytes + soft_bytes)
-    module["file_count"] = hard_files + soft_files
+    trash_bytes = int(trash_usage.get("size_bytes") or 0)
+    trash_files = int(trash_usage.get("file_count") or 0)
+    total_bytes = hard_bytes + soft_bytes + trash_bytes
+    module["size_bytes"] = total_bytes
+    module["size_label"] = format_storage_size(total_bytes)
+    module["file_count"] = hard_files + soft_files + trash_files
     module["breakdown"] = [
         {
             "key": "hard_link",
@@ -817,7 +821,27 @@ def _with_link_breakdown(module: Dict[str, Any], soft_usage: Dict[str, Any], *, 
             "file_count": soft_files,
         },
     ]
+    if trash_files:
+        module["breakdown"].append({
+            "key": "trash",
+            "label": "回收站引用",
+            "hint": "回收站里的内容引用的原文件，保留在原位置",
+            "size_bytes": trash_bytes,
+            "size_label": format_storage_size(trash_bytes),
+            "file_count": trash_files,
+        })
     return module
+
+
+def _soft_usage_with_trash(active: Sequence[Any], deleted: Sequence[Any], resolve) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """引用原文件的占用：(在库, 只被回收站内容引用)。"""
+    active_paths = [path for item in active for path in resolve(_payload_from_item(item))]
+    deleted_paths = [path for item in deleted for path in resolve(_payload_from_item(item))]
+    soft = soft_ref_usage(active_paths)
+    if not deleted_paths:
+        return soft, _empty_usage()
+    both = soft_ref_usage(active_paths + deleted_paths)
+    return soft, {key: max(0, int(both[key]) - int(soft[key])) for key in ("size_bytes", "file_count")}
 
 
 def _subtract_usage(module: Dict[str, Any], usage: Dict[str, Any]) -> Dict[str, Any]:
@@ -856,8 +880,87 @@ def _unknown_data_root_paths(covered_roots: Sequence[str]) -> List[str]:
     for entry in entries:
         if _is_path_covered(entry.path, covered_roots):
             continue
+        if _is_path_covered(RECOMMENDATION_CACHE_DIR, [entry.path]) and entry.is_dir(follow_symlinks=False):
+            # 预览缓存的子目录各自成模块，这里只补上子目录之外的散文件
+            try:
+                paths.extend(
+                    child.path for child in os.scandir(entry.path) if not _is_path_covered(child.path, covered_roots)
+                )
+            except OSError:
+                pass
+            continue
         paths.append(entry.path)
     return paths
+
+
+_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif")
+
+
+def _video_image_usage() -> Dict[str, Any]:
+    """data/video 里的封面和截图（预览片段目录 hls 单独统计，不算在内）。"""
+    cache_key = "images:" + os.path.normcase(os.path.abspath(VIDEO_DIR))
+    now = time.monotonic()
+    with _usage_cache_lock:
+        cached = _usage_cache.get(cache_key)
+        if cached and (now - cached[0]) <= _USAGE_CACHE_TTL_SECONDS:
+            return dict(cached[1])
+    usage = _empty_usage()
+    for dirpath, dirnames, filenames in os.walk(VIDEO_DIR, followlinks=False):
+        dirnames[:] = [
+            name for name in dirnames if name.lower() != "hls" and not os.path.islink(os.path.join(dirpath, name))
+        ]
+        for filename in filenames:
+            path = os.path.join(dirpath, filename)
+            if not filename.lower().endswith(_IMAGE_EXTENSIONS) or os.path.islink(path):
+                continue
+            try:
+                usage["size_bytes"] += int(os.path.getsize(path))
+                usage["file_count"] += 1
+            except OSError:
+                continue
+    with _usage_cache_lock:
+        _usage_cache[cache_key] = (now, dict(usage))
+    return usage
+
+
+def video_cache_dir() -> str:
+    """进度条截图、内嵌字幕等播放时生成的缓存。"""
+    return os.path.join(str(CACHE_ROOT_DIR), "video")
+
+
+def _program_paths() -> List[str]:
+    """打包运行时的程序文件，以及桌面端窗口（WebView）的数据。源码运行时程序文件不统计。"""
+    paths: List[str] = []
+    dist_dir = str(os.environ.get("FRONTEND_DIST_DIR") or "").strip()
+    root = os.path.dirname(os.path.abspath(dist_dir)) if dist_dir else ""
+    if root and os.path.isfile(os.path.join(root, "stage_manifest.json")):
+        data_root = os.path.abspath(DATA_DIR)
+        data_name = os.path.normcase(os.path.basename(data_root))
+        try:
+            for entry in os.scandir(root):
+                # 数据目录（含私密空间的 *_private）不算程序文件
+                if _is_path_covered(data_root, [entry.path]) or os.path.normcase(entry.name).startswith(data_name):
+                    continue
+                paths.append(entry.path)
+        except OSError:
+            pass
+    local_app_data = str(os.environ.get("LOCALAPPDATA") or "").strip()
+    if local_app_data:
+        paths.append(os.path.join(local_app_data, "UltimateWeb"))
+    return paths
+
+
+def _disk_space() -> Dict[str, Any]:
+    try:
+        usage = shutil.disk_usage(DATA_DIR)
+    except OSError:
+        return {}
+    return {
+        "free_bytes": usage.free,
+        "free_label": format_storage_size(usage.free),
+        "total_bytes": usage.total,
+        "total_label": format_storage_size(usage.total),
+    }
 
 
 def _build_other_file_ranking(covered_roots: Sequence[str], limit: int) -> Tuple[List[Dict[str, Any]], int]:
@@ -986,6 +1089,14 @@ def _safe_repo_items(factory) -> List[Any]:
         return []
 
 
+def _load_deleted_items(factory) -> List[Any]:
+    try:
+        return [item for item in factory().get_all() if bool(getattr(item, "is_deleted", False))]
+    except Exception as exc:
+        error_logger.error(f"读取回收站数据失败: {exc}")
+        return []
+
+
 def _load_local_comic_items() -> List[Any]:
     return _safe_repo_items(ComicJsonRepository)
 
@@ -1008,7 +1119,6 @@ def build_storage_ranking(category: str, limit: int = 12) -> Dict[str, Any]:
     covered_roots = [
         COMIC_DIR,
         VIDEO_DIR,
-        RECOMMENDATION_CACHE_DIR,
         COMIC_RECOMMENDATION_CACHE_DIR,
         VIDEO_RECOMMENDATION_CACHE_DIR,
         CACHE_ROOT_DIR,
@@ -1045,12 +1155,14 @@ def build_storage_overview() -> Dict[str, Any]:
         collect_local_video_preview_assets(local_video_items),
         fallback_reason="",
     )
-    comic_soft_usage = soft_ref_usage(
-        path for item in local_comic_items for path in comic_soft_ref_source_paths(_payload_from_item(item))
+    comic_soft_usage, comic_trash_usage = _soft_usage_with_trash(
+        local_comic_items, _load_deleted_items(ComicJsonRepository), comic_soft_ref_source_paths
     )
-    video_soft_usage = soft_ref_usage(
-        path for item in local_video_items for path in video_soft_ref_source_paths(_payload_from_item(item))
+    video_soft_usage, video_trash_usage = _soft_usage_with_trash(
+        local_video_items, _load_deleted_items(VideoJsonRepository), video_soft_ref_source_paths
     )
+    video_image_usage = _video_image_usage()
+    program_usage = soft_ref_usage(_program_paths())
     modules = [
         _with_link_breakdown(
             _module_payload(
@@ -1061,21 +1173,30 @@ def build_storage_overview() -> Dict[str, Any]:
                 color="#59a0ff",
             ),
             comic_soft_usage,
+            comic_trash_usage,
             hard_hint="已移入 data/comic",
         ),
         _with_link_breakdown(
-            _subtract_usage(
+            _subtract_usage(_subtract_usage(
                 _module_payload(
                     key="local_videos",
                     label="本地视频",
-                    description="托管（已移入 data/video，含封面截图）+ 引用（文件保留在原位置）；预览片段单独统计",
+                    description="托管（已移入 data/video）+ 引用（文件保留在原位置）",
                     paths=[VIDEO_DIR],
                     color="#00a875",
                 ),
                 local_preview_usage,
-            ),
+            ), video_image_usage),
             video_soft_usage,
-            hard_hint="已移入 data/video，含封面和截图",
+            video_trash_usage,
+            hard_hint="已移入 data/video",
+        ),
+        _usage_module_payload(
+            key="video_images",
+            label="本地视频封面与截图",
+            description="本地库视频的封面和详情页预览图",
+            usage=video_image_usage,
+            color="#5fbf7f",
         ),
         _usage_module_payload(
             key="local_video_previews",
@@ -1102,12 +1223,23 @@ def build_storage_overview() -> Dict[str, Any]:
             cache_type="video_preview_page_cache",
         ),
         _module_payload(
-            key="cache",
-            label="临时数据缓存",
-            description="订阅、封面和运行期临时缓存，可安全清理",
-            paths=[CACHE_ROOT_DIR],
-            color="#7a88ff",
-            cache_type="cache",
+            key="video_cache",
+            label="视频播放缓存",
+            description="进度条截图和提取的内嵌字幕，清理后播放时会重新生成",
+            paths=[video_cache_dir()],
+            color="#b57bee",
+            cache_type="video_cache",
+        ),
+        _subtract_usage(
+            _module_payload(
+                key="cache",
+                label="临时数据缓存",
+                description="订阅封面、缩略图、本地导入和同步的临时文件，可安全清理",
+                paths=[CACHE_ROOT_DIR],
+                color="#7a88ff",
+                cache_type="cache",
+            ),
+            _module_usage([video_cache_dir()]),
         ),
         _module_payload(
             key="metadata_static",
@@ -1117,11 +1249,18 @@ def build_storage_overview() -> Dict[str, Any]:
             color="#8b98ad",
         ),
     ]
+    if program_usage["size_bytes"]:
+        modules.append(_usage_module_payload(
+            key="program",
+            label="程序与桌面端数据",
+            description="程序文件，以及桌面端窗口的网页缓存和登录状态（在 data 目录之外）",
+            usage=program_usage,
+            color="#c2a36b",
+        ))
 
     covered_roots = [
         COMIC_DIR,
         VIDEO_DIR,
-        RECOMMENDATION_CACHE_DIR,
         COMIC_RECOMMENDATION_CACHE_DIR,
         VIDEO_RECOMMENDATION_CACHE_DIR,
         CACHE_ROOT_DIR,
@@ -1132,8 +1271,9 @@ def build_storage_overview() -> Dict[str, Any]:
     unknown_usage = _combine_path_usage(_unknown_data_root_paths(covered_roots), fallback_reason="")
     module_total = sum(int(module.get("size_bytes") or 0) for module in modules)
     module_file_count = sum(int(module.get("file_count") or 0) for module in modules)
-    soft_total = int(comic_soft_usage["size_bytes"]) + int(video_soft_usage["size_bytes"])
-    soft_file_count = int(comic_soft_usage["file_count"]) + int(video_soft_usage["file_count"])
+    soft_parts = (comic_soft_usage, video_soft_usage, comic_trash_usage, video_trash_usage)
+    soft_total = sum(int(usage["size_bytes"]) for usage in soft_parts)
+    soft_file_count = sum(int(usage["file_count"]) for usage in soft_parts)
     other_size = int(unknown_usage.get("size_bytes") or 0)
     other_file_count = int(unknown_usage.get("file_count") or 0)
     total_size = module_total + other_size
@@ -1154,7 +1294,8 @@ def build_storage_overview() -> Dict[str, Any]:
             }
         )
 
-    data_size = total_size - soft_total
+    program_size = int(program_usage["size_bytes"])
+    data_size = total_size - soft_total - program_size
     return {
         "total": {
             "size_bytes": total_size,
@@ -1165,7 +1306,10 @@ def build_storage_overview() -> Dict[str, Any]:
             "soft_ref_size_bytes": soft_total,
             "soft_ref_size_label": format_storage_size(soft_total),
             "soft_ref_file_count": soft_file_count,
+            "program_size_bytes": program_size,
+            "program_size_label": format_storage_size(program_size),
         },
+        "disk": _disk_space(),
         "modules": modules,
         "rankings": {},
         "notes": [

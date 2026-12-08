@@ -1,3 +1,4 @@
+import { isGeneralVideo } from './videoKind'
 import { isLocalComicCandidateId, isLocalVideoCandidateId } from './helpers'
 
 function normalizeSelectedItems(items = []) {
@@ -20,15 +21,20 @@ export function buildBatchTaskActions({
 
   if (normalizedType === 'video') {
     const eligibleVideoIds = collectEligibleIds(selectedItems, isLocalVideoCandidateId)
+    const items = normalizeSelectedItems(selectedItems)
+    const movieIds = collectEligibleIds(items.filter((item) => !isGeneralVideo(item)), isLocalVideoCandidateId)
+    const generalIds = collectEligibleIds(items.filter(isGeneralVideo), isLocalVideoCandidateId)
     return [
+      ...(movieIds.length ? [{ name: '改为普通视频', taskType: 'video_kind', kind: 'general', eligibleIds: movieIds }] : []),
+      ...(generalIds.length ? [{ name: '改为影片', taskType: 'video_kind', kind: 'movie', eligibleIds: generalIds }] : []),
       {
         name: '批量补全信息',
         taskType: 'video_local_metadata_refresh',
-        eligibleIds: eligibleVideoIds,
-        disabled: !thirdPartyEnabled || eligibleVideoIds.length === 0,
+        eligibleIds: movieIds,
+        disabled: !thirdPartyEnabled || movieIds.length === 0,
         reason: !thirdPartyEnabled
           ? '当前运行配置未启用第三方能力'
-          : (eligibleVideoIds.length === 0 ? '当前所选内容里没有 LOCAL 本地导入视频' : ''),
+          : (movieIds.length === 0 ? '当前所选内容里没有本地导入的影片' : ''),
       },
       {
         name: '批量更新预览图',

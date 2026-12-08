@@ -43,6 +43,13 @@ class Video(BaseContent):
     # 版本标签（LTX去码 / 普通去码 / 无码）的手动设置；None = 按本地文件名自动识别
     version_badges: Optional[List[str]] = None
     actor_refs: List[Dict[str, Any]] = field(default_factory=list)
+    # 分类：空 = 影片，general = 普通视频（不联网、按文件夹浏览），见 application/video_kind.py
+    video_kind: str = ""
+    library_folder: str = ""
+    # 时长（秒）和显示尺寸，普通视频的筛选、排序用
+    media_duration: float = 0.0
+    media_width: int = 0
+    media_height: int = 0
 
     @property
     def actors(self) -> List[str]:
@@ -113,6 +120,11 @@ class Video(BaseContent):
                 for item in (data.get("actor_refs") or [])
                 if isinstance(item, dict)
             ],
+            video_kind=str(data.get("video_kind", "") or ""),
+            library_folder=str(data.get("library_folder", "") or ""),
+            media_duration=float(data.get("media_duration") or 0),
+            media_width=int(data.get("media_width") or 0),
+            media_height=int(data.get("media_height") or 0),
             _actors=BaseContent._normalize_unique_values(data.get("actors") or [])
         )
     
@@ -159,6 +171,11 @@ class Video(BaseContent):
                 for item in (self.actor_refs or [])
                 if isinstance(item, dict)
             ],
+            "video_kind": self.video_kind,
+            "library_folder": self.library_folder,
+            "media_duration": self.media_duration,
+            "media_width": self.media_width,
+            "media_height": self.media_height,
             "actors": self._actors
         })
         return base_dict

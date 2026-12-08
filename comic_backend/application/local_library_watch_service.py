@@ -11,7 +11,7 @@
 
 导入后自动处理（视频）
     本地导入 / 文件夹同步新进来的视频排进后台队列逐个处理：有番号先按番号补全信息，
-    补全后仍没有封面就用 ffmpeg 截图生成封面。开关 auto_process_videos 默认开启。
+    补全后仍没有封面就从视频里截一张。预览图和进度条截图到打开、播放时才生成。开关 auto_process_videos 默认开启。
 
 状态文件按空间（normal / private）各存一份：<META_DIR>/local_watch_folders.json
 """
@@ -29,6 +29,7 @@ from collections import deque
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from application import video_kind as kinds
 from core.constants import META_DIR
 from core.storage_layout import get_current_space_mode, set_current_space_mode
 from infrastructure.logger import app_logger, error_logger
@@ -41,6 +42,9 @@ MAX_INTERVAL_MINUTES = 24 * 60
 LOOP_TICK_SECONDS = 60
 STARTUP_DELAY_SECONDS = 45
 MISSING_CACHE_SECONDS = 20
+# 导入后处理的结果攒够这么多条 / 这么久写一次库
+PROCESS_BATCH_SIZE = 20
+PROCESS_BATCH_SECONDS = 5
 
 _CHAPTER_BASIC = re.compile(r"^(?:\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})$")
 _CHAPTER_WORD = re.compile(
@@ -286,7 +290,22 @@ class LocalLibraryWatchService:
             self._write_state(state)
         return self.get_overview()
 
-    def add_folder(self, content_type: str, path: str, grouping_mode: str = "") -> Dict[str, Any]:
+    def video_folder_paths(self) -> List[str]:
+        with self._state_lock:
+            return [str(f.get("path") or "") for f in self._read_state()["folders"] if f.get("content_type") == "video"]
+
+    def _nested_video_folders(self, path: str) -> List[str]:
+        """path 里面另外登记的视频文件夹：它们各管各的类型，外层不扫。"""
+        key = os.path.normcase(path)
+        return [p for p in self.video_folder_paths() if os.path.normcase(p) != key and kinds.is_path_inside(p, path)]
+
+    def _apply_folder_kind(self, folder: Dict[str, Any]) -> None:
+        from application.video_app_service import VideoAppService
+
+        path = str(folder.get("path") or "")
+        VideoAppService().set_folder_video_kind(path, folder.get("video_kind"), self._nested_video_folders(path))
+
+    def add_folder(self, content_type: str, path: str, grouping_mode: str = "", video_kind: str = "") -> Dict[str, Any]:
         content_type = str(content_type or "").strip().lower()
         if content_type not in CONTENT_TYPES:
             raise ValueError("content_type 必须是 comic 或 video")
@@ -307,6 +326,7 @@ class LocalLibraryWatchService:
                 "path": normalized,
                 "enabled": True,
                 "grouping_mode": str(grouping_mode or "smart").strip() or "smart",
+                "video_kind": kinds.normalize_kind(video_kind) if content_type == "video" else "",
                 "created_at": _now(),
                 "last_sync_at": "",
                 "last_status": "",
@@ -315,17 +335,29 @@ class LocalLibraryWatchService:
             }
             state["folders"].append(folder)
             self._write_state(state)
+        if folder["video_kind"]:
+            self._apply_folder_kind(folder)
         return self._present_folder(folder)
 
-    def update_folder(self, folder_id: str, enabled: Optional[bool] = None, grouping_mode: Optional[str] = None) -> Dict[str, Any]:
+    def update_folder(
+        self,
+        folder_id: str,
+        enabled: Optional[bool] = None,
+        grouping_mode: Optional[str] = None,
+        video_kind: Optional[str] = None,
+    ) -> Dict[str, Any]:
         patch: Dict[str, Any] = {}
         if enabled is not None:
             patch["enabled"] = bool(enabled)
         if grouping_mode is not None:
             patch["grouping_mode"] = str(grouping_mode or "smart").strip() or "smart"
+        if video_kind is not None:
+            patch["video_kind"] = kinds.normalize_kind(video_kind)
         folder = self._update_folder(folder_id, patch)
         if folder is None:
             raise ValueError("监视文件夹不存在")
+        if video_kind is not None and folder.get("content_type") == "video":
+            self._apply_folder_kind(folder)
         return self._present_folder(folder)
 
     def remove_folder(self, folder_id: str) -> None:
@@ -385,7 +417,12 @@ class LocalLibraryWatchService:
             if not os.path.isdir(path):
                 raise FileNotFoundError("文件夹不存在或当前无法访问")
             if content_type == "video":
-                imported, message = self._sync_video_folder(path, str(folder.get("grouping_mode") or "smart"))
+                imported, message = self._sync_video_folder(
+                    path,
+                    str(folder.get("grouping_mode") or "smart"),
+                    str(folder.get("video_kind") or ""),
+                    self._nested_video_folders(path),
+                )
             else:
                 imported, message = self._sync_comic_folder(path)
             status = "ok"
@@ -409,13 +446,15 @@ class LocalLibraryWatchService:
         return {"folder_id": folder_id, "status": status, "imported": imported, "message": message}
 
     @staticmethod
-    def _sync_video_folder(path: str, grouping_mode: str) -> tuple:
+    def _sync_video_folder(path: str, grouping_mode: str, kind: str = "", exclude_dirs: List[str] = ()) -> tuple:
         from application.video_app_service import VideoAppService
 
         result = VideoAppService().import_local_videos_from_path(
             path,
             import_mode="softlink_ref",
             grouping_mode=grouping_mode,
+            kind=kind,
+            exclude_dirs=exclude_dirs,
         )
         if not result.success:
             raise RuntimeError(result.message or "视频导入失败")
@@ -515,6 +554,9 @@ class LocalLibraryWatchService:
         service = VideoAppService()
         adapters = None
         idle_rounds = 0
+        # 处理结果攒一批再写库
+        pending: Dict[str, Dict[str, Any]] = {}
+        flushed_at = time.monotonic()
         while not self._stop.is_set():
             with self._process_lock:
                 video_id = self._process_queue.popleft() if self._process_queue else ""
@@ -539,31 +581,30 @@ class LocalLibraryWatchService:
                     except Exception as exc:
                         error_logger.error(f"构建视频刮削适配器失败: {exc}")
                         adapters = {}
-                result = service.auto_process_local_video(video_id, adapters=adapters)
+                result = service.auto_process_local_video(video_id, adapters=adapters, pending=pending)
                 with self._process_lock:
                     self._process_stats["done"] += 1
                     self._process_stats["enriched"] += 1 if result.get("enriched") else 0
                     self._process_stats["thumbnails"] += 1 if result.get("thumbnail") else 0
                     self._process_stats["last_finished_at"] = _now()
-                self._schedule_storyboard(service, video_id)
             except Exception as exc:
                 error_logger.error(f"本地视频导入后处理失败: id={video_id}, error={exc}")
             finally:
+                if pending and (
+                    not self._process_queue
+                    or self._stop.is_set()
+                    or len(pending) >= PROCESS_BATCH_SIZE
+                    or time.monotonic() - flushed_at >= PROCESS_BATCH_SECONDS
+                ):
+                    try:
+                        service.apply_processed_fields(pending)
+                    except Exception as exc:
+                        error_logger.error(f"写入本地视频处理结果失败: {exc}")
+                    pending.clear()
+                    flushed_at = time.monotonic()
                 with self._process_lock:
                     self._process_pending.discard(video_id)
                     self._process_running_id = ""
-
-    @staticmethod
-    def _schedule_storyboard(service, video_id: str) -> None:
-        """顺带排队生成进度条预览图，第一次打开视频悬停进度条就是即时的（独立队列，不拖慢这里）。"""
-        try:
-            from application.video_storyboard_service import video_storyboard_service
-
-            path = service.resolve_local_video_file_path(video_id)
-            if path:
-                video_storyboard_service.get_or_schedule(path)
-        except Exception as exc:  # noqa: BLE001
-            error_logger.warning(f"排队生成进度条预览图失败: id={video_id}, error={exc}")
 
     # ---------- 后台 ----------
 

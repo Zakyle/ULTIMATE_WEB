@@ -41,7 +41,25 @@
         </div>
       </div>
 
-      <div v-if="enhanced" class="af-row">
+      <template v-if="general">
+        <div v-for="group in MEDIA_FILTERS" :key="group.key" class="af-row">
+          <span class="af-row__label">{{ group.label }}</span>
+          <div class="af-row__chips">
+            <button
+              v-for="option in group.options"
+              :key="option.value"
+              type="button"
+              class="af-chip"
+              :class="{ active: media[group.key].includes(option.value) }"
+              @click="toggleMedia(group.key, option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="enhanced && !general" class="af-row">
         <span class="af-row__label" :title="isVideoMode ? '按原始文件名识别，详情页手动改过以手动为准' : '按标题识别（[中国翻訳]、[無修正] 等），详情页手动改过以手动为准'">版本</span>
         <div class="af-row__chips">
           <button
@@ -184,6 +202,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { MEDIA_FILTERS, emptyMediaFilters } from '@/utils/videoKind'
 
 /**
  * 筛选面板（本地库 / 清单详情 / 预览库 / 标签管理共用）。
@@ -220,6 +239,9 @@ const props = defineProps({
   badges: { type: Array, default: () => [] },
   unratedOnly: { type: Boolean, default: false },
   selectedSeries: { type: Array, default: () => [] },
+  // 普通视频：没有演员、片商、系列、版本，多出时长、清晰度、横竖屏
+  general: { type: Boolean, default: false },
+  media: { type: Object, default: () => emptyMediaFilters() },
   // 后端 filter_facets：{ series: [{name,count}], badges: [{name,count}], reading_status: {unread,reading,read}, unrated }
   facets: { type: Object, default: () => ({}) }
 })
@@ -236,6 +258,7 @@ const emit = defineEmits([
   'update:badges',
   'update:unratedOnly',
   'update:selectedSeries',
+  'update:media',
   'change'
 ])
 
@@ -333,9 +356,9 @@ const filteredSeries = computed(() => {
 
 const tabs = computed(() => [
   { id: 'tags', name: '标签', selected: props.includeTags.length + props.excludeTags.length },
-  { id: 'authors', name: authorLabel.value, selected: props.selectedAuthors.length },
-  ...(props.isVideoMode ? [{ id: 'makers', name: '片商', selected: props.selectedMakers.length }] : []),
-  ...(props.enhanced ? [{ id: 'series', name: '系列', selected: props.selectedSeries.length }] : []),
+  ...(props.general ? [] : [{ id: 'authors', name: authorLabel.value, selected: props.selectedAuthors.length }]),
+  ...(props.isVideoMode && !props.general ? [{ id: 'makers', name: '片商', selected: props.selectedMakers.length }] : []),
+  ...(props.enhanced && !props.general ? [{ id: 'series', name: '系列', selected: props.selectedSeries.length }] : []),
   { id: 'lists', name: '清单', selected: props.selectedListIds.length }
 ])
 
@@ -411,6 +434,13 @@ const summaryChips = computed(() => {
     if (props.unratedOnly) {
       chips.push({ key: 'unrated', group: '评分：', label: '未评分', tone: 'info', remove: () => commit({ unratedOnly: false }) })
     }
+  }
+  if (props.general) {
+    MEDIA_FILTERS.forEach(({ key, label, options }) => {
+      options.filter((option) => props.media[key].includes(option.value)).forEach((option) => {
+        chips.push({ key: `${key}-${option.value}`, group: `${label}：`, label: option.label, tone: 'info', remove: () => toggleMedia(key, option.value) })
+      })
+    })
   }
   if (normalizedMinScore.value > 0) {
     chips.push({ key: 'min-score', group: '评分：', label: `≥ ${normalizedMinScore.value}`, tone: 'info', remove: () => commit({ minScore: 0 }) })
@@ -521,6 +551,14 @@ function toggleReadingStatus(value) {
   commit({ readingStatus: next, unreadOnly: false })
 }
 
+function toggleMedia(key, value) {
+  const current = props.media[key]
+  emit('update:media', {
+    ...props.media,
+    [key]: current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
+  })
+}
+
 function toggleBadge(value) {
   const current = currentBadges.value
   const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
@@ -557,6 +595,7 @@ function handleClear() {
   if (props.enhanced) {
     Object.assign(patch, { readingStatus: [], badges: [], unratedOnly: false, selectedSeries: [] })
   }
+  if (props.general) emit('update:media', emptyMediaFilters())
   commit(patch)
 }
 </script>

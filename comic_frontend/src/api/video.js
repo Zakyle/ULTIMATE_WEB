@@ -81,12 +81,23 @@ export const videoApi = {
     return request.post('/v1/video/local-import/from-path', {
       source_path: sourcePath,
       import_mode: importMode,
-      grouping_mode: groupingMode
+      grouping_mode: groupingMode,
+      kind: options?.kind || ''
     }, {
       timeout: 0
     })
   },
   
+  /** 普通视频某一级下的文件夹 */
+  getFolders(parent = '') {
+    return request.get('/v1/video/folders', { params: { parent } })
+  },
+
+  /** 改成影片（movie）/ 普通视频（general） */
+  setKind(videoIds, kind) {
+    return request.put('/v1/video/kind', { video_ids: videoIds, kind })
+  },
+
   /** 把 sourceIds 依次追加为 targetId 的分P（只合并库记录，文件不动） */
   mergeLocalEpisodes(targetId, sourceIds) {
     return request.post('/v1/video/local-episodes/merge', {
@@ -156,9 +167,11 @@ export const videoApi = {
     })
   },
 
-  generateLocalThumbnails(videoId) {
+  /** auto：打开详情页时自动截图，只补缺的、不联网 */
+  generateLocalThumbnails(videoId, { auto = false } = {}) {
     return request.post('/v1/video/local-thumbnails/generate', {
-      video_id: videoId
+      video_id: videoId,
+      auto
     }, {
       timeout: 0
     })

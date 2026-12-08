@@ -1,43 +1,120 @@
+import json
 import subprocess
 
 import pytest
 
 from application import video_storyboard_service as sb
 from application.local_video_thumbnail_service import resolve_ffmpeg_path
+from domain.config.entity import UserConfig
+
+needs_ffmpeg = pytest.mark.skipif(not resolve_ffmpeg_path(), reason="需要 ffmpeg")
 
 
-def test_pick_interval_caps_tile_count():
-    assert sb.pick_interval(30) == 1.0
-    assert sb.pick_interval(600) == 2.0
-    assert sb.pick_interval(7200) == 24.0
-
-
-@pytest.mark.skipif(not resolve_ffmpeg_path(), reason="需要 ffmpeg")
-def test_generate_storyboard_sheets(tmp_path, monkeypatch):
+@pytest.fixture
+def clip(tmp_path, monkeypatch):
     video = tmp_path / "clip.mp4"
     subprocess.run(
         [resolve_ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
-         "-i", "testsrc2=size=320x180:rate=10", "-t", "130", "-c:v", "libx264", "-preset", "ultrafast",
-         "-g", "20", str(video)],
+         "-i", "testsrc2=size=360x640:rate=10", "-t", "20", "-c:v", "libx264", "-preset", "ultrafast",
+         "-g", "100", str(video)],
         check=True,
     )
     monkeypatch.setattr(sb, "storyboard_root", lambda: str(tmp_path / "storyboards"))
+    monkeypatch.setattr(sb, "frame_root", lambda: str(tmp_path / "frames"))
+    return video
 
-    old_dir = tmp_path / "storyboards" / sb.storyboard_key(str(video), 1)
-    old_dir.mkdir(parents=True)
 
+@needs_ffmpeg
+def test_frames_are_captured_once_and_cached(clip, monkeypatch):
     service = sb.VideoStoryboardService()
-    manifest = service.generate(str(video))
+    assert service.describe(str(clip))["status"] == "frames"
+    path = service.frame_path(str(clip), 5040)
+    from PIL import Image
 
-    assert not old_dir.exists()
+    with Image.open(path) as image:
+        assert image.size == (180, 320)
+    # 精确截取和取关键帧的是两张
+    exact = service.frame_path(str(clip), 5040, exact=True)
+    assert exact != path and open(exact, "rb").read() != open(path, "rb").read()
+    # 最后一帧之后也能截到
+    assert service.frame_path(str(clip), 20000, exact=True)
 
-    assert manifest["interval"] == 1.0
-    assert manifest["sheets"] == 2
-    assert manifest["tile_width"] == 320 and manifest["tile_height"] == 180
-    # 130 秒每秒一张，关键帧每 2 秒一个，最后一段可能少一两张，但不会把黑色补位算进去
-    assert 125 <= manifest["count"] <= 131
-    key = manifest["key"]
-    assert service.sheet_path(key, 0) and service.sheet_path(key, 1)
-    assert service.sheet_path(key, 2) is None
-    assert service.sheet_path("../x", 0) is None
-    assert service.load_manifest(key)["count"] == manifest["count"]
+    monkeypatch.setattr(service, "_capture", lambda *a: pytest.fail("不该再截"))
+    assert service.frame_path(str(clip), 5060) == path
+
+
+@needs_ffmpeg
+def test_failed_frame_is_not_retried(tmp_path, clip, monkeypatch):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"x")
+    service = sb.VideoStoryboardService()
+    assert service.frame_path(str(broken), 0) is None
+    monkeypatch.setattr(service, "_capture", lambda *a: pytest.fail("不该再截"))
+    assert service.frame_path(str(broken), 0) is None
+
+
+@needs_ffmpeg
+def test_existing_storyboard_is_still_used(clip, tmp_path):
+    key = sb.storyboard_key(str(clip))
+    folder = tmp_path / "storyboards" / key
+    folder.mkdir(parents=True)
+    (folder / sb.MANIFEST_NAME).write_text(json.dumps({"key": key, "sheets": 1}), encoding="utf-8")
+    (folder / "sheet-000.jpg").write_bytes(b"x")
+    service = sb.VideoStoryboardService()
+    assert service.describe(str(clip))["status"] == "ready"
+    assert service.sheet_path(key, 0) and service.sheet_path("../x", 0) is None
+
+
+def test_preview_count_setting():
+    config = UserConfig.from_dict({"debug_mode": False})
+    assert config.video_preview_count == 10
+    assert config.update(video_preview_count=20) and config.to_dict()["video_preview_count"] == 20
+    assert not config.update(video_preview_count=0)
+    assert UserConfig.from_dict({"video_preview_count": "x"}).video_preview_count == 10
+
+
+@needs_ffmpeg
+def test_import_captures_one_cover_and_writes_in_batch(clip, tmp_path, monkeypatch):
+    from application.video_app_service import VideoAppService
+    from domain.video.entity import Video
+
+    class Repo:
+        writes = 0
+        videos = {"LOCALV_1": Video.from_dict({
+            "id": "LOCALV_1", "title": "t", "video_kind": "general", "local_source_path": str(clip),
+        })}
+
+        def get_by_id(self, video_id):
+            return self.videos.get(video_id)
+
+        def update_many_by_ids(self, ids, mutate):
+            self.writes += 1
+            for video_id in ids:
+                mutate(self.videos[video_id])
+
+    service = VideoAppService.__new__(VideoAppService)
+    service._video_repo = repo = Repo()
+    monkeypatch.setattr(service, "_is_local_video_id", lambda _id: True, raising=False)
+    monkeypatch.setattr(service, "_can_enrich_local_video", lambda _v: False, raising=False)
+    monkeypatch.setattr(service, "_needs_maker_backfill", lambda _v: False, raising=False)
+    monkeypatch.setattr(service, "_build_local_thumbnail_capability", lambda _v: {"can_generate": True}, raising=False)
+    monkeypatch.setattr(service, "resolve_local_video_file_path", lambda *_a: str(clip), raising=False)
+    cover = tmp_path / "cover.jpg"
+    monkeypatch.setattr(
+        service, "_build_preview_cover_save_paths", lambda *_a: (str(cover), "/media/cover.jpg"), raising=False
+    )
+
+    pending = {}
+    assert service.auto_process_local_video("LOCALV_1", pending=pending)["thumbnail"]
+    video = repo.videos["LOCALV_1"]
+    assert cover.is_file() and repo.writes == 0 and not video.cover_path_local
+    service.apply_processed_fields(pending)
+    assert (video.cover_path_local, video.media_width, repo.writes) == ("/media/cover.jpg", 360, 1)
+    assert video.thumbnail_images_local == []
+    assert service._is_auto_frame_cover(video) and not service.needs_post_import_processing(video)
+    assert Video.from_dict(video.to_dict()).local_cover_thumbnail_index == service.AUTO_COVER_INDEX
+
+    # 处理期间用户选了封面：不覆盖
+    video.cover_path_local = "/media/mine.jpg"
+    service.apply_processed_fields(pending)
+    assert video.cover_path_local == "/media/mine.jpg"

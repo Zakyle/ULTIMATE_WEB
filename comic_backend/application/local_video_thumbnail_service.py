@@ -5,14 +5,18 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from typing import Any, Dict, List
 
 from core.constants import PROJECT_ROOT
 from core.runtime_profile import get_runtime_profile, is_mobile_core_profile
 
 
-DEFAULT_LOCAL_VIDEO_THUMBNAIL_COUNT = 20
+DEFAULT_LOCAL_VIDEO_THUMBNAIL_COUNT = 10
 DEFAULT_LOCAL_VIDEO_THUMBNAIL_WIDTH = 480
+CAPTURE_TIMEOUT_SECONDS = 60
+# 短视频可能整段只有一两个关键帧，要精确到帧；长视频取最近的关键帧，少读盘、少解码
+EXACT_SEEK_MAX_DURATION = 120
 
 
 def _current_platform_key() -> str:
@@ -133,6 +137,9 @@ class FFmpegLocalVideoThumbnailService:
             encoding="utf-8",
             errors="replace",
             check=False,
+            timeout=CAPTURE_TIMEOUT_SECONDS,
+            # 低优先级、不弹窗，不和正在播放的视频抢 CPU
+            creationflags=(0x00004000 | subprocess.CREATE_NO_WINDOW) if sys.platform == "win32" else 0,
         )
         if not allow_non_zero and completed.returncode != 0:
             stderr = (completed.stderr or "").strip()
@@ -180,29 +187,43 @@ class FFmpegLocalVideoThumbnailService:
             timestamps.append(round(timestamp, 3))
         return timestamps
 
-    def _capture_single_thumbnail(self, video_path: str, timestamp_seconds: float, output_path: str, width: int) -> None:
-        args = [
-            self.ffmpeg_path,
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-y",
-            "-ss",
-            f"{float(timestamp_seconds):.3f}",
-            "-i",
-            os.path.abspath(video_path),
-            "-frames:v",
-            "1",
-            "-vf",
-            f"scale={int(width)}:-2",
-            "-q:v",
-            "4",
-            os.path.abspath(output_path),
-        ]
-        self._run(args)
-        if not os.path.isfile(output_path) or os.path.getsize(output_path) <= 0:
-            raise RuntimeError(f"缩略图未写入: {output_path}")
+    def capture_frame(
+        self, video_path: str, seconds: float, output_path: str, *, scale: str, exact: bool = False
+    ) -> None:
+        """截一帧，只读目标位置附近的数据。exact=False 时取前面最近的关键帧。"""
+        part = f"{os.path.abspath(output_path)}.part"
+        try:
+            self._capture_to(video_path, seconds, part, scale, exact)
+            # 刚写完的文件可能正被杀毒软件占着，等一下再换名
+            for attempt in range(10):
+                try:
+                    os.replace(part, output_path)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.1)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+
+    def _capture_to(self, video_path: str, seconds: float, output_path: str, scale: str, exact: bool) -> None:
+        for accurate in ((True, False) if exact else (False,)):
+            args = [self.ffmpeg_path, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+            if not accurate:
+                args.append("-noaccurate_seek")
+            args += [
+                "-ss", f"{max(0.0, float(seconds)):.3f}", "-i", os.path.abspath(video_path),
+                "-map", "0:V:0", "-frames:v", "1", "-vf", f"scale={scale}",
+                # 有些视频的色彩范围 mjpeg 默认不收
+                "-strict", "unofficial", "-q:v", "4", "-f", "image2", "-update", "1",
+                output_path,
+            ]
+            completed = self._run(args, allow_non_zero=True)
+            # 精确定位落在最后一帧之后会什么都不输出，退回关键帧
+            if os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+                return
+        raise RuntimeError((completed.stderr or "").strip()[-300:] or f"没有截到画面: {seconds}")
 
     def generate_thumbnails(
         self,
@@ -223,16 +244,26 @@ class FFmpegLocalVideoThumbnailService:
         duration_seconds = self.read_duration_seconds(normalized_video_path)
         timestamps = self.build_uniform_timestamps(duration_seconds, normalized_count)
 
-        for index, timestamp_seconds in enumerate(timestamps, start=1):
-            filename = f"thumb-{index:04d}.jpg"
-            output_path = os.path.join(output_dir, filename)
-            self._capture_single_thumbnail(
-                normalized_video_path,
-                timestamp_seconds,
-                output_path,
-                normalized_width,
-            )
+        captured: List[float] = []
+        last_error: Exception = RuntimeError("没有截到画面")
+        for timestamp_seconds in timestamps:
+            output_path = os.path.join(output_dir, f"thumb-{len(captured) + 1:04d}.jpg")
+            try:
+                self.capture_frame(
+                    normalized_video_path,
+                    timestamp_seconds,
+                    output_path,
+                    scale=f"{normalized_width}:-2",
+                    exact=duration_seconds <= EXACT_SEEK_MAX_DURATION,
+                )
+            except Exception as exc:  # noqa: BLE001 - 个别位置损坏就跳过
+                last_error = exc
+                continue
+            captured.append(timestamp_seconds)
+        if not captured:
+            raise last_error
 
+        timestamps, normalized_count = captured, len(captured)
         default_cover_index = min(normalized_count - 1, max(0, normalized_count // 2))
         return {
             "provider": "ffmpeg_seek",

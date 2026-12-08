@@ -20,7 +20,7 @@
           <h1>{{ total.size_label || '0 B' }}</h1>
           <p class="overview-desc">
             共 {{ total.file_count || 0 }} 个文件：data 目录 {{ total.data_size_label || total.size_label || '0 B' }}，
-            引用的原文件 {{ total.soft_ref_size_label || '0 B' }}。引用的原文件只统计，不会被存储管理删除。
+            引用的原文件 {{ total.soft_ref_size_label || '0 B' }}<template v-if="total.program_size_bytes">，程序与桌面端 {{ total.program_size_label }}</template>。引用的原文件只统计，不会被存储管理删除。
           </p>
         </div>
 
@@ -41,6 +41,10 @@
           <div class="fact">
             <span>可清理缓存</span>
             <strong>{{ clearableSizeLabel }}</strong>
+          </div>
+          <div v-if="disk.total_bytes" class="fact" :title="`data 目录所在磁盘，共 ${disk.total_label}`">
+            <span>磁盘剩余</span>
+            <strong>{{ disk.free_label }}</strong>
           </div>
         </div>
       </section>
@@ -211,6 +215,7 @@ const activeRanking = ref('local_comics')
 const clearingType = ref('')
 
 const total = computed(() => overview.value?.total || { size_bytes: 0, size_label: '0 B', file_count: 0 })
+const disk = computed(() => overview.value?.disk || {})
 const modules = computed(() => Array.isArray(overview.value?.modules) ? overview.value.modules : [])
 const rankings = computed(() => rankingData.value || {})
 const notes = computed(() => Array.isArray(overview.value?.notes) ? overview.value.notes : [])
@@ -306,6 +311,7 @@ function moduleRoute(module) {
     local_comics: { name: 'Library', mode: 'comic' },
     local_videos: { name: 'Library', mode: 'video' },
     comic_preview_cache: { name: 'Preview', mode: 'comic' },
+    video_images: { name: 'Library', mode: 'video' },
     local_video_previews: { name: 'Library', mode: 'video' },
     video_preview_page_cache: { name: 'Preview', mode: 'video' },
   }
@@ -386,6 +392,7 @@ const CLEAR_CONFIRM_MESSAGES = {
   local_video_preview: '将删除本地库视频已下载的预览片段（只删 hls 目录和 preview.* 文件，不动视频源文件、封面和截图），之后可在视频详情页点「更新预览视频」重新下载。确定继续吗？',
   video_preview_page_cache: '将清理预览库视频的本地封面、截图和预览视频缓存，并重置对应本地缓存字段。确定继续吗？',
   comic_preview_cache: '将清理预览库已缓存的漫画页面，下次打开时会重新缓存。确定继续吗？',
+  video_cache: '将删除进度条截图和提取的内嵌字幕，之后播放时会重新生成，不动视频文件和封面。确定继续吗？',
   cache: '将清理订阅封面、缩略图等临时缓存；进行中的本地导入会话和 1 小时内的同步包会保留。确定继续吗？',
 }
 
@@ -458,6 +465,11 @@ onMounted(loadOverview)
 .breakdown-bar__soft_link,
 .breakdown-dot__soft_link {
   background: #f59a22;
+}
+
+.breakdown-bar__trash,
+.breakdown-dot__trash {
+  background: var(--text-tertiary);
 }
 
 .breakdown-row {

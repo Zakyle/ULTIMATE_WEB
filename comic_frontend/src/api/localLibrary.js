@@ -14,18 +14,20 @@ export const localLibraryApi = {
     return request.put('/v1/local-library/watch/settings', payload)
   },
 
-  addWatchFolder({ contentType, path, groupingMode = 'smart' }) {
+  addWatchFolder({ contentType, path, groupingMode = 'smart', videoKind = '' }) {
     return request.post('/v1/local-library/watch/folders', {
       content_type: contentType,
       path,
-      grouping_mode: groupingMode
+      grouping_mode: groupingMode,
+      video_kind: videoKind
     })
   },
 
-  updateWatchFolder(folderId, { enabled, groupingMode } = {}) {
+  updateWatchFolder(folderId, { enabled, groupingMode, videoKind } = {}) {
     const payload = {}
     if (enabled !== undefined) payload.enabled = enabled
     if (groupingMode !== undefined) payload.grouping_mode = groupingMode
+    if (videoKind !== undefined) payload.video_kind = videoKind
     return request.put(`/v1/local-library/watch/folders/${folderId}`, payload)
   },
 

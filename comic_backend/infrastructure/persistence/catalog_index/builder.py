@@ -13,7 +13,8 @@ from .schema import catalog_search_available
 _NATURAL_TOKEN_RE = re.compile(r"(\d+)")
 # 索引内容的提取规则变了就 +1，已有索引会在下次查询时整体重建
 # 2: 视频的作者索引只收演员（creator 改为片商）
-INDEX_BUILDER_VERSION = "2"
+# 3: 普通视频的文件夹名可以搜到
+INDEX_BUILDER_VERSION = "3"
 
 
 CATALOG_DOCUMENTS: Tuple[Tuple[str, str, str, str], ...] = (
@@ -199,6 +200,7 @@ def _extract_item(media_type: str, source: str, index: int, raw: Dict[str, Any],
         creator,
         raw.get("author_alias"),
         raw.get("desc"),
+        raw.get("library_folder"),
         actors,
         tag_ids,
         [tag_map.get(tag_id, tag_id) for tag_id in tag_ids],

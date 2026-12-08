@@ -156,6 +156,16 @@ def sort_content_items(
             reverse=reverse,
         )
 
+    if normalized_sort_type in {"duration", "resolution"}:
+        def media_value(item: Any) -> int:
+            if normalized_sort_type == "duration":
+                return _numeric_key(item, "media_duration")
+            return _numeric_key(item, "media_width") * _numeric_key(item, "media_height")
+
+        return sorted(
+            sorted(safe_items, key=lambda item: (_title_key(item), _id_key(item))), key=media_value, reverse=reverse
+        )
+
     if normalized_sort_type in {"storage_size", "file_size", "size"}:
         return sorted(
             safe_items,

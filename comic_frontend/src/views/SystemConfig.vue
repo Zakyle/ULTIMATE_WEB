@@ -50,6 +50,13 @@
           </div>
           <span class="select-value">{{ pageSizeLabel }} <van-icon name="arrow-down" size="12" /></span>
         </div>
+        <div class="select-row" @click.stop="toggleDropdown('previewCount', $event)">
+          <div class="setting-copy">
+            <span class="select-label">视频预览图数量</span>
+            <span class="setting-description">打开视频详情页时截几张，已经截好的不变</span>
+          </div>
+          <span class="select-value">{{ configStore.videoPreviewCount }} 张 <van-icon name="arrow-down" size="12" /></span>
+        </div>
       </van-cell-group>
     </section>
 
@@ -127,9 +134,16 @@
       </details>
 
       <!-- 电脑端的数据目录、端口统一在「服务设置」里改；手机和浏览器没有那个页面，才在这里改 -->
-      <van-cell-group v-if="desktopReady" inset class="config-group settings-card service-link">
-        <van-cell title="服务设置" label="数据目录、端口、手机 / 局域网访问" is-link to="/service-settings" />
-      </van-cell-group>
+      <router-link v-if="desktopReady" to="/service-settings" class="config-disclosure service-link">
+        <span class="config-disclosure-summary">
+          <span class="disclosure-icon"><van-icon name="cluster-o" size="17" /></span>
+          <span class="disclosure-copy">
+            <strong>服务设置</strong>
+            <small>数据目录、端口、手机 / 局域网访问</small>
+          </span>
+          <van-icon name="arrow" size="16" class="disclosure-chevron" />
+        </span>
+      </router-link>
 
       <details v-else class="config-disclosure">
         <summary class="config-disclosure-summary">
@@ -464,6 +478,7 @@ import PrefList from '@/components/settings/PrefList.vue'
 import { PLAYER_SCHEMA, readPlayerPrefs, resetPlayerPrefs, writePlayerPrefs } from '@/components/video/player/playerPrefs'
 import { READER_SCHEMA, readerPrefs, resetReaderPrefs, setReaderPref } from '@/composables/readerPrefs'
 import { useDevice } from '@/composables/useDevice'
+import { VIDEO_PREVIEW_COUNT_OPTIONS } from '@/utils/constants'
 
 const configStore = useConfigStore()
 const authStore = useAuthStore()
@@ -788,6 +803,7 @@ const pageModeColumns = [
 ]
 
 const pageSizeColumns = pageSizeOptions.map(s => ({ text: `每页 ${s} 条`, value: s }))
+const previewCountColumns = VIDEO_PREVIEW_COUNT_OPTIONS.map(n => ({ text: `${n} 张`, value: n }))
 
 const appThemeColumns = [
   { text: '跟随系统', value: 'system' },
@@ -806,6 +822,7 @@ const dropdownColumnMap = {
   pageTurn: pageTurnColumns,
   pageMode: pageModeColumns,
   pageSize: pageSizeColumns,
+  previewCount: previewCountColumns,
   appTheme: appThemeColumns,
 }
 
@@ -818,6 +835,7 @@ const dropdownValueMap = computed(() => ({
   pageTurn: configStore.pageTurnEffect,
   pageMode: pageModeSelection.value,
   pageSize: pageSizeValue.value,
+  previewCount: configStore.videoPreviewCount,
   appTheme: configStore.appTheme,
 }))
 
@@ -898,6 +916,13 @@ async function onDropdownSelect(value) {
     if (pageSizeValue.value === value) return
     pageSizeValue.value = value
     configStore.setListPageSize(pageSizeValue.value)
+  } else if (name === 'previewCount') {
+    if (configStore.videoPreviewCount === value) return
+    try {
+      await configStore.setVideoPreviewCount(value)
+    } catch (error) {
+      showFailToast(error?.message || '保存失败')
+    }
   } else if (name === 'appTheme') {
     if (configStore.appTheme === value) return
     configStore.setAppTheme(value)
@@ -1279,7 +1304,9 @@ onUnmounted(() => {
 }
 
 .service-link {
-  margin-bottom: 12px;
+  display: block;
+  color: inherit;
+  text-decoration: none;
 }
 
 .settings-card :deep(.van-cell__label) {

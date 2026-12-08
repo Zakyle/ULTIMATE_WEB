@@ -67,6 +67,9 @@ def parse_ffmpeg_info(text: str) -> Dict[str, Any]:
     if container:
         info["container"] = container.group(1).strip()
 
+    rotation = re.search(r"displaymatrix: rotation of (-?[\d.]+)", text)
+    info["rotation"] = int(round(float(rotation.group(1)))) if rotation else 0
+
     lines = text.splitlines()
     for i, line in enumerate(lines):
         stream = _STREAM.match(line)

@@ -126,11 +126,15 @@ test("local video detail supports generating thumbnails and selecting cover from
   await page.goto(`/video/${VIDEO_ID}`);
   await expect(page.locator(".video-title").first()).toContainText(VIDEO_TITLE);
 
-  const generateButton = page.getByRole("button", { name: "获取预览图", exact: true });
+  const generateButton = page.getByRole("button", { name: "更新预览图", exact: true });
+  // 打开详情页时没有预览图会自动截，不弹选封面的窗口
+  await expect.poll(() => routeCalls.generate).toEqual([{ video_id: VIDEO_ID, auto: true }]);
+  await expect(page.locator(".thumbnail-card")).toHaveCount(20);
+  await expect(page.getByText("选择视频封面")).toBeHidden();
   await expect(generateButton).toBeVisible();
   await generateButton.click();
 
-  await expect.poll(() => routeCalls.generate.length).toBe(1);
+  await expect.poll(() => routeCalls.generate.length).toBe(2);
   await expect.poll(() => coverRequests.some((url) => url.includes("cover-v-1"))).toBe(true);
   await expect(page.getByText("选择视频封面")).toBeVisible();
   await expect(page.locator(".thumbnail-picker-card")).toHaveCount(20);

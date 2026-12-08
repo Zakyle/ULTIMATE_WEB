@@ -10,7 +10,7 @@ function normalizePath(value) {
  * 只在引用导入时调用（同步文件夹只支持引用导入）；目录已在同步列表里则不打扰。
  * 返回 true 表示已登记。
  */
-export async function offerWatchFolder({ contentType, path, groupingMode }) {
+export async function offerWatchFolder({ contentType, path, groupingMode, videoKind }) {
   const sourcePath = String(path || '').trim()
   if (!sourcePath) return false
 
@@ -40,6 +40,7 @@ export async function offerWatchFolder({ contentType, path, groupingMode }) {
   try {
     const payload = { contentType, path: sourcePath }
     if (groupingMode) payload.groupingMode = groupingMode
+    if (videoKind) payload.videoKind = videoKind
     const folder = (await localLibraryApi.addWatchFolder(payload))?.data
     // 刚导入过，首次同步基本都会跳过；跑一次只是为了让列表显示「已同步」
     if (folder?.id) void localLibraryApi.syncWatchFolder(folder.id).catch(() => {})
