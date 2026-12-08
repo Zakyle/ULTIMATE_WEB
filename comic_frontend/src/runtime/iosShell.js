@@ -1,5 +1,6 @@
 // 运行在 iOS App（ios_app/，连接电脑的 WKWebView 外壳）里时和外壳通信：
 // 视频交给原生播放器、底部导航换成系统的 Liquid Glass、主题跟随、切换电脑。
+// 切页动画和手势见 iosPages.js、iosFeel.js。
 // 其他环境里 isIosApp 为 false，所有函数都是空操作。
 
 const handler = typeof window !== 'undefined' ? window.webkit?.messageHandlers?.ultimate || null : null
@@ -19,6 +20,12 @@ export function iosPost(type, data = {}) {
   handler?.postMessage(JSON.parse(JSON.stringify({ ...data, type })))
 }
 
+/** 发消息并等 App 处理完。 */
+export async function iosCall(type, data = {}) {
+  const target = typeof window !== 'undefined' ? window.webkit?.messageHandlers?.ultimateCall : null
+  return target ? target.postMessage({ ...data, type }) : undefined
+}
+
 /** 监听 App 的通知：fn(type, data)，返回取消监听的函数。 */
 export function onIosEvent(fn) {
   listeners.add(fn)
@@ -31,6 +38,11 @@ export function notifyIosTheme(theme, followSystem) {
   // data-theme 切换后等样式生效再取色
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const color = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.slice(0, 3).map(Number)
-    iosPost('theme', { dark: followSystem ? null : theme === 'dark', color: color?.length === 3 ? color : null })
+    const brand = getComputedStyle(document.documentElement).getPropertyValue('--brand-rgb').match(/[\d.]+/g)?.map(Number)
+    iosPost('theme', {
+      dark: followSystem ? null : theme === 'dark',
+      color: color?.length === 3 ? color : null,
+      brand: brand?.length === 3 ? brand : null
+    })
   }))
 }

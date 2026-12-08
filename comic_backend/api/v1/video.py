@@ -1463,7 +1463,7 @@ def get_local_video_storyboard(video_id):
 def get_local_video_media_info(video_id):
     """播放器的「视频信息」：编码 / 分辨率 / 帧率 / 码率 / 音轨，以及内嵌字幕和同目录的外挂字幕。"""
     try:
-        from application.video_media_info_service import video_media_info_service
+        from application.video_media_info_service import is_ass, video_media_info_service
 
         episode_index = request.args.get("episode", default=0, type=int) or 0
         resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
@@ -1474,12 +1474,14 @@ def get_local_video_media_info(video_id):
         base = f"/api/v1/video/local-subtitle/{quote(str(video_id), safe='')}"
         info["external_subtitles"] = [
             {"index": sub["index"], "label": sub["label"], "name": sub["name"], "format": sub["format"],
-             "url": f"{base}/{sub['index']}.vtt{query}"}
+             "url": f"{base}/{sub['index']}.vtt{query}",
+             "ass_url": f"{base}/{sub['index']}.ass{query}" if is_ass(sub["format"]) else ""}
             for sub in video_media_info_service.find_subtitles(resolved)
         ]
         embedded = f"/api/v1/video/local-embedded-subtitle/{quote(str(video_id), safe='')}"
         info["subtitles"] = [
-            {**sub, "url": f"{embedded}/{sub['index']}.vtt{query}" if sub.get("text") else ""}
+            {**sub, "url": f"{embedded}/{sub['index']}.vtt{query}" if sub.get("text") else "",
+             "ass_url": f"{embedded}/{sub['index']}.ass{query}" if is_ass(sub.get("codec")) else ""}
             for sub in info.get("subtitles") or []
         ]
         return success_response(info)
@@ -1532,8 +1534,15 @@ def get_local_video_hls_part(video_id, key, name):
         return make_response("Internal Server Error", 500)
 
 
-@video_bp.route('/local-subtitle/<video_id>/<int:index>.vtt', methods=['GET'])
-def get_local_video_subtitle(video_id, index):
+def _subtitle_response(text, kind, status=200):
+    resp = make_response(text, status)
+    resp.headers["Content-Type"] = "text/vtt; charset=utf-8" if kind == "vtt" else "text/plain; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@video_bp.route('/local-subtitle/<video_id>/<int:index>.<any(vtt, ass):kind>', methods=['GET'])
+def get_local_video_subtitle(video_id, index, kind):
     try:
         from application.video_media_info_service import video_media_info_service
 
@@ -1541,20 +1550,17 @@ def get_local_video_subtitle(video_id, index):
         resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
         if not resolved or not os.path.isfile(resolved):
             return make_response("Not Found", 404)
-        vtt = video_media_info_service.subtitle_vtt(resolved, index)
-        if vtt is None:
+        text = video_media_info_service.subtitle_text(resolved, index, kind)
+        if text is None:
             return make_response("Not Found", 404)
-        resp = make_response(vtt)
-        resp.headers["Content-Type"] = "text/vtt; charset=utf-8"
-        resp.headers["Cache-Control"] = "no-cache"
-        return resp
+        return _subtitle_response(text, kind)
     except Exception as e:
         error_logger.error(f"读取字幕失败: {e}")
         return make_response("Internal Server Error", 500)
 
 
-@video_bp.route('/local-embedded-subtitle/<video_id>/<int:stream_index>.vtt', methods=['GET'])
-def get_local_video_embedded_subtitle(video_id, stream_index):
+@video_bp.route('/local-embedded-subtitle/<video_id>/<int:stream_index>.<any(vtt, ass):kind>', methods=['GET'])
+def get_local_video_embedded_subtitle(video_id, stream_index, kind):
     """视频里的字幕轨。还在提取时返回 202 和已经提取出来的部分，前端稍后再取。"""
     try:
         from application.video_media_info_service import video_media_info_service
@@ -1563,15 +1569,45 @@ def get_local_video_embedded_subtitle(video_id, stream_index):
         resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
         if not resolved or not os.path.isfile(resolved):
             return make_response("Not Found", 404)
-        result = video_media_info_service.embedded_vtt(resolved, stream_index)
+        result = video_media_info_service.embedded_text(resolved, stream_index, kind)
         status = {"ready": 200, "pending": 202, "missing": 404}.get(result["status"], 500)
-        resp = make_response(result["vtt"], status)
-        resp.headers["Content-Type"] = "text/vtt; charset=utf-8"
-        resp.headers["Cache-Control"] = "no-cache"
-        return resp
+        return _subtitle_response(result["text"], kind, status)
     except Exception as e:
         error_logger.error(f"提取内嵌字幕失败: {e}")
         return make_response("Internal Server Error", 500)
+
+
+@video_bp.route('/subtitle-fonts', methods=['POST'])
+def find_subtitle_fonts():
+    """特效字幕要用的字体。names：字幕里写的字体名；video_id：本地视频，可以用它内嵌的字体。"""
+    try:
+        from application.video_font_service import video_font_service
+
+        data = request.get_json(silent=True) or {}
+        names = [str(name) for name in data.get("names") or [] if str(name).strip()][:200]
+        resolved = ""
+        if data.get("video_id"):
+            resolved = video_service.resolve_local_video_file_path(str(data["video_id"]), episode_index=int(data.get("episode") or 0)) or ""
+        result = video_font_service.find(names, resolved if os.path.isfile(resolved) else "", bool(data.get("bold")))
+        for font in result["fonts"]:
+            font["url"] = f"/api/v1/video/subtitle-font/{font['id']}"
+        return success_response(result)
+    except Exception as e:
+        error_logger.error(f"查找字幕字体失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/subtitle-font/<font_id>', methods=['GET'])
+def get_subtitle_font(font_id):
+    from application.video_font_service import video_font_service
+
+    path = video_font_service.path(font_id)
+    if not path:
+        return make_response("Not Found", 404)
+    resp = send_file(path, mimetype="font/ttf", conditional=True)
+    # 地址里带了文件大小和修改时间，内容不会变
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
 
 
 @video_bp.route('/local-storyboard/<video_id>/<key>/<int:index>.jpg', methods=['GET'])

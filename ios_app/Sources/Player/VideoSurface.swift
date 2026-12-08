@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import UIKit
 
 enum SmoothMode: String, CaseIterable, Identifiable {
@@ -64,6 +65,8 @@ struct SourceInfo: Equatable {
     /// 视频自带的旋转：顺时针几个 90°
     var turns = 0
     var isHDR = false
+    /// 这台手机放得出画面
+    var decodable = true
 }
 
 /// 播放器画面。没开画质增强时直接用系统图层（最省电，也给画中画用）；
@@ -85,15 +88,17 @@ final class VideoSurface: UIView {
         }
     }
     var source = SourceInfo() { didSet { if source != oldValue { rebuild() } } }
-    var fill = false {
+    var gravity = AVLayerVideoGravity.resizeAspect {
         didSet {
-            playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+            playerLayer.videoGravity = gravity
             needsRedraw = true
         }
     }
     /// 显示给用户看的状态，每秒一次
     var onStatus: ((String) -> Void)?
 
+    private weak var player: AVPlayer?
+    private var pictureView: UIView?
     private var output: AVPlayerItemVideoOutput?
     private var pipeline: FramePipeline?
     private var pipelineKey = ""
@@ -134,15 +139,24 @@ final class VideoSurface: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         metalView.frame = bounds
+        pictureView?.frame = bounds
         let scale = traitCollection.displayScale
         metalView.metalLayer.contentsScale = scale
         metalView.metalLayer.drawableSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         needsRedraw = true
     }
 
-    /// 换了视频时调用，之后再设置 source。
-    func attach(_ player: AVPlayer) {
-        playerLayer.player = player
+    /// 换了视频时调用，之后再设置 source。view：播放内核自带的画面，没有就用系统图层。
+    func attach(_ player: AVPlayer?, view: UIView?) {
+        detach()
+        self.player = player
+        playerLayer.player = view == nil ? player : nil
+        pictureView = view
+        if let view {
+            view.isUserInteractionEnabled = false
+            view.frame = bounds
+            insertSubview(view, belowSubview: metalView)
+        }
         output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -160,7 +174,11 @@ final class VideoSurface: UIView {
     func detach() {
         link?.invalidate()
         link = nil
+        if let output { player?.currentItem?.remove(output) }
+        player = nil
         playerLayer.player = nil
+        pictureView?.removeFromSuperview()
+        pictureView = nil
         output = nil
         pipeline = nil
         pipelineKey = ""
@@ -175,7 +193,7 @@ final class VideoSurface: UIView {
     }
 
     private func rebuild() {
-        guard let output, let item = playerLayer.player?.currentItem else { return }
+        guard let output, let item = player?.currentItem else { return }
         if enhancing {
             if !item.outputs.contains(output) { item.add(output) }
             startLink()
@@ -195,7 +213,7 @@ final class VideoSurface: UIView {
 
     private func wantedFactor() -> Int {
         guard settings.smooth != .off, sourceFps > 1, InterpolationStage.supported else { return 1 }
-        let rate = Double(max(1, playerLayer.player?.rate ?? 1))
+        let rate = Double(max(1, player?.rate ?? 1))
         let top = Double(screen?.maximumFramesPerSecond ?? 60)
         let room = min(settings.smooth.target, top) / (sourceFps * rate)
         var factor = room >= 3.8 ? 4 : room >= 1.8 ? 2 : 1
@@ -254,7 +272,7 @@ final class VideoSurface: UIView {
     // ---------- 每次屏幕刷新
 
     fileprivate func tick(_ link: CADisplayLink) {
-        guard let output, let player = playerLayer.player, window != nil else { return }
+        guard let output, let player, window != nil else { return }
         let now = output.itemTime(forHostTime: link.targetTimestamp).seconds
         guard now.isFinite else { return }
         let playing = player.rate > 0
@@ -276,7 +294,7 @@ final class VideoSurface: UIView {
             let look = settings.hdr.look
             let options = RenderOptions(hdrPeak: settings.hdr == .off ? 1 : min(look.peak, max(1.2, headroom)),
                                         hdrSaturation: look.saturation, upscale: settings.upscale,
-                                        fill: fill, rotationTurns: source.turns)
+                                        gravity: gravity, rotationTurns: source.turns)
             if renderer.draw(frame.buffer, to: metalView.metalLayer, options: options,
                              frameRate: sourceFps * Double(pipeline?.factor ?? 1)) {
                 lastDrawn = frame.time
@@ -334,7 +352,7 @@ final class VideoSurface: UIView {
     private func insert(_ frames: [VideoFrame]) {
         guard let output else { return }
         let now = output.itemTime(forHostTime: CACurrentMediaTime()).seconds
-        let playing = (playerLayer.player?.rate ?? 0) > 0
+        let playing = (player?.rate ?? 0) > 0
         for frame in frames where frame.time > lastDrawn {
             // 来晚了：画面整体往后挪一点点（最多 80 毫秒，听不出来）
             if playing, frame.time < now - delay - 0.005 { delay = min(0.08, delay + 0.004) }
@@ -345,13 +363,37 @@ final class VideoSurface: UIView {
         if queue.count > 24 { queue.removeFirst(queue.count - 24) }
     }
 
+    /// 当前这一帧，截图用
+    func capture() async -> UIImage? {
+        var buffer = link != nil ? queue.first?.buffer : nil
+        if buffer == nil, let player, let item = player.currentItem {
+            let grabber = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            item.add(grabber)
+            defer { item.remove(grabber) }
+            // 暂停时不会自己出新画面，原地跳一下
+            if player.rate == 0 { await player.seek(to: item.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero) }
+            for _ in 0..<20 {
+                buffer = grabber.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil)
+                if buffer != nil { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        guard let buffer else { return nil }
+        let orientation: [CGImagePropertyOrientation] = [.up, .right, .down, .left]
+        let image = CIImage(cvPixelBuffer: buffer).oriented(orientation[source.turns % 4])
+        guard let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     private func report(_ time: Double) {
         guard time - statusAt >= 1 else { return }
         let fps = Int((Double(drawnCount) / max(1, time - statusAt)).rounded())
         statusAt = time
         drawnCount = 0
         updatePipeline()
-        guard (playerLayer.player?.rate ?? 0) > 0 else { return }
+        guard (player?.rate ?? 0) > 0 else { return }
         var parts: [String] = []
         if settings.smooth != .off {
             parts.append((pipeline?.factor ?? 1) > 1 ? "插帧 \(Int(sourceFps.rounded())) → \(fps)" : "\(fps) 帧")

@@ -66,8 +66,8 @@ def test_find_subtitles_matches_video_stem(tmp_path):
     subs = VideoMediaInfoService.find_subtitles(str(video))
     assert [s["name"] for s in subs] == ["ABC-123.ass", "ABC-123.chs.srt"]
     assert subs[1]["label"] == "简体中文"
-    assert VideoMediaInfoService().subtitle_vtt(str(video), 1).startswith("WEBVTT")
-    assert VideoMediaInfoService().subtitle_vtt(str(video), 5) is None
+    assert VideoMediaInfoService().subtitle_text(str(video), 1).startswith("WEBVTT")
+    assert VideoMediaInfoService().subtitle_text(str(video), 5) is None
 
 
 def test_find_subtitles_rejects_longer_number_and_reads_subs_folder(tmp_path):
@@ -106,10 +106,32 @@ def test_extract_embedded_subtitles(tmp_path, monkeypatch, codec, suffix):
     service = VideoMediaInfoService()
     for stream, text in zip(service.probe(str(video))["subtitles"], texts):
         for _ in range(100):
-            result = service.embedded_vtt(str(video), stream["index"])
+            result = service.embedded_text(str(video), stream["index"])
             if result["status"] != "pending":
                 break
             time.sleep(0.05)
         assert result["status"] == "ready"
-        assert re.search(r"00:01\.000 --> (00:)?00:02\.000\n" + text, result["vtt"])
-    assert service.embedded_vtt(str(video), 99)["status"] == "missing"
+        assert re.search(r"00:01\.000 --> (00:)?00:02\.000\n" + text, result["text"])
+    assert service.embedded_text(str(video), 99)["status"] == "missing"
+
+
+@pytest.mark.skipif(not resolve_ffmpeg_path(), reason="没有 ffmpeg")
+def test_embedded_ass_keeps_effects(tmp_path, monkeypatch):
+    monkeypatch.setattr(media_info, "VIDEO_CACHE_DIR", str(tmp_path / "cache"))
+    (tmp_path / "s.ass").write_text(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour\nStyle: Default,方正兰亭,60,&H00FFFFFF\n\n[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.50,0:00:02.00,Default,,0,0,0,,{\\pos(10,20)\\k30}特效\n", encoding="utf-8")
+    video = tmp_path / "v.mkv"
+    subprocess.run([resolve_ffmpeg_path(), "-loglevel", "error", "-f", "lavfi", "-i", "color=s=64x64:d=3",
+                    "-i", tmp_path / "s.ass", "-c:s", "copy", video], check=True)
+    service = VideoMediaInfoService()
+    index = service.probe(str(video))["subtitles"][0]["index"]
+    for _ in range(100):
+        result = service.embedded_text(str(video), index, "ass")
+        if result["status"] != "pending":
+            break
+        time.sleep(0.05)
+    assert "{\\pos(10,20)\\k30}特效" in result["text"] and "方正兰亭" in result["text"] and "PlayResY: 1080" in result["text"]
+    assert service.subtitle_text(str(video), 0, "ass") is None

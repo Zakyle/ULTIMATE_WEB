@@ -1559,6 +1559,52 @@ html.ulw-app img {
   -webkit-touch-callout: none;
 }
 
+/* iOS App：切页由 App 来动，网页里的切页、入场动画关掉，免得返回时画面跳一下 */
+html.ulw-app .main-content .page-enter-active,
+html.ulw-app .main-content .page-enter-from {
+  opacity: 1;
+  transition: none;
+}
+
+html.ulw-app .media-card,
+html.ulw-app .remote-result-card {
+  animation: none;
+}
+
+/* 底部弹层用系统弹层的速度曲线，按下去有缩放 */
+html.ulw-app {
+  --van-popup-transition: transform 460ms cubic-bezier(0.32, 0.72, 0, 1);
+  --van-popup-round-radius: 34px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.ulw-app .media-card,
+html.ulw-app .van-button,
+html.ulw-app .van-cell--clickable,
+html.ulw-app .module-card,
+html.ulw-app .subscription-card,
+html.ulw-app .episode-card {
+  transition: transform 420ms cubic-bezier(0.2, 1.4, 0.4, 1), opacity 200ms ease, background-color 200ms ease;
+}
+
+html.ulw-app .media-card:active,
+html.ulw-app .module-card:active,
+html.ulw-app .subscription-card:active,
+html.ulw-app .episode-card:active {
+  transform: scale(0.96);
+  transition-duration: 140ms;
+}
+
+html.ulw-app .van-button:not(.van-button--disabled):active {
+  transform: scale(0.94);
+  transition-duration: 120ms;
+}
+
+html.ulw-app .van-cell--clickable:active {
+  background: var(--surface-hover);
+  transition-duration: 0ms;
+}
+
 /* 安卓版外壳已经按系统栏留出了边距，网页里不用再给状态栏预留 */
 html.ulw-android .main-layout {
   --mobile-safe-top: 0px !important;

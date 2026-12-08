@@ -1,5 +1,6 @@
 import { setupOverlayBack } from '@/runtime/overlayBack'
 import { trackPageHistory } from '@/runtime/pageHistory'
+import { setupIosPages } from '@/runtime/iosPages'
 import { createRouter, createWebHistory } from 'vue-router'
 import { showFailToast } from 'vant'
 import { setDocumentTitle } from '@/runtime/browser'
@@ -350,6 +351,8 @@ router.beforeResolve((to, from) => {
   const key = keptScrollKey(from)
   if (key && to.path !== from.path) keptScroll.set(key, window.scrollY || 0)
 })
+
+setupIosPages(router)
 
 // 标题在导航真正完成后再更新，避免导航失败时标题与页面不一致
 router.afterEach((to, from, failure) => {

@@ -1,3 +1,5 @@
+import { isIosApp } from '@/runtime/iosShell'
+
 // 播放器偏好的设置页入口：和播放器写同一份 localStorage，改完发事件让已打开的播放器重新读取
 export const PLAYER_PREF_KEY = 'ultimate.player.prefs'
 export const PLAYER_PREFS_EVENT = 'ulw-player-prefs'
@@ -8,6 +10,7 @@ const opt = (value, label) => ({ value, label })
 export const SUBTITLE_DEFAULTS = Object.freeze({
   subAuto: true,
   subLang: 'zh',
+  subEffects: true,
   subScale: 100,
   subPos: 7,
   subColor: '#ffffff',
@@ -18,6 +21,8 @@ export const SUBTITLE_DEFAULTS = Object.freeze({
 })
 
 export const SUBTITLE_ITEMS = [
+  // 网页播放器还画不了特效，只有 iOS App 能
+  ...(isIosApp ? [{ key: 'subEffects', label: '显示特效', desc: 'ASS 字幕按原来的字体、位置和动画显示；关掉就用下面的样式', type: 'switch' }] : []),
   { key: 'subScale', label: '字号', type: 'range', min: 50, max: 220, step: 5, unit: '%' },
   { key: 'subPos', label: '离底部距离', type: 'range', min: 0, max: 85, step: 1, unit: '%' },
   {

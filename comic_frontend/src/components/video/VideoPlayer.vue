@@ -272,7 +272,7 @@
  * 触屏手势见 player/useTouchGestures.js；在安卓版外壳里亮度 / 音量 / 方向 / 小窗走原生接口。
  */
 import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePrefs } from './player/playerPrefs'
-import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import { desktopReady, openDesktopMiniPlayer, openLocalItem, openNvidiaApp, openWindowsDisplaySettings } from '@/runtime/desktopShell'
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
 import { iosPost, isIosApp, onIosEvent } from '@/runtime/iosShell'
@@ -283,7 +283,7 @@ import { smoothAvailable, smoothUnavailableReason } from './player/smoothVideo'
 import { useVideoCanvas } from './player/videoCanvas'
 import { hdrScreen, rtxGpuName, rtxStatus, srSwitch } from './player/rtxVideo'
 import { useTouchGestures } from './player/useTouchGestures'
-import { activeCues, cueText, parseSubtitles, pickDefaultSubtitle, readSubtitleFile } from './player/subtitles'
+import { activeCues, assFonts, cueText, parseSubtitles, pickDefaultSubtitle, readSubtitleFile } from './player/subtitles'
 
 const props = defineProps({
   /** 断点续播的存储键（区分视频与集数）；为空则不记忆进度 */
@@ -549,6 +549,7 @@ function formatTime(value) {
 }
 
 function flash(text) {
+  if (nativeOn) iosPost('player.flash', { text })
   feedback.value = text
   feedbackKey.value += 1
   clearTimeout(feedbackTimer)
@@ -1675,6 +1676,9 @@ const subLines = ref([])
 let localSubs = []
 let subCues = []
 let subTimer = 0
+// 特效字幕：{ key, text, fonts, defaultFont }；没有特效的字幕是 null
+const subAss = shallowRef(null)
+let subAssKey = 0
 
 function embeddedLabel(sub, number) {
   return [sub.language, sub.title].filter((part, i, all) => part && all.indexOf(part) === i).join(' · ') || `内嵌字幕 ${number}`
@@ -1683,7 +1687,7 @@ function embeddedLabel(sub, number) {
 function rebuildSubSources() {
   const list = []
   for (const sub of mediaInfo.value?.external_subtitles || []) {
-    list.push({ id: `ext:${sub.index}`, kind: 'external', label: sub.label, detail: sub.name, url: sub.url })
+    list.push({ id: `ext:${sub.index}`, kind: 'external', label: sub.label, detail: sub.name, url: sub.url, assUrl: sub.ass_url })
   }
   const embedded = mediaInfo.value?.subtitles || []
   embedded.forEach((sub, i) => {
@@ -1694,6 +1698,7 @@ function rebuildSubSources() {
       detail: sub.url ? `视频内嵌 · ${String(sub.codec || '').toUpperCase()}` : '图片字幕，播放器显示不了，可用外部播放器打开',
       lang: sub.lang,
       url: sub.url,
+      assUrl: sub.ass_url,
       disabled: !sub.url,
       isDefault: Boolean(sub.default),
       forced: Boolean(sub.forced)
@@ -1763,11 +1768,12 @@ async function fetchSubCues(source, token) {
   subLoading.value = source.id
   try {
     for (;;) {
-      const resp = await fetch(source.url, { credentials: 'include' })
+      const resp = await fetch(source.assUrl || source.url, { credentials: 'include' })
       const text = resp.ok ? await resp.text() : ''
       if (token !== subToken) return
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-      subCues = parseSubtitles(text, 'vtt')
+      subCues = parseSubtitles(text, source.assUrl ? 'ass' : 'vtt')
+      if (source.assUrl && subCues.length) loadSubAss(text, token)
       pushNativeSubs()
       updateSubLines()
       // 202：内嵌字幕还在提取，先用已经出来的部分
@@ -1782,12 +1788,44 @@ async function fetchSubCues(source, token) {
     stopSubTimer()
     flash('字幕加载失败')
   } finally {
-    if (token === subToken) subLoading.value = ''
+    if (token === subToken) {
+      subLoading.value = ''
+      pushNativeSubs()
+    }
+  }
+}
+
+let subFontsFor = ''
+let subFonts = null
+
+/** 找齐字体再显示特效；找的时候先显示普通文字。 */
+async function loadSubAss(text, token) {
+  if (!isIosApp) return
+  const wanted = assFonts(text)
+  const local = localStreamInfo(previewSrc.value)
+  const body = JSON.stringify({ ...wanted, video_id: local?.id || '', episode: local?.episode || 0 })
+  try {
+    if (body !== subFontsFor) {
+      const resp = await fetch('/api/v1/video/subtitle-fonts', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body
+      })
+      const data = resp.ok ? (await resp.json())?.data : null
+      if (!data) throw new Error(`HTTP ${resp.status}`)
+      subFonts = data
+      subFontsFor = body
+    }
+    if (token !== subToken) return
+    subAssKey += 1
+    subAss.value = { key: subAssKey, text, fonts: subFonts.fonts.map((f) => absoluteUrl(f.url)), defaultFont: subFonts.default }
+    pushNativeSubs()
+  } catch (err) {
+    console.warn('特效字幕的字体没有取到，按普通字幕显示:', err)
   }
 }
 
 function selectSub(id, { silent = false } = {}) {
   subToken += 1
+  subAss.value = null
   // 先关掉之前打开的内嵌轨
   const tracks = videoRef.value?.textTracks
   if (tracks) Array.from(tracks).forEach((t) => { if (t.mode !== 'disabled') t.mode = 'disabled' })
@@ -1804,7 +1842,10 @@ function selectSub(id, { silent = false } = {}) {
     return
   }
   if (source.url) fetchSubCues(source, subToken)
-  else if (source.kind === 'local') subCues = source.cues
+  else if (source.kind === 'local') {
+    subCues = source.cues
+    if (source.ass) loadSubAss(source.ass, subToken)
+  }
   else if (source.kind === 'track') {
     const track = tracks?.[Number(id.split(':')[1])]
     if (track) track.mode = 'hidden'
@@ -1905,18 +1946,21 @@ function loadSubFile() {
   subFileRef.value?.click()
 }
 
-async function onSubFileChosen(event) {
+function onSubFileChosen(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
-  if (!file) return
+  if (file) addSubFile(file)
+}
+
+async function addSubFile(file) {
   try {
-    const cues = await readSubtitleFile(file)
+    const { cues, ass } = await readSubtitleFile(file)
     if (!cues.length) {
       flash('没有读到字幕内容')
       return
     }
     const id = `local:${Date.now()}`
-    localSubs = [...localSubs, { id, kind: 'local', label: file.name.replace(/\.[^.]+$/, ''), detail: `本地文件 · ${cues.length} 条`, cues }]
+    localSubs = [...localSubs, { id, kind: 'local', label: file.name.replace(/\.[^.]+$/, ''), detail: `本地文件 · ${cues.length} 条`, cues, ass }]
     rebuildSubSources()
     selectSub(id)
   } catch (_) {
@@ -2016,8 +2060,11 @@ function handleFinished() {
   const el = videoRef.value
   if (sleepMode.value === 'episode') {
     el?.pause()
-    if (nativeOn) iosPost('player.pause')
     sleepMode.value = 'off'
+    if (nativeOn) {
+      iosPost('player.pause')
+      iosPost('player.update', { sleep: 'off' })
+    }
     flash('定时关闭：已暂停')
     return
   }
@@ -2139,6 +2186,7 @@ function onMiniPlayerClosed() {
 
 const nativeFailed = new Set()
 let nativeSubTimer = 0
+let nativeAssKey = 0
 
 function onPlay() {
   if (openNative()) return
@@ -2156,29 +2204,61 @@ function openNative() {
   nativeOn = true
   nativeKey = key
   nativeTime = start
+  nativeAssKey = 0
   finishedHandled = false
   el.pause()
   syncPreviewSource()
   // 系统播放器放不了的格式（mkv / avi 等），App 会改用这个地址：电脑实时换封装
   const local = localStreamInfo(url)
   const fallback = local ? `${local.base}/local-hls/${local.rawId}/index.m3u8${local.query}` : ''
-  iosPost('player.open', { ...nativeInfo(), url, fallback, start, rate: rate.value })
+  iosPost('player.open', { ...nativeInfo(), url, fallback, start, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
   pushNativeSubs()
   return true
 }
 
 function nativeInfo() {
   return {
-    title: props.mediaTitle,
+    title: displayTitle.value,
     artist: props.mediaArtist,
     hasPrev: props.hasPrev,
     hasNext: props.hasNext,
-    episodes: props.episodes.map((ep) => ({ index: ep.index, name: ep.label || ep.name })),
+    episodes: props.episodes.map((ep) => ({ index: ep.index, label: String(ep.label || ep.index), name: ep.name || '' })),
     currentEpisode: props.currentEpisode,
+    qualities: props.qualityOptions.map((option) => ({ value: option.value, name: option.name })),
+    quality: props.currentQuality,
+    playMode: playMode.value,
+    skip: skip.value,
     seekStep: seekStep.value,
     pressRate: pressRate.value,
-    subScale: subPrefs.value.subScale,
-    ...(framesInfo ? { thumbBase: framesInfo.base, thumbQuery: framesInfo.query } : {})
+    aspect: aspect.value,
+    hoverPreview: hoverPreview.value,
+    showInfo: showInfo.value,
+    gestures: gesturesOn.value,
+    subPrefs: subPrefs.value,
+    ...nativeMediaInfo(),
+    // 以前生成过整张预览图的用整张的，没有的一张一张取
+    ...(storyboard.value
+      ? { storyboard: storyboard.value }
+      : framesInfo ? { thumbBase: framesInfo.base, thumbQuery: framesInfo.query } : {})
+  }
+}
+
+/** 视频参数：左下角的小字、「视频信息」面板、要不要横屏 */
+function nativeMediaInfo() {
+  const info = mediaInfo.value
+  if (!info) return {}
+  const v = info.video || {}
+  return {
+    container: info.container || '',
+    codec: v.codec || '',
+    width: v.width || 0,
+    height: v.height || 0,
+    fps: v.fps || 0,
+    hdr: Boolean(v.hdr),
+    kbps: v.bitrate || info.bitrate || 0,
+    fileName: info.file_name || '',
+    fileSize: info.size || 0,
+    audio: (info.audio || []).map((a) => [a.title, a.language, a.codec?.toUpperCase(), a.channels].filter(Boolean).join(' · '))
   }
 }
 
@@ -2191,11 +2271,19 @@ function pushNativeSubs() {
   clearTimeout(nativeSubTimer)
   nativeSubTimer = setTimeout(() => {
     if (!nativeOn) return
+    const ass = subPrefs.value.subEffects ? subAss.value : null
+    // 特效字幕可能有好几 MB，只发一次
+    if (ass && ass.key !== nativeAssKey) {
+      nativeAssKey = ass.key
+      iosPost('player.ass', ass)
+    }
     iosPost('player.subtitles', {
-      list: subSources.value.filter((s) => !s.disabled && s.kind !== 'track').map((s) => ({ id: s.id, label: s.label })),
+      list: subSources.value.filter((s) => s.kind !== 'track').map((s) => ({ id: s.id, label: s.label, detail: s.detail || '', disabled: Boolean(s.disabled) })),
       active: activeSub.value,
+      loading: subLoading.value,
       offset: subOffset.value,
-      cues: activeSub.value ? subCues.map((cue) => ({ start: cue.start, end: cue.end, text: cueText(cue) })) : []
+      ass: ass?.key || 0,
+      cues: activeSub.value && !ass ? subCues.map((cue) => ({ start: cue.start, end: cue.end, text: cueText(cue) })) : []
     })
   }, 100)
 }
@@ -2243,6 +2331,12 @@ function onNativeEvent(type, data) {
     case 'player.rate':
       setRate(data.rate)
       break
+    case 'player.set':
+      onNativeSet(data.key, data.value)
+      break
+    case 'player.subfile':
+      addSubFile(new File([Uint8Array.from(atob(data.data), (c) => c.charCodeAt(0))], data.name))
+      break
     case 'player.subtitle':
       selectSub(data.id)
       break
@@ -2264,7 +2358,40 @@ function onNativeEvent(type, data) {
   }
 }
 
-watch(() => [props.mediaTitle, props.hasPrev, props.hasNext, props.currentEpisode, props.episodes], pushNativeInfo)
+/** 在原生播放器的面板里改了设置：那边已经生效，这里记下来。 */
+function onNativeSet(key, value) {
+  switch (key) {
+    case 'skip':
+      setSkip(value)
+      break
+    case 'sleep':
+      sleepMode.value = value
+      break
+    case 'quality':
+      emit('change-quality', value)
+      break
+    case 'subOffset':
+      setSubOffset(value)
+      break
+    case 'subPrefs':
+      subPrefs.value = pickSubtitlePrefs(value)
+      writePrefs()
+      pushNativeSubs()
+      break
+    case 'hoverPreview':
+    case 'showInfo':
+    case 'gestures':
+      if ({ hoverPreview, showInfo, gestures: gesturesOn }[key].value !== value) togglePref(key)
+      break
+    default:
+      setPref(key, value)
+  }
+}
+
+watch(() => [
+  props.mediaTitle, props.hasPrev, props.hasNext, props.currentEpisode, props.episodes,
+  props.qualityOptions, props.currentQuality, mediaInfo.value, storyboard.value
+], pushNativeInfo)
 onDeactivated(closeNative)
 
 // ---------- 媒体事件

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreVideo
 import Metal
 import MetalFX
@@ -7,7 +8,7 @@ struct RenderOptions {
     var hdrPeak: Float = 1      // 1 表示不做 HDR
     var hdrSaturation: Float = 0
     var upscale = false
-    var fill = false
+    var gravity = AVLayerVideoGravity.resizeAspect
     var rotationTurns = 0
 }
 
@@ -138,8 +139,9 @@ final class MetalRenderer {
         // 画面在屏幕上的位置
         let dw = Double(drawable.texture.width), dh = Double(drawable.texture.height)
         let rx = dw / Double(w), ry = dh / Double(h)
-        let ratio = options.fill ? max(rx, ry) : min(rx, ry)
-        let vw = Double(w) * ratio, vh = Double(h) * ratio
+        let ratio = options.gravity == .resizeAspectFill ? max(rx, ry) : min(rx, ry)
+        let stretch = options.gravity == .resize
+        let vw = stretch ? dw : Double(w) * ratio, vh = stretch ? dh : Double(h) * ratio
         let viewport = MTLViewport(originX: (dw - vw) / 2, originY: (dh - vh) / 2, width: vw, height: vh, znear: 0, zfar: 1)
 
         var shown = rgb

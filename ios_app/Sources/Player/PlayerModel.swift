@@ -2,25 +2,9 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 import Observation
+import Photos
 import SwiftUI
 import UIKit
-
-struct Episode: Identifiable, Hashable {
-    let index: Int
-    let name: String
-    var id: Int { index }
-}
-
-struct SubtitleOption: Identifiable, Hashable {
-    let id: String
-    let label: String
-}
-
-struct Cue {
-    let start: Double
-    let end: Double
-    let text: String
-}
 
 /// 原生播放器。视频地址、分集、字幕、续播位置都由网页给，进度和操作再通知回网页（见 comic_frontend/src/runtime/iosShell.js）。
 @MainActor
@@ -32,81 +16,109 @@ final class PlayerModel: NSObject {
     private(set) var buffering = false
     private(set) var duration = 0.0
     private(set) var time = 0.0
+    private(set) var bufferedEnd = 0.0
     private(set) var status = ""
     private(set) var pictureInPicture = false
     private(set) var hasPrev = false
     private(set) var hasNext = false
     private(set) var episodes: [Episode] = []
     private(set) var currentEpisode = 0
+    private(set) var qualities: [Quality] = []
+    private(set) var quality = 0
     private(set) var subtitles: [SubtitleOption] = []
     private(set) var activeSubtitle = ""
-    private(set) var subtitleScale = 1.0
+    private(set) var loadingSubtitle = ""
+    private(set) var subtitleOffset = 0.0
     private(set) var subtitleText = ""
-    private(set) var audioTracks: [AVMediaSelectionOption] = []
-    private(set) var sourceLabel = ""
+    private(set) var audioTracks: [AudioTrack] = []
+    private(set) var activeAudio: Int?
+    private(set) var details = MediaDetails()
     private(set) var rate: Float = 1
     private(set) var seekStep = 10.0
     private(set) var pressRate: Float = 2
+    private(set) var playMode = PlayMode.next
+    private(set) var skip = SkipRange()
+    private(set) var sleep = SleepMode.off
+    private(set) var sleepRemaining = ""
+    private(set) var aspect = Aspect.fit
+    private(set) var rotation = 0
+    private(set) var mirror = false
+    private(set) var hoverPreview = true
+    private(set) var showInfo = true
+    private(set) var gestures = true
+    private(set) var subtitleStyle = SubtitleStyle()
     private(set) var thumbnail: UIImage?
-    var fill = false { didSet { surface.fill = fill } }
+    private(set) var toast: Toast?
+    private(set) var networkSpeed = ""
+    var accent = Color(red: 0.42, green: 0.41, blue: 0.94)
     var enhance = EnhanceSettings.load() {
         didSet {
             enhance.save()
-            surface.settings = enhance
+            stage.surface.settings = enhance
         }
     }
+    /// 控制栏显示着才刷新进度，藏起来时省电
+    var controlsVisible = true { didSet { if controlsVisible { publish() } } }
 
     /// 通知网页
     @ObservationIgnored var notify: ((String, [String: Any]) -> Void)?
+    @ObservationIgnored let stage = VideoStage()
 
-    @ObservationIgnored let player = AVPlayer()
-    @ObservationIgnored let surface = VideoSurface()
+    private enum Attempt { case system, ffmpeg, remote }
+
+    @ObservationIgnored private let system = SystemKernel()
+    @ObservationIgnored private var ffmpeg: FFmpegKernel?
+    @ObservationIgnored private var kernel: (any Kernel)?
+    @ObservationIgnored private var attempt = Attempt.system
+    @ObservationIgnored private var attempts: [Attempt] = []
+    @ObservationIgnored private var request: MediaRequest?
+    @ObservationIgnored private var fallback: URL?
+    @ObservationIgnored private var ready = false
+    @ObservationIgnored private var retriedAt = 0.0
+    @ObservationIgnored private weak var attachedItem: AVPlayerItem?
+    @ObservationIgnored private weak var attachedView: UIView?
+    @ObservationIgnored private var infoTask: Task<Void, Never>?
     @ObservationIgnored private var pip: AVPictureInPictureController?
     @ObservationIgnored private var nowPlaying: MPNowPlayingSession?
-    @ObservationIgnored private var proxy: LocalProxy?
-    @ObservationIgnored private var fallback: URL?
-    @ObservationIgnored private var artist = ""
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var server: Server?
-    @ObservationIgnored private var cookies: [HTTPCookie] = []
-    @ObservationIgnored private var observers: [NSKeyValueObservation] = []
-    @ObservationIgnored private var tokens: [NSObjectProtocol] = []
-    @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var cues: [Cue] = []
-    @ObservationIgnored private var cueOffset = 0.0
-    @ObservationIgnored private var startAt = 0.0
-    @ObservationIgnored private var ready = false
-    @ObservationIgnored private var temporaryRate = false
+    @ObservationIgnored private var nowPlayingInfo: [String: Any] = [:]
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var position = 0.0
+    @ObservationIgnored private var temporaryRate: Float?
     @ObservationIgnored private var lastNotified = 0.0
     @ObservationIgnored private var watched = 0.0
     @ObservationIgnored private var lastTick = 0.0
+    @ObservationIgnored private var lastSecond = 0.0
+    @ObservationIgnored private var meter = NetworkMeter()
     @ObservationIgnored private var seekTarget: Double?
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var oriented = false
+    @ObservationIgnored private var sleepEnds = Date.distantFuture
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var cues: [Cue] = []
     @ObservationIgnored private var thumbBase = ""
     @ObservationIgnored private var thumbQuery = ""
     @ObservationIgnored private var thumbTask: Task<Void, Never>?
+    @ObservationIgnored private var storyboard: Storyboard?
+    @ObservationIgnored private var sheets: [URL: UIImage] = [:]
+
+    private struct AssScript {
+        let key: Int
+        let text: String
+        let defaultFont: String
+        var files: [URL]?
+    }
+    @ObservationIgnored private var assScript: AssScript?
+    @ObservationIgnored private var assWanted = 0
+    @ObservationIgnored private var assShown = 0
 
     override init() {
         super.init()
-        surface.settings = enhance
-        surface.onStatus = { [weak self] in self?.status = $0 }
-        player.allowsExternalPlayback = true
-        observers = [
-            player.observe(\.timeControlStatus) { [weak self] player, _ in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.isPlaying = player.timeControlStatus != .paused
-                    self.buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-                    UIApplication.shared.isIdleTimerDisabled = self.isOpen && self.isPlaying
-                    if self.isOpen { self.notifyTime(force: true) }
-                }
-            }
-        ]
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main
-        ) { [weak self] t in
-            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        stage.surface.settings = enhance
+        stage.surface.onStatus = { [weak self] in self?.status = $0 }
+        stage.onGravity = { [weak self] in self?.kernel?.setGravity($0) }
+        stage.ass.clock = { [weak self] in
+            guard let self, let kernel = self.kernel else { return 0 }
+            return (self.seeking || self.seekTarget != nil ? self.position : kernel.time) - self.subtitleOffset
         }
     }
 
@@ -114,174 +126,222 @@ final class PlayerModel: NSObject {
 
     func open(_ data: [String: Any], cookies: [HTTPCookie], server: Server) {
         guard let url = URL(string: data["url"] as? String ?? "") else { return }
-        self.cookies = cookies
-        self.server = server
-        startAt = data["start"] as? Double ?? 0
+        let start = data["start"] as? Double ?? 0
+        request = MediaRequest(url: url, start: start, cookies: cookies, server: server)
         fallback = (data["fallback"] as? String).flatMap { URL(string: $0) }
-        artist = data["artist"] as? String ?? ""
-        ready = false
         oriented = isOpen
-        time = startAt
+        position = start
+        time = start
         duration = 0
+        bufferedEnd = 0
         status = ""
-        sourceLabel = ""
+        details = MediaDetails()
         cues = []
         subtitleText = ""
-        thumbBase = ""
         subtitles = []
         activeSubtitle = ""
+        loadingSubtitle = ""
+        assScript = nil
+        assWanted = 0
+        updateAss()
+        thumbBase = ""
+        storyboard = nil
+        sheets = [:]
+        thumbnail = nil
         audioTracks = []
+        activeAudio = nil
+        rotation = 0
+        mirror = false
+        stage.rotation = 0
+        stage.mirror = false
+        stage.videoSize = .zero
         update(data)
 
-        load(url)
+        nowPlayingInfo = [MPMediaItemPropertyTitle: title]
+        if let artist = data["artist"] as? String, !artist.isEmpty { nowPlayingInfo[MPMediaItemPropertyArtist] = artist }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        setupSystemControls()
         isOpen = true
+        if details.width > 0 { orient(details.width, details.height) }
+        startTimer()
+        // 系统播放器认得的封装先用系统的，最省电；不认得的（mkv / avi 等）用 FFmpeg；都不行再让电脑换封装
+        let file = episodes.first { $0.index == currentEpisode }?.name ?? ""
+        attempts = Self.foreign.contains(file.split(separator: ".").last?.lowercased() ?? "") ? [.ffmpeg, .remote] : [.system, .ffmpeg, .remote]
+        startNext(at: start)
+        loadArtwork(data["artwork"] as? String ?? "")
     }
 
-    private func load(_ url: URL) {
-        guard let server else { return }
-        ready = false
-        buffering = true
-        player.pause()
-        seeking = false
-        seekTarget = nil
-        loadTask?.cancel()
-        loadTask = Task { @MainActor [weak self, cookies = self.cookies] in
-            var target = url
-            var proxy: LocalProxy?
-            // 自签名证书系统播放器不认：经本机转发
-            if url.scheme == "https", server.pin != nil, url.origin == server.origin {
-                let headers = HTTPCookie.requestHeaderFields(with: cookies.filter { $0.matches(url) })
-                proxy = LocalProxy(server: server, headers: headers)
-                if let proxy, let port = await proxy.start(), let local = proxy.url(for: url, port: port) { target = local }
-            }
-            guard let self, !Task.isCancelled, self.isOpen else { return }
-            self.proxy = proxy
-            let asset = AVURLAsset(url: target, options: [AVURLAssetHTTPCookiesKey: cookies])
-            let item = AVPlayerItem(asset: asset)
-            item.audioTimePitchAlgorithm = .timeDomain
-            self.watch(item)
-            var metadata: [String: Any] = [MPMediaItemPropertyTitle: self.title]
-            if !self.artist.isEmpty { metadata[MPMediaItemPropertyArtist] = self.artist }
-            item.nowPlayingInfo = metadata
-            self.player.replaceCurrentItem(with: item)
-            self.surface.attach(self.player)
-            self.loadInfo(asset, item)
-            self.play()
-        }
-    }
+    /// 系统播放器不认得的封装
+    private static let foreign: Set<String> = [
+        "mkv", "webm", "avi", "wmv", "asf", "flv", "rm", "rmvb", "mpg", "mpeg", "vob", "ts", "m2ts", "mts", "ogv", "ogm", "divx"
+    ]
 
-    /// 标题、分集、倍速等，可以只给一部分。
+    /// 标题、分集、设置等，可以只给一部分。
     func update(_ data: [String: Any]) {
         if let v = data["title"] as? String { title = v }
         if let v = data["hasPrev"] as? Bool { hasPrev = v }
         if let v = data["hasNext"] as? Bool { hasNext = v }
         if let v = data["currentEpisode"] as? Int { currentEpisode = v }
+        if let v = data["quality"] as? Int { quality = v }
         if let v = data["rate"] as? Double { rate = Float(v) }
         if let v = data["seekStep"] as? Double { seekStep = v }
         if let v = data["pressRate"] as? Double { pressRate = Float(v) }
-        if let v = data["subScale"] as? Double { subtitleScale = v / 100 }
+        if let v = (data["playMode"] as? String).flatMap(PlayMode.init(rawValue:)) { playMode = v }
+        if let v = data["skip"] as? [String: Any] { skip = SkipRange(v) }
+        if let v = (data["aspect"] as? String).flatMap(Aspect.init(rawValue:)) {
+            aspect = v
+            stage.aspect = v
+        }
+        if let v = data["hoverPreview"] as? Bool { hoverPreview = v }
+        if let v = data["showInfo"] as? Bool { showInfo = v }
+        if let v = data["gestures"] as? Bool { gestures = v }
+        if let v = data["subPrefs"] as? [String: Any] { subtitleStyle = SubtitleStyle(v) }
+        if data["sleep"] as? String == "off" { sleep = .off }
         if let v = data["thumbBase"] as? String { thumbBase = v }
         if let v = data["thumbQuery"] as? String { thumbQuery = v }
+        if let v = Storyboard(data["storyboard"] as? [String: Any]) { storyboard = v }
+        if let list = data["qualities"] as? [[String: Any]] {
+            qualities = list.enumerated().map { Quality(value: $1["value"] as? Int ?? $0, name: $1["name"] as? String ?? "画质 \($0 + 1)") }
+        }
         if let list = data["episodes"] as? [[String: Any]] {
             episodes = list.compactMap {
                 guard let index = $0["index"] as? Int else { return nil }
-                return Episode(index: index, name: $0["name"] as? String ?? "第 \(index) 集")
+                return Episode(index: index, label: $0["label"] as? String ?? "\(index)", name: $0["name"] as? String ?? "")
             }
         }
+        details.merge(data)
     }
 
     func setSubtitles(_ data: [String: Any]) {
         subtitles = (data["list"] as? [[String: Any]] ?? []).compactMap {
             guard let id = $0["id"] as? String else { return nil }
-            return SubtitleOption(id: id, label: $0["label"] as? String ?? id)
+            return SubtitleOption(id: id, label: $0["label"] as? String ?? id, detail: $0["detail"] as? String ?? "",
+                                  disabled: $0["disabled"] as? Bool ?? false)
         }
         activeSubtitle = data["active"] as? String ?? ""
-        cueOffset = data["offset"] as? Double ?? 0
+        loadingSubtitle = data["loading"] as? String ?? ""
+        subtitleOffset = data["offset"] as? Double ?? 0
         cues = (data["cues"] as? [[String: Any]] ?? []).compactMap {
             guard let start = $0["start"] as? Double, let end = $0["end"] as? Double, let text = $0["text"] as? String
             else { return nil }
             return Cue(start: start, end: end, text: text)
         }
+        assWanted = data["ass"] as? Int ?? 0
+        updateAss()
         updateSubtitle()
+    }
+
+    /// 特效字幕：字体下齐了再显示。下过的字体存在手机上，下次直接用。
+    func setAss(_ data: [String: Any]) {
+        guard let key = data["key"] as? Int, let text = data["text"] as? String, let request else { return }
+        assScript = AssScript(key: key, text: text, defaultFont: data["defaultFont"] as? String ?? "", files: nil)
+        let urls = (data["fonts"] as? [String] ?? []).compactMap { URL(string: $0) }
+        Task { @MainActor [weak self] in
+            var files: [URL] = []
+            for url in urls {
+                if let file = await Self.font(url, request) { files.append(file) }
+            }
+            guard let self, self.assScript?.key == key else { return }
+            self.assScript?.files = files
+            self.updateAss()
+        }
+    }
+
+    private static func font(_ url: URL, _ request: MediaRequest) async -> URL? {
+        let folder = URL.cachesDirectory.appending(path: "fonts")
+        let file = folder.appending(path: url.lastPathComponent)
+        if FileManager.default.fileExists(atPath: file.path()) { return file }
+        guard let data = await fetch(url, request) else { return nil }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do { try data.write(to: file, options: .atomic) } catch { return nil }
+        return file
+    }
+
+    private func updateAss() {
+        if assWanted != 0, let script = assScript, script.key == assWanted, let files = script.files {
+            guard assShown != script.key else { return }
+            assShown = script.key
+            stage.ass.load(script.text, fonts: files, defaultFont: script.defaultFont)
+        } else if assWanted == 0, assShown != 0 {
+            assShown = 0
+            stage.ass.unload()
+        }
     }
 
     func close() {
         guard isOpen else { return }
         notifyTime(force: true)
         isOpen = false
-        loadTask?.cancel()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        surface.detach()
+        timer?.invalidate()
+        timer = nil
+        infoTask?.cancel()
         pip?.stopPictureInPicture()
         pip = nil
+        kernel?.stop()
+        kernel = nil
+        stage.surface.detach()
+        attachedItem = nil
+        attachedView = nil
+        assWanted = 0
+        updateAss()
         nowPlaying = nil
-        proxy = nil
-        fallback = nil
-        tokens.forEach { NotificationCenter.default.removeObserver($0) }
-        tokens = []
-        observers.removeLast(observers.count - 1)
+        sleep = .off
+        sleepRemaining = ""
+        isPlaying = false
+        pictureInPicture = false
         UIApplication.shared.isIdleTimerDisabled = false
         Orientation.unlock()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        notify?("close", ["time": time])
+        notify?("close", ["time": position])
     }
 
-    // ---------- 操作
+    // ---------- 播放
 
-    func play() {
-        player.defaultRate = rate
-        player.play()
-    }
-
-    func pause() { player.pause() }
+    func play() { kernel?.play(rate: rate) }
+    func pause() { kernel?.pause() }
 
     func toggle() {
         if isPlaying {
             pause()
         } else {
-            if duration > 0, time > duration - 0.5 { seek(0) }
+            if duration > 0, position > duration - 0.5 { seek(0) }
             play()
         }
     }
 
     func setRate(_ value: Float) {
         rate = value
-        player.defaultRate = value
-        if isPlaying { player.rate = value }
+        if isPlaying { kernel?.play(rate: value) }
         notify?("rate", ["rate": value])
     }
 
-    func holdRate(_ on: Bool) {
-        guard on != temporaryRate, !on || isPlaying else { return }
-        temporaryRate = on
-        if isPlaying { player.rate = on ? pressRate : rate }
+    /// 长按时的临时倍速，nil 恢复。
+    func holdRate(_ value: Float?) {
+        guard value != temporaryRate else { return }
+        temporaryRate = value
+        if isPlaying { kernel?.play(rate: value ?? rate) }
     }
 
     func seek(_ target: Double) {
         let t = max(0, duration > 0 ? min(target, duration - 0.1) : target)
+        position = t
         time = t
         seekTarget = t
         performSeek()
     }
 
-    func skip(_ seconds: Double) { seek(time + seconds) }
+    func jump(_ seconds: Double) { seek(position + seconds) }
 
     /// 连续拖动时，一次跳转完成后再跳到最新位置。
     private func performSeek() {
-        guard !seeking, let t = seekTarget else { return }
+        guard !seeking, let t = seekTarget, let kernel else { return }
         seeking = true
         seekTarget = nil
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.seeking = false
-                self.updateSubtitle()
-                self.performSeek()
-            }
+        kernel.seek(t) { [weak self] in
+            guard let self else { return }
+            self.seeking = false
+            self.updateSubtitle()
+            self.performSeek()
         }
     }
 
@@ -289,162 +349,310 @@ final class PlayerModel: NSObject {
     func previous() { notify?("prev", [:]) }
     func next() { notify?("next", [:]) }
     func selectSubtitle(_ id: String) { notify?("subtitle", ["id": id]) }
+    func selectAudio(_ track: AudioTrack) { kernel?.selectAudio(track.id) }
 
-    func selectAudio(_ option: AVMediaSelectionOption) {
-        guard let item = player.currentItem else { return }
-        Task { @MainActor in
-            if let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) { item.select(option, in: group) }
+    func addSubtitleFile(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), data.count < 32 << 20 else { return flash("字幕文件读取失败") }
+        notify?("subfile", ["name": url.lastPathComponent, "data": data.base64EncodedString()])
+    }
+
+    func flash(_ text: String) {
+        let value = Toast(text: text)
+        toast = value
+        toastTask?.cancel()
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.4))
+            if !Task.isCancelled { self?.toast = nil }
         }
     }
 
     func togglePictureInPicture() {
-        guard let pip else { return }
+        guard let pip else { return flash("这个视频不能小窗播放") }
         pip.isPictureInPictureActive ? pip.stopPictureInPicture() : pip.startPictureInPicture()
     }
 
     func toggleOrientation() {
-        Orientation.lock(surface.bounds.width > surface.bounds.height ? .portrait : .landscape)
+        Orientation.lock(stage.bounds.width > stage.bounds.height ? .portrait : .landscape)
+    }
+
+    func capture() {
+        Task { @MainActor in
+            guard let image = await stage.surface.capture() else { return flash("这个视频截不了图") }
+            guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else {
+                return flash("没有相册权限，请在系统设置里打开")
+            }
+            do {
+                try await Self.save(image)
+                flash("截图已存到相册")
+            } catch {
+                flash("截图保存失败")
+            }
+        }
+    }
+
+    nonisolated private static func save(_ image: UIImage) async throws {
+        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAsset(from: image) }
+    }
+
+    // ---------- 设置：改完通知网页记下来
+
+    private func store(_ key: String, _ value: Any) { notify?("set", ["key": key, "value": value]) }
+
+    func setAspect(_ value: Aspect) {
+        aspect = value
+        stage.aspect = value
+        store("aspect", value.rawValue)
+        flash("画面比例：\(value.label)")
+    }
+
+    func cycleAspect() {
+        let all = Aspect.allCases
+        setAspect(all[((all.firstIndex(of: aspect) ?? 0) + 1) % all.count])
+    }
+
+    func rotatePicture(_ degrees: Int) {
+        rotation = (rotation + degrees + 360) % 360
+        stage.rotation = rotation
+    }
+
+    func toggleMirror() {
+        mirror.toggle()
+        stage.mirror = mirror
+    }
+
+    func resetPicture() {
+        rotation = 0
+        mirror = false
+        stage.rotation = 0
+        stage.mirror = false
+    }
+
+    func setPlayMode(_ value: PlayMode) {
+        playMode = value
+        store("playMode", value.rawValue)
+    }
+
+    func setQuality(_ value: Quality) {
+        quality = value.value
+        store("quality", value.value)
+    }
+
+    func setSkip(_ change: (inout SkipRange) -> Void) {
+        change(&skip)
+        skip.intro = max(0, skip.intro.rounded())
+        skip.outro = max(0, skip.outro.rounded())
+        store("skip", skip.data)
+    }
+
+    func setSleep(_ value: SleepMode) {
+        sleep = value
+        sleepRemaining = ""
+        if case let .minutes(minutes) = value { sleepEnds = .now + Double(minutes) * 60 }
+        // 到点由 App 自己暂停，只有「播完这集」要网页配合
+        store("sleep", value == .episode ? "episode" : "off")
+        switch value {
+        case .off: flash("定时关闭：关")
+        case .episode: flash("播完这集后暂停")
+        case let .minutes(minutes): flash("\(minutes) 分钟后暂停")
+        }
+    }
+
+    func setSubtitleOffset(_ value: Double) {
+        subtitleOffset = (value * 10).rounded() / 10
+        store("subOffset", subtitleOffset)
+        updateSubtitle()
+    }
+
+    func setSubtitleStyle(_ change: (inout SubtitleStyle) -> Void) {
+        change(&subtitleStyle)
+        store("subPrefs", subtitleStyle.data)
+    }
+
+    func setSeekStep(_ value: Double) {
+        seekStep = value
+        store("seekStep", value)
+    }
+
+    func setPressRate(_ value: Float) {
+        pressRate = value
+        store("pressRate", value)
+    }
+
+    func setHoverPreview(_ value: Bool) {
+        hoverPreview = value
+        store("hoverPreview", value)
+    }
+
+    func setShowInfo(_ value: Bool) {
+        showInfo = value
+        store("showInfo", value)
+    }
+
+    func setGestures(_ value: Bool) {
+        gestures = value
+        store("gestures", value)
+    }
+
+    // ---------- 显示用
+
+    var kernelName: String { kernel?.name ?? "" }
+
+    var chips: [String] {
+        guard showInfo else { return [] }
+        var list: [String] = []
+        if !details.codec.isEmpty { list.append(details.codec.uppercased().replacingOccurrences(of: "HEVC", with: "H265")) }
+        list.append(resolutionLabel(details.width, details.height))
+        if details.fps > 0 { list.append("\(Int(details.fps.rounded()))FPS") }
+        if details.hdr { list.append("HDR") }
+        if details.kbps > 0 { list.append("\(details.kbps)kbps") }
+        return list.filter { !$0.isEmpty }
+    }
+
+    /// 片头片尾在进度条上的位置，0–1
+    var skipMarks: [Double] {
+        guard skip.enabled, duration > 0 else { return [] }
+        return [skip.intro / duration, skip.outro > 0 ? 1 - skip.outro / duration : 0].filter { $0 > 0 && $0 < 1 }
     }
 
     /// 拖动进度条时的预览图，由电脑截好。
     func loadThumbnail(at t: Double?) {
-        guard let t, !thumbBase.isEmpty else {
-            thumbTask?.cancel()
+        thumbTask?.cancel()
+        guard let t, hoverPreview, let request else {
             thumbnail = nil
             return
         }
-        thumbTask?.cancel()
+        if let board = storyboard {
+            let index = min(board.count - 1, Int(max(0, t) / board.interval))
+            let perSheet = board.columns * board.rows
+            let sheet = board.urls[min(board.urls.count - 1, index / perSheet)]
+            thumbTask = Task { @MainActor [weak self] in
+                guard let image = await self?.sheetImage(sheet, request), !Task.isCancelled, let cg = image.cgImage else { return }
+                let cell = index % perSheet
+                let width = cg.width / board.columns, height = cg.height / board.rows
+                let rect = CGRect(x: cell % board.columns * width, y: cell / board.columns * height, width: width, height: height)
+                if let part = cg.cropping(to: rect) { self?.thumbnail = UIImage(cgImage: part) }
+            }
+            return
+        }
+        guard !thumbBase.isEmpty else { return }
         let step = max(1, duration / 300)
         let ms = Int((t / step).rounded() * step * 1000)
-        guard let url = URL(string: "\(thumbBase)/\(ms).jpg?exact=0\(thumbQuery)"), let server else { return }
-        var request = URLRequest(url: url)
-        HTTPCookie.requestHeaderFields(with: cookies.filter { $0.matches(url) }).forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        guard let url = URL(string: "\(thumbBase)/\(ms).jpg?exact=0\(thumbQuery)") else { return }
         thumbTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(80))
-            guard !Task.isCancelled,
-                  let (data, _) = try? await Net.session(pin: server.pin).data(for: request),
-                  !Task.isCancelled, let image = UIImage(data: data)
-            else { return }
+            guard !Task.isCancelled, let data = await Self.fetch(url, request),
+                  !Task.isCancelled, let image = UIImage(data: data) else { return }
             self?.thumbnail = image
         }
     }
 
+    private func sheetImage(_ url: URL, _ request: MediaRequest) async -> UIImage? {
+        if let image = sheets[url] { return image }
+        guard let data = await Self.fetch(url, request), let image = UIImage(data: data) else { return nil }
+        sheets[url] = image
+        return image
+    }
+
+    private static func fetch(_ url: URL, _ request: MediaRequest) async -> Data? {
+        var get = URLRequest(url: url)
+        HTTPCookie.requestHeaderFields(with: request.cookies.filter { $0.matches(url) })
+            .forEach { get.setValue($1, forHTTPHeaderField: $0) }
+        guard let (data, response) = try? await Net.session(pin: request.server.pin).data(for: get),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
     // ---------- 内部
 
-    private func watch(_ item: AVPlayerItem) {
-        tokens.forEach { NotificationCenter.default.removeObserver($0) }
-        observers.removeLast(observers.count - 1)
-        observers.append(item.observe(\.status) { [weak self, weak item] _, _ in
-            DispatchQueue.main.async {
-                guard let self, let item, item === self.player.currentItem else { return }
-                if item.status == .readyToPlay { self.becameReady(item) }
-                if item.status == .failed { self.fail(item.error) }
-            }
-        })
-        tokens = [
-            NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.notifyTime(force: true)
-                    self.notify?("ended", [:])
+    private func startNext(at start: Double) {
+        guard isOpen, var next = request else { return }
+        var chosen: (any Kernel)?
+        while chosen == nil {
+            guard !attempts.isEmpty else { return giveUp("放不了这个视频") }
+            attempt = attempts.removeFirst()
+            switch attempt {
+            case .system:
+                chosen = system
+            case .ffmpeg:
+                if ffmpeg == nil { ffmpeg = FFmpegKernel() }
+                chosen = ffmpeg
+            case .remote:
+                if let fallback {
+                    next.url = fallback
+                    chosen = system
                 }
-            },
-            NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
-            ) { [weak self] note in
-                let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-                MainActor.assumeIsolated { self?.fail(error) }
             }
-        ]
+        }
+        guard let picked = chosen else { return }
+        // 小窗播放时换集，同一个播放器不能停，一停小窗就关了
+        if let kernel, kernel !== picked { kernel.stop() }
+        kernel = picked
+        picked.delegate = self
+        ready = false
+        buffering = true
+        seeking = false
+        seekTarget = nil
+        next.start = start
+        next.nowPlaying = nowPlayingInfo
+        if picked === system { setupRemote() } else { nowPlaying = nil }
+        picked.load(next)
+        picked.play(rate: rate)
     }
 
-    private func becameReady(_ item: AVPlayerItem) {
-        guard !ready else { return }
-        ready = true
-        let total = item.duration.seconds
-        duration = total.isFinite ? total : 0
-        if startAt > 1, duration == 0 || startAt < duration - 5 { seek(startAt) }
-        notifyTime(force: true)
-    }
-
-    private func fail(_ error: Error?) {
-        guard isOpen else { return }
-        // 系统播放器不认的格式（mkv / avi 等）：让电脑实时换封装
-        if !ready, let url = fallback {
-            fallback = nil
-            load(url)
-            return
-        }
-        // 片尾缺几帧，当作播完
-        if ready, duration > 0, time > duration - 10 {
-            notify?("ended", [:])
-            return
-        }
-        let message = error?.localizedDescription ?? "未知错误"
+    private func giveUp(_ message: String) {
         notify?("error", ["message": message])
         close()
     }
 
-    private func loadInfo(_ asset: AVURLAsset, _ item: AVPlayerItem) {
-        Task { @MainActor [weak self] in
-            var info = SourceInfo()
-            var size = CGSize.zero
-            var track = try? await asset.loadTracks(withMediaType: .video).first
-            if track == nil {
-                // HLS 没有现成的轨道信息：等画面出来
-                for _ in 0..<100 {
-                    track = item.tracks.compactMap(\.assetTrack).first { $0.mediaType == .video }
-                    if item.presentationSize.width > 0, track != nil { break }
-                    try? await Task.sleep(for: .milliseconds(200))
-                    guard let self, item === self.player.currentItem else { return }
-                }
-            }
-            if let track {
-                let values = try? await track.load(.naturalSize, .nominalFrameRate, .preferredTransform)
-                if let (natural, fps, transform) = values {
-                    size = natural
-                    info.width = Int(natural.width)
-                    info.height = Int(natural.height)
-                    info.fps = Double(fps)
-                    let degrees = (atan2(transform.b, transform.a) * 180 / .pi).rounded()
-                    info.turns = (Int(degrees) + 360) % 360 / 90
-                }
-                let characteristics = (try? await track.load(.mediaCharacteristics)) ?? []
-                info.isHDR = characteristics.contains(.containsHDRVideo)
-            }
-            if size.width < 1 {
-                size = item.presentationSize
-                info.width = Int(size.width)
-                info.height = Int(size.height)
-            }
-            guard let self, item === self.player.currentItem else { return }
-            self.surface.source = info
-            if size.width > 0 {
-                let w = info.turns % 2 == 1 ? size.height : size.width
-                let h = info.turns % 2 == 1 ? size.width : size.height
-                self.sourceLabel = "\(Int(min(w, h)))p" + (info.fps > 1 ? " · \(Int(info.fps.rounded())) 帧" : "") + (info.isHDR ? " · HDR" : "")
-                // 横版视频自动横屏；换集时不再动
-                if !self.oriented, UIDevice.current.userInterfaceIdiom == .phone {
-                    self.oriented = true
-                    if w > h { Orientation.lock(.landscape) }
-                }
-            }
-            if let group = try? await asset.loadMediaSelectionGroup(for: .audible), item === self.player.currentItem {
-                self.audioTracks = group.options
-            }
-        }
-    }
-
-    private func setupSystemControls() {
-        if pip == nil, AVPictureInPictureController.isPictureInPictureSupported() {
-            pip = AVPictureInPictureController(playerLayer: surface.playerLayer)
+    private func attach(_ kernel: any Kernel) {
+        let item = kernel.avPlayer?.currentItem
+        if item != nil || attachedItem != nil, item === attachedItem, kernel.pictureView === attachedView { return }
+        attachedItem = item
+        attachedView = kernel.pictureView
+        stage.surface.attach(kernel.avPlayer, view: kernel.pictureView)
+        kernel.setGravity(stage.surface.gravity)
+        if !pictureInPicture, AVPictureInPictureController.isPictureInPictureSupported() {
+            pip = kernel.makePictureInPicture(stage.surface.playerLayer)
             pip?.canStartPictureInPictureAutomaticallyFromInline = true
             pip?.delegate = self
         }
+        loadInfo()
+    }
+
+    private func loadInfo() {
+        infoTask?.cancel()
+        guard let kernel else { return }
+        infoTask = Task { @MainActor [weak self] in
+            let info = await kernel.sourceInfo()
+            guard let self, !Task.isCancelled, kernel === self.kernel, info.width > 0 else { return }
+            if !info.decodable, !self.attempts.isEmpty { return self.startNext(at: self.position) }
+            self.stage.surface.source = info
+            let w = info.turns % 2 == 1 ? info.height : info.width
+            let h = info.turns % 2 == 1 ? info.width : info.height
+            self.stage.videoSize = CGSize(width: w, height: h)
+            if self.details.width == 0 {
+                self.details.width = w
+                self.details.height = h
+                self.details.fps = info.fps
+                self.details.hdr = info.isHDR
+            }
+            self.orient(w, h)
+            if kernel.avPlayer == nil, self.enhance.active { self.status = "这个格式用不了画质增强" }
+        }
+    }
+
+    /// 横版视频自动横屏；换集时不再动
+    private func orient(_ w: Int, _ h: Int) {
+        guard !oriented, UIDevice.current.userInterfaceIdiom == .phone else { return }
+        oriented = true
+        if w > h { Orientation.lock(.landscape) }
+    }
+
+    private func setupRemote() {
         guard nowPlaying == nil else { return }
-        let session = MPNowPlayingSession(players: [player])
+        let session = MPNowPlayingSession(players: [system.player])
         session.automaticallyPublishesNowPlayingInfo = true
         let commands = session.remoteCommandCenter
         commands.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
@@ -452,8 +660,8 @@ final class PlayerModel: NSObject {
         commands.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
         commands.skipForwardCommand.preferredIntervals = [NSNumber(value: seekStep)]
         commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: seekStep)]
-        commands.skipForwardCommand.addTarget { [weak self] _ in self?.skip(self?.seekStep ?? 10); return .success }
-        commands.skipBackwardCommand.addTarget { [weak self] _ in self?.skip(-(self?.seekStep ?? 10)); return .success }
+        commands.skipForwardCommand.addTarget { [weak self] _ in self?.jump(self?.seekStep ?? 10); return .success }
+        commands.skipBackwardCommand.addTarget { [weak self] _ in self?.jump(-(self?.seekStep ?? 10)); return .success }
         commands.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             self?.seek(event.positionTime)
@@ -463,27 +671,75 @@ final class PlayerModel: NSObject {
         nowPlaying = session
     }
 
-    private func tick(_ t: Double) {
-        guard isOpen, ready, t.isFinite else { return }
-        if !seeking, seekTarget == nil { time = t }
+    private func loadArtwork(_ address: String) {
+        guard let url = URL(string: address), url.scheme?.hasPrefix("http") == true, let request else { return }
+        Task { @MainActor [weak self] in
+            guard let data = await Self.fetch(url, request), let image = UIImage(data: data),
+                  let self, self.request?.url == request.url else { return }
+            self.nowPlayingInfo[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            self.kernel?.setNowPlaying(self.nowPlayingInfo)
+        }
+    }
+
+    /// 系统会在别的线程来取图
+    nonisolated private static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+    }
+
+    private func startTimer() {
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func tick() {
+        guard isOpen, let kernel else { return }
         let now = CACurrentMediaTime()
-        if player.rate > 0, lastTick > 0, now - lastTick < 2 { watched += now - lastTick }
+        if isPlaying, !buffering, ready, lastTick > 0, now - lastTick < 2 { watched += now - lastTick }
         lastTick = now
-        updateSubtitle()
-        notifyTime(force: false)
+        if ready {
+            let total = kernel.duration
+            if total > 0, abs(total - duration) > 0.05 { duration = total }
+            if !seeking, seekTarget == nil { position = kernel.time }
+            updateSubtitle()
+            notifyTime(force: false)
+            if controlsVisible { publish() }
+        }
+        guard now - lastSecond >= 1 else { return }
+        lastSecond = now
+        if controlsVisible { networkSpeed = meter.sample() }
+        guard case .minutes = sleep else { return }
+        let left = sleepEnds.timeIntervalSinceNow
+        sleepRemaining = clock(left)
+        if left <= 0 {
+            sleep = .off
+            sleepRemaining = ""
+            pause()
+            flash("定时关闭：已暂停")
+        }
+    }
+
+    private func publish() {
+        guard let kernel, ready else { return }
+        if abs(time - position) > 0.04 { time = position }
+        let end = kernel.bufferedEnd
+        if abs(end - bufferedEnd) > 0.5 { bufferedEnd = end }
     }
 
     private func notifyTime(force: Bool) {
         let now = CACurrentMediaTime()
         guard ready, force || now - lastNotified > 1 else { return }
         lastNotified = now
-        notify?("time", ["time": time, "duration": duration, "playing": isPlaying, "watched": watched])
+        notify?("time", ["time": position, "duration": duration, "playing": isPlaying, "watched": watched])
         watched = 0
     }
 
     private func updateSubtitle() {
-        let t = time - cueOffset
-        // ASS 常用几层叠同一句做特效，只留一句
+        let t = position - subtitleOffset
+        // 几层叠同一句做效果的，只留一句
         var lines: [String] = []
         for cue in cues where cue.start <= t && t < cue.end && !lines.contains(cue.text) { lines.append(cue.text) }
         let text = lines.joined(separator: "\n")
@@ -491,12 +747,65 @@ final class PlayerModel: NSObject {
     }
 }
 
+extension PlayerModel: KernelDelegate {
+    func kernelReady(_ kernel: any Kernel) {
+        guard isOpen, kernel === self.kernel else { return }
+        ready = true
+        if kernel.duration > 0 { duration = kernel.duration }
+        attach(kernel)
+        loadInfo()
+        kernelChanged(kernel)
+        notifyTime(force: true)
+    }
+
+    func kernelChanged(_ kernel: any Kernel) {
+        guard isOpen, kernel === self.kernel else { return }
+        let changed = isPlaying != kernel.isPlaying
+        if changed { isPlaying = kernel.isPlaying }
+        if buffering != kernel.isBuffering { buffering = kernel.isBuffering }
+        if audioTracks != kernel.audioTracks { audioTracks = kernel.audioTracks }
+        if activeAudio != kernel.activeAudio { activeAudio = kernel.activeAudio }
+        UIApplication.shared.isIdleTimerDisabled = isPlaying
+        if changed { notifyTime(force: true) }
+    }
+
+    func kernelPictureChanged(_ kernel: any Kernel) {
+        guard isOpen, kernel === self.kernel else { return }
+        attach(kernel)
+    }
+
+    func kernelEnded(_ kernel: any Kernel) {
+        guard isOpen, kernel === self.kernel else { return }
+        notifyTime(force: true)
+        notify?("ended", [:])
+    }
+
+    func kernelFailed(_ kernel: any Kernel, message: String) {
+        guard isOpen, kernel === self.kernel else { return }
+        if !ready { return attempts.isEmpty ? giveUp(message) : startNext(at: position) }
+        // 片尾缺几帧，当作播完
+        if duration > 0, position > duration - 10 { return kernelEnded(kernel) }
+        // 放到一半断了：从断的地方重来一次
+        let now = CACurrentMediaTime()
+        guard now - retriedAt > 20 else { return giveUp(message) }
+        retriedAt = now
+        attempts.insert(attempt, at: 0)
+        startNext(at: position)
+    }
+}
+
 extension PlayerModel: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         pictureInPicture = true
+        kernel?.pictureInPictureChanged(true)
         Orientation.unlock()
     }
-    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) { pictureInPicture = false }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        pictureInPicture = false
+        kernel?.pictureInPictureChanged(false)
+    }
+
     func pictureInPictureController(
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void

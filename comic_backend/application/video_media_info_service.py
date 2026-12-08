@@ -3,8 +3,8 @@
 - 视频信息：用 ffmpeg -i 读出容器 / 编码 / 分辨率 / 帧率 / 码率和音轨，播放器左下角和「视频信息」面板显示。
   只读文件头，很快；按「路径 + 大小 + 修改时间」缓存。
 - 外挂字幕：和视频同目录、文件名以视频文件名开头的 .srt / .vtt / .ass / .ssa
-  （如 abc.mp4 旁边的 abc.srt、abc.chs.ass），统一转成 WebVTT 给播放器。
-- 内嵌字幕：浏览器读不到视频文件里的字幕轨，用 ffmpeg 提取成 WebVTT，结果存到缓存目录，只提取一次。
+  （如 abc.mp4 旁边的 abc.srt、abc.chs.ass），统一转成 WebVTT 给播放器；ASS 另外提供原文，用来显示特效。
+- 内嵌字幕：浏览器读不到视频文件里的字幕轨，用 ffmpeg 提取，结果存到缓存目录，只提取一次。
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 
@@ -26,7 +27,7 @@ SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa")
 SUBTITLE_DIRS = ("subs", "sub", "subtitles", "subtitle", "字幕")
 # 图片字幕（蓝光 / DVD），没有文字可提取
 IMAGE_SUBTITLE_CODECS = ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub")
-MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
+MAX_SUBTITLE_BYTES = 32 * 1024 * 1024
 EXTRACT_TIMEOUT_SECONDS = 1800
 _CACHE_LIMIT = 128
 
@@ -37,6 +38,8 @@ _RESOLUTION = re.compile(r"\b(\d{2,5})x(\d{2,5})\b")
 _FPS = re.compile(r"([\d.]+)\s*fps")
 _KBPS = re.compile(r"(\d+)\s*kb/s")
 _TITLE = re.compile(r"^\s*title\s*:\s*(.+)$")
+_ATTACHMENT = re.compile(r"^\s*Stream #\d+:(\d+)(?:\[[^\]]*\])?(?:\([\w-]+\))?:\s*Attachment:")
+_FONT_FILE = re.compile(r"^\s*filename\s*:.*(\.(?:ttf|otf|ttc|otc))\s*$", re.IGNORECASE)
 
 LANG_NAMES = {
     "chi": "中文", "zho": "中文", "chs": "简体中文", "cht": "繁体中文", "sc": "简体中文", "tc": "繁体中文",
@@ -56,7 +59,7 @@ def _first_token(text: str) -> str:
 
 def parse_ffmpeg_info(text: str) -> Dict[str, Any]:
     """解析 ffmpeg -i 的输出（stderr）。"""
-    info: Dict[str, Any] = {"duration": 0.0, "bitrate": 0, "container": "", "video": None, "audio": [], "subtitles": []}
+    info: Dict[str, Any] = {"duration": 0.0, "bitrate": 0, "container": "", "video": None, "audio": [], "subtitles": [], "fonts": []}
     match = _DURATION.search(text)
     if match:
         info["duration"] = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3))
@@ -72,6 +75,16 @@ def parse_ffmpeg_info(text: str) -> Dict[str, Any]:
 
     lines = text.splitlines()
     for i, line in enumerate(lines):
+        attachment = _ATTACHMENT.match(line)
+        if attachment:
+            for follow in lines[i + 1:i + 8]:
+                if follow.lstrip().startswith("Stream #"):
+                    break
+                font = _FONT_FILE.match(follow)
+                if font:
+                    info["fonts"].append({"index": int(attachment.group(1)), "ext": font.group(1).lower()})
+                    break
+            continue
         stream = _STREAM.match(line)
         if not stream:
             continue
@@ -137,6 +150,10 @@ class VideoMediaInfoService:
     def _cache_key(path: str) -> str:
         stat = os.stat(path)
         return f"{os.path.normcase(os.path.abspath(path))}|{stat.st_size}|{int(stat.st_mtime)}"
+
+    def cache_id(self, path: str) -> str:
+        """这个视频的缓存目录名。"""
+        return hashlib.sha1(self._cache_key(path).encode("utf-8")).hexdigest()
 
     def probe(self, path: str) -> Dict[str, Any]:
         key = self._cache_key(path)
@@ -206,39 +223,46 @@ class VideoMediaInfoService:
                 found.append({"index": len(found), "name": name, "label": label, "format": ext.lower().lstrip("."), "path": full})
         return found
 
-    def subtitle_vtt(self, video_path: str, index: int) -> Optional[str]:
+    def subtitle_text(self, video_path: str, index: int, kind: str = "vtt") -> Optional[str]:
+        """kind：vtt / ass（只有 ASS 字幕有）。"""
         subs = self.find_subtitles(video_path)
         if index < 0 or index >= len(subs):
             return None
         sub = subs[index]
-        text = read_text(sub["path"])
-        return to_vtt(text, sub["format"])
+        if kind == "ass":
+            return read_text(sub["path"]) if is_ass(sub["format"]) else None
+        return to_vtt(read_text(sub["path"]), sub["format"])
 
     # ---------- 内嵌字幕
 
-    def embedded_vtt(self, video_path: str, stream_index: int) -> Dict[str, Any]:
-        """返回 {status, vtt}。status：ready / pending（vtt 是已经提取出来的部分）/ failed / missing。"""
+    def embedded_text(self, video_path: str, stream_index: int, kind: str = "vtt") -> Dict[str, Any]:
+        """返回 {status, text}。status：ready / pending（text 是已经提取出来的部分）/ failed / missing。"""
         streams = [s for s in self.probe(video_path).get("subtitles") or [] if s.get("text")]
         stream = next((s for s in streams if s["index"] == stream_index), None)
-        if stream is None:
-            return {"status": "missing", "vtt": ""}
-        key = hashlib.sha1(self._cache_key(video_path).encode("utf-8")).hexdigest()
+        if stream is None or (kind == "ass" and not is_ass(stream.get("codec"))):
+            return {"status": "missing", "text": ""}
+
+        def read(path: str) -> str:
+            text = read_text(path)
+            return text if kind == "ass" else to_vtt(text, _extract_format(stream))
+
+        key = self.cache_id(video_path)
         target = self._embedded_path(key, stream)
         if os.path.isfile(target):
-            return {"status": "ready", "vtt": to_vtt(read_text(target), _extract_format(stream))}
+            return {"status": "ready", "text": read(target)}
         with self._lock:
             if key in self._extract_failed:
-                return {"status": "failed", "vtt": ""}
+                return {"status": "failed", "text": ""}
             if key not in self._extracting:
                 self._extracting.add(key)
                 threading.Thread(
                     target=self._extract_embedded, args=(video_path, key, streams), name="video-subtitle", daemon=True,
                 ).start()
         try:
-            partial = to_vtt(read_text(target + ".part"), _extract_format(stream))
+            partial = read(target + ".part")
         except OSError:
             partial = ""
-        return {"status": "pending", "vtt": partial}
+        return {"status": "pending", "text": partial}
 
     @staticmethod
     def _embedded_path(key: str, stream: Dict[str, Any]) -> str:
@@ -268,7 +292,7 @@ class VideoMediaInfoService:
                 error_logger.error(f"提取内嵌字幕失败: {video_path}: {message}")
             else:
                 for target in targets:
-                    os.replace(target + ".part", target)
+                    _replace(target + ".part", target)
                 ok = True
         except Exception as exc:  # noqa: BLE001
             error_logger.error(f"提取内嵌字幕失败: {video_path}: {exc}")
@@ -279,8 +303,24 @@ class VideoMediaInfoService:
                     self._extract_failed.add(key)
 
 
+def _replace(source: str, target: str) -> None:
+    """Windows 上文件正被读取时不能改名，等一下再试。"""
+    for attempt in range(40):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
+
+
+def is_ass(fmt: Optional[str]) -> bool:
+    return fmt in ("ass", "ssa")
+
+
 def _extract_format(stream: Dict[str, Any]) -> str:
-    return "ass" if stream.get("codec") in ("ass", "ssa") else "vtt"
+    return "ass" if is_ass(stream.get("codec")) else "vtt"
 
 
 def read_text(path: str) -> str:
@@ -347,7 +387,7 @@ def to_vtt(text: str, fmt: str) -> str:
     fmt = (fmt or "").lower()
     if fmt == "vtt" or text.lstrip("﻿").startswith("WEBVTT"):
         return text.lstrip("﻿")
-    if fmt in ("ass", "ssa"):
+    if is_ass(fmt):
         return _ass_to_vtt(text)
     return _srt_to_vtt(text)
 

@@ -1,4 +1,4 @@
-// 字幕：统一解析成 [{ start, end, text }]（秒）。支持 WebVTT / SRT / ASS(SSA)。
+// 字幕：统一解析成 [{ start, end, text }]（秒）。支持 WebVTT / SRT / ASS(SSA)，ASS 的特效另见 assFonts。
 // 播放器自己渲染字幕（不用 <track>），这样能调字号、整体延迟，控制栏出现时字幕自动上移。
 
 function parseClock(value) {
@@ -57,6 +57,8 @@ function parseAss(text) {
     }
     parts.push(rest)
     const row = Object.fromEntries(fields.map((f, i) => [f, parts[i] ?? '']))
+    // 矢量绘图，不是文字
+    if (/\{[^}]*\\p[1-9]/.test(row.text)) continue
     const body = String(row.text || '')
       .replace(/\{[^}]*\}/g, '')
       .replace(/\\[Nn]/g, '\n')
@@ -69,17 +71,40 @@ function parseAss(text) {
   return cues
 }
 
+function isAss(text, format) {
+  const fmt = String(format || '').toLowerCase()
+  return fmt === 'ass' || fmt === 'ssa' || /^\[script info\]/im.test(text)
+}
+
 /** format: vtt / srt / ass / ssa，不确定时按内容判断。 */
 export function parseSubtitles(text, format = '') {
   const content = String(text || '').replace(/^﻿/, '')
-  const fmt = String(format || '').toLowerCase()
-  const cues = fmt === 'ass' || fmt === 'ssa' || /^\[script info\]/im.test(content)
-    ? parseAss(content)
-    : parseCueBlocks(content)
+  const cues = isAss(content, format) ? parseAss(content) : parseCueBlocks(content)
   return cues.sort((a, b) => a.start - b.start)
 }
 
-/** 读本地选的字幕文件：先按 UTF-8 解，乱码多（中文字幕常见 GBK）再试 GB18030。 */
+/** 特效字幕里用到的字体：{ names, bold }，bold 表示用到了粗体。 */
+export function assFonts(text) {
+  const names = new Set()
+  let bold = /\\b[1-9]/.test(text)
+  let fields = []
+  let inStyles = false
+  for (const raw of text.split(/\r\n?|\n/)) {
+    const line = raw.trim()
+    if (line.startsWith('[')) inStyles = /^\[v4\+? styles\+?\]/i.test(line)
+    else if (inStyles && /^format:/i.test(line)) fields = line.slice(7).split(',').map((f) => f.trim().toLowerCase())
+    else if (inStyles && /^style:/i.test(line)) {
+      const parts = line.slice(6).split(',').map((v) => v.trim())
+      names.add(parts[fields.indexOf('fontname')])
+      const weight = Number(parts[fields.indexOf('bold')]) || 0
+      if (weight === -1 || weight === 1 || weight > 400) bold = true
+    }
+  }
+  for (const match of text.matchAll(/\\fn([^\\}]+)/g)) names.add(match[1].trim())
+  return { names: [...names].filter(Boolean), bold }
+}
+
+/** 读本地选的字幕文件：{ cues, ass }。先按 UTF-8 解，乱码多（中文字幕常见 GBK）再试 GB18030。 */
 export async function readSubtitleFile(file) {
   const buffer = await file.arrayBuffer()
   let text = new TextDecoder('utf-8').decode(buffer)
@@ -91,7 +116,7 @@ export async function readSubtitleFile(file) {
     }
   }
   const ext = (file.name.split('.').pop() || '').toLowerCase()
-  return parseSubtitles(text, ext)
+  return { cues: parseSubtitles(text, ext), ass: isAss(text, ext) ? text : '' }
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', nbsp: ' ', lrm: '', rlm: '' }

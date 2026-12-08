@@ -33,11 +33,11 @@ struct MainScreen: View {
                 PlayerScreen(model: web.player)
                     .opacity(web.player.pictureInPicture ? 0 : 1)
                     .allowsHitTesting(!web.player.pictureInPicture)
-                    .transition(.opacity)
+                    .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
             }
         }
         .animation(.spring(duration: 0.4), value: web.navVisible)
-        .animation(.easeInOut(duration: 0.25), value: web.player.isOpen)
+        .animation(.smooth(duration: 0.3), value: web.player.isOpen)
         .preferredColorScheme(web.dark.map { $0 ? ColorScheme.dark : ColorScheme.light })
         .onAppear {
             web.onSwitchServer = { store.disconnect() }
@@ -58,7 +58,7 @@ struct MainScreen: View {
     }
 }
 
-// ---------- Liquid Glass 底部导航，内容由网页给
+// ---------- Liquid Glass 底部导航，内容由网页给；按住可以左右滑着选
 
 struct WebTab: Identifiable, Equatable {
     let path: String
@@ -70,23 +70,28 @@ struct WebTab: Identifiable, Equatable {
 private struct GlassTabBar: View {
     let web: WebModel
     @Namespace private var space
+    @State private var held: Int?
+
+    private var selected: String { held.flatMap { web.tabs.indices.contains($0) ? web.tabs[$0].path : nil } ?? web.activeTab }
 
     var body: some View {
         GlassEffectContainer {
             HStack(spacing: 0) {
                 ForEach(web.tabs) { tab in
-                    let on = tab.path == web.activeTab
-                    Button { web.navigate(tab.path) } label: {
+                    let on = tab.path == selected
+                    Button { web.select(tab.path) } label: {
                         VStack(spacing: 3) {
                             Image(systemName: tab.symbol).font(.system(size: 19, weight: .medium)).frame(height: 24)
                             Text(tab.label).font(.system(size: 11, weight: .medium))
                         }
-                        .foregroundStyle(on ? Color.accentColor : Color.primary)
+                        .foregroundStyle(on ? web.player.accent : Color.primary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .background {
                             if on {
-                                Capsule().fill(Color.primary.opacity(0.1)).matchedGeometryEffect(id: "selected", in: space)
+                                Capsule().fill(Color.primary.opacity(0.1))
+                                    .scaleEffect(held == nil ? 1 : 1.08)
+                                    .matchedGeometryEffect(id: "selected", in: space)
                             }
                         }
                         .contentShape(.capsule)
@@ -95,11 +100,31 @@ private struct GlassTabBar: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
+            .overlay {
+                GeometryReader { geo in
+                    Color.clear.contentShape(.rect).gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { held = index($0.location.x, geo.size.width) }
+                            .onEnded { value in
+                                let i = index(value.location.x, geo.size.width)
+                                held = nil
+                                if web.tabs.indices.contains(i) { web.select(web.tabs[i].path) }
+                            }
+                    )
+                }
+            }
             .padding(4)
             .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .tint(Color(red: 0.36, green: 0.34, blue: 0.9))
-        .animation(.spring(duration: 0.35, bounce: 0.25), value: web.activeTab)
+        .animation(.spring(duration: 0.35, bounce: 0.25), value: selected)
+        .animation(.spring(duration: 0.3, bounce: 0.3), value: held == nil)
+        .sensoryFeedback(.selection, trigger: selected)
+    }
+}
+
+extension GlassTabBar {
+    fileprivate func index(_ x: CGFloat, _ width: CGFloat) -> Int {
+        max(0, min(web.tabs.count - 1, Int(x / max(1, width) * CGFloat(web.tabs.count))))
     }
 }
 
@@ -118,6 +143,8 @@ final class WebModel: NSObject {
     private(set) var error = ""
 
     @ObservationIgnored var onSwitchServer: (() -> Void)?
+    @ObservationIgnored private var opening = false
+    @ObservationIgnored private var held: [[String: Any]] = []
     @ObservationIgnored fileprivate var downloads: [ObjectIdentifier: URL] = [:]
     @ObservationIgnored fileprivate var retriedCrash = Date.distantPast
 
@@ -126,18 +153,25 @@ final class WebModel: NSObject {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.add(MessageTarget(self), name: "ultimate")
+        config.userContentController.addScriptMessageHandler(CallTarget(self), contentWorld: .page, name: "ultimateCall")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         view.uiDelegate = self
-        view.allowsBackForwardNavigationGestures = true
+        // 切页动画和侧滑返回自己做，见 PageStage
+        view.allowsBackForwardNavigationGestures = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.scrollView.bounces = false
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
         // 方便在电脑上用 Safari 调试
         view.isInspectable = true
         return view
+    }()
+
+    @ObservationIgnored lazy var stage: PageStage = {
+        let stage = PageStage(web: webView)
+        stage.onBack = { [weak self] in self?.emit("page.back", [:]) }
+        return stage
     }()
 
     init(server: Server) {
@@ -153,7 +187,11 @@ final class WebModel: NSObject {
         webView.load(URLRequest(url: url, timeoutInterval: 15))
     }
 
-    func navigate(_ path: String) {
+    /// 点底部导航；已经在这一页就滚回顶上。
+    func select(_ path: String) {
+        if path == activeTab {
+            webView.scrollView.setContentOffset(.zero, animated: true)
+        }
         emit("navigate", ["path": path])
     }
 
@@ -164,7 +202,10 @@ final class WebModel: NSObject {
     }
 
     fileprivate func receive(_ body: [String: Any]) {
-        switch body["type"] as? String {
+        let type = body["type"] as? String ?? ""
+        // 播放器还在打开，后面的消息等它开好了再处理
+        if opening, type.hasPrefix("player.") { return held.append(body) }
+        switch type {
         case "nav":
             tabs = (body["items"] as? [[String: Any]] ?? []).compactMap {
                 guard let path = $0["path"] as? String, let label = $0["label"] as? String else { return nil }
@@ -176,16 +217,37 @@ final class WebModel: NSObject {
             dark = body["dark"] as? Bool
             if let rgb = body["color"] as? [Double], rgb.count == 3 {
                 background = Color(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255)
+                webView.underPageBackgroundColor = UIColor(background)
             }
+            if let rgb = body["brand"] as? [Double], rgb.count == 3 {
+                player.accent = Color(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255)
+            }
+        case "haptic":
+            if body["style"] as? String == "tap" {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            } else {
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
+        case "page.prepare": stage.prepare(body)
+        case "page.run": stage.run()
+        case "page.cancel": stage.cancel()
+        case "page.swipe": stage.swipeAllowed = body["ok"] as? Bool ?? false
         case "connect":
             onSwitchServer?()
         case "player.open":
+            opening = true
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
                 guard let self else { return }
                 self.player.open(body, cookies: cookies, server: self.server)
+                self.opening = false
+                let waiting = self.held
+                self.held = []
+                waiting.forEach { self.receive($0) }
             }
         case "player.update": player.update(body)
         case "player.subtitles": player.setSubtitles(body)
+        case "player.ass": player.setAss(body)
+        case "player.flash": player.flash(body["text"] as? String ?? "")
         case "player.seek": player.seek(body["time"] as? Double ?? 0)
         case "player.play": player.play()
         case "player.pause": player.pause()
@@ -210,6 +272,19 @@ private final class MessageTarget: NSObject, WKScriptMessageHandler {
         guard let model, message.frameInfo.isMainFrame, message.webView?.url?.origin == model.server.origin,
               let body = message.body as? [String: Any] else { return }
         model.receive(body)
+    }
+}
+
+/// 网页要等这边做完才继续的消息
+private final class CallTarget: NSObject, WKScriptMessageHandlerWithReply {
+    weak var model: WebModel?
+    init(_ model: WebModel) { self.model = model }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        if let model, message.frameInfo.isMainFrame, message.webView?.url?.origin == model.server.origin,
+           let body = message.body as? [String: Any] { model.receive(body) }
+        replyHandler(nil, nil)
     }
 }
 
@@ -262,6 +337,7 @@ extension WebModel: WKNavigationDelegate, WKUIDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         navVisible = false
+        stage.reset()
         guard Date.now.timeIntervalSince(retriedCrash) > 10 else {
             error = "页面意外退出"
             return
@@ -319,6 +395,6 @@ extension WebModel: WKDownloadDelegate {
 
 private struct WebContainer: UIViewRepresentable {
     let web: WebModel
-    func makeUIView(context: Context) -> WKWebView { web.webView }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> PageStage { web.stage }
+    func updateUIView(_ view: PageStage, context: Context) {}
 }

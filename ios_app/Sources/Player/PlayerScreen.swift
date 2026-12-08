@@ -1,542 +1,622 @@
-import AVFoundation
 import AVKit
-import MediaPlayer
 import SwiftUI
 
+/// 播放器界面：布局和文字跟电脑端的播放器（VideoPlayer.vue / PlayerPanel.vue）一致，用系统的 Liquid Glass 画。
 struct PlayerScreen: View {
-    @Bindable var model: PlayerModel
+    let model: PlayerModel
     @State private var controls = true
     @State private var locked = false
     @State private var hud: Hud?
     @State private var scrub: Double?
-    @State private var showEnhance = false
+    @State private var panel: [PanelPage] = []
+    @State private var dragDown: CGFloat = 0
     @State private var hideTask: Task<Void, Never>?
 
+    private var shown: Bool { controls && !locked && panel.isEmpty && dragDown == 0 }
+    private var bottomShown: Bool { shown || scrub != nil }
+
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            SurfaceView(model: model, locked: locked, onTap: toggleControls, hud: $hud, scrub: $scrub).ignoresSafeArea()
-            subtitle
-            if model.buffering { ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false) }
-            if let hud { HudView(hud: hud).allowsHitTesting(false).transition(.opacity) }
-            if controls {
-                if locked {
-                    lockButton.transition(.opacity)
-                } else {
-                    overlay.transition(.opacity)
-                }
-            }
-        }
+        GeometryReader { geo in layers(geo.size) }
         .environment(\.colorScheme, .dark)
-        .statusBarHidden(!controls || locked)
+        .foregroundStyle(.white)
+        .tint(model.accent)
+        .statusBarHidden(!shown)
         .persistentSystemOverlays(.hidden)
-        .animation(.easeInOut(duration: 0.2), value: controls)
-        .animation(.easeInOut(duration: 0.15), value: hud)
+        .animation(.smooth(duration: 0.28), value: shown)
+        .animation(.smooth(duration: 0.22), value: bottomShown)
+        .animation(.snappy(duration: 0.22), value: hud?.kind)
+        .animation(.snappy(duration: 0.25), value: model.toast)
+        .animation(.smooth(duration: 0.2), value: locked)
+        .animation(.spring(duration: 0.42, bounce: 0.12), value: panel)
+        .sensoryFeedback(.impact(weight: .light), trigger: locked)
+        .sensoryFeedback(.selection, trigger: model.isPlaying)
         .onAppear(perform: scheduleHide)
         .onChange(of: model.isPlaying) { scheduleHide() }
+        .onChange(of: panel) { scheduleHide() }
+        .onChange(of: bottomShown, initial: true) { model.controlsVisible = bottomShown }
         .onChange(of: scrub) { _, value in
             model.loadThumbnail(at: value)
             if value == nil { scheduleHide() }
         }
-        .sheet(isPresented: $showEnhance, onDismiss: scheduleHide) { EnhanceSheet(model: model) }
     }
 
-    private func toggleControls() {
+    private func layers(_ size: CGSize) -> some View {
+        let wide = size.width > size.height
+        let raised: CGFloat = bottomShown ? (wide ? 138 : 210) : 0
+        return ZStack {
+            Color.black.opacity(1 - min(0.7, dragDown / 420)).ignoresSafeArea()
+            SurfaceView(model: model, locked: locked, onTap: tap, hud: $hud, scrub: $scrub, dragDown: $dragDown)
+                .clipShape(.rect(cornerRadius: dragDown > 0 ? 38 : 0, style: .continuous))
+                .scaleEffect(1 - min(0.16, dragDown / 2200))
+                .offset(y: dragDown)
+                .ignoresSafeArea()
+            SubtitleLayer(model: model, raised: raised, preview: panel.last == .subtitleStyle).ignoresSafeArea()
+            shades
+            center
+            overlays(wide)
+            if let hud { HudView(hud: hud, accent: model.accent).allowsHitTesting(false).transition(.blurReplace) }
+            if let toast = model.toast, hud == nil { ToastView(text: toast.text).id(toast.id).transition(.blurReplace) }
+            if locked, controls { lockButton.transition(.opacity) }
+            if !panel.isEmpty { panelLayer(wide, size) }
+        }
+    }
+
+    private func tap() {
+        if !panel.isEmpty {
+            panel = []
+            return
+        }
         controls.toggle()
         scheduleHide()
     }
 
     private func scheduleHide() {
         hideTask?.cancel()
-        guard controls, model.isPlaying else { return }
+        guard controls, model.isPlaying, panel.isEmpty else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled, scrub == nil, !showEnhance { controls = false }
+            if !Task.isCancelled, scrub == nil { controls = false }
+        }
+    }
+
+    private func open(_ page: PanelPage) { panel = [page] }
+
+    // ---------- 背景
+
+    private var shades: some View {
+        VStack {
+            LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 150).opacity(shown ? 1 : 0)
+            Spacer()
+            LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 230).opacity(bottomShown ? 1 : 0)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var center: some View {
+        if model.buffering, hud == nil {
+            ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false)
+        } else if !model.isPlaying, shown, hud == nil, scrub == nil {
+            Button { model.toggle() } label: {
+                Image(systemName: "play.fill").font(.system(size: 32, weight: .semibold)).frame(width: 80, height: 80)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .transition(.scale(scale: 0.7).combined(with: .opacity))
+            .accessibilityLabel("播放")
         }
     }
 
     // ---------- 控制栏
 
-    private var overlay: some View {
+    private func overlays(_ wide: Bool) -> some View {
         VStack(spacing: 0) {
-            topBar
-            Spacer()
-            center
-            Spacer()
-            bottomBar
+            VStack(spacing: 8) {
+                statusRow(wide)
+                toolbar
+            }
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : -18)
+            .allowsHitTesting(shown)
+            Spacer(minLength: 0)
+            VStack(spacing: wide ? 4 : 12) {
+                metaRow(wide)
+                ProgressRow(model: model, scrub: $scrub)
+                if wide { wideRow } else { tallRows }
+            }
+            .opacity(bottomShown ? 1 : 0)
+            .offset(y: bottomShown ? 0 : 18)
+            .allowsHitTesting(bottomShown)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, wide ? 6 : 16)
+        .padding(.top, wide ? 10 : 4)
+        .padding(.bottom, wide ? 2 : 8)
         .simultaneousGesture(TapGesture().onEnded { scheduleHide() })
     }
 
-    private var topBar: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                glassButton("xmark", "关闭") { model.close() }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.title).font(.headline).lineLimit(1)
-                    let info = [model.sourceLabel, model.status].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !info.isEmpty { Text(info).font(.caption).monospacedDigit().opacity(0.75).lineLimit(1) }
+    @ViewBuilder private func statusRow(_ wide: Bool) -> some View {
+        let name = Text(model.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+        if wide {
+            HStack(spacing: 16) {
+                HStack(spacing: 10) {
+                    TimelineView(.everyMinute) { Text($0.date, format: .dateTime.hour().minute()) }
+                    Text(model.networkSpeed).opacity(0.7)
                 }
-                .shadow(color: .black.opacity(0.6), radius: 4)
-                Spacer(minLength: 8)
-                HStack(spacing: 4) {
-                    barButton("pip.enter", "小窗播放") { model.togglePictureInPicture() }
-                    RoutePicker().frame(width: 40, height: 44)
-                    barButton("rectangle.landscape.rotate", "旋转屏幕") { model.toggleOrientation() }
-                }
-                .padding(.horizontal, 6)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                name.layoutPriority(1)
+                BatteryView().frame(maxWidth: .infinity, alignment: .trailing)
             }
+            .font(.system(size: 13, weight: .medium))
+            .monospacedDigit()
+        } else {
+            name.frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(.white)
     }
 
-    private var center: some View {
-        GlassEffectContainer(spacing: 30) {
-            HStack(spacing: 30) {
-                transport("gobackward.\(stepName)", 56) { model.skip(-model.seekStep) }
-                transport(model.isPlaying ? "pause.fill" : "play.fill", 76) { model.toggle() }
-                    .contentTransition(.symbolEffect(.replace))
-                transport("goforward.\(stepName)", 56) { model.skip(model.seekStep) }
-            }
-        }
-        .foregroundStyle(.white)
-    }
-
-    private var stepName: String { [5, 10, 15, 30].contains(Int(model.seekStep)) ? "\(Int(model.seekStep))" : "10" }
-
-    private var bottomBar: some View {
-        VStack(spacing: 10) {
-            if let t = scrub {
-                VStack(spacing: 6) {
-                    if let image = model.thumbnail {
-                        Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 200, maxHeight: 150)
-                            .clipShape(.rect(cornerRadius: 12))
+    private var toolbar: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack {
+                group {
+                    icon("xmark", "关闭") { model.close() }
+                    RoutePicker(accent: model.accent).frame(width: 44, height: 44).accessibilityLabel("投屏")
+                    icon("aspectratio", "画面比例") { model.cycleAspect() }
+                    icon("rectangle.landscape.rotate", "旋转屏幕") { model.toggleOrientation() }
+                }
+                Spacer(minLength: 12)
+                group {
+                    icon("pip.enter", "小窗播放", on: model.pictureInPicture) { model.togglePictureInPicture() }
+                    icon("camera", "截图") { model.capture() }
+                    Button { open(.speed) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 18, weight: .medium))
+                            if model.rate != 1 { Text(rateLabel(model.rate)).font(.system(size: 13, weight: .semibold)) }
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
                     }
-                    Text(clock(t)).font(.headline).monospacedDigit().shadow(radius: 4)
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("倍速")
                 }
             }
-            Scrubber(time: scrub ?? model.time, duration: model.duration, scrub: $scrub) { model.seek($0) }
-            HStack(spacing: 4) {
-                barButton("lock.open", "锁定") { locked = true }
+        }
+    }
+
+    private func metaRow(_ wide: Bool) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                ForEach(model.chips, id: \.self) { chip in
+                    Text(chip)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.white.opacity(0.16), in: .rect(cornerRadius: 6, style: .continuous))
+                }
+                if !model.status.isEmpty { Text(model.status).foregroundStyle(Color(hex: "#c9c8ff")).lineLimit(1) }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            if wide { group { extras } }
+        }
+    }
+
+    @ViewBuilder private var extras: some View {
+        icon("music.note", "音轨") { open(.audio) }
+        icon("captions.bubble", "字幕", on: !model.activeSubtitle.isEmpty) { open(.subtitle) }
+        icon(model.playMode.symbol, "播放模式") { open(.mode) }
+        icon("ellipsis.circle", "更多") { open(.more) }
+    }
+
+    private var wideRow: some View {
+        ZStack {
+            HStack {
+                group { icon("lock.open", "锁定") { lock() } }
                 Spacer()
-                if model.hasPrev || model.hasNext {
-                    barButton("backward.end.fill", "上一集") { model.previous() }.disabled(!model.hasPrev)
-                    barButton("forward.end.fill", "下一集") { model.next() }.disabled(!model.hasNext)
-                }
-                if model.episodes.count > 1 {
-                    Menu {
-                        ForEach(model.episodes) { episode in
-                            Button { model.selectEpisode(episode) } label: {
-                                checked(episode.name, episode.index == model.currentEpisode)
-                            }
-                        }
-                    } label: { icon("list.bullet") }
-                }
-                if !model.subtitles.isEmpty {
-                    Menu {
-                        Button { model.selectSubtitle("") } label: { checked("关闭字幕", model.activeSubtitle.isEmpty) }
-                        ForEach(model.subtitles) { sub in
-                            Button { model.selectSubtitle(sub.id) } label: { checked(sub.label, sub.id == model.activeSubtitle) }
-                        }
-                    } label: { icon("captions.bubble") }
-                }
-                if model.audioTracks.count > 1 {
-                    Menu {
-                        ForEach(model.audioTracks, id: \.self) { track in
-                            Button(track.displayName) { model.selectAudio(track) }
-                        }
-                    } label: { icon("waveform") }
-                }
-                Menu {
-                    ForEach([4, 3, 2, 1.5, 1.25, 1, 0.75, 0.5] as [Float], id: \.self) { value in
-                        Button { model.setRate(value) } label: { checked(value.formatted() + "x", value == model.rate) }
-                    }
-                } label: { icon("gauge.with.dots.needle.67percent") }
-                barButton(model.fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                          "填满屏幕") { model.fill.toggle() }
-                barButton("sparkles", "画质增强", tint: model.enhance.active) { showEnhance = true }
+                group { trailing }
             }
-            .menuOrder(.fixed)
-            .padding(.horizontal, 6)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            transport
         }
-        .foregroundStyle(.white)
+    }
+
+    private var tallRows: some View {
+        VStack(spacing: 14) {
+            transport
+            HStack {
+                group { icon("lock.open", "锁定") { lock() } }
+                Spacer(minLength: 8)
+                group {
+                    trailing
+                    extras
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if model.qualities.count > 1 {
+            Button { open(.quality) } label: {
+                Text(model.qualities.first { $0.value == model.quality }?.name ?? "画质")
+                    .font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    .padding(.horizontal, 6).frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(PressStyle())
+        }
+        icon("sparkles", "画质增强", on: model.enhance.active) { open(.enhance) }
+        if model.episodes.count > 1 { icon("list.bullet", "选集") { open(.playlist) } }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 14) {
+            step("backward.end.fill", "上一集", 22) { model.previous() }.disabled(!model.hasPrev).opacity(model.hasPrev ? 1 : 0.35)
+            step("gobackward\(stepSuffix)", "快退", 26) { model.jump(-model.seekStep) }
+            Button { model.toggle() } label: {
+                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 28, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 64, height: 64)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+            step("goforward\(stepSuffix)", "快进", 26) { model.jump(model.seekStep) }
+            step("forward.end.fill", "下一集", 22) { model.next() }.disabled(!model.hasNext).opacity(model.hasNext ? 1 : 0.35)
+        }
+    }
+
+    private var stepSuffix: String { [5, 10, 15, 30].contains(Int(model.seekStep)) ? ".\(Int(model.seekStep))" : "" }
+
+    private func lock() {
+        locked = true
+        controls = true
+        scheduleHide()
     }
 
     private var lockButton: some View {
         HStack {
-            glassButton("lock.fill", "解锁") {
+            Button {
                 locked = false
+                controls = true
                 scheduleHide()
+            } label: {
+                Image(systemName: "lock.fill").font(.system(size: 20, weight: .medium)).frame(width: 54, height: 54)
             }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("解锁")
             Spacer()
         }
         .padding(.horizontal, 16)
     }
 
-    private var subtitle: some View {
-        GeometryReader { geo in
-            VStack {
-                Spacer()
-                if !model.subtitleText.isEmpty {
-                    Text(model.subtitleText)
-                        .font(.system(size: max(15, min(geo.size.width, geo.size.height) * 0.05) * model.subtitleScale, weight: .semibold))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
-                        .shadow(color: .black, radius: 1)
-                        .shadow(color: .black.opacity(0.9), radius: 4)
-                        .padding(.horizontal, 40)
-                        .padding(.bottom, controls && !locked ? 130 : 30)
-                        .frame(maxWidth: .infinity)
-                }
-            }
+    // ---------- 面板：横屏从右边出来，竖屏从底下出来
+
+    private func panelLayer(_ wide: Bool, _ size: CGSize) -> some View {
+        ZStack(alignment: wide ? .trailing : .bottom) {
+            Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { panel = [] }
+            PlayerPanel(model: model, stack: $panel)
+                .frame(width: wide ? 340 : nil)
+                .frame(maxWidth: wide ? nil : .infinity, maxHeight: wide ? size.height - 12 : size.height * 0.62,
+                       alignment: wide ? .trailing : .bottom)
+                .padding(.horizontal, wide ? 0 : 10)
+                .padding(.vertical, 6)
         }
-        .allowsHitTesting(false)
+        .transition(.move(edge: wide ? .trailing : .bottom).combined(with: .opacity))
     }
 
     // ---------- 小组件
 
-    private func icon(_ name: String, tint: Bool = false) -> some View {
-        Image(systemName: name).font(.system(size: 18, weight: .medium))
-            .foregroundStyle(tint ? Color.yellow : Color.white)
-            .frame(minWidth: 30, maxWidth: 42)
-            .frame(height: 44)
-            .contentShape(.rect)
+    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 0, content: content).padding(.horizontal, 4).glassEffect(.regular.interactive(), in: .capsule)
     }
 
-    private func barButton(_ name: String, _ label: String, tint: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) { icon(name, tint: tint) }.buttonStyle(.plain).accessibilityLabel(label)
-    }
-
-    private func glassButton(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { icon(name).frame(width: 44) }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(label)
-    }
-
-    private func transport(_ name: String, _ size: CGFloat, action: @escaping () -> Void) -> some View {
+    private func icon(_ name: String, _ label: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: name).font(.system(size: size * 0.42, weight: .semibold))
-                .frame(width: size, height: size)
-                .contentShape(.circle)
+            Image(systemName: name)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(on ? Color(hex: "#a9a7ff") : .white)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
     }
 
-    @ViewBuilder private func checked(_ text: String, _ on: Bool) -> some View {
-        if on { Label(text, systemImage: "checkmark") } else { Text(text) }
+    private func step(_ name: String, _ label: String, _ size: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).font(.system(size: size, weight: .medium)).frame(width: 52, height: 56).contentShape(.rect)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
     }
 }
 
-func clock(_ value: Double) -> String {
-    let total = max(0, Int(value.isFinite ? value : 0))
-    let h = total / 3600, m = total / 60 % 60, s = total % 60
-    return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(.spring(duration: 0.3, bounce: 0.4), value: configuration.isPressed)
+    }
 }
 
 // ---------- 进度条
 
-private struct Scrubber: View {
-    let time: Double
-    let duration: Double
+private struct ProgressRow: View {
+    let model: PlayerModel
     @Binding var scrub: Double?
-    let seek: (Double) -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(clock(time))
-            GeometryReader { geo in
-                let ratio = duration > 0 ? min(1, max(0, time / duration)) : 0
-                let height: CGFloat = scrub == nil ? 7 : 14
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.28))
-                    Capsule().fill(.white).frame(width: max(height, geo.size.width * ratio))
-                }
-                .frame(height: height)
-                .frame(maxHeight: .infinity)
-                .contentShape(.rect)
-                .animation(.spring(duration: 0.25), value: scrub == nil)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { scrub = max(0, min(1, $0.location.x / max(1, geo.size.width))) * duration }
-                        .onEnded { _ in
-                            if let t = scrub { seek(t) }
-                            scrub = nil
-                        }
-                )
-                .disabled(duration <= 0)
-            }
-            .frame(height: 32)
-            Text(clock(duration))
+        let shown = scrub ?? model.time
+        HStack(spacing: 14) {
+            Text(clock(shown))
+            GeometryReader { geo in track(shown, geo.size.width) }.frame(height: 40)
+            Text(clock(model.duration))
         }
-        .font(.footnote.weight(.medium))
+        .font(.system(size: 13, weight: .semibold))
         .monospacedDigit()
-        .padding(.horizontal, 18)
-        .padding(.vertical, 4)
-        .glassEffect(.regular, in: .capsule)
+    }
+
+    private func track(_ shown: Double, _ width: CGFloat) -> some View {
+        let total = model.duration
+        let ratio: CGFloat = total > 0 ? CGFloat(min(1, max(0, shown / total))) : 0
+        let buffer: CGFloat = total > 0 ? CGFloat(min(1, max(0, model.bufferedEnd / total))) : 0
+        let height: CGFloat = scrub == nil ? 5 : 9
+        let knob: CGFloat = scrub == nil ? 15 : 24
+        return ZStack(alignment: .leading) {
+            Capsule().fill(.white.opacity(0.25)).frame(height: height)
+            Capsule().fill(.white.opacity(0.35)).frame(width: width * buffer, height: height)
+            Capsule().fill(model.accent).frame(width: max(height, width * ratio), height: height)
+            ForEach(model.skipMarks, id: \.self) { mark in
+                Capsule().fill(Color(hex: "#fbbf24")).frame(width: 3, height: height + 6).offset(x: width * CGFloat(mark) - 1.5)
+            }
+            Circle().fill(.white).frame(width: knob, height: knob)
+                .shadow(color: .black.opacity(0.35), radius: 3)
+                .offset(x: width * ratio - knob / 2)
+        }
+        .frame(width: width, height: 40, alignment: .leading)
+        .contentShape(.rect)
+        .animation(.spring(duration: 0.28), value: scrub == nil)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { scrub = Double(max(0, min(1, $0.location.x / max(1, width)))) * total }
+                .onEnded { _ in
+                    if let t = scrub { model.seek(t) }
+                    scrub = nil
+                }
+        )
+        .disabled(total <= 0)
+        .overlay(alignment: .bottomLeading) {
+            if scrub != nil { preview(shown, width * ratio, width) }
+        }
+    }
+
+    private func previewSize(_ image: UIImage?) -> CGSize {
+        guard let image, image.size.width > 0, image.size.height > 0 else { return CGSize(width: 76, height: 0) }
+        let ratio = image.size.width / image.size.height
+        return ratio >= 1 ? CGSize(width: 190, height: 190 / ratio) : CGSize(width: 150 * ratio, height: 150)
+    }
+
+    private func preview(_ time: Double, _ x: CGFloat, _ width: CGFloat) -> some View {
+        let image = model.thumbnail
+        let size = previewSize(image)
+        return VStack(spacing: 6) {
+            if let image {
+                Image(uiImage: image).resizable().frame(width: size.width, height: size.height)
+                    .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.25)))
+            }
+            Text(clock(time)).font(.system(size: 15, weight: .bold)).monospacedDigit().shadow(color: .black, radius: 3)
+        }
+        .frame(width: size.width)
+        .offset(x: max(0, min(width - size.width, x - size.width / 2)), y: -42)
+        .allowsHitTesting(false)
     }
 }
 
-// ---------- 画质增强
+// ---------- 普通字幕（特效字幕在 AssRenderer）
 
-private struct EnhanceSheet: View {
-    @Bindable var model: PlayerModel
+private struct SubtitleLayer: View {
+    let model: PlayerModel
+    let raised: CGFloat
+    let preview: Bool
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("插帧", selection: $model.enhance.smooth) {
-                        ForEach(SmoothMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(!InterpolationStage.supported)
-                } header: { Text("插帧") } footer: {
-                    Text(InterpolationStage.supported
-                         ? "用苹果的神经网络引擎补出中间画面，让动作更流畅。发热时会自动降档。"
-                         : "这台设备不支持插帧。")
+        GeometryReader { geo in
+            let style = model.subtitleStyle
+            let text = model.subtitleText.isEmpty && preview ? "字幕预览 Subtitle" : model.subtitleText
+            if !text.isEmpty {
+                let base: CGFloat = max(15, min(48, geo.size.width * 0.0125 + 9.5))
+                let size: CGFloat = base * CGFloat(style.scale / 100)
+                let bottom: CGFloat = geo.size.height * CGFloat(style.position / 100)
+                VStack {
+                    Spacer(minLength: 0)
+                    SubtitleText(text: text, style: style, size: size)
+                        .padding(.horizontal, 40)
+                        .padding(.bottom, max(bottom, raised))
                 }
-                Section {
-                    Toggle("超分", isOn: $model.enhance.upscale)
-                } footer: { Text("低清视频用 AI 放大，高清视频放大到屏幕分辨率并适度锐化。") }
-                Section {
-                    Picker("HDR", selection: $model.enhance.hdr) {
-                        ForEach(HdrMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                } header: { Text("HDR") } footer: { Text("把普通视频的高光提亮，肤色和暗部基本不变。") }
-                if !model.status.isEmpty {
-                    Section("当前状态") { Text(model.status).monospacedDigit() }
+                .frame(maxWidth: .infinity)
+                .animation(.smooth(duration: 0.25), value: raised)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+struct SubtitleText: View {
+    let text: String
+    let style: SubtitleStyle
+    let size: CGFloat
+
+    static let serif = "STSongti-SC-Regular"
+    static let kai = "STKaitiSC-Regular"
+
+    private var font: Font {
+        let weight: Font.Weight = style.bold ? .bold : .medium
+        switch style.font {
+        case "serif": return .custom(Self.serif, fixedSize: size).weight(weight)
+        case "kai": return .custom(Self.kai, fixedSize: size).weight(weight)
+        default: return .system(size: size, weight: weight)
+        }
+    }
+
+    var body: some View {
+        let label = Text(text).font(font).multilineTextAlignment(.center)
+        let width: CGFloat = style.edge == "thin" ? size * 0.05 : style.edge == "thick" ? size * 0.1 : 0
+        ZStack {
+            if width > 0 {
+                // SwiftUI 的文字没有描边：往四周各画一遍黑的
+                ForEach(0..<12, id: \.self) { i in
+                    let angle = Double(i) / 12 * 2 * .pi
+                    label.foregroundStyle(.black).offset(x: cos(angle) * width, y: sin(angle) * width)
                 }
             }
-            .navigationTitle("画质增强")
-            .navigationBarTitleDisplayMode(.inline)
+            label.foregroundStyle(Color(hex: style.color))
         }
-        .presentationDetents([.medium, .large])
+        .shadow(color: .black.opacity(style.edge == "shadow" ? 0.9 : 0), radius: 1.5, y: 1)
+        .shadow(color: .black.opacity(style.edge == "shadow" ? 0.7 : 0), radius: 3)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+        .background(.black.opacity(style.background / 100), in: .rect(cornerRadius: 6, style: .continuous))
     }
 }
 
 // ---------- 提示
 
 enum Hud: Equatable {
-    case seek(Double, Double)
-    case rate(Float)
+    case seek(Double, Double, Double)
+    case press(Float, [Float])
     case brightness(Double)
     case volume(Double)
     case skip(Double)
+
+    /// 同一种提示只换数字，不重新进场
+    var kind: Int {
+        switch self {
+        case .seek: 0
+        case .press: 1
+        case .brightness: 2
+        case .volume: 3
+        case .skip: 4
+        }
+    }
 }
 
 private struct HudView: View {
     let hud: Hud
+    let accent: Color
 
     var body: some View {
         VStack {
-            Group {
-                switch hud {
-                case let .seek(t, total):
-                    Text("\(clock(t)) / \(clock(total))").font(.title3.weight(.semibold)).monospacedDigit()
-                case let .rate(value):
-                    Label("\(value.formatted())x 倍速", systemImage: "forward.fill")
-                case let .skip(value):
-                    Label("\(Int(abs(value))) 秒", systemImage: value > 0 ? "forward.fill" : "backward.fill")
-                case let .brightness(value):
-                    level("sun.max.fill", value)
-                case let .volume(value):
-                    level(value <= 0.001 ? "speaker.slash.fill" : "speaker.wave.2.fill", value)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .glassEffect(.regular, in: .capsule)
+            content
+                .padding(.horizontal, 22)
+                .padding(.vertical, 13)
+                .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
             Spacer()
         }
-        .padding(.top, 70)
-        .foregroundStyle(.white)
+        .padding(.top, 72)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch hud {
+        case let .seek(t, total, delta):
+            VStack(spacing: 2) {
+                Text("\(clock(t)) / \(clock(total))").font(.title3.weight(.semibold))
+                Text((delta >= 0 ? "+" : "-") + clock(abs(delta))).font(.subheadline).opacity(0.75)
+            }
+            .monospacedDigit()
+        case let .press(rate, rates):
+            VStack(spacing: 8) {
+                Label("\(rateLabel(rate)) 倍速播放中", systemImage: "forward.fill").font(.headline)
+                HStack(spacing: 6) {
+                    ForEach(rates, id: \.self) { value in
+                        Text(rateLabel(value))
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 46, height: 26)
+                            .background(value == rate ? accent : Color.white.opacity(0.12), in: .capsule)
+                    }
+                }
+            }
+        case let .skip(value):
+            Label("\(Int(abs(value))) 秒", systemImage: value > 0 ? "forward.fill" : "backward.fill").font(.headline)
+        case let .brightness(value): level("sun.max.fill", value)
+        case let .volume(value): level(value <= 0.001 ? "speaker.slash.fill" : value < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.3.fill", value)
+        }
     }
 
     private func level(_ symbol: String, _ value: Double) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-            ProgressView(value: min(1, max(0, value))).frame(width: 120).tint(.white)
+        HStack(spacing: 14) {
+            Image(systemName: symbol).frame(width: 26)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.25))
+                Capsule().fill(.white).frame(width: 130 * min(1, max(0, value)))
+            }
+            .frame(width: 130, height: 6)
+            Text("\(Int((value * 100).rounded()))").monospacedDigit().frame(width: 34, alignment: .trailing)
         }
+        .font(.headline)
     }
 }
 
-// ---------- 画面与手势
+private struct ToastView: View {
+    let text: String
 
-private struct SurfaceView: UIViewRepresentable {
-    let model: PlayerModel
-    let locked: Bool
-    let onTap: () -> Void
-    @Binding var hud: Hud?
-    @Binding var scrub: Double?
+    var body: some View {
+        VStack {
+            Text(text).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .glassEffect(.regular, in: .capsule)
+            Spacer()
+        }
+        .padding(.top, 72)
+        .allowsHitTesting(false)
+    }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+private struct BatteryView: View {
+    @State private var level: Float = -1
+    @State private var charging = false
 
-    func makeUIView(context: Context) -> UIView {
-        let host = HostView(surface: model.surface)
-        let c = context.coordinator
-        let double = UITapGestureRecognizer(target: c, action: #selector(Coordinator.doubleTap(_:)))
-        double.numberOfTapsRequired = 2
-        let single = UITapGestureRecognizer(target: c, action: #selector(Coordinator.singleTap))
-        single.require(toFail: double)
-        let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.pan(_:)))
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = c
-        let press = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.press(_:)))
-        press.minimumPressDuration = 0.35
-        let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
-        [double, single, pan, press, pinch].forEach(host.addGestureRecognizer)
-        // 藏起来的系统音量条：能调系统音量，也避免弹系统的音量提示
-        c.volumeView.frame = CGRect(x: -2000, y: -2000, width: 100, height: 40)
-        host.addSubview(c.volumeView)
-        return host
+    var body: some View {
+        HStack(spacing: 4) {
+            if level >= 0 {
+                Text("\(Int((level * 100).rounded()))%")
+                Image(systemName: charging ? "battery.100percent.bolt" : symbol)
+                    .foregroundStyle(charging ? .green : level < 0.2 ? .red : .white)
+            }
+        }
+        .onAppear {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            read()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in read() }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in read() }
     }
 
-    func updateUIView(_ view: UIView, context: Context) { context.coordinator.parent = self }
-
-    /// 播放器画面全程只有一个，跟着当前界面走
-    private final class HostView: UIView {
-        private let surface: UIView
-        init(surface: UIView) {
-            self.surface = surface
-            super.init(frame: .zero)
-            surface.isUserInteractionEnabled = false
-            addSubview(surface)
-        }
-        required init?(coder: NSCoder) { fatalError() }
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            surface.frame = bounds
-        }
+    private var symbol: String {
+        let step = level > 0.87 ? 100 : level > 0.62 ? 75 : level > 0.37 ? 50 : level > 0.1 ? 25 : 0
+        return "battery.\(step)percent"
     }
 
-    @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        enum Mode { case seek, brightness, volume }
-        var parent: SurfaceView
-        let volumeView = MPVolumeView()
-        private var mode: Mode?
-        private var start = 0.0
-        private var clear: Task<Void, Never>?
-
-        init(_ parent: SurfaceView) { self.parent = parent }
-
-        private var model: PlayerModel { parent.model }
-        private var slider: UISlider? { volumeView.subviews.compactMap { $0 as? UISlider }.first }
-
-        private func show(_ hud: Hud?, autoHide: Bool = false) {
-            clear?.cancel()
-            parent.hud = hud
-            guard autoHide else { return }
-            clear = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(700))
-                if !Task.isCancelled { self?.parent.hud = nil }
-            }
-        }
-
-        @objc func singleTap() { parent.onTap() }
-
-        @objc func doubleTap(_ g: UITapGestureRecognizer) {
-            guard !parent.locked, let view = g.view else { return }
-            let x = g.location(in: view).x / max(1, view.bounds.width)
-            if x < 0.35 || x > 0.65 {
-                let delta = x < 0.5 ? -model.seekStep : model.seekStep
-                model.skip(delta)
-                show(.skip(delta), autoHide: true)
-            } else {
-                model.toggle()
-            }
-        }
-
-        @objc func press(_ g: UILongPressGestureRecognizer) {
-            guard !parent.locked else { return }
-            switch g.state {
-            case .began where model.isPlaying:
-                model.holdRate(true)
-                show(.rate(model.pressRate))
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            case .ended, .cancelled, .failed:
-                model.holdRate(false)
-                show(nil)
-            default: break
-            }
-        }
-
-        @objc func pinch(_ g: UIPinchGestureRecognizer) {
-            guard !parent.locked, g.state == .ended else { return }
-            model.fill = g.scale > 1
-        }
-
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let pan = g as? UIPanGestureRecognizer, let view = pan.view else { return true }
-            guard !parent.locked else { return false }
-            // 让开屏幕上下边缘的系统手势
-            let y = pan.location(in: view).y
-            return y > 40 && y < view.bounds.height - 40
-        }
-
-        @objc func pan(_ g: UIPanGestureRecognizer) {
-            guard let view = g.view else { return }
-            let move = g.translation(in: view)
-            let screen = view.window?.windowScene?.screen
-            switch g.state {
-            case .began:
-                let v = g.velocity(in: view)
-                if abs(v.x) > abs(v.y) {
-                    guard model.duration > 0 else { return }
-                    mode = .seek
-                    start = model.time
-                } else if g.location(in: view).x < view.bounds.width / 2 {
-                    mode = .brightness
-                    start = Double(screen?.brightness ?? 0.5)
-                } else {
-                    mode = .volume
-                    start = Double(slider?.value ?? AVAudioSession.sharedInstance().outputVolume)
-                }
-            case .changed:
-                let vertical = -Double(move.y / max(1, view.bounds.height)) * 1.4
-                switch mode {
-                case .seek:
-                    // 划满一屏：短视频走完全片，长视频走 3 分钟
-                    let span = min(model.duration, 180)
-                    let t = max(0, min(model.duration, start + Double(move.x / max(1, view.bounds.width)) * span))
-                    parent.scrub = t
-                    show(.seek(t, model.duration))
-                case .brightness:
-                    let value = max(0, min(1, start + vertical))
-                    screen?.brightness = value
-                    show(.brightness(value))
-                case .volume:
-                    let value = max(0, min(1, start + vertical))
-                    slider?.value = Float(value)
-                    slider?.sendActions(for: .valueChanged)
-                    show(.volume(value))
-                case nil: break
-                }
-            case .ended, .cancelled, .failed:
-                if mode == .seek, g.state == .ended, let t = parent.scrub { model.seek(t) }
-                parent.scrub = nil
-                mode = nil
-                show(nil)
-            default: break
-            }
-        }
+    private func read() {
+        level = UIDevice.current.batteryLevel
+        charging = [.charging, .full].contains(UIDevice.current.batteryState)
     }
 }
 
 private struct RoutePicker: UIViewRepresentable {
+    let accent: Color
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.tintColor = .white
-        view.activeTintColor = .systemYellow
+        view.activeTintColor = UIColor(accent)
         view.prioritizesVideoDevices = true
         return view
     }
+
     func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }

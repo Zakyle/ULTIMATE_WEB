@@ -11,7 +11,7 @@ import 'vant/lib/index.css'
 import './style.css'
 import { vCoverCrop } from '@/utils/coverCrop'
 import '@/runtime/androidShell'
-import '@/runtime/iosShell'
+import { setupIosFeel } from '@/runtime/iosFeel'
 import { setupHomeScreen } from '@/runtime/homeScreen'
 
 const ARCHIVE_INTENT_SESSION_KEY = 'ultimate_android_open_archive_path'
@@ -72,6 +72,7 @@ pinia.use(piniaPluginPersistedstate)
 
 const app = createApp(App)
 setupHomeScreen(router)
+setupIosFeel()
 app.use(router)
 app.use(pinia)
 const configStore = useConfigStore(pinia)
