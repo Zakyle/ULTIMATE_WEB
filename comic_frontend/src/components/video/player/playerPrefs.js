@@ -64,8 +64,9 @@ export const PLAYER_DEFAULTS = Object.freeze({
   pressRate: 2,
   seekStep: 10,
   aspect: 'fit',
-  enhance: { brightness: 1, contrast: 1, saturation: 1 },
-  enhancePreset: false,
+  hdr: false,
+  hdrLevel: 'standard',
+  smooth: false,
   ...SUBTITLE_DEFAULTS
 })
 

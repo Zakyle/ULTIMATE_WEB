@@ -680,6 +680,28 @@ def magnet_handler_registered() -> bool:
     return False
 
 
+def find_nvidia_app() -> Optional[Path]:
+    base = Path(os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles") or "C:/Program Files")
+    app = base / "NVIDIA Corporation" / "NVIDIA App" / "CEF" / "NVIDIA App.exe"
+    return app if app.is_file() else None
+
+
+def rtx_super_resolution_on() -> Optional[bool]:
+    """NVIDIA App 里的「RTX 视频超分辨率」开着没有；读不到返回 None。"""
+    import winreg
+
+    root = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    for index in range(20):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"{root}\{index:04d}") as key:
+                level = winreg.QueryValueEx(key, "_User_Global_VAL_SuperResolution")[0]
+                enabled = winreg.QueryValueEx(key, "_User_Global_XEN_SuperResolution")[0]
+                return bool(level) and bool(enabled & 1)
+        except (OSError, TypeError):
+            continue
+    return None
+
+
 def find_torrent_client() -> Optional[Path]:
     """没关联 magnet: 时，按卸载信息 / 常见目录找 qBittorrent（命令行参数直接接收磁力链接）。"""
     import winreg
@@ -1868,6 +1890,28 @@ class DesktopApi:
     def reset_external_player(self):
         self._app.settings.set("external_player", "")
         return True
+
+    def rtx_super_resolution(self):
+        return rtx_super_resolution_on()
+
+    def open_nvidia_app(self):
+        """RTX 视频超分 / HDR 的开关在 NVIDIA App 里。"""
+        app = find_nvidia_app()
+        if app is None:
+            return {"ok": False, "message": "没找到 NVIDIA App，请先到 NVIDIA 官网安装"}
+        try:
+            os.startfile(str(app))
+        except OSError as exc:
+            log.warning("打开 NVIDIA App 失败: %s", exc)
+            return {"ok": False, "message": f"打开失败：{exc}"}
+        return {"ok": True}
+
+    def open_display_settings(self):
+        try:
+            os.startfile("ms-settings:display")
+        except OSError as exc:
+            return {"ok": False, "message": f"打开失败：{exc}"}
+        return {"ok": True}
 
     def open_magnet(self, uri):
         """磁力链接交给本机下载工具：优先系统里关联了 magnet: 的程序，没有关联时直接找已安装的 qBittorrent。"""

@@ -36,6 +36,9 @@
       @error="emit('error', $event)"
     ></video>
 
+    <!-- 实时 HDR、插帧：盖在视频上重画一遍（画好第一帧才显示），比例 / 旋转 / 镜像跟视频一样 -->
+    <canvas v-if="hdrActive || smoothActive" v-show="canvasShown" ref="canvasRef" class="vp-canvas" :style="videoStyle" aria-hidden="true"></canvas>
+
     <!-- 网页里没法改屏幕亮度：调暗用一层黑色蒙版 -->
     <div v-if="darkness > 0" class="vp-dim" :style="{ opacity: darkness }" aria-hidden="true"></div>
 
@@ -264,15 +267,19 @@
  *
  * 版式参考常见的安卓本地播放器：顶部工具（投屏 / 比例 / 旋转 / 小窗 / 截图 / 倍速），
  * 底部左侧视频参数、右侧音轨 / 字幕 / 更多，进度条两侧时间，下排锁定 + 上一集 / 快退 / 播放 / 快进 / 下一集 + 选集 / 全屏。
- * 「更多」里：视频信息、播放模式、片头片尾、画质增强、画面（比例 / 旋转 / 镜像）、字幕、音轨、定时关闭、更多设置。
+ * 「更多」里：视频信息、播放模式、片头片尾、画质增强（HDR、插帧）、画面（比例 / 旋转 / 镜像）、字幕、音轨、定时关闭、更多设置。
  * 触屏手势见 player/useTouchGestures.js；在安卓版外壳里亮度 / 音量 / 方向 / 小窗走原生接口。
  */
 import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePrefs } from './player/playerPrefs'
 import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, watch } from 'vue'
-import { desktopReady, openDesktopMiniPlayer, openLocalItem } from '@/runtime/desktopShell'
+import { desktopReady, openDesktopMiniPlayer, openLocalItem, openNvidiaApp, openWindowsDisplaySettings } from '@/runtime/desktopShell'
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
 import PlayerIcon from './player/PlayerIcon.vue'
 import PlayerPanel from './player/PlayerPanel.vue'
+import { HDR_LEVELS, hdrAvailable, hdrUnavailableReason } from './player/hdrVideo'
+import { smoothAvailable, smoothUnavailableReason } from './player/smoothVideo'
+import { useVideoCanvas } from './player/videoCanvas'
+import { hdrScreen, rtxGpuName, rtxStatus, srSwitch } from './player/rtxVideo'
 import { useTouchGestures } from './player/useTouchGestures'
 import { activeCues, cueText, parseSubtitles, pickDefaultSubtitle, readSubtitleFile } from './player/subtitles'
 
@@ -315,7 +322,6 @@ const SKIP_PREFIX = 'ultimate.player.skip:'
 const IDLE_MS = 2600
 const RESUME_MIN_SECONDS = 10
 const RESUME_TAIL_SECONDS = 15
-const ENHANCE_DEFAULT = { brightness: 1, contrast: 1, saturation: 1 }
 // 观看时长：按真实经过的时间累计（倍速不多算、拖进度不算），攒够一段就通过 watch 事件交给页面上报
 const WATCH_FLUSH_SECONDS = 20
 const WATCH_MAX_TICK_SECONDS = 2
@@ -342,6 +348,7 @@ function flushWatch() {
 
 const rootRef = ref(null)
 const videoRef = ref(null)
+const canvasRef = ref(null)
 const trackRef = ref(null)
 const subFileRef = ref(null)
 
@@ -376,8 +383,9 @@ const gesturesOn = ref(true)
 const pressRate = ref(2)
 const seekStep = ref(10)
 const aspect = ref('fit')
-const enhance = ref({ ...ENHANCE_DEFAULT })
-const enhancePreset = ref(false)
+const hdrOn = ref(false)
+const hdrLevel = ref('standard')
+const smoothOn = ref(false)
 const subPrefs = ref({ ...SUBTITLE_DEFAULTS })
 
 // 当前视频的临时设置
@@ -438,8 +446,9 @@ function writePrefs() {
       pressRate: pressRate.value,
       seekStep: seekStep.value,
       aspect: aspect.value,
-      enhance: enhance.value,
-      enhancePreset: enhancePreset.value,
+      hdr: hdrOn.value,
+      hdrLevel: hdrLevel.value,
+      smooth: smoothOn.value,
       ...subPrefs.value
     }))
   } catch (_) {
@@ -460,8 +469,9 @@ function applyPrefs() {
   if (PRESS_RATES.includes(prefs.pressRate)) pressRate.value = prefs.pressRate
   if ([5, 10, 15, 30].includes(prefs.seekStep)) seekStep.value = prefs.seekStep
   if (ASPECTS.some((a) => a.value === prefs.aspect)) aspect.value = prefs.aspect
-  if (prefs.enhance && typeof prefs.enhance === 'object') enhance.value = { ...ENHANCE_DEFAULT, ...prefs.enhance }
-  enhancePreset.value = Boolean(prefs.enhancePreset)
+  hdrOn.value = Boolean(prefs.hdr)
+  if (HDR_LEVELS[prefs.hdrLevel]) hdrLevel.value = prefs.hdrLevel
+  smoothOn.value = Boolean(prefs.smooth)
   subPrefs.value = pickSubtitlePrefs(prefs)
 }
 
@@ -749,7 +759,7 @@ async function toggleFullscreen() {
   }
 }
 
-// ---------- 画面：比例 / 旋转 / 镜像 / 画质增强
+// ---------- 画面：比例 / 旋转 / 镜像
 
 const aspectLabel = computed(() => ASPECTS.find((a) => a.value === aspect.value)?.label || '适应')
 
@@ -780,45 +790,14 @@ function resetPicture() {
   mirror.value = false
 }
 
-const enhanceActive = computed(() => enhancePreset.value
-  || Object.keys(ENHANCE_DEFAULT).some((k) => Math.abs(enhance.value[k] - ENHANCE_DEFAULT[k]) > 0.005))
-
-function setEnhance(patch) {
-  enhance.value = { ...enhance.value, ...patch }
-  writePrefs()
-}
-
-function resetEnhance() {
-  enhance.value = { ...ENHANCE_DEFAULT }
-  enhancePreset.value = false
-  writePrefs()
-}
-
-function toggleEnhancePreset() {
-  enhancePreset.value = !enhancePreset.value
-  writePrefs()
-  flash(enhancePreset.value ? '画质增强：开' : '画质增强：关')
-}
-
-const videoFilter = computed(() => {
-  const e = enhance.value
-  const contrast = e.contrast * (enhancePreset.value ? 1.08 : 1)
-  const saturation = e.saturation * (enhancePreset.value ? 1.2 : 1)
-  if (!enhanceActive.value) return ''
-  return `brightness(${e.brightness.toFixed(2)}) contrast(${contrast.toFixed(2)}) saturate(${saturation.toFixed(2)})`
-})
-
 function parseRatio(value) {
   const match = String(value).match(/^(\d+):(\d+)$/)
   return match ? Number(match[1]) / Number(match[2]) : 0
 }
 
-const videoStyle = computed(() => {
+// 视频框（旋转前）的尺寸和缩放方式
+const pictureBox = computed(() => {
   const { w: W, h: H } = rootSize.value
-  const filter = videoFilter.value
-  if (!W || !H || (aspect.value === 'fit' && !rotation.value && !mirror.value)) {
-    return filter ? { filter } : {}
-  }
   const rotated = rotation.value % 180 !== 0
   const fw = rotated ? H : W
   const fh = rotated ? W : H
@@ -833,6 +812,24 @@ const videoStyle = computed(() => {
     if (fw / fh > ratio) bw = fh * ratio
     else bh = fw / ratio
   }
+  return { bw, bh, fit, rotated }
+})
+
+// 画面实际占多少屏幕像素（旋转前）
+const shownSize = computed(() => {
+  const { w, h } = naturalSize.value
+  const { bw, bh, fit } = pictureBox.value
+  if (!w || !h || !bw || !bh) return { w: 0, h: 0 }
+  const dpr = window.devicePixelRatio || 1
+  if (fit === 'fill') return { w: bw * dpr, h: bh * dpr }
+  const scale = (fit === 'cover' ? Math.max : Math.min)(bw / w, bh / h) * dpr
+  return { w: w * scale, h: h * scale }
+})
+
+const videoStyle = computed(() => {
+  const { w: W, h: H } = rootSize.value
+  if (!W || !H || (aspect.value === 'fit' && !rotation.value && !mirror.value)) return {}
+  const { bw, bh, fit } = pictureBox.value
   return {
     position: 'absolute',
     width: `${bw}px`,
@@ -840,10 +837,33 @@ const videoStyle = computed(() => {
     left: `${(W - bw) / 2}px`,
     top: `${(H - bh) / 2}px`,
     objectFit: fit,
-    transform: `rotate(${rotation.value}deg)${mirror.value ? ' scaleX(-1)' : ''}`,
-    filter: filter || undefined
+    transform: `rotate(${rotation.value}deg)${mirror.value ? ' scaleX(-1)' : ''}`
   }
 })
+
+// ---------- RTX 超分 / HDR（只看条件，开关在 NVIDIA App 里）
+
+const rtx = computed(() => {
+  const gpu = rtxGpuName()
+  if (!gpu) return null
+  return {
+    gpu,
+    desktop: desktopReady.value,
+    ...rtxStatus({
+      natural: naturalSize.value,
+      shown: shownSize.value,
+      rotated: pictureBox.value.rotated,
+      srOn: srSwitch.value,
+      hdrSource: hdrSource.value,
+      hdrOn: hdrScreen.value
+    })
+  }
+})
+
+async function openRtxTool(open) {
+  const result = await open()
+  if (!result?.ok) flash(result?.message || '打不开，请手动打开')
+}
 
 // ---------- 旋转屏幕 / 小窗 / 投屏
 
@@ -1130,9 +1150,9 @@ function updateBuffered() {
 
 // ---------- 进度条预览（鼠标悬停时的第二个 video 兜底）
 
-// 缩略图跟着播放窗口变大变小：手机竖屏约 140 宽，全屏最宽 420，高度不超过窗口的四成
-const PREVIEW_MIN_W = 112
-const PREVIEW_MAX_W = 420
+// 缩略图跟着播放窗口变大变小：手机竖屏约 100 宽，全屏最宽 300，高度不超过窗口的三成
+const PREVIEW_MIN_W = 84
+const PREVIEW_MAX_W = 300
 const previewRef = ref(null)
 const previewSrc = ref('')
 const previewReady = ref(false)
@@ -1151,8 +1171,8 @@ const previewBox = computed(() => {
   const { w, h } = naturalSize.value
   const ratio = sb ? sb.tile_width / sb.tile_height : (w && h ? w / h : 16 / 9)
   const rootW = rootSize.value.w || 640
-  const maxH = (rootSize.value.h || 360) * 0.4
-  const maxW = Math.max(PREVIEW_MIN_W, Math.min(PREVIEW_MAX_W, rootW * 0.2 + 64))
+  const maxH = (rootSize.value.h || 360) * 0.3
+  const maxW = Math.max(PREVIEW_MIN_W, Math.min(PREVIEW_MAX_W, rootW * 0.14 + 46))
   const width = Math.min(maxW, maxH * ratio)
   return { w: Math.round(width), h: Math.round(width / ratio) }
 })
@@ -1389,8 +1409,12 @@ const infoChips = computed(() => {
   if (v?.codec) chips.push(v.codec.toUpperCase().replace('HEVC', 'H265'))
   const w = v?.width || naturalSize.value.w
   const h = v?.height || naturalSize.value.h
-  if (w && h) chips.push(RES_LABEL(w, h))
-  if (v?.fps) chips.push(`${Math.round(v.fps)}FPS`)
+  // 超分、插帧生效时，显示处理后的分辨率和帧率
+  if (srSwitch.value && rtx.value?.sr.ok) chips.push(RES_LABEL(Math.round(shownSize.value.w), Math.round(shownSize.value.h)))
+  else if (w && h) chips.push(RES_LABEL(w, h))
+  const { state, to } = smoothState.value
+  const fps = smoothActive.value && canvasShown.value && state === 'on' ? to : v?.fps
+  if (fps) chips.push(`${Math.round(fps)}FPS`)
   if (v?.hdr) chips.push('HDR')
   const kbps = v?.bitrate || mediaInfo.value?.bitrate
   if (kbps) chips.push(`${kbps}kbps`)
@@ -1412,6 +1436,62 @@ function playerStats() {
     totalFrames: quality?.totalVideoFrames || 0
   }
 }
+
+// ---------- 实时 HDR、插帧（iPhone / iPad，默认关）
+
+const hdrSource = computed(() => Boolean(mediaInfo.value?.video?.hdr))
+const hdrActive = computed(() => hdrAvailable && hdrOn.value && hasSource.value && !hdrSource.value && !hdrUnavailableReason())
+const smoothActive = computed(() => smoothAvailable && smoothOn.value && hasSource.value && !hdrSource.value && !smoothUnavailableReason())
+const { shown: canvasShown, hdrError, smoothError, smoothState } = useVideoCanvas({
+  video: videoRef,
+  canvas: canvasRef,
+  hdr: hdrActive,
+  smooth: smoothActive,
+  level: hdrLevel
+})
+
+const hdr = computed(() => {
+  if (!hdrAvailable) return null
+  const reason = hdrUnavailableReason()
+  let text = '提亮高光、加深色彩，更耗电'
+  if (reason) text = reason
+  else if (hdrOn.value && hdrSource.value) text = '视频本身就是 HDR，不需要转换'
+  else if (hdrError.value) text = hdrError.value
+  else if (hdrActive.value && canvasShown.value) text = '已生效'
+  return { on: hdrOn.value && !reason, disabled: Boolean(reason), level: hdrLevel.value, text }
+})
+
+const smooth = computed(() => {
+  if (!smoothAvailable) return null
+  const reason = smoothUnavailableReason()
+  const { state, from, to } = smoothState.value
+  let text = '30 帧补到 60 帧、24 帧补到 48 帧，动作更顺，更耗电'
+  if (reason) text = reason
+  else if (smoothOn.value && hdrSource.value) text = '视频是 HDR，补帧会丢掉 HDR 效果，不处理'
+  else if (smoothError.value) text = smoothError.value
+  else if (state === 'loading') text = '正在准备…'
+  else if (state === 'on') text = `已生效，${from} 帧补到 ${to} 帧`
+  else if (state === 'enough') text = `现在是 ${from} 帧，不用补`
+  else if (state === 'slow') text = '系统限制了刷新率（低电量模式或发热），暂时没有补帧'
+  return { on: smoothOn.value && !reason, disabled: Boolean(reason), text }
+})
+
+function toggleSmooth() {
+  smoothOn.value = !smoothOn.value
+  writePrefs()
+}
+
+function toggleHdr() {
+  hdrOn.value = !hdrOn.value
+  writePrefs()
+}
+
+function setHdrLevel(value) {
+  hdrLevel.value = value
+  writePrefs()
+}
+
+// ---------- 外部播放器
 
 const canExternal = computed(() => desktopReady.value && Boolean(localStreamInfo(previewSrc.value)))
 
@@ -2206,12 +2286,14 @@ provide('vpPanel', reactive({
   skipScopeLabel: '对这个视频的所有分集生效，进度条上会标出位置',
   duration,
   formatTime,
-  enhance,
-  enhancePreset,
-  enhanceActive,
-  setEnhance,
-  resetEnhance,
-  toggleEnhancePreset,
+  hdr,
+  toggleHdr,
+  setHdrLevel,
+  smooth,
+  toggleSmooth,
+  rtx,
+  openNvidiaApp: () => openRtxTool(openNvidiaApp),
+  openDisplaySettings: () => openRtxTool(openWindowsDisplaySettings),
   aspect,
   setAspect,
   rotation,
@@ -2387,6 +2469,15 @@ onBeforeUnmount(() => {
   display: block;
   object-fit: contain;
   background: #000;
+}
+
+.vp-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
 }
 
 .vp-dim {
@@ -2902,10 +2993,8 @@ onBeforeUnmount(() => {
   padding-left: 4px;
   border: 1px solid rgba(255, 255, 255, 0.3);
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.38);
+  background: rgba(0, 0, 0, 0.5); /* 画面上不用毛玻璃：会让 RTX 超分 / HDR 失效 */
   color: #fff;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   transform: translate(-50%, -50%);
   cursor: pointer;
   display: grid;

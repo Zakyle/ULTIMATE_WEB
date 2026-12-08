@@ -870,8 +870,23 @@
   padding-bottom: 32px;
 }
 
+/* RTX 超分 / HDR 要求画面上没有毛玻璃，也不能套两层圆角裁剪：
+   播放器自己有圆角，外壳就只裁左右（单向裁剪不带圆角）；顶栏滚动时会盖住画面，用不透明底色 */
+@media (min-width: 768px) {
+  .video-detail.desktop-page-shell {
+    overflow: clip visible;
+  }
+
+  .video-detail.desktop-page-shell > .van-nav-bar:first-child {
+    background: var(--surface-1);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 .detail-content {
-  animation: videoDetailIn 520ms var(--ease-out) both;
+  /* 不能用 both / forwards：动画播完仍占着合成层，桌面端画面就进不了硬件视频层，RTX 超分 / HDR 会失效 */
+  animation: videoDetailIn 520ms var(--ease-out) backwards;
 }
 
 @keyframes videoDetailIn {
@@ -915,22 +930,30 @@
 
 .video-stage .hero-backdrop {
   position: absolute;
-  inset: -40px -60px 0;
+  inset: -200px -400px;
   z-index: -1;
-  background-image: var(--hero-cover);
-  background-position: center;
-  background-size: cover;
-  filter: blur(56px) saturate(1.6);
+  overflow: hidden;
   opacity: 0.4;
-  transform: scale(1.1);
   pointer-events: none;
 }
 
-.video-stage .hero-backdrop::after {
+.video-detail-desktop .video-stage .hero-backdrop {
+  top: -20px; /* 到顶栏下沿为止；左右由页面外壳裁掉 */
+}
+
+.video-stage .hero-backdrop::before {
   content: "";
   position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 30%, var(--surface-1) 100%);
+  inset: 160px 340px 200px;
+  background-image: linear-gradient(180deg, transparent 30%, var(--surface-1) 100%), var(--hero-cover);
+  background-position: center;
+  background-size: cover;
+  filter: blur(56px) saturate(1.6);
+  transform: scale(1.1);
+}
+
+.video-detail-desktop .video-stage .hero-backdrop::before {
+  top: -20px;
 }
 
 html[data-theme='dark'] .video-stage .hero-backdrop {

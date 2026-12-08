@@ -80,6 +80,20 @@ export async function openLocalItem(type, id, { episode = 0, action = 'reveal' }
   }
 }
 
+/** RTX 超分 / HDR 的开关在 NVIDIA App 和 Windows 显示设置里。返回 { ok, message }。 */
+export function openNvidiaApp() {
+  return call('open_nvidia_app')
+}
+
+/** NVIDIA App 里的视频超分开着没有；不知道返回 null。 */
+export async function readRtxSuperResolution() {
+  return (await call('rtx_super_resolution')) ?? null
+}
+
+export function openWindowsDisplaySettings() {
+  return call('open_display_settings')
+}
+
 export async function chooseExternalPlayer() {
   const name = await call('choose_external_player')
   await loadDesktopCapabilities(true)

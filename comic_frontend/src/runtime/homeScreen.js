@@ -3,7 +3,7 @@ import { isAndroidShell } from './androidShell'
 
 const READER_ROUTES = ['ComicReader', 'RecommendationReader']
 
-const isIos = typeof navigator !== 'undefined' && !isAndroidShell
+export const isIos = typeof navigator !== 'undefined' && !isAndroidShell
   && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
 const isStandalone = typeof window !== 'undefined'
   && (navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches)
