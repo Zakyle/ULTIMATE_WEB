@@ -35,7 +35,9 @@ jobs:
         working-directory: ios_app
         run: |
           set -o pipefail
-          xcodebuild -project Ultimate.xcodeproj -scheme Ultimate -configuration Release \
+          xcodebuild -project Ultimate.xcodeproj -scheme Ultimate -derivedDataPath build -resolvePackageDependencies
+          python3 patch_packages.py build/SourcePackages/checkouts
+          xcodebuild -IDEBuildingContinueBuildingAfterErrors=YES -project Ultimate.xcodeproj -scheme Ultimate -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 | tee build.log
 
