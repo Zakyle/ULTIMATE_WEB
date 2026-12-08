@@ -9,6 +9,6 @@ SwiftUI + WKWebView 外壳，要求 iOS 26 以上。界面用电脑上的网页�
 
 ## 打包
 
-推送 `ios_app/` 下的改动，或在 GitHub 的 Actions 页手动运行 `ios`，完成后下载 `Ultimate-iOS-unsigned-xcode-27`（没有就用 `macos-26` 那份），自己签名后安装。
+推送 `ios_app/` 下的改动，或在 GitHub 的 Actions 页手动运行 `ios`，完成后下载 `Ultimate-iOS-unsigned-xcode-27`（没有就用 `macos-26-intel` 那份），自己签名后安装。
 
 在 Mac 上：`brew install xcodegen && xcodegen generate`，再用 Xcode 打开 `Ultimate.xcodeproj`。

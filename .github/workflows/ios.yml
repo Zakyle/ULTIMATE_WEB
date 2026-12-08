@@ -13,11 +13,11 @@ permissions:
 
 jobs:
   build:
-    # xcode-27 的机器经常排不到，同时用 macos-26 编一份（Xcode 26，插帧分辨率上限低一些）
+    # xcode-27 的机器经常排不到，同时用 Intel 的 macos-26 编一份（Xcode 26，插帧分辨率上限低一些）
     strategy:
       fail-fast: false
       matrix:
-        runner: [xcode-27, macos-26]
+        runner: [xcode-27, macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -26,6 +26,8 @@ jobs:
       - name: Generate project
         working-directory: ios_app
         run: |
+          # Xcode 26 起 Metal 编译器要单独装，多数机器上已经有了
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
           brew install xcodegen
           xcodegen generate
 
