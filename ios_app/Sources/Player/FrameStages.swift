@@ -78,10 +78,13 @@ final class InterpolationStage: @unchecked Sendable {
     private static func fit(_ w: Int, _ h: Int) -> (Int, Int) {
         var maxPixels = 1280 * 720
         var maxSide = 1280
+        // 只有 iOS 27 的开发包里有
+        #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             maxPixels = VTLowLatencyFrameInterpolationConfiguration.maximumPixelCount(forSpatialScaleFactor: 1) ?? maxPixels
             maxSide = VTLowLatencyFrameInterpolationConfiguration.maximumDimension(forSpatialScaleFactor: 1) ?? maxSide
         }
+        #endif
         let scale = min(1, Double(maxSide) / Double(max(w, h)), (Double(maxPixels) / Double(w * h)).squareRoot())
         return (Int(Double(w) * scale) / 2 * 2, Int(Double(h) * scale) / 2 * 2)
     }

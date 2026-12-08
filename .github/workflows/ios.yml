@@ -13,7 +13,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: xcode-27
+    # xcode-27 的机器经常排不到，同时用 macos-26 编一份（Xcode 26，插帧分辨率上限低一些）
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +54,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Ultimate-iOS-unsigned
+          name: Ultimate-iOS-unsigned-${{ matrix.runner }}
           path: ios_app/Ultimate-unsigned.ipa
           if-no-files-found: error
