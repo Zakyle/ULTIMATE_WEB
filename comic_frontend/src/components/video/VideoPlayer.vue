@@ -296,6 +296,10 @@ const props = defineProps({
   hasNext: { type: Boolean, default: false },
   /** 选集面板：[{ index, name, label? }] */
   episodes: { type: Array, default: () => [] },
+  // 标题后面要不要带上第几集；播放列表里每个视频有自己的标题，不用带
+  titleSuffix: { type: Boolean, default: true },
+  // 正在放的文件名，iOS App 按它选播放内核
+  fileName: { type: String, default: '' },
   currentEpisode: { type: Number, default: 0 },
   /** 系统媒体控制（媒体键、Win11 音量弹窗）里显示的标题 / 演员 / 封面；全屏时顶部也显示标题 */
   mediaTitle: { type: String, default: '' },
@@ -413,7 +417,7 @@ const modeIcon = computed(() => ({ next: 'order', loop: 'loopOne', pause: 'playO
 const modeLabel = computed(() => ({ next: '顺序播放', loop: '单集循环', pause: '播完暂停' }[playMode.value]))
 const displayTitle = computed(() => {
   const ep = props.episodes.find((item) => item.index === props.currentEpisode)
-  const suffix = ep && props.episodes.length > 1 ? ` · ${ep.label || `P${ep.index}`}` : ''
+  const suffix = ep && props.titleSuffix && props.episodes.length > 1 ? ` · ${ep.label || `P${ep.index}`}` : ''
   return `${props.mediaTitle || ''}${suffix}`
 })
 
@@ -505,12 +509,14 @@ function togglePref(key) {
 
 // ---------- 断点续播
 
+/** 存进度用：换集途中放的还是上一集，位置要记在上一集上 */
 function progressKey() {
-  return props.storageKey ? PROGRESS_PREFIX + props.storageKey : ''
+  const key = props.storageKey && (nativeOn ? nativeKey : lastLoadedKey || props.storageKey)
+  return key ? PROGRESS_PREFIX + key : ''
 }
 
 function readProgress() {
-  const key = progressKey()
+  const key = props.storageKey ? PROGRESS_PREFIX + props.storageKey : ''
   if (!key) return 0
   const value = Number(localStorage.getItem(key))
   return Number.isFinite(value) ? value : 0
@@ -520,8 +526,8 @@ function saveProgress(force = false) {
   const key = progressKey()
   const el = videoRef.value
   if (!key || !el || !duration.value) return
-  // 正在换集：原生播放器还停在上一集，位置不能记到新的一集上
-  if (nativeOn && nativeKey !== props.storageKey) return
+  // 正在换成另一个视频，位置已经清零了
+  if (!nativeOn && el.readyState < 1) return
   const now = Date.now()
   if (!force && now - lastSavedAt < 3000) return
   lastSavedAt = now
@@ -2211,7 +2217,7 @@ function openNative() {
   // 系统播放器放不了的格式（mkv / avi 等），App 会改用这个地址：电脑实时换封装
   const local = localStreamInfo(url)
   const fallback = local ? `${local.base}/local-hls/${local.rawId}/index.m3u8${local.query}` : ''
-  iosPost('player.open', { ...nativeInfo(), url, fallback, start, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
+  iosPost('player.open', { ...nativeInfo(), url, fallback, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
   pushNativeSubs()
   return true
 }

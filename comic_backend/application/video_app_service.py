@@ -2868,6 +2868,19 @@ class VideoAppService(BaseContentAppService):
             ) if url]
         return ServiceResult.ok(folders)
 
+    def general_folder_playlist(self, video_id: str) -> ServiceResult:
+        """和这个普通视频在同一个文件夹里的视频，按名字排好；影片没有。"""
+        from application.content_sorting import natural_text_key
+
+        videos = [v for v in self._video_repo.get_all() if not v.is_deleted and video_kind.is_general(v)]
+        current = next((v for v in videos if v.id == video_id), None)
+        if current is None:
+            return ServiceResult.ok([])
+        folder = video_kind.normalize_folder(current.library_folder)
+        items = [v for v in videos if video_kind.in_folder(v.library_folder, folder, direct=True)]
+        items.sort(key=lambda v: (natural_text_key(v.title), v.id))
+        return ServiceResult.ok([{"id": v.id, "title": v.title, "duration": v.media_duration} for v in items])
+
     def _watch_roots(self) -> List[str]:
         from application.local_library_watch_service import get_local_library_watch_service
 

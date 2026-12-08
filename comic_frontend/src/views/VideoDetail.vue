@@ -41,19 +41,21 @@
             :storage-key="playerStorageKey"
             :quality-options="qualityOptions"
             :current-quality="currentQuality"
-            :has-prev="adjacentEpisode(-1) !== null"
-            :has-next="adjacentEpisode(1) !== null"
-            :episodes="playerEpisodes"
-            :current-episode="currentEpisodeIndex || 0"
+            :has-prev="hasAdjacent(-1)"
+            :has-next="hasAdjacent(1)"
+            :episodes="inFolderPlaylist ? folderEpisodes : playerEpisodes"
+            :current-episode="inFolderPlaylist ? folderIndex + 1 : currentEpisodeIndex || 0"
+            :title-suffix="!inFolderPlaylist"
+            :file-name="playingFileName"
             :media-title="video?.title || ''"
             :media-artist="(video?.actors || []).join(' / ')"
             :media-artwork="preferredCoverUrl || ''"
             @element="videoPlayer = $event"
             @error="handlePlayerElementError"
             @change-quality="changeQuality"
-            @prev="playAdjacentEpisode(-1)"
-            @next="playAdjacentEpisode(1)"
-            @select-episode="playEpisode"
+            @prev="playAdjacent(-1)"
+            @next="playAdjacent(1)"
+            @select-episode="selectPlayerEpisode"
             @watch="recordWatchSeconds"
           />
         </div>
@@ -168,6 +170,28 @@
         </div>
       </div>
       
+      <div v-if="folderEpisodes.length > 1" class="episode-section">
+        <div class="episode-section-header">
+          <span class="folder-playlist-name">{{ folderName }}</span>
+          <span class="episode-header-side">{{ folderIndex + 1 }} / {{ folderEpisodes.length }}</span>
+        </div>
+        <SegmentTabs v-model="folderSegment" :segments="folderSegments" aria-label="文件夹内视频分段" class="episode-segments" />
+        <div class="episode-grid">
+          <div v-for="item in pagedFolderEpisodes" :key="item.id" class="episode-card-wrap">
+            <button
+              type="button"
+              class="episode-card"
+              :class="{ 'is-active': item.id === videoId }"
+              :title="item.name"
+              @click="playFolderItem(item)"
+            >
+              <span class="episode-index">{{ item.index }}</span>
+              <span class="episode-name">{{ item.name }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <section class="video-info">
         <header class="video-head">
           <div class="video-eyebrow">
@@ -734,6 +758,7 @@ const MAX_ASSET_REFRESH_ATTEMPTS = 4
 const ASSET_REFRESH_DELAY_MS = 2500
 
 const videoId = computed(() => route.params.id)
+const detailRouteName = route.name
 const isLocalVideo = computed(() => video.value?.source !== 'preview')
 const isGeneral = computed(() => isGeneralVideo(video.value))
 
@@ -767,6 +792,7 @@ const {
   showPlayer,
   showQualityPicker,
   videoPlayer,
+  playSources,
   currentQuality,
   activePrimarySourceKey,
   activeProviderKey,
@@ -1292,11 +1318,98 @@ async function removePart(episode) {
   }
 }
 
-async function loadVideo() {
+// ---------- 普通视频：同一个文件夹里的视频连成播放列表
+
+const folderPlaylist = ref([])
+const folderEpisodes = computed(() => folderPlaylist.value.map((item, index) => ({
+  index: index + 1, id: item.id, label: String(index + 1), name: item.title || item.id
+})))
+const folderIndex = computed(() => folderPlaylist.value.findIndex((item) => item.id === videoId.value))
+const folderName = computed(() => String(video.value?.library_folder || '').split('/').pop() || '同一文件夹')
+const {
+  segments: folderSegments,
+  activeSegment: folderSegment,
+  pagedItems: pagedFolderEpisodes
+} = useSegmentedList(folderEpisodes, { pageSize: 40, activeIndex: () => folderIndex.value })
+// 有多个分P的，选集里放分P；上一个 / 下一个走完分P再换视频
+const inFolderPlaylist = computed(() => folderEpisodes.value.length > 1 && folderIndex.value >= 0 && detailEpisodeList.value.length < 2)
+const playingFileName = computed(() => {
+  const list = detailEpisodeList.value
+  return (list.find((ep) => ep.index === currentEpisodeIndex.value) || list[0])?.name || ''
+})
+let switchingTo = ''
+
+function adjacentInFolder(step) {
+  return folderIndex.value < 0 ? null : folderEpisodes.value[folderIndex.value + step] || null
+}
+
+function hasAdjacent(step) {
+  return Boolean(adjacentEpisode(step) || adjacentInFolder(step))
+}
+
+function playAdjacent(step) {
+  if (adjacentEpisode(step)) return playAdjacentEpisode(step)
+  const item = adjacentInFolder(step)
+  if (item) return playFolderItem(item)
+}
+
+function selectPlayerEpisode(episode) {
+  return episode.id ? playFolderItem(episode) : playEpisode(episode)
+}
+
+async function playFolderItem(item) {
+  if (item.id === videoId.value) {
+    if (!showPlayer.value) handleCoverPlayClick()
+    return
+  }
+  videoPlayer.value?.pause()
+  const query = { ...route.query }
+  delete query.autoplay
+  switchingTo = item.id
+  await router.replace({ name: route.name, params: { ...route.params, id: item.id }, query })
+}
+
+watch(videoId, async (id, previous) => {
+  // 离开这一页时 id 也会变
+  if (!id || id === previous || route.name !== detailRouteName) return
+  const autoplay = switchingTo === id
+  switchingTo = ''
+  editingParts.value = false
+  if (!autoplay) {
+    showPlayer.value = false
+    playSources.value = []
+  }
+  await loadVideo({ keepPlayer: autoplay && showPlayer.value })
+  if (!autoplay || videoId.value !== id) return
+  if (canPlayPrimary.value) {
+    await loadPlayUrls({ silentLoading: true, playbackSource: activePrimarySourceKey.value, episodeIndex: 1 }).catch(() => {})
+  } else {
+    showPlayer.value = false
+    showToast('这部视频还没有可播放的正片')
+  }
+})
+
+async function loadFolderPlaylist(detail) {
+  if (!isGeneralVideo(detail)) {
+    folderPlaylist.value = []
+    return
+  }
+  // 换到同一列表里的另一个，不用重新取
+  if (folderPlaylist.value.some((item) => item.id === detail.id)) return
+  folderPlaylist.value = []
+  try {
+    const list = (await videoApi.getFolderPlaylist(detail.id))?.data || []
+    if (videoId.value === detail.id) folderPlaylist.value = list
+  } catch (error) {
+    console.warn('读取文件夹播放列表失败:', error)
+  }
+}
+
+async function loadVideo({ keepPlayer = false } = {}) {
   clearAssetRefreshTimer()
   assetRefreshAttempts.value = 0
   // 加标签、改资料之后的重新加载不收起页面，否则正在播放的视频会被关掉
-  loading.value = String(video.value?.id ?? '') !== String(videoId.value)
+  loading.value = !keepPlayer && String(video.value?.id ?? '') !== String(videoId.value)
   const platform = route.query.platform
   const isThirdPartyDetail = Boolean(platform)
   try {
@@ -1339,8 +1452,12 @@ async function loadVideo() {
         video.value = null
       }
     } else {
-      const data = await videoStore.fetchDetail(videoId.value)
+      const id = videoId.value
+      const data = await videoStore.fetchDetail(id)
+      // 连着切了好几个，只认最后一个
+      if (id !== videoId.value) return
       video.value = data
+      loadFolderPlaylist(data)
       recordReadingHistory(data)
       if (data?.score) {
         scoreValue.value = data.score

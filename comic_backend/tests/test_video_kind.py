@@ -117,3 +117,23 @@ def test_filter_facets_count_tags_per_kind():
     ])
     assert facets["video_kinds"] == {"movie": 1, "general": 2}
     assert facets["video_kind_tags"] == {"movie": {"a": 1, "b": 1}, "general": {"b": 1}}
+
+
+def test_folder_playlist_lists_same_folder_in_name_order():
+    from types import SimpleNamespace
+
+    from application.video_app_service import VideoAppService
+
+    def make(video_id, title, folder="home", kind="general", deleted=False):
+        return SimpleNamespace(
+            id=video_id, title=title, library_folder=folder, video_kind=kind, is_deleted=deleted, media_duration=1.0
+        )
+
+    videos = [
+        make("a", "第10集"), make("b", "第2集"), make("c", "第1集", folder="home/sub"),
+        make("d", "第3集", kind=""), make("e", "第4集", deleted=True),
+    ]
+    service = VideoAppService.__new__(VideoAppService)
+    service._video_repo = SimpleNamespace(get_all=lambda: videos)
+    assert [item["id"] for item in service.general_folder_playlist("a").data] == ["b", "a"]
+    assert service.general_folder_playlist("d").data == []

@@ -164,7 +164,7 @@
     </transition>
 
     <!-- 移动端内容类型切换：悬浮、可拖拽、四边吸附 -->
-    <FloatingModeSwitch v-if="isMobile && mobileChromeEnabled && configStore.showFloatingModeSwitch" />
+    <FloatingModeSwitch v-if="isMobile && mobileChromeEnabled && configStore.showFloatingModeSwitch && !nativeModeSwitch" />
   </div>
 </template>
 
@@ -177,7 +177,8 @@ import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import FloatingModeSwitch from '@/components/common/FloatingModeSwitch.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { isDesktopShell, onDesktopNavigate, openDesktopMobileAccess } from '@/runtime/desktopShell'
-import { iosPost, isIosApp, onIosEvent } from '@/runtime/iosShell'
+import { iosFeatures, iosPost, isIosApp, onIosEvent } from '@/runtime/iosShell'
+import { overlayOpen } from '@/runtime/iosPages'
 import { comicApi } from '@/api/comic'
 import { useConfigStore, useModeStore, useRuntimeStore } from '@/stores'
 import { APP_THEME } from '@/utils/constants'
@@ -391,6 +392,7 @@ function onGlobalKeydown(event) {
 let stopDesktopNavigate = () => {}
 
 // ---------- iOS App：底部导航由系统的 Liquid Glass 画，网页自己那条透明留在原处占位
+const nativeModeSwitch = iosFeatures.has('modeSwitch')
 let stopIosEvents = () => {}
 let iosTabbarTimer = 0
 let iosNavSent = ''
@@ -408,7 +410,10 @@ function syncIosNav() {
   const nav = {
     items: visibleNavItems.value.map((item) => ({ path: item.path, label: item.shortLabel || item.label, icon: item.icon })),
     active: activeNavPath.value,
-    visible: isMobile.value && mobileChromeEnabled.value && !mobileChromeHidden.value && !tabbarCovered()
+    visible: isMobile.value && mobileChromeEnabled.value && !mobileChromeHidden.value && !tabbarCovered(),
+    // 漫画 / 视频悬浮按钮也由系统画
+    mode: modeStore.currentMode,
+    modeSwitch: isMobile.value && mobileChromeEnabled.value && configStore.showFloatingModeSwitch && !overlayOpen()
   }
   const text = JSON.stringify(nav)
   if (text === iosNavSent) return
@@ -419,6 +424,7 @@ function syncIosNav() {
 function bindIosNav() {
   if (!isIosApp) return
   stopIosEvents = onIosEvent((type, data) => {
+    if (type === 'mode.toggle') modeStore.toggleMode()
     if (type !== 'navigate') return
     onNavClick(data.path, () => router.push(data.path), { preventDefault() {} })
   })
@@ -520,7 +526,7 @@ onUnmounted(() => {
   stopDesktopNavigate()
   stopIosEvents()
   clearInterval(iosTabbarTimer)
-  if (isIosApp) iosPost('nav', { items: [], active: '', visible: false })
+  if (isIosApp) iosPost('nav', { items: [], active: '', visible: false, modeSwitch: false })
 })
 
 let chromeHoldUntil = 0

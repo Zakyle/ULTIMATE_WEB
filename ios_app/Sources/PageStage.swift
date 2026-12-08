@@ -174,7 +174,7 @@ final class PageStage: UIView, UIGestureRecognizerDelegate {
         if let cover = next.cover { return zoom(cover) }
         page.transform = CGAffineTransform(translationX: bounds.width, y: 0)
         page.layer.cornerRadius = corner
-        animate(0.46, { [self] in
+        animate(0.38, { [self] in
             page.transform = .identity
             under.transform = CGAffineTransform(translationX: -bounds.width * shift, y: 0)
             shade.alpha = dim
@@ -196,8 +196,8 @@ final class PageStage: UIView, UIGestureRecognizerDelegate {
         ).scaledBy(x: scale, y: scale)
         cover.image.frame = start
         page.addSubview(cover.image)
-        UIView.animate(withDuration: 0.22, delay: 0.04, options: .curveEaseOut) { cover.image.alpha = 0 }
-        animate(0.5, { [self] in
+        UIView.animate(withDuration: 0.18, delay: 0.03, options: .curveEaseOut) { cover.image.alpha = 0 }
+        animate(0.4, { [self] in
             page.transform = .identity
             mask.frame = bounds
             mask.layer.cornerRadius = corner
@@ -215,18 +215,21 @@ final class PageStage: UIView, UIGestureRecognizerDelegate {
         insertSubview(shade, belowSubview: shot)
         shade.alpha = dim
         page.transform = CGAffineTransform(translationX: -bounds.width * shift, y: 0)
-        animate(0.42, { [self] in
+        animate(0.35, { [self] in
             page.transform = .identity
             shade.alpha = 0
             shot.transform = CGAffineTransform(translationX: bounds.width, y: 0)
         }, done: {})
-        remove(shot, after: 0.6)
+        remove(shot, after: 0.5)
     }
 
     private func tab(_ next: Pending) {
         history = []
         let shot = next.shot
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { shot.alpha = 0 }
+        // 新页面轻轻浮上来
+        page.transform = CGAffineTransform(scaleX: 0.975, y: 0.975)
+        animate(0.28, { [self] in page.transform = .identity }, done: {})
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { shot.alpha = 0 }
         remove(shot, after: 0.25)
     }
 
@@ -278,9 +281,9 @@ final class PageStage: UIView, UIGestureRecognizerDelegate {
             let v = g.velocity(in: self).x
             if g.state == .ended, v > 450 || (progress > 0.4 && v > -100), !history.isEmpty {
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                animate(0.32, { [self] in follow(1) }, done: { [weak self] in self?.wentBack() })
+                animate(0.27, { [self] in follow(1) }, done: { [weak self] in self?.wentBack() })
             } else {
-                animate(0.34, { [self] in follow(0) }, done: {})
+                animate(0.29, { [self] in follow(0) }, done: {})
             }
         default: break
         }

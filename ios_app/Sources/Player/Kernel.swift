@@ -45,6 +45,8 @@ protocol Kernel: AnyObject {
     var duration: Double { get }
     var bufferedEnd: Double { get }
     var isPlaying: Bool { get }
+    /// 最高几倍速
+    var maxRate: Float { get }
     var isBuffering: Bool { get }
     var audioTracks: [AudioTrack] { get }
     var activeAudio: Int? { get }
@@ -80,6 +82,7 @@ final class SystemKernel: Kernel {
     private var proxy: LocalProxy?
     private var loadTask: Task<Void, Never>?
     private var audioGroup: AVMediaSelectionGroup?
+    private(set) var maxRate: Float = 4
     private var ready = false
     private var wantsPlay = false
     /// 正在换成新的视频，播放器里还是上一个
@@ -118,6 +121,8 @@ final class SystemKernel: Kernel {
 
     func load(_ request: MediaRequest) {
         reset()
+        // m3u8 超过 2 倍速只会跳着放关键帧
+        maxRate = request.url.pathExtension.lowercased() == "m3u8" ? 2 : 4
         swapping = true
         loadTask = Task { @MainActor [weak self] in
             var target = request.url
@@ -143,9 +148,9 @@ final class SystemKernel: Kernel {
 
     func play(rate: Float) {
         wantsPlay = true
-        player.defaultRate = rate
+        player.defaultRate = min(rate, maxRate)
         guard !swapping else { return }
-        if isPlaying { player.rate = rate } else { player.play() }
+        if isPlaying { player.rate = min(rate, maxRate) } else { player.play() }
     }
 
     func pause() {
@@ -292,6 +297,9 @@ final class FFmpegKernel: Kernel {
     private var failed = false
     private var wantsPlay = true
     private var rate: Float = 1
+    private var lastRaw = -1.0
+    private var lastRawAt = 0.0
+    private var lastShown = 0.0
 
     init?() {
         guard let engine = try? AetherEngine() else { return nil }
@@ -325,7 +333,29 @@ final class FFmpegKernel: Kernel {
     var name: String { engine.videoRoute == .software ? "FFmpeg（软件解码）" : "FFmpeg" }
     var avPlayer: AVPlayer? { engine.currentAVPlayer }
     var pictureView: UIView? { picture }
-    var time: Double { engine.currentTime }
+    /// 它喂给系统播放器的是本机 HLS：超过 2 倍速只跳着放关键帧，画面、声音、字幕全乱
+    let maxRate: Float = 2
+
+    /// 内核的时间每秒只更新十来次，中间按倍速推算，特效字幕才跟得上
+    var time: Double {
+        let raw = engine.currentTime
+        let now = CACurrentMediaTime()
+        if raw != lastRaw {
+            lastRaw = raw
+            lastRawAt = now
+        }
+        let speed = Double(min(rate, maxRate))
+        guard engine.state == .playing, !engine.isBuffering else {
+            lastShown = raw
+            return raw
+        }
+        let value = raw + min(now - lastRawAt, 0.25) * speed
+        // 推算得快了一点：等它追上来，不往回跳
+        if value < lastShown, lastShown - value < 0.25 * speed { return lastShown }
+        lastShown = value
+        return value
+    }
+
     var duration: Double { engine.duration }
     var bufferedEnd: Double { engine.bufferedPosition }
 
@@ -446,11 +476,7 @@ final class FFmpegKernel: Kernel {
         load(next)
     }
 
-    /// 它自己最多 2 倍速，再快直接调系统播放器
-    private func apply(_ rate: Float) {
-        engine.setRate(min(rate, 2))
-        if rate > 2, isPlaying { engine.currentAVPlayer?.rate = rate }
-    }
+    private func apply(_ rate: Float) { engine.setRate(min(rate, maxRate)) }
 
     private func changed() {
         guard request != nil else { return }

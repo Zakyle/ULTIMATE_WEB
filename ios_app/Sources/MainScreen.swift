@@ -27,6 +27,9 @@ struct MainScreen: View {
                 }
             }
             .ignoresSafeArea(.keyboard)
+            if web.modeVisible {
+                GlassModeButton(web: web).transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
             if !web.error.isEmpty { failure }
             if web.player.isOpen {
                 // 小窗播放时让出界面，可以接着浏览
@@ -36,8 +39,9 @@ struct MainScreen: View {
                     .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
             }
         }
-        .animation(.spring(duration: 0.4), value: web.navVisible)
-        .animation(.smooth(duration: 0.3), value: web.player.isOpen)
+        .animation(.spring(duration: 0.32), value: web.navVisible)
+        .animation(.spring(duration: 0.28, bounce: 0.2), value: web.modeVisible)
+        .animation(.smooth(duration: 0.25), value: web.player.isOpen)
         .preferredColorScheme(web.dark.map { $0 ? ColorScheme.dark : ColorScheme.light })
         .onAppear {
             web.onSwitchServer = { store.disconnect() }
@@ -116,8 +120,8 @@ private struct GlassTabBar: View {
             .padding(4)
             .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .animation(.spring(duration: 0.35, bounce: 0.25), value: selected)
-        .animation(.spring(duration: 0.3, bounce: 0.3), value: held == nil)
+        .animation(.spring(duration: 0.28, bounce: 0.25), value: selected)
+        .animation(.spring(duration: 0.25, bounce: 0.3), value: held == nil)
         .sensoryFeedback(.selection, trigger: selected)
     }
 }
@@ -125,6 +129,60 @@ private struct GlassTabBar: View {
 extension GlassTabBar {
     fileprivate func index(_ x: CGFloat, _ width: CGFloat) -> Int {
         max(0, min(web.tabs.count - 1, Int(x / max(1, width) * CGFloat(web.tabs.count))))
+    }
+}
+
+/// 漫画 / 视频悬浮按钮：点一下切换，可以拖着贴边放。
+private struct GlassModeButton: View {
+    let web: WebModel
+    @AppStorage("modeButtonX") private var x = 1.0
+    @AppStorage("modeButtonY") private var y = 1.0
+    @State private var drag = CGSize.zero
+    @State private var held = false
+
+    private let size: CGFloat = 50
+
+    var body: some View {
+        GeometryReader { geo in
+            // 中心能到的范围，下面让开底部导航
+            let left = 14 + size / 2
+            let top = 10 + size / 2
+            let width = max(1, geo.size.width - left * 2)
+            let height = max(1, geo.size.height - top * 2 - 66)
+            Image(systemName: web.mode == "video" ? "play.rectangle.fill" : "book.fill")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(web.player.accent)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: size, height: size)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .scaleEffect(held ? 1.12 : 1)
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onChanged { value in
+                            held = true
+                            drag = abs(value.translation.width) + abs(value.translation.height) > 8 ? value.translation : .zero
+                        }
+                        .onEnded { value in
+                            held = false
+                            guard drag != .zero else { return web.toggleMode() }
+                            let end = value.predictedEndTranslation
+                            withAnimation(.spring(duration: 0.4, bounce: 0.3)) {
+                                x = x * width + end.width > width / 2 ? 1 : 0
+                                y = max(0, min(1, y + end.height / height))
+                                drag = .zero
+                            }
+                        }
+                )
+                .accessibilityLabel(web.mode == "video" ? "切换到漫画" : "切换到视频")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { web.toggleMode() }
+                .position(x: left + x * width + drag.width, y: top + y * height + drag.height)
+        }
+        .ignoresSafeArea(.keyboard)
+        .animation(.spring(duration: 0.25, bounce: 0.4), value: held)
+        .animation(.smooth(duration: 0.25), value: web.mode)
+        .sensoryFeedback(.impact(weight: .light), trigger: web.mode)
     }
 }
 
@@ -138,12 +196,15 @@ final class WebModel: NSObject {
     private(set) var tabs: [WebTab] = []
     private(set) var activeTab = ""
     private(set) var navVisible = false
+    private(set) var mode = ""
+    private(set) var modeVisible = false
     private(set) var dark: Bool?
     private(set) var background = Color(.systemBackground)
     private(set) var error = ""
 
     @ObservationIgnored var onSwitchServer: (() -> Void)?
     @ObservationIgnored private var opening = false
+    @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var held: [[String: Any]] = []
     @ObservationIgnored fileprivate var downloads: [ObjectIdentifier: URL] = [:]
     @ObservationIgnored fileprivate var retriedCrash = Date.distantPast
@@ -151,8 +212,14 @@ final class WebModel: NSObject {
     @ObservationIgnored lazy var webView: WKWebView = {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        // 后台播放换下一集要靠网页，别让它睡着
+        config.preferences.inactiveSchedulingPolicy = .none
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.add(MessageTarget(self), name: "ultimate")
+        // 告诉网页这个版本的 App 会什么
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.__ulwFeatures = ['modeSwitch']", injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
         config.userContentController.addScriptMessageHandler(CallTarget(self), contentWorld: .page, name: "ultimateCall")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
@@ -195,10 +262,29 @@ final class WebModel: NSObject {
         emit("navigate", ["path": path])
     }
 
+    func toggleMode() { emit("mode.toggle", [:]) }
+
     /// 通知网页：window.__ulwApp.emit(type, data)
     func emit(_ type: String, _ data: [String: Any]) {
+        // 在后台播完一集：声音停了系统很快会冻结 App，多争取几秒让网页换到下一集
+        if type == "player.ended", UIApplication.shared.applicationState == .background {
+            endBackgroundTask()
+            backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+                MainActor.assumeIsolated { self?.endBackgroundTask() }
+            }
+            webView.callAsyncJavaScript(
+                "window.__ulwApp?.emit(type, data); await new Promise(r => setTimeout(r, 10000))",
+                arguments: ["type": type, "data": data], in: nil, in: .page
+            ) { [weak self] _ in self?.endBackgroundTask() }
+            return
+        }
         webView.callAsyncJavaScript("window.__ulwApp?.emit(type, data)", arguments: ["type": type, "data": data],
                                     in: nil, in: .page)
+    }
+
+    private func endBackgroundTask() {
+        if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
+        backgroundTask = .invalid
     }
 
     fileprivate func receive(_ body: [String: Any]) {
@@ -213,6 +299,8 @@ final class WebModel: NSObject {
             }
             activeTab = body["active"] as? String ?? ""
             navVisible = body["visible"] as? Bool ?? false
+            mode = body["mode"] as? String ?? mode
+            modeVisible = body["modeSwitch"] as? Bool ?? false
         case "theme":
             dark = body["dark"] as? Bool
             if let rgb = body["color"] as? [Double], rgb.count == 3 {
@@ -333,10 +421,12 @@ extension WebModel: WKNavigationDelegate, WKUIDelegate {
         if code == NSURLErrorCancelled || code == 102 { return }
         if error.isEmpty { error = err.localizedDescription }
         navVisible = false
+        modeVisible = false
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         navVisible = false
+        modeVisible = false
         stage.reset()
         guard Date.now.timeIntervalSince(retriedCrash) > 10 else {
             error = "页面意外退出"

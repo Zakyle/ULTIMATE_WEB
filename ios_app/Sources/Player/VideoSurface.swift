@@ -97,6 +97,15 @@ final class VideoSurface: UIView {
     /// 显示给用户看的状态，每秒一次
     var onStatus: ((String) -> Void)?
 
+    /// 后台播放：只放声音，画面先断开
+    var suspended = false {
+        didSet {
+            guard suspended != oldValue else { return }
+            playerLayer.player = pictureView == nil && !suspended ? player : nil
+            rebuild()
+        }
+    }
+
     private weak var player: AVPlayer?
     private var pictureView: UIView?
     private var output: AVPlayerItemVideoOutput?
@@ -150,7 +159,7 @@ final class VideoSurface: UIView {
     func attach(_ player: AVPlayer?, view: UIView?) {
         detach()
         self.player = player
-        playerLayer.player = view == nil ? player : nil
+        playerLayer.player = view == nil && !suspended ? player : nil
         pictureView = view
         if let view {
             view.isUserInteractionEnabled = false
@@ -189,7 +198,7 @@ final class VideoSurface: UIView {
     // ---------- 开关
 
     private var enhancing: Bool {
-        renderer != nil && output != nil && !source.isHDR && settings.active && source.width > 0
+        renderer != nil && output != nil && !suspended && !source.isHDR && settings.active && source.width > 0
     }
 
     private func rebuild() {

@@ -104,12 +104,12 @@ struct SurfaceView: UIViewRepresentable {
 
         @objc func press(_ g: UILongPressGestureRecognizer) {
             guard !parent.locked, let view = g.view else { return }
-            let rates = SurfaceView.pressRates
+            let rates = model.pressRates
             switch g.state {
             case .began where model.isPlaying:
                 pressing = true
                 pressStart = g.location(in: view).x
-                pressBase = rates.firstIndex(of: model.pressRate) ?? 1
+                pressBase = rates.lastIndex { $0 <= model.pressRate } ?? 0
                 pressIndex = pressBase
                 model.holdRate(rates[pressIndex])
                 show(.press(rates[pressIndex], rates))
@@ -198,7 +198,7 @@ struct SurfaceView: UIViewRepresentable {
                     if ended, move.y > 110 || g.velocity(in: view).y > 900 {
                         dismiss(view.bounds.height)
                     } else {
-                        withAnimation(.spring(duration: 0.4, bounce: 0.2)) { parent.dragDown = 0 }
+                        withAnimation(.spring(duration: 0.32, bounce: 0.2)) { parent.dragDown = 0 }
                     }
                 case .brightness, .volume: show(parent.hud, hideAfter: 0.4)
                 case nil: break
@@ -211,7 +211,7 @@ struct SurfaceView: UIViewRepresentable {
         private func dismiss(_ height: CGFloat) {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             let model = model
-            withAnimation(.easeOut(duration: 0.22)) { parent.dragDown = height } completion: { model.close() }
+            withAnimation(.easeOut(duration: 0.18)) { parent.dragDown = height } completion: { model.close() }
         }
     }
 }

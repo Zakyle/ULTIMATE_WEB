@@ -1,5 +1,5 @@
 <template>
-  <div class="media-browse" :class="{ 'is-manage-mode': isManageMode }">
+  <div ref="rootEl" class="media-browse" :class="{ 'is-manage-mode': isManageMode }">
     <!-- Filter & Sort Bar -->
     <div class="toolbar">
       <van-search
@@ -40,7 +40,7 @@
             @click="showFilterPanel = true"
           />
         </div>
-        <div class="actions-group actions-group--views" role="group" aria-label="显示模式">
+        <div v-slider class="actions-group actions-group--views" role="group" aria-label="显示模式">
           <ToolbarIconButton
             v-for="option in viewModeOptions"
             :key="option.value"
@@ -106,7 +106,7 @@
     </div>
 
     <div v-if="showKinds" class="kind-bar">
-      <div class="kind-tabs" role="tablist" aria-label="视频分类">
+      <div v-slider class="kind-tabs" role="tablist" aria-label="视频分类">
         <button
           v-for="kind in kindOptions"
           :key="kind.value"
@@ -115,7 +115,7 @@
           class="kind-tab"
           :class="{ 'is-active': videoKind === kind.value }"
           :aria-selected="videoKind === kind.value"
-          @click="setVideoKind(kind.value)"
+          @click="switchKind(kind.value)"
         >
           {{ kind.label }}<span v-if="kind.count !== undefined" class="kind-tab__count">{{ kind.count }}</span>
         </button>
@@ -162,7 +162,7 @@
 
     <!-- Content Area -->
     <van-pull-refresh v-model="pullRefreshing" class="browse-pull" :success-text="pullText" @refresh="emit('pull')">
-    <div class="content-area" :class="{ 'is-refreshing': isRefreshing }">
+    <div ref="contentEl" class="content-area" :class="{ 'is-refreshing': isRefreshing }">
       <KeepAlive>
         <FolderGrid v-if="isVideoMode && folders.length" :folders="folders" :mode="mediaViewMode" @open="openFolder" />
       </KeepAlive>
@@ -338,7 +338,9 @@ import ToolbarIconButton from '@/components/common/ToolbarIconButton.vue'
 import ContentOrderEditor from '@/components/common/ContentOrderEditor.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MediaGridSkeleton from '@/components/common/MediaGridSkeleton.vue'
+import { nextTick, ref, watch } from 'vue'
 import { encodeSortSelection } from '@/utils'
+import { captureLayout, slideIn, vSlider } from '@/utils/motion'
 
 // 本地库 / 预览库共用的页面。browse 是 useMediaBrowse() 的返回值（一组 ref 和方法，不会整体替换）
 const props = defineProps({
@@ -372,6 +374,7 @@ const {
   isGeneral,
   videoKind,
   shownKind,
+  shownFolder,
   kindOptions,
   setVideoKind,
   mediaFilters,
@@ -434,12 +437,43 @@ const {
   isDesktop,
   currentPage
 } = props.browse
+
+const rootEl = ref(null)
+const contentEl = ref(null)
+
+function switchKind(kind) {
+  // 换内容的瞬间页面会变短，先撑住，免得滚动位置跳一下
+  if (rootEl.value) rootEl.value.style.minHeight = `${Math.ceil(window.innerHeight + window.scrollY)}px`
+  return setVideoKind(kind)
+}
+
+// 换了漫画 / 视频、分类、文件夹：新内容从对应的一侧滑进来
+const kindIndex = (kind) => kindOptions.value.findIndex((option) => option.value === kind)
+const folderDepth = (path) => (path ? path.split('/').length : 0)
+
+watch([isVideoMode, shownKind, shownFolder], ([video, kind, folder], [oldVideo, oldKind, oldFolder]) => {
+  let direction
+  if (video !== oldVideo) direction = video ? 1 : -1
+  else if (!video) return
+  else if (kind !== oldKind) direction = Math.sign(kindIndex(kind) - kindIndex(oldKind))
+  else direction = Math.sign(folderDepth(folder) - folderDepth(oldFolder))
+  slideIn(contentEl.value, direction)
+}, { flush: 'post' })
+
+// 大 / 中 / 小 / 列表：卡片从原来的位置变过去
+watch(mediaViewMode, async () => {
+  const play = captureLayout(contentEl.value, '.media-card, .folder-tile')
+  await nextTick()
+  await nextTick()
+  play()
+})
 </script>
 
 <style scoped>
 .media-browse {
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
   min-height: 100vh;
   min-height: 100dvh;
   --manage-bar-reserved-space: 0px;
@@ -461,6 +495,7 @@ const {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 48px;
   padding: 0 10px 12px;
 }
 
@@ -469,6 +504,9 @@ const {
   padding: 3px;
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
+  --slide-radius: var(--radius-sm);
+  --slide-bg: var(--surface-3);
+  --slide-shadow: var(--shadow-xs);
 }
 
 .kind-tab {
@@ -485,12 +523,15 @@ const {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  transition: color var(--motion-base) var(--ease-standard);
 }
 
 .kind-tab.is-active {
-  background: var(--surface-3);
   color: var(--brand-600);
-  box-shadow: var(--shadow-xs);
+}
+
+.actions-group--views :deep(.tib.is-active) {
+  background: transparent;
 }
 
 .kind-tab__count {

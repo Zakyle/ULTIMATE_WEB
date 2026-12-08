@@ -21,7 +21,7 @@ if (isIosApp) window.addEventListener('popstate', () => { popped = true }, true)
 
 const position = () => Number(window.history.state?.position) || 0
 
-function overlayOpen() {
+export function overlayOpen() {
   return Array.from(document.querySelectorAll('.van-overlay, .reader-panel-mask')).some((el) => (
     el.getClientRects().length && getComputedStyle(el).display !== 'none' && !el.className.includes('leave-active')
   ))

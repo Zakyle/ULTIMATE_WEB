@@ -268,6 +268,8 @@ const router = createRouter({
     if (savedPosition) {
       return savedPosition
     }
+    // 只换了查询参数或换了播放列表里的下一个，人还在这一页，不动
+    if (to.name === from.name && window.history.state?.replaced) return false
     const kept = keptScroll.get(keptScrollKey(to))
     if (kept) return { top: kept, left: 0 }
     if (to.hash) {

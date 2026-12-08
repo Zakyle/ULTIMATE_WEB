@@ -93,6 +93,11 @@ export const videoApi = {
     return request.get('/v1/video/folders', { params: { parent } })
   },
 
+  /** 和这个普通视频在同一个文件夹里的视频 */
+  getFolderPlaylist(videoId) {
+    return request.get('/v1/video/folder-playlist', { params: { video_id: videoId } })
+  },
+
   /** 改成影片（movie）/ 普通视频（general） */
   setKind(videoIds, kind) {
     return request.put('/v1/video/kind', { video_ids: videoIds, kind })

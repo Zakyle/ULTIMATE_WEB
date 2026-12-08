@@ -3,7 +3,7 @@ import { iosPost, isIosApp } from './iosShell'
 import { closeTopOverlay } from './overlayBack'
 
 const TICK = '.van-switch, .van-checkbox, .van-radio, .van-rate__item, .van-tab, .van-stepper button, [role="switch"], [role="tab"], '
-  + '.mode-switch, .segment-tab'
+  + '.mode-switch, .segment-tab, .actions-group--views button'
 const TAP = '.favorite-btn, .van-swipe-cell__right, .van-dialog__confirm, .van-action-sheet__item'
 
 const SHEET = '.van-popup--bottom'
@@ -82,8 +82,8 @@ function setupSheetDrag() {
     if (!current?.active) return
     const { sheet, overlay, dy, speed } = current
     const close = speed > 0.5 || (dy > sheet.offsetHeight * 0.35 && speed > -0.2)
-    sheet.style.transition = `transform 0.36s ${CURVE}`
-    if (overlay) overlay.style.transition = 'opacity 0.3s ease'
+    sheet.style.transition = `transform 0.3s ${CURVE}`
+    if (overlay) overlay.style.transition = 'opacity 0.25s ease'
     const reset = () => {
       sheet.style.transition = ''
       sheet.style.transform = ''
@@ -95,12 +95,12 @@ function setupSheetDrag() {
     if (!close) {
       sheet.style.transform = 'translate3d(0, 0, 0)'
       if (overlay) overlay.style.opacity = '1'
-      setTimeout(reset, 380)
+      setTimeout(reset, 320)
       return
     }
     sheet.style.transform = 'translate3d(0, 100%, 0)'
     if (overlay) overlay.style.opacity = '0'
-    setTimeout(closeTopOverlay, 240)
+    setTimeout(closeTopOverlay, 200)
     // 等它自己的关闭动画也走完再还原；关不掉的弹层会滑回来
     setTimeout(reset, 900)
   }

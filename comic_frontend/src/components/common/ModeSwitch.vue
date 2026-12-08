@@ -76,7 +76,7 @@ function select(target) {
   border-radius: var(--radius-sm);
   background: var(--surface-3);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.06);
-  transition: transform 420ms var(--ease-spring);
+  transition: transform 320ms var(--ease-spring);
 }
 
 html[data-theme='dark'] .switch-indicator {

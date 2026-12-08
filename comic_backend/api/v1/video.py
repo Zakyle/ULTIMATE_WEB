@@ -814,6 +814,16 @@ def general_video_folders():
         return error_response(500, "服务器内部错误")
 
 
+@video_bp.route('/folder-playlist', methods=['GET'])
+def general_folder_playlist():
+    """和某个普通视频在同一个文件夹里的视频，播放时切换上一个 / 下一个用。"""
+    try:
+        return success_response(video_service.general_folder_playlist(request.args.get('video_id', '')).data)
+    except Exception as e:
+        error_logger.error(f"获取文件夹播放列表失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
 @video_bp.route('/kind', methods=['PUT'])
 def update_video_kind():
     """把视频改成影片 / 普通视频。"""

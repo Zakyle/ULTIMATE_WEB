@@ -7,6 +7,9 @@ const handler = typeof window !== 'undefined' ? window.webkit?.messageHandlers?.
 
 export const isIosApp = Boolean(handler)
 
+/** App 支持的功能；旧版 App 没有这个列表 */
+export const iosFeatures = new Set((isIosApp && window.__ulwFeatures) || [])
+
 const listeners = new Set()
 
 if (isIosApp) {

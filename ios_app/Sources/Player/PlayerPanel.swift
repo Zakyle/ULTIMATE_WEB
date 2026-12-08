@@ -49,7 +49,7 @@ struct PlayerPanel: View {
         .padding(10)
         .clipShape(.rect(cornerRadius: 30, style: .continuous))
         .glassEffect(.regular.tint(.black.opacity(0.45)), in: .rect(cornerRadius: 30, style: .continuous))
-        .animation(.smooth(duration: 0.28), value: page)
+        .animation(.smooth(duration: 0.23), value: page)
         .sensoryFeedback(.selection, trigger: stack)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .text]) { result in
             if case let .success(url) = result { model.addSubtitleFile(url) }
@@ -118,7 +118,7 @@ struct PlayerPanel: View {
     }
 
     @ViewBuilder private var speed: some View {
-        let rates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
+        let rates = ([0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as [Float]).filter { $0 <= model.maxRate }
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
             ForEach(rates, id: \.self) { value in
                 chip(rateLabel(value), on: value == model.rate, wide: true) { model.setRate(value) }
@@ -126,6 +126,7 @@ struct PlayerPanel: View {
         }
         .padding(.horizontal, 8)
         note("长按画面临时倍速，按住左右移动换倍数")
+        if model.maxRate < 3 { note("这个视频的格式最高 2 倍速，再快画面和字幕会乱") }
     }
 
     private var playlist: some View {
@@ -381,13 +382,13 @@ struct PlayerPanel: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 24)
-                Text(label).font(.system(size: 16)).fixedSize()
+                Text(label).font(.system(size: 15)).fixedSize()
                 Spacer(minLength: 8)
                 Text(value).font(.system(size: 14)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
                 if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.4)) }
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 46)
+            .frame(minHeight: 40)
             .contentShape(.rect)
         }
         .buttonStyle(RowStyle())
@@ -397,7 +398,7 @@ struct PlayerPanel: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(label).font(.system(size: 16, weight: on ? .semibold : .regular))
+                    Text(label).font(.system(size: 15, weight: on ? .semibold : .regular))
                     if !detail.isEmpty { Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55)) }
                 }
                 .multilineTextAlignment(.leading)
@@ -406,7 +407,7 @@ struct PlayerPanel: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .frame(minHeight: 46)
+            .frame(minHeight: 40)
             .contentShape(.rect)
         }
         .buttonStyle(RowStyle())
@@ -415,13 +416,13 @@ struct PlayerPanel: View {
     private func toggle(_ label: String, _ detail: String, _ value: Binding<Bool>) -> some View {
         Toggle(isOn: value) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.system(size: 16))
+                Text(label).font(.system(size: 15))
                 if !detail.isEmpty { Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55)) }
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(minHeight: 46)
+        .padding(.vertical, 6)
+        .frame(minHeight: 40)
     }
 
     private func slider(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double) -> some View {
@@ -458,7 +459,7 @@ struct PlayerPanel: View {
                 Text(label).font(.system(size: 14, weight: on ? .semibold : .regular)).lineLimit(1)
             }
             .padding(.horizontal, wide ? 4 : 14)
-            .frame(minHeight: 38)
+            .frame(minHeight: 34)
             .frame(maxWidth: wide ? .infinity : nil)
             .background(on ? model.accent.opacity(0.45) : Color.white.opacity(0.1), in: .capsule)
             .overlay(Capsule().strokeBorder(on ? model.accent : Color.clear))

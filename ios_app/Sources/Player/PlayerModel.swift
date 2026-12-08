@@ -46,6 +46,8 @@ final class PlayerModel: NSObject {
     private(set) var hoverPreview = true
     private(set) var showInfo = true
     private(set) var gestures = true
+    /// 退出应用后只放声音；关着时退出应用会变成小窗
+    private(set) var backgroundAudio = UserDefaults.standard.bool(forKey: "backgroundAudio")
     private(set) var subtitleStyle = SubtitleStyle()
     private(set) var thumbnail: UIImage?
     private(set) var toast: Toast?
@@ -115,6 +117,17 @@ final class PlayerModel: NSObject {
         super.init()
         stage.surface.settings = enhance
         stage.surface.onStatus = { [weak self] in self?.status = $0 }
+        applyBackgroundAudio()
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isOpen, self.backgroundAudio, !self.pictureInPicture else { return }
+                self.stage.surface.suspended = true
+            }
+        }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stage.surface.suspended = false }
+        }
         stage.onGravity = { [weak self] in self?.kernel?.setGravity($0) }
         stage.ass.clock = { [weak self] in
             guard let self, let kernel = self.kernel else { return 0 }
@@ -165,7 +178,8 @@ final class PlayerModel: NSObject {
         if details.width > 0 { orient(details.width, details.height) }
         startTimer()
         // 系统播放器认得的封装先用系统的，最省电；不认得的（mkv / avi 等）用 FFmpeg；都不行再让电脑换封装
-        let file = episodes.first { $0.index == currentEpisode }?.name ?? ""
+        var file = data["file"] as? String ?? ""
+        if file.isEmpty { file = episodes.first { $0.index == currentEpisode }?.name ?? "" }
         attempts = Self.foreign.contains(file.split(separator: ".").last?.lowercased() ?? "") ? [.ffmpeg, .remote] : [.system, .ffmpeg, .remote]
         startNext(at: start)
         loadArtwork(data["artwork"] as? String ?? "")
@@ -315,6 +329,10 @@ final class PlayerModel: NSObject {
         notify?("rate", ["rate": value])
     }
 
+    /// 现在这个视频最高几倍速
+    var maxRate: Float { kernel?.maxRate ?? 4 }
+    var pressRates: [Float] { SurfaceView.pressRates.filter { $0 <= maxRate } }
+
     /// 长按时的临时倍速，nil 恢复。
     func holdRate(_ value: Float?) {
         guard value != temporaryRate else { return }
@@ -371,6 +389,20 @@ final class PlayerModel: NSObject {
     func togglePictureInPicture() {
         guard let pip else { return flash("这个视频不能小窗播放") }
         pip.isPictureInPictureActive ? pip.stopPictureInPicture() : pip.startPictureInPicture()
+    }
+
+    func toggleBackgroundAudio() {
+        backgroundAudio.toggle()
+        UserDefaults.standard.set(backgroundAudio, forKey: "backgroundAudio")
+        applyBackgroundAudio()
+        if backgroundAudio { pip?.stopPictureInPicture() }
+        flash(backgroundAudio ? "后台播放：开，退出应用只放声音" : "后台播放：关")
+    }
+
+    private func applyBackgroundAudio() {
+        // FFmpeg 内核在后台本来就接着放声音
+        system.player.audiovisualBackgroundPlaybackPolicy = backgroundAudio ? .continuesIfPossible : .automatic
+        pip?.canStartPictureInPictureAutomaticallyFromInline = !backgroundAudio
     }
 
     func toggleOrientation() {
@@ -615,7 +647,7 @@ final class PlayerModel: NSObject {
         kernel.setGravity(stage.surface.gravity)
         if !pictureInPicture, AVPictureInPictureController.isPictureInPictureSupported() {
             pip = kernel.makePictureInPicture(stage.surface.playerLayer)
-            pip?.canStartPictureInPictureAutomaticallyFromInline = true
+            pip?.canStartPictureInPictureAutomaticallyFromInline = !backgroundAudio
             pip?.delegate = self
         }
         loadInfo()
@@ -751,6 +783,7 @@ extension PlayerModel: KernelDelegate {
     func kernelReady(_ kernel: any Kernel) {
         guard isOpen, kernel === self.kernel else { return }
         ready = true
+        rate = min(rate, kernel.maxRate)
         if kernel.duration > 0 { duration = kernel.duration }
         attach(kernel)
         loadInfo()

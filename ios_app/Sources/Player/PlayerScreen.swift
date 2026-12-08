@@ -22,12 +22,12 @@ struct PlayerScreen: View {
         .tint(model.accent)
         .statusBarHidden(!shown)
         .persistentSystemOverlays(.hidden)
-        .animation(.smooth(duration: 0.28), value: shown)
-        .animation(.smooth(duration: 0.22), value: bottomShown)
-        .animation(.snappy(duration: 0.22), value: hud?.kind)
-        .animation(.snappy(duration: 0.25), value: model.toast)
+        .animation(.smooth(duration: 0.22), value: shown)
+        .animation(.smooth(duration: 0.18), value: bottomShown)
+        .animation(.snappy(duration: 0.18), value: hud?.kind)
+        .animation(.snappy(duration: 0.2), value: model.toast)
         .animation(.smooth(duration: 0.2), value: locked)
-        .animation(.spring(duration: 0.42, bounce: 0.12), value: panel)
+        .animation(.spring(duration: 0.34, bounce: 0.14), value: panel)
         .sensoryFeedback(.impact(weight: .light), trigger: locked)
         .sensoryFeedback(.selection, trigger: model.isPlaying)
         .onAppear(perform: scheduleHide)
@@ -42,7 +42,7 @@ struct PlayerScreen: View {
 
     private func layers(_ size: CGSize) -> some View {
         let wide = size.width > size.height
-        let raised: CGFloat = bottomShown ? (wide ? 138 : 210) : 0
+        let raised: CGFloat = bottomShown ? (wide ? 110 : 176) : 0
         return ZStack {
             Color.black.opacity(1 - min(0.7, dragDown / 420)).ignoresSafeArea()
             SurfaceView(model: model, locked: locked, onTap: tap, hud: $hud, scrub: $scrub, dragDown: $dragDown)
@@ -56,7 +56,7 @@ struct PlayerScreen: View {
             overlays(wide)
             if let hud { HudView(hud: hud, accent: model.accent).allowsHitTesting(false).transition(.blurReplace) }
             if let toast = model.toast, hud == nil { ToastView(text: toast.text).id(toast.id).transition(.blurReplace) }
-            if locked, controls { lockButton.transition(.opacity) }
+            if shown || (locked && controls) { lockButton(wide).transition(.opacity) }
             if !panel.isEmpty { panelLayer(wide, size) }
         }
     }
@@ -86,10 +86,10 @@ struct PlayerScreen: View {
     private var shades: some View {
         VStack {
             LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 150).opacity(shown ? 1 : 0)
+                .frame(height: 110).opacity(shown ? 1 : 0)
             Spacer()
             LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 230).opacity(bottomShown ? 1 : 0)
+                .frame(height: 180).opacity(bottomShown ? 1 : 0)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -100,7 +100,7 @@ struct PlayerScreen: View {
             ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false)
         } else if !model.isPlaying, shown, hud == nil, scrub == nil {
             Button { model.toggle() } label: {
-                Image(systemName: "play.fill").font(.system(size: 32, weight: .semibold)).frame(width: 80, height: 80)
+                Image(systemName: "play.fill").font(.system(size: 28, weight: .semibold)).frame(width: 68, height: 68)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
@@ -113,16 +113,17 @@ struct PlayerScreen: View {
 
     private func overlays(_ wide: Bool) -> some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                statusRow(wide)
-                toolbar
+            VStack(alignment: .leading, spacing: 6) {
+                // 竖屏两边放满了按钮，标题单独一行；时间、电量有系统的状态栏
+                if !wide { name }
+                toolbar(wide)
             }
             .opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : -18)
             .allowsHitTesting(shown)
             Spacer(minLength: 0)
-            VStack(spacing: wide ? 4 : 12) {
-                metaRow(wide)
+            VStack(spacing: wide ? 0 : 4) {
+                metaRow
                 ProgressRow(model: model, scrub: $scrub)
                 if wide { wideRow } else { tallRows }
             }
@@ -131,49 +132,53 @@ struct PlayerScreen: View {
             .allowsHitTesting(bottomShown)
         }
         .padding(.horizontal, wide ? 6 : 16)
-        .padding(.top, wide ? 10 : 4)
-        .padding(.bottom, wide ? 2 : 8)
+        .padding(.top, wide ? 6 : 2)
+        .padding(.bottom, wide ? 0 : 4)
         .simultaneousGesture(TapGesture().onEnded { scheduleHide() })
     }
 
-    @ViewBuilder private func statusRow(_ wide: Bool) -> some View {
-        let name = Text(model.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-        if wide {
-            HStack(spacing: 16) {
-                HStack(spacing: 10) {
-                    TimelineView(.everyMinute) { Text($0.date, format: .dateTime.hour().minute()) }
-                    Text(model.networkSpeed).opacity(0.7)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                name.layoutPriority(1)
-                BatteryView().frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .font(.system(size: 13, weight: .medium))
-            .monospacedDigit()
-        } else {
-            name.frame(maxWidth: .infinity, alignment: .leading)
-        }
+    private var name: some View {
+        Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
     }
 
-    private var toolbar: some View {
+    /// 横屏：标题和时间、网速、电量夹在两组按钮中间。标题再长也只是截断，不会挤到别的
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            name
+            HStack(spacing: 10) {
+                TimelineView(.everyMinute) { Text($0.date, format: .dateTime.hour().minute()) }
+                Text(model.networkSpeed).frame(minWidth: 58, alignment: .leading)
+                BatteryView()
+            }
+            .font(.system(size: 11, weight: .medium))
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .opacity(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func toolbar(_ wide: Bool) -> some View {
         GlassEffectContainer(spacing: 8) {
-            HStack {
+            HStack(spacing: wide ? 12 : 6) {
                 group {
                     icon("xmark", "关闭") { model.close() }
-                    RoutePicker(accent: model.accent).frame(width: 44, height: 44).accessibilityLabel("投屏")
+                    RoutePicker(accent: model.accent).frame(width: 40, height: 40).accessibilityLabel("投屏")
                     icon("aspectratio", "画面比例") { model.cycleAspect() }
                     icon("rectangle.landscape.rotate", "旋转屏幕") { model.toggleOrientation() }
                 }
-                Spacer(minLength: 12)
+                if wide { heading } else { Spacer(minLength: 0) }
                 group {
                     icon("pip.enter", "小窗播放", on: model.pictureInPicture) { model.togglePictureInPicture() }
+                    icon("headphones", model.backgroundAudio ? "关闭后台播放" : "后台播放", on: model.backgroundAudio) { model.toggleBackgroundAudio() }
                     icon("camera", "截图") { model.capture() }
                     Button { open(.speed) } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 18, weight: .medium))
+                            Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 17, weight: .medium))
                             if model.rate != 1 { Text(rateLabel(model.rate)).font(.system(size: 13, weight: .semibold)) }
                         }
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: 40, minHeight: 40)
                         .contentShape(.rect)
                     }
                     .buttonStyle(PressStyle())
@@ -183,13 +188,13 @@ struct PlayerScreen: View {
         }
     }
 
-    private func metaRow(_ wide: Bool) -> some View {
+    private var metaRow: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 ForEach(model.chips, id: \.self) { chip in
                     Text(chip)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
                         .background(.white.opacity(0.16), in: .rect(cornerRadius: 6, style: .continuous))
                 }
                 if !model.status.isEmpty { Text(model.status).foregroundStyle(Color(hex: "#c9c8ff")).lineLimit(1) }
@@ -197,8 +202,7 @@ struct PlayerScreen: View {
             .font(.system(size: 11, weight: .semibold))
             .monospacedDigit()
             .lineLimit(1)
-            Spacer(minLength: 8)
-            if wide { group { extras } }
+            Spacer(minLength: 0)
         }
     }
 
@@ -206,30 +210,31 @@ struct PlayerScreen: View {
         icon("music.note", "音轨") { open(.audio) }
         icon("captions.bubble", "字幕", on: !model.activeSubtitle.isEmpty) { open(.subtitle) }
         icon(model.playMode.symbol, "播放模式") { open(.mode) }
-        icon("ellipsis.circle", "更多") { open(.more) }
     }
+
+    private var moreButton: some View { icon("ellipsis.circle", "更多") { open(.more) } }
 
     private var wideRow: some View {
         ZStack {
             HStack {
-                group { icon("lock.open", "锁定") { lock() } }
+                group { extras }
                 Spacer()
-                group { trailing }
+                group {
+                    trailing
+                    moreButton
+                }
             }
             transport
         }
     }
 
     private var tallRows: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 6) {
             transport
-            HStack {
-                group { icon("lock.open", "锁定") { lock() } }
-                Spacer(minLength: 8)
-                group {
-                    trailing
-                    extras
-                }
+            group {
+                trailing
+                extras
+                moreButton
             }
         }
     }
@@ -239,7 +244,7 @@ struct PlayerScreen: View {
             Button { open(.quality) } label: {
                 Text(model.qualities.first { $0.value == model.quality }?.name ?? "画质")
                     .font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                    .padding(.horizontal, 6).frame(minHeight: 44).contentShape(.rect)
+                    .padding(.horizontal, 6).frame(minHeight: 40).contentShape(.rect)
             }
             .buttonStyle(PressStyle())
         }
@@ -248,47 +253,46 @@ struct PlayerScreen: View {
     }
 
     private var transport: some View {
-        HStack(spacing: 14) {
-            step("backward.end.fill", "上一集", 22) { model.previous() }.disabled(!model.hasPrev).opacity(model.hasPrev ? 1 : 0.35)
-            step("gobackward\(stepSuffix)", "快退", 26) { model.jump(-model.seekStep) }
+        HStack(spacing: 6) {
+            step("backward.end.fill", "上一集", 20) { model.previous() }.disabled(!model.hasPrev).opacity(model.hasPrev ? 1 : 0.35)
+            step("gobackward\(stepSuffix)", "快退", 23) { model.jump(-model.seekStep) }
             Button { model.toggle() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 28, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 64, height: 64)
+                    .frame(width: 52, height: 52)
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
-            step("goforward\(stepSuffix)", "快进", 26) { model.jump(model.seekStep) }
-            step("forward.end.fill", "下一集", 22) { model.next() }.disabled(!model.hasNext).opacity(model.hasNext ? 1 : 0.35)
+            step("goforward\(stepSuffix)", "快进", 23) { model.jump(model.seekStep) }
+            step("forward.end.fill", "下一集", 20) { model.next() }.disabled(!model.hasNext).opacity(model.hasNext ? 1 : 0.35)
         }
     }
 
     private var stepSuffix: String { [5, 10, 15, 30].contains(Int(model.seekStep)) ? ".\(Int(model.seekStep))" : "" }
 
-    private func lock() {
-        locked = true
-        controls = true
-        scheduleHide()
-    }
-
-    private var lockButton: some View {
+    /// 单独放在左侧中间，锁定、解锁在同一个位置
+    private func lockButton(_ wide: Bool) -> some View {
         HStack {
             Button {
-                locked = false
+                locked.toggle()
                 controls = true
                 scheduleHide()
             } label: {
-                Image(systemName: "lock.fill").font(.system(size: 20, weight: .medium)).frame(width: 54, height: 54)
+                Image(systemName: locked ? "lock.fill" : "lock.open")
+                    .font(.system(size: 18, weight: .medium))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 48, height: 48)
+                    .contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("解锁")
+            .accessibilityLabel(locked ? "解锁" : "锁定")
             Spacer()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, wide ? 6 : 16)
     }
 
     // ---------- 面板：横屏从右边出来，竖屏从底下出来
@@ -297,7 +301,7 @@ struct PlayerScreen: View {
         ZStack(alignment: wide ? .trailing : .bottom) {
             Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { panel = [] }
             PlayerPanel(model: model, stack: $panel)
-                .frame(width: wide ? 340 : nil)
+                .frame(width: wide ? 320 : nil)
                 .frame(maxWidth: wide ? nil : .infinity, maxHeight: wide ? size.height - 12 : size.height * 0.62,
                        alignment: wide ? .trailing : .bottom)
                 .padding(.horizontal, wide ? 0 : 10)
@@ -315,9 +319,9 @@ struct PlayerScreen: View {
     private func icon(_ name: String, _ label: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(on ? Color(hex: "#a9a7ff") : .white)
-                .frame(width: 44, height: 44)
+                .frame(width: 40, height: 40)
                 .contentShape(.rect)
         }
         .buttonStyle(PressStyle())
@@ -326,7 +330,7 @@ struct PlayerScreen: View {
 
     private func step(_ name: String, _ label: String, _ size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: name).font(.system(size: size, weight: .medium)).frame(width: 52, height: 56).contentShape(.rect)
+            Image(systemName: name).font(.system(size: size, weight: .medium)).frame(width: 46, height: 48).contentShape(.rect)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label)
@@ -350,9 +354,9 @@ private struct ProgressRow: View {
 
     var body: some View {
         let shown = scrub ?? model.time
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Text(clock(shown))
-            GeometryReader { geo in track(shown, geo.size.width) }.frame(height: 40)
+            GeometryReader { geo in track(shown, geo.size.width) }.frame(height: 32)
             Text(clock(model.duration))
         }
         .font(.system(size: 13, weight: .semibold))
@@ -376,7 +380,7 @@ private struct ProgressRow: View {
                 .shadow(color: .black.opacity(0.35), radius: 3)
                 .offset(x: width * ratio - knob / 2)
         }
-        .frame(width: width, height: 40, alignment: .leading)
+        .frame(width: width, height: 32, alignment: .leading)
         .contentShape(.rect)
         .animation(.spring(duration: 0.28), value: scrub == nil)
         .gesture(
@@ -411,7 +415,7 @@ private struct ProgressRow: View {
             Text(clock(time)).font(.system(size: 15, weight: .bold)).monospacedDigit().shadow(color: .black, radius: 3)
         }
         .frame(width: size.width)
-        .offset(x: max(0, min(width - size.width, x - size.width / 2)), y: -42)
+        .offset(x: max(0, min(width - size.width, x - size.width / 2)), y: -34)
         .allowsHitTesting(false)
     }
 }
@@ -511,9 +515,9 @@ private struct HudView: View {
     var body: some View {
         VStack {
             content
-                .padding(.horizontal, 22)
-                .padding(.vertical, 13)
-                .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
             Spacer()
         }
         .padding(.top, 72)
@@ -566,8 +570,8 @@ private struct ToastView: View {
     var body: some View {
         VStack {
             Text(text).font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
                 .glassEffect(.regular, in: .capsule)
             Spacer()
         }

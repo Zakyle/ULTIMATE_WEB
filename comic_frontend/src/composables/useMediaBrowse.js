@@ -86,6 +86,7 @@ export function useMediaBrowse(config) {
   const mediaFilters = ref(emptyMediaFilters())
   // 列表取回来以后才换成新的版式和文件夹，免得旧内容先用新版式闪一下
   const shownKind = ref('')
+  const shownFolder = ref('')
   const folders = ref([])
   // 每一类各记一份：条件（filters / page / folder）和列表
   let kindStates = {}
@@ -984,6 +985,7 @@ export function useMediaBrowse(config) {
       currentStore.value.restoreList(cached.list)
       folders.value = cached.folders
       shownKind.value = kind
+      shownFolder.value = kind === 'general' ? state.folder || '' : ''
       keepContent.value = true
     }
 
@@ -1029,17 +1031,21 @@ export function useMediaBrowse(config) {
     const kind = showKinds.value ? videoKind.value : ''
     const version = ++loadVersion
     loadedFolder = folder.value
-    const [nextFolders] = await Promise.all([
-      folderView.value ? fetchFolders(folder.value) : [],
-      loadSupportData(force),
-      config.fetchList(isVideo, force, params)
-    ])
+    const path = folder.value
+    const support = loadSupportData(force)
+    support.catch(() => {})
+    // 先拿到文件夹，再跟列表一起换上，免得列表出来后又被文件夹往下顶
+    const nextFolders = folderView.value ? await fetchFolders(path) : []
+    if (version !== loadVersion) return
+    await config.fetchList(isVideo, force, params)
     // 看漫画时留着视频那边的，切回来不用重新生成
     if (version === loadVersion && isVideo) {
       // 没变就不换，文件夹不用重新渲染
       if (JSON.stringify(nextFolders) !== JSON.stringify(folders.value)) folders.value = nextFolders
       shownKind.value = kind
+      shownFolder.value = path
     }
+    await support
     if (isVideo === isVideoMode.value) ensureWithinRange(currentStore.value.queryTotalPages)
   }
 
@@ -1256,6 +1262,7 @@ export function useMediaBrowse(config) {
     isGeneral,
     videoKind,
     shownKind,
+    shownFolder,
     kindOptions,
     setVideoKind,
     mediaFilters,

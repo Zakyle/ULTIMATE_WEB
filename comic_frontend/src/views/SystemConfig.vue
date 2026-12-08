@@ -2,7 +2,7 @@
   <div class="system-config desktop-page-shell">
     <van-nav-bar title="系统设置" left-text="返回" left-arrow @click-left="$router.back()" />
 
-    <div class="settings-tabs" role="tablist" aria-label="设置分类">
+    <div v-slider class="settings-tabs" role="tablist" aria-label="设置分类">
       <button
         v-for="item in TABS"
         :key="item.key"
@@ -15,6 +15,7 @@
       >{{ item.label }}</button>
     </div>
 
+    <div ref="panelsEl">
     <div v-show="activeTab === 'general'" role="tabpanel">
     <section class="settings-section">
       <div class="section-heading">
@@ -436,6 +437,7 @@
         </van-cell-group>
       </section>
     </div>
+    </div>
 
     <div class="action-area">
       <van-button type="danger" block round @click="confirmReset">
@@ -465,7 +467,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 
@@ -479,6 +481,7 @@ import { PLAYER_SCHEMA, readPlayerPrefs, resetPlayerPrefs, writePlayerPrefs } fr
 import { READER_SCHEMA, readerPrefs, resetReaderPrefs, setReaderPref } from '@/composables/readerPrefs'
 import { useDevice } from '@/composables/useDevice'
 import { VIDEO_PREVIEW_COUNT_OPTIONS } from '@/utils/constants'
+import { slideIn, vSlider } from '@/utils/motion'
 
 const configStore = useConfigStore()
 const authStore = useAuthStore()
@@ -495,6 +498,13 @@ const RESET_LABELS = { general: '重置全部设置', comic: '恢复漫画默认
 const route = useRoute()
 const router = useRouter()
 const activeTab = computed(() => (TABS.some((item) => item.key === route.query.tab) ? route.query.tab : 'general'))
+
+const panelsEl = ref(null)
+
+watch(activeTab, (key, previous) => {
+  const order = TABS.map((item) => item.key)
+  slideIn(panelsEl.value, Math.sign(order.indexOf(key) - order.indexOf(previous)))
+}, { flush: 'post' })
 
 function selectTab(key) {
   closeAllDropdowns()
@@ -1223,6 +1233,7 @@ onUnmounted(() => {
   border-radius: var(--radius-lg);
   background: var(--surface-2);
   border: 1px solid var(--border-soft);
+  --slide-bg: var(--brand-600);
 }
 
 .settings-tab {
@@ -1234,10 +1245,10 @@ onUnmounted(() => {
   color: var(--text-secondary);
   font-size: 14px;
   cursor: pointer;
+  transition: color var(--motion-base) var(--ease-standard);
 }
 
 .settings-tab.is-active {
-  background: var(--brand-600);
   color: #fff;
   font-weight: 600;
 }
