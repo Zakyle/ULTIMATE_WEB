@@ -16,8 +16,10 @@ private struct NativeSheets: ViewModifier {
             .sheet(item: active ? $model.sheet : .constant(nil)) { sheet in
                 switch sheet {
                 case .filter: FilterSheet(model: model)
-                case .lists(let ids): ListPickerSheet(model: model, videos: ids)
-                case .tags(let target): TagPickerSheet(model: model, target: target)
+                case .lists(let ids, let content): ListPickerSheet(model: model, videos: ids, content: content)
+                case .tags(let target, let content): TagPickerSheet(model: model, target: target, content: content)
+                case .comicFilter: ComicFilterSheet(model: model)
+                case .comicEdit(let id): ComicEditSheet(model: model, id: id)
                 case .edit(let id): EditInfoSheet(model: model, id: id)
                 case .cover(let id): CoverPickerSheet(model: model, id: id)
                 case .crop(let id): CoverCropSheet(model: model, id: id)
@@ -29,13 +31,14 @@ private struct NativeSheets: ViewModifier {
             }
             .fullScreenCover(item: active ? $model.gallery : .constant(nil)) { GalleryView(gallery: $0) }
             .confirmationDialog(
-                model.pendingTrash.count > 1 ? "把 \(model.pendingTrash.count) 个视频移入回收站？" : "移入回收站？",
+                model.pendingTrash.count > 1 ? "把 \(model.pendingTrash.count) 个\(model.trashContent.noun)移入回收站？" : "移入回收站？",
                 isPresented: Binding(get: { active && !model.pendingTrash.isEmpty }, set: { if !$0 { model.pendingTrash = [] } }),
                 titleVisibility: .visible
             ) {
                 Button("移入回收站", role: .destructive) {
                     let ids = model.pendingTrash
-                    Task { await model.trash(ids) }
+                    let content = model.trashContent
+                    Task { await model.trash(ids, content: content) }
                 }
             } message: {
                 Text("文件不会删除，可以在「我的 → 回收站」里恢复。")
@@ -132,7 +135,7 @@ private struct FilterSheet: View {
 }
 
 /// 一组可多选的小按钮
-private struct ChoiceRow: View {
+struct ChoiceRow: View {
     let title: String
     let options: [(String, String)]
     @Binding var selection: [String]
@@ -206,7 +209,7 @@ struct MultiPick: View {
 }
 
 /// 标签：点一下「包含」，再点「不包含」，再点取消
-private struct TagFilterList: View {
+struct TagFilterList: View {
     let tags: [TagItem]
     @Binding var include: [String]
     @Binding var exclude: [String]
@@ -269,6 +272,7 @@ private struct TagFilterList: View {
 private struct ListPickerSheet: View {
     let model: NativeModel
     let videos: [String]
+    let content: ContentKind
     /// 一个视频：已经在哪些清单里（点了马上加 / 移出）
     @State private var current: Set<String> = []
     /// 多个视频：要加进哪些清单（点完成才加）
@@ -282,7 +286,7 @@ private struct ListPickerSheet: View {
     private var single: Bool { videos.count == 1 }
 
     var body: some View {
-        let catalog = model.catalog
+        let catalog = model.catalogFor(content)
         NavigationStack {
             List {
                 Section {
@@ -303,13 +307,13 @@ private struct ListPickerSheet: View {
                         .disabled(busy || (single && !loaded))
                     }
                 } footer: {
-                    if !single { Text("选好后点「完成」，\(videos.count) 个视频都会加进去。") }
+                    if !single { Text("选好后点「完成」，\(videos.count) 个\(content.noun)都会加进去。") }
                 }
                 Section {
                     Button("新建清单", systemImage: "plus") { naming = true }
                 }
             }
-            .navigationTitle(single ? "加入清单" : "\(videos.count) 个视频加入清单")
+            .navigationTitle(single ? "加入清单" : "\(videos.count) 个\(content.noun)加入清单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -339,7 +343,7 @@ private struct ListPickerSheet: View {
         .presentationDetents([.medium, .large])
         .task {
             await catalog.loadLists(force: true)
-            if single, let detail = try? await model.api.object("/v1/video/detail", [("video_id", videos[0])]) {
+            if single, let detail = try? await model.api.object("/v1/\(content.rawValue)/detail", [(content.idKey, videos[0])]) {
                 current = Set(detail.strings("list_ids"))
             }
             loaded = true
@@ -356,14 +360,14 @@ private struct ListPickerSheet: View {
         Task {
             do {
                 if adding {
-                    try await model.catalog.addToList(list.id, videos: videos)
+                    try await model.catalogFor(content).addToList(list.id, videos: videos)
                     current.insert(list.id)
                 } else {
-                    try await model.catalog.removeFromList(list.id, videos: videos)
+                    try await model.catalogFor(content).removeFromList(list.id, videos: videos)
                     current.remove(list.id)
                 }
                 model.revision += 1
-                await model.catalog.loadLists(force: true)
+                await model.catalogFor(content).loadLists(force: true)
             } catch {
                 model.toast.show(error.localizedDescription)
             }
@@ -374,8 +378,9 @@ private struct ListPickerSheet: View {
     private func addAll() async {
         busy = true
         do {
-            for id in chosen { try await model.catalog.addToList(id, videos: videos) }
-            model.library.selecting = false
+            for id in chosen { try await model.catalogFor(content).addToList(id, videos: videos) }
+            model.endSelecting(content)
+            model.revision += 1
             model.toast.show(chosen.isEmpty ? "没有选清单" : "已加入 \(chosen.count) 个清单")
             dismiss()
         } catch {
@@ -390,6 +395,7 @@ private struct ListPickerSheet: View {
 private struct TagPickerSheet: View {
     let model: NativeModel
     let target: TagTarget
+    let content: ContentKind
     @State private var selected: Set<String> = []
     @State private var search = ""
     @State private var loaded = false
@@ -397,7 +403,7 @@ private struct TagPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let catalog = model.catalog
+        let catalog = model.catalogFor(content)
         let text = search.trimmingCharacters(in: .whitespaces)
         let shown = text.isEmpty ? catalog.tags : catalog.tags.filter { $0.name.localizedCaseInsensitiveContains(text) }
         NavigationStack {
@@ -444,7 +450,8 @@ private struct TagPickerSheet: View {
         }
         .task {
             await catalog.loadTags(force: true)
-            if case .video(let id) = target, let detail = try? await model.api.object("/v1/video/detail", [("video_id", id)]) {
+            if case .video(let id) = target,
+               let detail = try? await model.api.object("/v1/\(content.rawValue)/detail", [(content.idKey, id)]) {
                 selected = Set(detail.strings("tag_ids"))
             }
             loaded = true
@@ -454,7 +461,7 @@ private struct TagPickerSheet: View {
     private var title: String {
         switch target {
         case .video: "编辑标签"
-        case .batch(let ids): "给 \(ids.count) 个视频加标签"
+        case .batch(let ids): "给 \(ids.count) 个\(content.noun)加标签"
         }
     }
 
@@ -463,11 +470,11 @@ private struct TagPickerSheet: View {
         do {
             switch target {
             case .video(let id):
-                try await model.catalog.setTags(id, tags: Array(selected))
+                try await model.catalogFor(content).setTags(id, tags: Array(selected))
                 model.toast.show("标签已保存")
             case .batch(let ids):
-                if !selected.isEmpty { try await model.catalog.addTags(Array(selected), videos: ids) }
-                model.library.selecting = false
+                if !selected.isEmpty { try await model.catalogFor(content).addTags(Array(selected), videos: ids) }
+                model.endSelecting(content)
                 model.toast.show("已加标签")
             }
             model.revision += 1

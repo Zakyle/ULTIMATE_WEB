@@ -56,7 +56,7 @@ import MediaBrowsePage from '@/components/library/MediaBrowsePage.vue'
 import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
 import { useMediaBrowse } from '@/composables/useMediaBrowse'
 import { buildBatchTaskActions } from '@/utils'
-import { nativeUi } from '@/runtime/iosNative'
+import { nativeComics, nativeUi } from '@/runtime/iosNative'
 
 const router = useRouter()
 const route = useRoute()
@@ -97,7 +97,8 @@ const {
   initializePage,
   pullRefreshing
 } = browse
-const nativeVideo = computed(() => nativeUi && isVideoMode.value && route.query.web !== '1')
+// iOS App 里本地库是原生的，网页这页留空
+const nativeVideo = computed(() => route.query.web !== '1' && ((nativeUi && isVideoMode.value) || (nativeComics && !isVideoMode.value)))
 
 const showBatchTaskSheet = ref(false)
 const showMissingDialog = ref(false)

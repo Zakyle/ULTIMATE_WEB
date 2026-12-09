@@ -1,5 +1,7 @@
 <template>
-  <div class="mine-page">
+  <!-- iOS App 里「我的」是原生的，网页这页留空 -->
+  <div v-if="nativeMine" class="mine-native" />
+  <div v-else class="mine-page">
     <div class="stats-overview">
       <div class="stats-grid">
         <button
@@ -95,6 +97,7 @@ import { comicApi, videoApi, historyApi } from '@/api'
 import { desktopReady } from '@/runtime/desktopShell'
 import { androidShellInfo, isAndroidShell, openAndroidConnect } from '@/runtime/androidShell'
 import { iosPost, isIosApp } from '@/runtime/iosShell'
+import { nativeMine } from '@/runtime/iosNative'
 
 const connectedServer = isAndroidShell
   ? String(androidShellInfo().server || '').replace(/^https?:\/\//, '')
@@ -236,6 +239,7 @@ onPageReturn(() => {
 
 // Init
 onMounted(() => {
+  if (nativeMine) return
   loadGlobalStats()
   listStore.fetchLists()
   importTaskStore.fetchTasks()

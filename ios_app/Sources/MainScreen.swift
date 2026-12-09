@@ -16,11 +16,11 @@ struct MainScreen: View {
 
     var body: some View {
         let native = web.native
-        let libraryShown = native.libraryVisible(mode: web.mode)
-        let covering = libraryShown || native.overlayRoot != nil || native.reader != nil
-        // 停在原生本地库的首页：底部导航、悬浮按钮照常显示
-        let nativeRoot = libraryShown && native.libraryPath.isEmpty && native.overlayRoot == nil && native.reader == nil
-            && !native.library.selecting
+        let shown = native.shownPage
+        let libraryShown = shown == .video
+        let covering = shown != nil || native.overlayRoot != nil || native.reader != nil
+        // 停在原生首页（本地库、我的）的第一层：底部导航、悬浮按钮照常显示
+        let nativeRoot = native.atRoot && native.overlayRoot == nil && native.reader == nil
         let showTabs = !web.tabs.isEmpty && (nativeRoot || (web.navVisible && !covering))
         let showMode = (nativeRoot && web.modeAllowed) || (web.modeVisible && !covering)
         ZStack {
@@ -32,6 +32,18 @@ struct MainScreen: View {
                     .opacity(libraryShown ? 1 : 0)
                     .allowsHitTesting(libraryShown)
                     .accessibilityHidden(!libraryShown)
+            }
+            if native.comicsCreated {
+                ComicLibraryView(model: native)
+                    .opacity(shown == .comic ? 1 : 0)
+                    .allowsHitTesting(shown == .comic)
+                    .accessibilityHidden(shown != .comic)
+            }
+            if native.mineCreated {
+                MineView(model: native)
+                    .opacity(shown == .mine ? 1 : 0)
+                    .allowsHitTesting(shown == .mine)
+                    .accessibilityHidden(shown != .mine)
             }
             if let root = native.overlayRoot {
                 NativeOverlay(model: native, root: root)
@@ -260,7 +272,7 @@ final class WebModel: NSObject {
         config.userContentController.add(MessageTarget(self), name: "ultimate")
         // 告诉网页这个版本的 App 会什么
         config.userContentController.addUserScript(WKUserScript(
-            source: "window.__ulwFeatures = ['modeSwitch', 'native']", injectionTime: .atDocumentStart, forMainFrameOnly: true
+            source: "window.__ulwFeatures = ['modeSwitch', 'native', 'nativeComic', 'nativeMine']", injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
         config.userContentController.addScriptMessageHandler(CallTarget(self), contentWorld: .page, name: "ultimateCall")
         let view = WKWebView(frame: .zero, configuration: config)
@@ -290,6 +302,7 @@ final class WebModel: NSObject {
         player.notify = { [weak self] type, data in self?.emit("player.\(type)", data) }
         native.emit = { [weak self] type, data in self?.emit(type, data) }
         native.playerOpen = { [weak self] in self?.player.isOpen ?? false }
+        native.switchServer = { [weak self] in self?.onSwitchServer?() }
     }
 
     func load() {
@@ -301,9 +314,17 @@ final class WebModel: NSObject {
 
     /// 点底部导航；已经在这一页就滚回顶上。
     func select(_ path: String) {
-        // 原生本地库：点本地库回到首页
-        if path == "/library", native.libraryVisible(mode: mode) {
+        // 原生页面：点当前这一栏回到第一层
+        if path == "/library", native.shownPage == .video {
             native.libraryPath = []
+            return
+        }
+        if path == "/library", native.shownPage == .comic {
+            native.comicPath = []
+            return
+        }
+        if path == "/mine", native.shownPage == .mine {
+            native.minePath = []
             return
         }
         if path == activeTab {
@@ -350,13 +371,22 @@ final class WebModel: NSObject {
             activeTab = body["active"] as? String ?? ""
             navVisible = body["visible"] as? Bool ?? false
             mode = body["mode"] as? String ?? mode
+            native.modeChanged(mode)
             modeVisible = body["modeSwitch"] as? Bool ?? false
-            if modeVisible { modeAllowed = true }
+            if let prefs = body["prefs"] as? [String: Any] {
+                let floating = prefs["floatingSwitch"] as? Bool ?? true
+                native.prefsChanged(theme: prefs["appTheme"] as? String ?? "system", floating: floating)
+                modeAllowed = floating
+            } else if modeVisible {
+                modeAllowed = true
+            }
         case "route":
             native.routeChanged(path: body["path"] as? String ?? "", native: body["native"] as? Bool ?? false,
                                 web: body["web"] as? Bool ?? false)
         case "native.video":
             if let id = body["id"] as? String { native.openVideo(id) }
+        case "native.comic":
+            if let id = body["id"] as? String { native.openComic(id) }
         case "native.reader":
             if let id = body["id"] as? String {
                 withAnimation(.easeOut(duration: 0.22)) { native.openReader(id, page: body["page"] as? Int ?? 0) }

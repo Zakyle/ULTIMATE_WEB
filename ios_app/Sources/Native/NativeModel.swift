@@ -5,6 +5,24 @@ import SwiftUI
 enum NativeRoute: Hashable {
     case folder(String)
     case video(String)
+    case comic(String)
+    case page(MinePage)
+    case list(String, ContentKind)
+}
+
+/// 「我的」里的页面
+enum MinePage: Hashable {
+    case history(ContentKind)
+    case lists(ContentKind)
+    case tags(ContentKind)
+    case trash(ContentKind)
+    case tasks
+    case settings
+}
+
+/// 现在盖在网页上的是哪个原生首页
+enum NativePage {
+    case video, comic, mine
 }
 
 /// 原生界面（视频本地库、视频详情、漫画阅读器）的状态。网页在它们下面，播放、管理功能还是交给网页。
@@ -26,6 +44,18 @@ final class NativeModel {
     private(set) var libraryCreated = false
     let library: LibraryState
     let catalog: Catalog
+    let comicCatalog: Catalog
+    let comics: ComicLibraryState
+    var comicPath: [NativeRoute] = []
+    var minePath: [NativeRoute] = []
+    /// 网页现在是漫画还是视频
+    var mode = ""
+    /// 网页当前在「我的」
+    private(set) var onMinePage = false
+    private(set) var comicsCreated = false
+    private(set) var mineCreated = false
+    /// 要移入回收站的是视频还是漫画
+    var trashContent = ContentKind.video
     let toast = NativeToast()
     /// 弹出的面板（筛选、清单、标签、预览图）
     var sheet: NativeSheet?
@@ -39,24 +69,110 @@ final class NativeModel {
     private(set) var favorites: [String: Bool] = [:]
 
     @ObservationIgnored var emit: ((String, [String: Any]) -> Void)?
+    /// 换连别的电脑
+    @ObservationIgnored var switchServer: (() -> Void)?
     @ObservationIgnored var playerOpen: () -> Bool = { false }
     @ObservationIgnored private var releaseWanted = false
 
     init(server: Server) {
         api = Api(server: server)
         catalog = Catalog(api: api)
+        comicCatalog = Catalog(api: api, content: .comic)
         library = LibraryState(api: api, catalog: catalog)
+        comics = ComicLibraryState(api: api, catalog: comicCatalog)
         ImageStore.shared.api = api
     }
 
     func libraryVisible(mode: String) -> Bool { onLibraryPage && mode == "video" }
 
+    /// 盖在网页上的原生首页
+    var shownPage: NativePage? {
+        if onMinePage { return .mine }
+        guard onLibraryPage else { return nil }
+        switch mode {
+        case "video": return .video
+        case "comic": return .comic
+        default: return nil
+        }
+    }
+
+    /// 这个原生首页现在停在第一层（底部导航要显示）
+    var atRoot: Bool {
+        switch shownPage {
+        case .video: libraryPath.isEmpty && !library.selecting
+        case .comic: comicPath.isEmpty && !comics.selecting
+        case .mine: minePath.isEmpty
+        case nil: false
+        }
+    }
+
     /// 网页换了页面
     func routeChanged(path: String, native: Bool, web: Bool) {
         hosting = native
-        if !native { onLibraryPage = path == "/library" && !web }
-        if onLibraryPage, !libraryCreated { libraryCreated = true }
+        if !native {
+            onLibraryPage = path == "/library" && !web
+            onMinePage = path == "/mine" && !web
+        }
+        if onLibraryPage, !libraryCreated, mode == "video" { libraryCreated = true }
+        if onLibraryPage, !comicsCreated, mode == "comic" { comicsCreated = true }
+        if onMinePage, !mineCreated { mineCreated = true }
         if !native { releaseWanted = false }
+    }
+
+    func modeChanged(_ value: String) {
+        guard value != mode, !value.isEmpty else { return }
+        mode = value
+        if onLibraryPage, value == "video" { libraryCreated = true }
+        if onLibraryPage, value == "comic" { comicsCreated = true }
+    }
+
+    /// 网页那边保存的本机设置（主题、悬浮按钮）
+    private(set) var prefs = (theme: "system", floating: true)
+
+    func prefsChanged(theme: String, floating: Bool) {
+        if prefs.theme != theme || prefs.floating != floating { prefs = (theme, floating) }
+    }
+
+    func setPref(theme: String? = nil, floating: Bool? = nil) {
+        var data: [String: Any] = [:]
+        if let theme { data["appTheme"] = theme; prefs.theme = theme }
+        if let floating { data["floatingSwitch"] = floating; prefs.floating = floating }
+        emit?("prefs.set", data)
+    }
+
+    /// 还没做成原生的页面，交给网页
+    func openWeb(_ path: String) {
+        releaseWanted = false
+        emit?("native.open", ["path": path])
+    }
+
+    func catalogFor(_ content: ContentKind) -> Catalog { content == .video ? catalog : comicCatalog }
+
+    func endSelecting(_ content: ContentKind) {
+        if content == .video { library.selecting = false } else { comics.selecting = false }
+    }
+
+    func confirmTrash(_ ids: [String], content: ContentKind) {
+        trashContent = content
+        pendingTrash = ids
+    }
+
+    func openComic(_ id: String) {
+        overlayPath = []
+        overlayRoot = .comic(id)
+    }
+
+    /// 漫画库按这个条件筛（详情页点作者、标签）
+    func showComics(_ filter: ComicFilter) {
+        comics.apply(filter: filter)
+        comicPath = []
+        if overlayRoot != nil || !onLibraryPage || mode != "comic" {
+            overlayRoot = nil
+            overlayPath = []
+            minePath = []
+            if mode != "comic" { emit?("mode.set", ["mode": "comic"]) }
+            emit?("native.open", ["path": "/library"])
+        }
     }
 
     func openVideo(_ id: String) {
@@ -74,21 +190,23 @@ final class NativeModel {
     func showLibrary(_ filter: VideoFilter, kind: VideoKind? = nil) {
         library.apply(filter: filter, kind: kind)
         libraryPath = []
-        if overlayRoot != nil || !onLibraryPage {
+        if overlayRoot != nil || !onLibraryPage || mode != "video" {
             overlayRoot = nil
             overlayPath = []
+            minePath = []
+            if mode != "video" { emit?("mode.set", ["mode": "video"]) }
             emit?("native.open", ["path": "/library"])
         }
     }
 
-    func isFavorite(_ id: String, listIds: [String]) -> Bool {
+    func isFavorite(_ id: String, listIds: [String], content: ContentKind = .video) -> Bool {
         if let value = favorites[id] { return value }
-        return listIds.contains(catalog.favoriteList?.id ?? "list_favorites_video")
+        return listIds.contains(catalogFor(content).favoriteList?.id ?? "list_favorites_" + content.rawValue)
     }
 
-    func toggleFavorite(_ id: String, listIds: [String]) async {
+    func toggleFavorite(_ id: String, listIds: [String], content: ContentKind = .video) async {
         do {
-            let now = try await catalog.toggleFavorite(id)
+            let now = try await catalogFor(content).toggleFavorite(id)
             favorites[id] = now
             toast.show(now ? "已收藏" : "已取消收藏")
         } catch {
@@ -96,20 +214,29 @@ final class NativeModel {
         }
     }
 
-    func trash(_ ids: [String]) async {
+    func trash(_ ids: [String], content: ContentKind = .video) async {
         do {
-            try await catalog.trash(ids)
+            try await catalogFor(content).trash(ids)
             let gone = Set(ids)
-            library.list.remove(ids)
-            library.selecting = false
+            if content == .video {
+                library.list.remove(ids)
+            } else {
+                comics.list.remove(ids)
+            }
+            endSelecting(content)
             func shown(_ route: NativeRoute) -> Bool {
-                if case .video(let id) = route { return gone.contains(id) }
-                return false
+                switch route {
+                case .video(let id), .comic(let id): return gone.contains(id)
+                default: return false
+                }
             }
             libraryPath.removeAll(where: shown)
+            comicPath.removeAll(where: shown)
+            minePath.removeAll(where: shown)
             overlayPath.removeAll(where: shown)
             if let root = overlayRoot, shown(root) { closeOverlay() }
-            toast.show(ids.count > 1 ? "\(ids.count) 个视频已移入回收站" : "已移入回收站")
+            revision += 1
+            toast.show(ids.count > 1 ? "\(ids.count) 个\(content.noun)已移入回收站" : "已移入回收站")
         } catch {
             toast.show(error.localizedDescription)
         }
@@ -151,11 +278,21 @@ final class NativeModel {
 
     /// 回到本地库首页或关掉详情：网页也退出放视频的那页。小窗还在放就等它关了再退。
     func release() {
-        guard hosting, overlayRoot == nil, libraryPath.isEmpty || !onLibraryPage else { return }
+        guard hosting, overlayRoot == nil, stackEmpty else { return }
         if playerOpen() {
             releaseWanted = true
         } else {
             emit?("native.release", [:])
+        }
+    }
+
+    /// 放视频时停着的那个原生页面已经退回首页
+    private var stackEmpty: Bool {
+        switch shownPage {
+        case .video: libraryPath.isEmpty
+        case .comic: comicPath.isEmpty
+        case .mine: minePath.isEmpty
+        case nil: true
         }
     }
 
@@ -175,8 +312,10 @@ enum TagTarget: Hashable {
 
 enum NativeSheet: Identifiable {
     case filter
-    case lists([String])
-    case tags(TagTarget)
+    case lists([String], ContentKind = .video)
+    case tags(TagTarget, ContentKind = .video)
+    case comicFilter
+    case comicEdit(String)
     case edit(String)
     case cover(String)
     case crop(String)
@@ -195,9 +334,11 @@ enum NativeSheet: Identifiable {
         case .merge(let ids): "merge" + ids.joined(separator: ",")
         case .importVideos: "import"
         case .missing: "missing"
-        case .lists(let ids): "lists" + ids.joined(separator: ",")
-        case .tags(.video(let id)): "tags" + id
-        case .tags(.batch(let ids)): "tags" + ids.joined(separator: ",")
+        case .lists(let ids, let content): "lists" + content.rawValue + ids.joined(separator: ",")
+        case .tags(.video(let id), let content): "tags" + content.rawValue + id
+        case .tags(.batch(let ids), let content): "tags" + content.rawValue + ids.joined(separator: ",")
+        case .comicFilter: "comicFilter"
+        case .comicEdit(let id): "comicEdit" + id
         }
     }
 }
@@ -238,6 +379,7 @@ struct SortOption: Hashable, Identifiable {
             SortOption(field: "score", order: "desc", label: "评分最高"),
             SortOption(field: "score", order: "asc", label: "评分最低"),
             SortOption(field: "random", order: "desc", label: "随机排序"),
+            SortOption(field: "custom", order: "asc", label: "自定义顺序"),
             SortOption(field: "date", order: "desc", label: kind == .general ? "文件日期最新" : "最新发布"),
             SortOption(field: "date", order: "asc", label: kind == .general ? "文件日期最早" : "最早发布")
         ]
@@ -272,9 +414,27 @@ struct VideoCard: Identifiable, Equatable {
     let resolution: String
     let views: Int
     let date: String
+    let platform: String
+    let badges: [String]
+    let composite: CompositeScore?
+    let maker: String
+    let folder: String
+    let added: String
+    let source: URL?
+    /// 列表接口挑好的磁力（LTX、高清、体积大的优先）
+    let magnet: String
+    let magnetSize: String
 
     init(_ item: JSON, api: Api) {
         id = item.str("id")
+        platform = platformBadge(item)
+        badges = item.strings("name_badges")
+        composite = CompositeScore(item)
+        maker = item.str("creator")
+        added = Format.added(item.str("create_time"))
+        source = sourcePage(item, video: true)
+        magnet = item.obj("card_magnet").str("magnet")
+        magnetSize = item.obj("card_magnet").str("size_text")
         listIds = item.strings("list_ids")
         code = item.str("code")
         actors = item.strings("actors")
@@ -287,6 +447,7 @@ struct VideoCard: Identifiable, Equatable {
         size = item.num("media_size")
         score = item.num("score")
         let folder = item.str("library_folder").split(separator: "/").last.map(String.init) ?? ""
+        self.folder = folder
         if general {
             subtitle = [folder, Format.resolution(item.int("media_width"), item.int("media_height"))]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -319,7 +480,9 @@ struct VideoCard: Identifiable, Equatable {
             // 横版封面只显示一半，换宽一点的缩略图
             if jacket || hasCrop { thumb = thumb.replacingOccurrences(of: "w=360", with: "w=640") }
         }
-        cover = api.url(thumb.isEmpty ? item.str("cover_url") : thumb)
+        // 历史、清单接口没有 cover_url，用本地封面或网上的封面
+        let full = [item.str("cover_url"), item.str("cover_path_local"), item.str("cover_path")].first { !$0.isEmpty } ?? ""
+        cover = api.url(thumb.isEmpty ? full : thumb)
     }
 }
 

@@ -46,7 +46,32 @@ final class VideoDetailModel {
     var title: String { detail.str("title").isEmpty ? detail.str("code") : detail.str("title") }
     var general: Bool { detail.str("video_kind") == "general" }
     var kind: VideoKind { general ? .general : .movie }
-    var cover: URL? { api.url(detail.str("cover_url")) }
+    /// 和网页一样：有带版本号的地址用它，不然本地封面（带版本号），再不然网上的封面
+    var cover: URL? {
+        let local = detail.str("cover_path_local")
+        if !detail.str("cover_url").isEmpty { return api.url(detail.str("cover_url")) }
+        if !local.isEmpty {
+            let version = detail.str("local_cover_asset_version")
+            guard !version.isEmpty, let url = api.url(local) else { return api.url(local) }
+            return URL(string: url.absoluteString + (url.query == nil ? "?" : "&") + "v=" + version) ?? url
+        }
+        return api.url(detail.str("cover_path"))
+    }
+    /// 已经订阅了的演员
+    private(set) var subscribed: Set<String> = []
+    var composite: CompositeScore? { CompositeScore(detail) }
+    var badges: [String] { detail.strings("name_badges") }
+    var source: URL? { sourcePage(detail, video: true) }
+
+    func loadSubscriptions() async {
+        let list = (try? await api.call("/v1/actor/list")) as? [JSON] ?? []
+        subscribed = Set(list.map { $0.str("name") })
+    }
+
+    func subscribe(_ name: String) async throws {
+        _ = try await api.call("/v1/actor/subscribe", method: "POST", body: ["name": name])
+        subscribed.insert(name)
+    }
     var scale: Double { detail.num("score_scale") > 0 ? detail.num("score_scale") : 5 }
     var playable: Bool { detail.obj("playback").obj("primary").bool("available") }
     var listIds: [String] { detail.strings("list_ids") }
@@ -56,7 +81,7 @@ final class VideoDetailModel {
     var canGenerate: Bool { capability.bool("can_generate") }
     var canSelectCover: Bool { capability.bool("can_select_cover") || !detail.strings("thumbnail_images_local").isEmpty }
     var generateHint: String { capability.str("reason") }
-    var hasCover: Bool { !detail.str("cover_url").isEmpty }
+    var hasCover: Bool { cover != nil }
     var previewVideo: URL? {
         let local = detail.str("preview_video_local")
         return api.url(local.isEmpty ? detail.str("preview_video") : local)
@@ -175,7 +200,10 @@ struct VideoDetailPage: View {
                 ToolbarItem(placement: .topBarTrailing) { menu }
             }
         }
-        .task { if !detail.loaded { await detail.load() } }
+        .task {
+            if !detail.loaded { await detail.load() }
+            await detail.loadSubscriptions()
+        }
         .onChange(of: model.revision) { Task { await detail.load() } }
     }
 
@@ -217,7 +245,7 @@ struct VideoDetailPage: View {
                         await detail.load()
                     }
                 }
-                Button("移入回收站", systemImage: "trash", role: .destructive) { model.pendingTrash = [id] }
+                Button("移入回收站", systemImage: "trash", role: .destructive) { model.confirmTrash([id], content: .video) }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -228,12 +256,9 @@ struct VideoDetailPage: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
             hero
-            VStack(alignment: .leading, spacing: 6) {
-                Text(detail.title).font(.title3.weight(.bold)).textSelection(.enabled)
-                let meta = [detail.detail.str("code"), detail.detail.str("date")].filter { !$0.isEmpty }.joined(separator: " · ")
-                if !meta.isEmpty { Text(meta).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled) }
-            }
-            facts
+            head
+            StatRow(items: stats)
+            if !otherFacts.isEmpty { facts }
             Button { model.play(id) } label: {
                 Label("播放", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
             }
@@ -258,36 +283,126 @@ struct VideoDetailPage: View {
         .padding(.bottom, 24)
     }
 
+    /// 封面：后面铺一层模糊的封面当底，竖版、横版封面都整张显示
     private var hero: some View {
-        RemoteImage(detail.cover, size: 1400)
+        Color.black
             .aspectRatio(16 / 9, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RemoteImage(detail.cover, size: 600)
+                    .blur(radius: 28)
+                    .opacity(0.55)
+            }
+            .overlay {
+                RemoteImage(detail.cover, size: 1400, mode: .fit)
+            }
+            .overlay {
+                if detail.cover == nil {
+                    VStack(spacing: 6) {
+                        Image(systemName: "film").font(.largeTitle)
+                        Text(detail.detail.str("code").isEmpty ? "暂无封面" : detail.detail.str("code")).font(.headline)
+                    }
+                    .foregroundStyle(.white.opacity(0.7))
+                }
+            }
             .overlay {
                 if detail.playable {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 26, weight: .semibold))
+                        .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 64, height: 64)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .offset(x: 2)
+                        .frame(width: 62, height: 62)
+                        .background(.black.opacity(0.45), in: .circle)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.3), radius: 8)
                 }
             }
+            .clipShape(.rect(cornerRadius: 18, style: .continuous))
             .contentShape(.rect)
             .onTapGesture { if detail.playable { model.play(id) } }
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("播放")
     }
 
-    private var facts: some View {
+    /// 标题上面一行：本地库 / 预览库、平台、日期；下面：番号或时长清晰度、版本标签、来源网站
+    private var head: some View {
         let d = detail.detail
-        let size = d.num("video_file_size_bytes") > 0 ? d.num("video_file_size_bytes") : d.num("media_size")
-        let views = max(d.int("view_count"), d.obj("composite_score").int("view_count"))
-        let items = [
-            Format.clock(d.num("media_duration")),
-            d.int("media_width") > 0 ? "\(d.int("media_width"))×\(d.int("media_height"))" : "",
-            Format.size(size),
-            views > 0 ? "看过 \(views) 次" : "",
-            d.num("watch_seconds") >= 60 ? "共看了 " + Format.span(d.num("watch_seconds")) : ""
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(d.str("source") == "preview" ? "预览库" : "本地库")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.14), in: .capsule)
+                if !d.str("platform").isEmpty { Text(d.str("platform")).font(.caption).foregroundStyle(.secondary) }
+                if !d.str("date").isEmpty { Text(d.str("date")).font(.caption).foregroundStyle(.secondary) }
+            }
+            Text(detail.title).font(.title3.weight(.bold)).textSelection(.enabled)
+            if !d.str("title_jp").isEmpty, d.str("title_jp") != detail.title {
+                Text(d.str("title_jp")).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            FlowLayout(spacing: 6) {
+                if detail.general {
+                    ForEach([Format.clock(d.num("media_duration")), d.int("media_width") > 0 ? "\(d.int("media_width"))×\(d.int("media_height"))" : ""]
+                        .filter { !$0.isEmpty }, id: \.self) { mono($0) }
+                } else {
+                    Button {
+                        UIPasteboard.general.string = d.str("code")
+                        model.toast.show("已复制番号")
+                    } label: { mono(d.str("code").isEmpty ? "-" : d.str("code")) }
+                    .buttonStyle(.plain)
+                    .disabled(d.str("code").isEmpty)
+                }
+                ForEach(detail.badges, id: \.self) { NameBadge(text: $0) }
+                if let source = detail.source {
+                    Link(destination: source) {
+                        Label("在 \(sourceSite(source, video: true)) 打开", systemImage: "arrow.up.right.square")
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.secondary.opacity(0.12), in: .capsule)
+                    }
+                }
+            }
+        }
+    }
+
+    private func mono(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote.weight(.semibold).monospaced())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.secondary.opacity(0.12), in: .capsule)
+    }
+
+    /// 和网页一样：综合、评分、大小、点开、观看
+    private var stats: [StatItem] {
+        let d = detail.detail
+        var items: [StatItem] = []
+        if let composite = detail.composite { items.append(StatItem(label: "综合", value: String(format: "%.2f", composite.score))) }
+        items.append(StatItem(label: "评分", value: detail.score > 0 ? Format.score(detail.score) : "—"))
+        if !d.str("video_file_size_label").isEmpty {
+            items.append(StatItem(label: d.int("video_file_count") > 1 ? "\(d.int("video_file_count")) 个文件" : "大小", value: d.str("video_file_size_label")))
+        }
+        if let composite = detail.composite {
+            items.append(StatItem(label: "点开", value: "\(composite.views) 次"))
+            items.append(StatItem(label: "观看", value: Format.watch(composite.seconds)))
+        }
+        return items
+    }
+
+    /// 统计里没有的其他事实
+    private var otherFacts: [String] {
+        let d = detail.detail
+        return [
+            !detail.general && d.num("media_duration") > 0 ? Format.clock(d.num("media_duration")) : "",
+            !detail.general && d.int("media_width") > 0 ? "\(d.int("media_width"))×\(d.int("media_height"))" : "",
+            d.int("media_parts") > 1 ? "\(d.int("media_parts")) 个分P" : ""
         ].filter { !$0.isEmpty }
+    }
+
+    private var facts: some View {
+        let items = otherFacts
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(items, id: \.self) { text in
@@ -386,7 +501,26 @@ struct VideoDetailPage: View {
                 if !actors.isEmpty {
                     section("演员") {
                         ForEach(actors, id: \.self) { name in
-                            chip(name, icon: "person.fill") { model.showLibrary(VideoFilter(actors: [name]), kind: detail.kind) }
+                            HStack(spacing: 4) {
+                                chip(name, icon: "person.fill") { model.showLibrary(VideoFilter(actors: [name]), kind: detail.kind) }
+                                if detail.subscribed.contains(name) {
+                                    Text("已订阅").font(.caption2).foregroundStyle(.secondary)
+                                } else if !detail.general {
+                                    Button("订阅") {
+                                        Task {
+                                            do {
+                                                try await detail.subscribe(name)
+                                                model.toast.show("已订阅 \(name)")
+                                            } catch {
+                                                model.toast.show(error.localizedDescription)
+                                            }
+                                        }
+                                    }
+                                    .font(.caption2.weight(.semibold))
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                            }
                         }
                     }
                 }
@@ -397,7 +531,7 @@ struct VideoDetailPage: View {
                 }
                 if !series.isEmpty {
                     section("系列") {
-                        Text(series).font(.subheadline).textSelection(.enabled)
+                        chip(series, icon: "square.stack") { model.showLibrary(VideoFilter(series: [series]), kind: detail.kind) }
                     }
                 }
             }
@@ -494,22 +628,20 @@ struct VideoDetailPage: View {
 
     private var info: some View {
         let d = detail.detail
-        let rows: [(String, String)] = [
-            ("文件夹", d.str("library_folder")),
-            ("位置", d.str("storage_path").isEmpty ? d.str("local_source_path") : d.str("storage_path")),
-            ("导入", Format.day(d.str("create_time"))),
-            ("上次看", Format.day(d.str("last_view_time"))),
-            ("简介", d.str("desc"))
-        ].filter { !$0.1.isEmpty }
-        return VStack(alignment: .leading, spacing: 12) {
-            ForEach(rows.indices, id: \.self) { index in
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text(rows[index].0).font(.subheadline).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                    Text(rows[index].1).font(.subheadline).textSelection(.enabled)
-                    Spacer(minLength: 0)
-                }
-            }
+        var rows: [InfoLine] = []
+        func push(_ label: String, _ value: String, copy: Bool = false) {
+            if !value.isEmpty { rows.append(InfoLine(label: label, value: value, copy: copy)) }
         }
+        if detail.general { push("文件夹", d.str("library_folder").split(separator: "/").joined(separator: " / ")) }
+        if let composite = detail.composite, !detail.general {
+            push("综合", String(format: "%.2f / 5", composite.score) + "\n" + composite.hint(site: "JavDB"))
+        }
+        push("清单", detail.listIds.map { model.catalog.listName($0) }.joined(separator: "、"))
+        push("路径", d.str("storage_path").isEmpty ? d.str("local_source_path") : d.str("storage_path"), copy: true)
+        push("入库", Format.day(d.str("create_time")))
+        push("上次看", Format.day(d.str("last_view_time")))
+        push("简介", d.str("desc"))
+        return InfoGrid(rows: rows, toast: model.toast)
     }
 
     /// 跑一个耗时操作，前后提示，完了重新取详情

@@ -4,6 +4,10 @@ import { iosFeatures, iosPost, isIosApp, onIosEvent } from './iosShell'
 
 /** 这个版本的 App 有原生页面 */
 export const nativeUi = isIosApp && iosFeatures.has('native')
+/** 漫画本地库、漫画详情也是原生的 */
+export const nativeComics = isIosApp && iosFeatures.has('nativeComic')
+/** 「我的」和里面的页面是原生的 */
+export const nativeMine = isIosApp && iosFeatures.has('nativeMine')
 
 /** 给原生页面放视频用的路由，不算一页 */
 export const isNativeRoute = (route) => route?.query?.native === '1'
@@ -17,6 +21,10 @@ export function setupIosNative(router) {
     if (!from.matched.length || to.query.web === '1' || isNativeRoute(to)) return
     if (to.name === 'VideoDetail' && !to.query.platform) {
       iosPost('native.video', { id: String(to.params.id) })
+      return false
+    }
+    if (nativeComics && to.name === 'ComicDetail' && !to.query.platform) {
+      iosPost('native.comic', { id: String(to.params.id) })
       return false
     }
     if (to.name === 'ComicReader' && to.query.mode !== 'third_party') {

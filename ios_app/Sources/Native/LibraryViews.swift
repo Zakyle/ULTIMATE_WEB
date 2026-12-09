@@ -11,7 +11,7 @@ struct VideoLibraryView: View {
                 .navigationDestination(for: NativeRoute.self) { RouteView(model: model, route: $0, zoom: zoom) }
         }
         // 详情盖在网页上时由它弹面板，这里不弹，免得弹两次
-        .nativeSheets(model, active: model.overlayRoot == nil)
+        .nativeSheets(model, active: model.overlayRoot == nil && model.shownPage == .video)
         .onChange(of: model.libraryPath.isEmpty) { _, empty in
             if empty { model.release() }
         }
@@ -62,6 +62,13 @@ struct RouteView: View {
         case .video(let id):
             VideoDetailPage(model: model, id: id)
                 .navigationTransition(.zoom(sourceID: id, in: zoom))
+        case .comic(let id):
+            ComicDetailPage(model: model, id: id)
+                .navigationTransition(.zoom(sourceID: id, in: zoom))
+        case .page(let page):
+            MinePageView(model: model, page: page, zoom: zoom)
+        case .list(let id, let content):
+            ListDetailPage(model: model, id: id, content: content, zoom: zoom)
         }
     }
 }
@@ -229,6 +236,9 @@ private struct FilterChips: View {
         for name in filter.makers {
             chips.append(Chip(id: "m" + name, text: name) { $0.makers.removeAll { $0 == name } })
         }
+        for name in filter.series {
+            chips.append(Chip(id: "r" + name, text: "系列 " + name) { $0.series.removeAll { $0 == name } })
+        }
         for list in filter.lists {
             chips.append(Chip(id: "l" + list, text: catalog.listName(list)) { $0.lists.removeAll { $0 == list } })
         }
@@ -302,7 +312,7 @@ private struct SelectionBar: View {
             } label: {
                 item("更多", "ellipsis.circle")
             }
-            Button(role: .destructive) { model.pendingTrash = ids } label: { item("回收站", "trash") }
+            Button(role: .destructive) { model.confirmTrash(ids, content: .video) } label: { item("回收站", "trash") }
                 .foregroundStyle(.red)
         }
         .foregroundStyle(.primary)
@@ -452,11 +462,16 @@ private struct VideoCell: View {
         }
     }
 
+    private var favorite: Bool { model.isFavorite(card.id, listIds: card.listIds) }
+
     @ViewBuilder private var content: some View {
         switch model.library.layout {
-        case .list: VideoRowView(card: card, favorite: model.isFavorite(card.id, listIds: card.listIds))
-        case .small: VideoCardView(card: card, compact: true)
-        default: VideoCardView(card: card)
+        case .list: VideoRowView(card: card, favorite: favorite)
+        case .small: VideoCardView(card: card, compact: true, favorite: favorite)
+        default:
+            VideoCardView(card: card, large: model.library.layout == .large, favorite: favorite, toast: model.toast) { filter in
+                model.showLibrary(filter, kind: card.general ? .general : .movie)
+            }
         }
     }
 
@@ -472,38 +487,137 @@ private struct VideoCell: View {
             model.library.selection = [card.id]
         }
         Divider()
-        Button("移入回收站", systemImage: "trash", role: .destructive) { model.pendingTrash = [card.id] }
+        Button("移入回收站", systemImage: "trash", role: .destructive) { model.confirmTrash([card.id], content: .video) }
     }
 }
 
 struct VideoCardView: View {
     let card: VideoCard
     var compact = false
+    var large = false
+    var favorite = false
+    var toast: NativeToast?
+    var onFilter: ((VideoFilter) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 4 : 6) {
             RemoteImage(card.cover, size: compact ? 360 : 640, mode: card.fit ? .fit : .fill, focus: card.focus)
                 .aspectRatio(card.aspect, contentMode: .fit)
+                .background(Color.secondary.opacity(0.12))
+                .overlay {
+                    if card.cover == nil {
+                        Text(card.code.isEmpty ? "暂无封面" : card.code)
+                            .font(.caption.weight(.bold).monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !card.code.isEmpty {
+                            CoverTag(text: card.code)
+                        } else if !card.platform.isEmpty, !compact {
+                            CoverTag(text: card.platform)
+                        }
+                    }
+                    .padding(5)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if !card.badges.isEmpty {
+                        VStack(alignment: .trailing, spacing: 3) {
+                            ForEach(card.badges, id: \.self) { NameBadge(text: $0, small: compact) }
+                        }
+                        .padding(5)
+                    }
+                }
                 .overlay(alignment: .bottomLeading) {
-                    if card.general, card.duration > 0 { tag(Format.clock(card.duration)) }
+                    if card.general, card.duration > 0 {
+                        CoverTag(text: Format.clock(card.duration)).padding(5)
+                    } else if let composite = card.composite, !card.general {
+                        CoverTag(text: (compact ? "" : "综合 ") + String(format: "%.2f", composite.score), icon: "star.fill").padding(5)
+                    }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if card.general, card.size > 0, !compact {
-                        tag(Format.size(card.size))
-                    } else if !card.general, card.score > 0 {
-                        tag("★ " + Format.score(card.score))
+                    HStack(spacing: 4) {
+                        if favorite { Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).shadow(radius: 2) }
+                        if card.general, card.size > 0, !compact { CoverTag(text: Format.size(card.size)) }
                     }
+                    .padding(5)
                 }
                 .clipShape(.rect(cornerRadius: compact ? 8 : 12, style: .continuous))
             Text(card.title)
                 .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-            if !card.subtitle.isEmpty, !compact {
-                Text(card.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if !compact {
+                who
+                subline
+            }
+            if large, !card.general {
+                Button {
+                    UIPasteboard.general.string = card.magnet
+                    toast?.show("已复制磁力链接")
+                } label: {
+                    Label(card.magnet.isEmpty ? "暂无磁力" : (card.magnetSize.isEmpty ? "复制磁力" : "磁力 · " + card.magnetSize),
+                          systemImage: "doc.on.doc")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+                .disabled(card.magnet.isEmpty)
             }
         }
         .contentShape(.rect)
+    }
+
+    /// 演员（最多两个，多的显示 +N）和入库时间；普通视频显示文件夹
+    private var who: some View {
+        HStack(spacing: 4) {
+            if card.general {
+                Text(card.folder.isEmpty ? " " : card.folder).foregroundStyle(.secondary).lineLimit(1)
+            } else if card.actors.isEmpty {
+                Text("未知演员").foregroundStyle(.tertiary)
+            } else {
+                ForEach(card.actors.prefix(2), id: \.self) { name in
+                    Text(name)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.12), in: .capsule)
+                        .onTapGesture { onFilter?(VideoFilter(actors: [name])) }
+                }
+                if card.actors.count > 2 { Text("+\(card.actors.count - 2)").foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 2)
+            if !card.added.isEmpty {
+                Label(card.added, systemImage: "clock").labelStyle(TightLabel()).foregroundStyle(.tertiary).lineLimit(1)
+            }
+        }
+        .font(.caption)
+    }
+
+    /// 发行日期 · 片商；普通视频是日期 · 清晰度
+    private var subline: some View {
+        HStack(spacing: 4) {
+            if card.general {
+                Text([card.date, card.resolution].filter { !$0.isEmpty }.joined(separator: " · "))
+            } else if card.date.isEmpty, card.maker.isEmpty {
+                Text("暂无发行信息").foregroundStyle(.tertiary)
+            } else {
+                if !card.date.isEmpty { Text(card.date) }
+                if !card.date.isEmpty, !card.maker.isEmpty { Text("·") }
+                if !card.maker.isEmpty {
+                    Text(card.maker).lineLimit(1).onTapGesture { onFilter?(VideoFilter(makers: [card.maker])) }
+                }
+            }
+            Spacer(minLength: 0)
+            if let source = card.source, !card.general {
+                Link(destination: source) { Image(systemName: "arrow.up.right.square") }
+                    .accessibilityLabel("在 JavDB 打开")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
     }
 
     private func tag(_ text: String) -> some View {
@@ -519,7 +633,7 @@ struct VideoCardView: View {
 }
 
 /// 列表模式的一行：小封面 + 完整信息
-private struct VideoRowView: View {
+struct VideoRowView: View {
     let card: VideoCard
     let favorite: Bool
 
@@ -536,6 +650,13 @@ private struct VideoRowView: View {
                 if !card.subtitle.isEmpty {
                     Text(card.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                if !card.general, !card.date.isEmpty || !card.maker.isEmpty {
+                    Text([card.date, card.maker].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if !card.badges.isEmpty {
+                    HStack(spacing: 4) { ForEach(card.badges, id: \.self) { NameBadge(text: $0, small: true) } }
+                }
                 if !meta.isEmpty {
                     Text(meta).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -549,8 +670,10 @@ private struct VideoRowView: View {
     private var meta: String {
         [
             Format.clock(card.duration), card.resolution, Format.size(card.size),
+            card.composite.map { "综合 " + String(format: "%.2f", $0.score) } ?? "",
             card.score > 0 ? "★ " + Format.score(card.score) : "",
-            card.views > 0 ? "看过 \(card.views) 次" : ""
+            card.views > 0 ? "看过 \(card.views) 次" : "",
+            card.added.isEmpty ? "" : card.added + (card.added.contains("-") || card.added == "刚刚" ? "入库" : "前入库")
         ].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

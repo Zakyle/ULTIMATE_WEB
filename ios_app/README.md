@@ -1,6 +1,6 @@
 # Ultimate iOS App
 
-SwiftUI + WKWebView 外壳，要求 iOS 26 以上。视频本地库（筛选、多选管理、导入、失效清理）、视频详情（编辑信息、封面、预览图、分P）、漫画阅读器和播放器是原生界面（`Sources/Native`、`Sources/Player`），不再跳网页版；其余页面（我的、设置、同步、预览库等）仍用电脑上的网页。
+SwiftUI + WKWebView 外壳，要求 iOS 26 以上。视频和漫画的本地库、详情页，漫画阅读器，播放器，以及「我的」（统计、历史、清单、标签、回收站、任务中心、系统设置）是原生界面（`Sources/Native`、`Sources/Player`）；数据同步、数据库整理、存储管理、漫画导入和预览库、随机流、订阅等页面仍用电脑上的网页。
 
 - **连接**：自动查找同一 Wi-Fi 的电脑、扫码或手动输入；自签名证书第一次连接时记下指纹，之后只认它。
 - **播放器**：mp4 / mov 用 AVPlayer；mkv / avi 等用 [AetherEngine](https://github.com/superuser404notfound/AetherEngine)（FFmpeg）在手机上直接拆封装；都放不了再由电脑实时换成 HLS。

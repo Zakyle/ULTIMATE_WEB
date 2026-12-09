@@ -413,7 +413,9 @@ function syncIosNav() {
     visible: isMobile.value && mobileChromeEnabled.value && !mobileChromeHidden.value && !tabbarCovered(),
     // 漫画 / 视频悬浮按钮也由系统画
     mode: modeStore.currentMode,
-    modeSwitch: isMobile.value && mobileChromeEnabled.value && configStore.showFloatingModeSwitch && !overlayOpen()
+    modeSwitch: isMobile.value && mobileChromeEnabled.value && configStore.showFloatingModeSwitch && !overlayOpen(),
+    // 原生「设置」里要显示的本机设置
+    prefs: { appTheme: configStore.appTheme, floatingSwitch: configStore.showFloatingModeSwitch }
   }
   const text = JSON.stringify(nav)
   if (text === iosNavSent) return
@@ -425,6 +427,12 @@ function bindIosNav() {
   if (!isIosApp) return
   stopIosEvents = onIosEvent((type, data) => {
     if (type === 'mode.toggle') modeStore.toggleMode()
+    if (type === 'mode.set' && (data.mode === 'comic' || data.mode === 'video')) modeStore.setMode(data.mode)
+    // 原生「设置」改了本机设置
+    if (type === 'prefs.set') {
+      if (typeof data.appTheme === 'string') configStore.setAppTheme(data.appTheme)
+      if (typeof data.floatingSwitch === 'boolean') configStore.setShowFloatingModeSwitch(data.floatingSwitch)
+    }
     if (type !== 'navigate') return
     onNavClick(data.path, () => router.push(data.path), { preventDefault() {} })
   })
