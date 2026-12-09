@@ -7,7 +7,6 @@ from .backup import backup_bp
 from .author import author_bp
 from .video import video_bp
 from .actor import actor_bp
-from .sync import sync_bp
 from .feed import feed_bp
 from .organize import organize_bp
 from .ui_state import ui_state_bp
@@ -16,7 +15,6 @@ from .auth import auth_bp
 from .download import download_bp
 from .performance import performance_bp
 from .history import history_bp
-from .transfer import transfer_bp
 from .library_sync import library_sync_bp
 from .semantic_search import semantic_search_bp
 from .local_library import local_library_bp

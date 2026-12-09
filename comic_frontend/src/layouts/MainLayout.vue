@@ -227,7 +227,7 @@ const visibleNavItems = computed(() => NAV_ITEMS.filter((item) => !item.teledriv
 // 「管理」下的二级页面：导航高亮仍停在「管理」
 const MINE_CHILD_ROUTES = new Set([
   'TagManage', 'VideoTagManage', 'TagDetail', 'VideoTagDetail', 'ListManage', 'ReadingHistory', 'ListDetail',
-  'SystemConfig', 'ThirdPartyConfig', 'ThirdPartyPluginConfig', 'SyncCenter', 'Trash', 'ImportTasks',
+  'SystemConfig', 'ThirdPartyConfig', 'ThirdPartyPluginConfig', 'Trash', 'ImportTasks',
   'ImportCenter', 'ComicLocalImport', 'VideoLocalImport', 'StorageManage', 'OrganizePage', 'ServiceSettings'
 ])
 

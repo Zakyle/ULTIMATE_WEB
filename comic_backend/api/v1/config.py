@@ -159,8 +159,6 @@ def _clear_directory_keep_root(dir_path):
 
 
 _RECOVERABLE_IMPORT_PHASES = {"preparing", "ready_for_mark", "committing", "failed"}
-_SYNC_TEMP_DIRS = {"sync_exports", "sync_assets"}
-_SYNC_TEMP_MIN_AGE_SECONDS = 3600
 
 
 def _remove_entry(path):
@@ -188,7 +186,6 @@ def _clear_cache_root():
     """清理临时数据缓存，但保留仍在用的东西：
 
     - comic_local_import_workspace 里可恢复的导入会话（准备中 / 待标记 / 提交中 / 失败可重试）
-    - sync_exports / sync_assets 里 1 小时内生成的同步包（可能正在传输）
     - 视频播放缓存（单独一项清理）
     """
     root = str(CACHE_ROOT_DIR)
@@ -209,7 +206,6 @@ def _clear_cache_root():
         size_bytes += size
 
     kept = 0
-    now = time.time()
     for entry in list(os.scandir(root)):
         name = entry.name
         if name == "comic_local_import_workspace" and entry.is_dir(follow_symlinks=False):
@@ -218,17 +214,6 @@ def _clear_cache_root():
                     kept += 1
                     continue
                 drop(session.path)
-            continue
-        if name in _SYNC_TEMP_DIRS and entry.is_dir(follow_symlinks=False):
-            for child in list(os.scandir(entry.path)):
-                try:
-                    age = now - child.stat(follow_symlinks=False).st_mtime
-                except OSError:
-                    age = _SYNC_TEMP_MIN_AGE_SECONDS
-                if age < _SYNC_TEMP_MIN_AGE_SECONDS:
-                    kept += 1
-                    continue
-                drop(child.path)
             continue
         if os.path.normcase(entry.path) == os.path.normcase(video_cache_dir()):
             continue

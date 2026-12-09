@@ -238,7 +238,6 @@ _PROXY_HEADERS_PASS = (
     "if-modified-since",
     "if-none-match",
     "range",
-    "x-sync-token",
     "x-ultimate-normal-token",
     "x-ultimate-desktop-token",
 )
