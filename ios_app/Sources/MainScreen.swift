@@ -54,7 +54,7 @@ struct MainScreen: View {
                     .zIndex(2)
             }
             if !web.error.isEmpty { failure.zIndex(3) }
-            ToastView(toast: native.toast).zIndex(3)
+            NativeToastView(toast: native.toast).zIndex(3)
             if let reader = native.reader {
                 ReaderScreen(model: reader)
                     .transition(.opacity)

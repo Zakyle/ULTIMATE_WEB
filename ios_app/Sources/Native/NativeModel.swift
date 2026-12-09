@@ -26,7 +26,7 @@ final class NativeModel {
     private(set) var libraryCreated = false
     let library: LibraryState
     let catalog: Catalog
-    let toast = Toast()
+    let toast = NativeToast()
     /// 弹出的面板（筛选、清单、标签、预览图）
     var sheet: NativeSheet?
     /// 等确认移入回收站的视频

@@ -185,7 +185,7 @@ final class Catalog {
 /// 页面底部弹出来一会儿就消失的提示
 @MainActor
 @Observable
-final class Toast {
+final class NativeToast {
     private(set) var text = ""
     @ObservationIgnored private var hideTask: Task<Void, Never>?
 
@@ -200,8 +200,8 @@ final class Toast {
     }
 }
 
-struct ToastView: View {
-    let toast: Toast
+struct NativeToastView: View {
+    let toast: NativeToast
 
     var body: some View {
         VStack {
