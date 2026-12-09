@@ -39,20 +39,27 @@ def test_protocol_config_store_bootstraps_protocol_defaults_from_empty_config(tm
                 assert str(config.get(field_name) or "").strip()
 
 
-def test_protocol_config_store_preserves_custom_subdir_and_scrubs_legacy_fields(tmp_path):
+class _ManifestWithDownloadDir:
+    """给真实插件套一个 download_dir 数据目录绑定（现在自带的插件都没声明，路径规则仍要测）"""
+
+    def __init__(self, base):
+        self._base = base
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+    def list_data_dir_bindings(self):
+        return [{"config_field": "download_dir", "relative_dir": "comic/{host_prefix}"}]
+
+
+def test_protocol_config_store_scrubs_legacy_fields_and_keeps_enabled(tmp_path):
     config_path = tmp_path / "third_party_config.json"
     config_key = str(ProtocolConfigStore._list_protocol_manifests()[0].config_key)
     config_path.write_text(
         json.dumps(
             {
                 "default_adapter": config_key,
-                "adapters": {
-                    config_key: {
-                        "enabled": True,
-                        "download_dir": "comic/synthetic-custom",
-                        "config_path": "synthetic/config.json",
-                    }
-                },
+                "adapters": {config_key: {"enabled": True, "config_path": "synthetic/config.json"}},
             },
             ensure_ascii=False,
         ),
@@ -63,10 +70,20 @@ def test_protocol_config_store_preserves_custom_subdir_and_scrubs_legacy_fields(
     config = store.get_plugin_config(config_key)
     assert "config_path" not in config
     assert config.get("enabled") is True
-    assert str(config.get("download_dir") or "").replace("\\", "/").endswith("/comic/synthetic-custom")
 
     persisted = json.loads(config_path.read_text(encoding="utf-8"))
-    synthetic_config = dict((persisted.get("adapters") or {}).get(config_key) or {})
-    assert "config_path" not in synthetic_config
-    assert synthetic_config.get("enabled") is True
-    assert str(synthetic_config.get("download_dir") or "").replace("\\", "/").endswith("/comic/synthetic-custom")
+    saved = dict((persisted.get("adapters") or {}).get(config_key) or {})
+    assert "config_path" not in saved
+    assert saved.get("enabled") is True
+
+
+def test_bound_data_dir_keeps_custom_subdir_and_defaults_when_empty():
+    manifest = _ManifestWithDownloadDir(ProtocolConfigStore._list_protocol_manifests()[0])
+    binding = manifest.list_data_dir_bindings()[0]
+
+    custom = ProtocolConfigStore._normalize_bound_path("comic/synthetic-custom", manifest, binding)
+    assert custom.replace("\\", "/").endswith("/comic/synthetic-custom")
+
+    default = ProtocolConfigStore._normalize_bound_path("", manifest, binding)
+    assert default == ProtocolConfigStore._resolve_binding_default_abs_path(manifest, binding)
+    assert default.replace("\\", "/").split("/comic/")[-1]

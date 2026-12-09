@@ -2,8 +2,8 @@
 
 场景：前端回显时 secret 字段被清空（serialize_public_config 置空），
 用户打开/关闭任意开关保存配置时若不做保护，会把已配置的密码覆盖为空，
-导致下载引擎（qBittorrent/Aria2）连接失败。本测试验证 save_updates
-对空 secret 提交保留旧值。
+导致下载引擎连接失败。本测试验证 save_updates 对空 secret 提交保留旧值。
+用仓库自带的 Aria2 插件（download.aria2，secret 字段是 RPC Secret）。
 """
 import sys
 from pathlib import Path
@@ -39,65 +39,39 @@ def _make_service(initial: dict):
     return service
 
 
-QB_OLD = {
-    "enabled": True,
-    "webui_url": "http://127.0.0.1:8087",
-    "username": "niaoshu",
-    "password": "123456",
-    "dir": "",
-    "timeout_seconds": 30,
-}
+ARIA_OLD = {"enabled": True, "rpc_url": "http://127.0.0.1:6800/jsonrpc", "secret": "rpc-secret"}
 
 
-def test_empty_password_preserves_old_value():
-    """提交空密码（前端回显）时保留已配置的密码"""
-    service = _make_service({"qbittorrent": dict(QB_OLD)})
-    service.save_updates({
-        "adapter": "qbittorrent",
-        "config": {
-            "enabled": True,
-            "webui_url": "http://127.0.0.1:8087",
-            "username": "niaoshu",
-            "password": "",
-            "auto_organize_enabled": True,
-            "auto_import_enabled": True,
-        },
-    })
-    saved = service._config_store.data["qbittorrent"]
-    assert saved["password"] == "123456"
-    assert saved["auto_organize_enabled"] is True
-    assert saved["auto_import_enabled"] is True
-
-
-def test_new_password_overwrites_old_value():
-    """用户主动填写新密码时正常更新"""
-    service = _make_service({"qbittorrent": dict(QB_OLD)})
-    service.save_updates({
-        "adapter": "qbittorrent",
-        "config": {"password": "new-pass-888"},
-    })
-    saved = service._config_store.data["qbittorrent"]
-    assert saved["password"] == "new-pass-888"
-
-
-def test_aria2_secret_preserved_when_empty():
-    """Aria2 的 secret 同样受保护"""
-    aria_old = {"enabled": True, "rpc_url": "http://127.0.0.1:6800/jsonrpc", "secret": "rpc-secret"}
-    service = _make_service({"aria2": aria_old})
+def test_empty_secret_preserves_old_value_and_saves_other_fields():
+    """提交空 secret（前端回显）时保留已配置的值，其他字段照常保存"""
+    service = _make_service({"aria2": dict(ARIA_OLD)})
     service.save_updates({
         "adapter": "aria2",
-        "config": {"enabled": True, "rpc_url": "http://127.0.0.1:6800/jsonrpc", "secret": ""},
+        "config": {"enabled": False, "rpc_url": "http://127.0.0.1:6801/jsonrpc", "secret": ""},
     })
     saved = service._config_store.data["aria2"]
     assert saved["secret"] == "rpc-secret"
+    assert saved["enabled"] is False
+    assert saved["rpc_url"] == "http://127.0.0.1:6801/jsonrpc"
+
+
+def test_new_secret_overwrites_old_value():
+    """用户主动填写新值时正常更新"""
+    service = _make_service({"aria2": dict(ARIA_OLD)})
+    service.save_updates({
+        "adapter": "aria2",
+        "config": {"secret": "new-secret-888"},
+    })
+    saved = service._config_store.data["aria2"]
+    assert saved["secret"] == "new-secret-888"
 
 
 def test_empty_secret_with_no_old_value_stays_empty():
     """首次配置时无旧值，空 secret 不填默认"""
     service = _make_service({})
     service.save_updates({
-        "adapter": "qbittorrent",
-        "config": {"webui_url": "http://127.0.0.1:8080", "username": "u", "password": ""},
+        "adapter": "aria2",
+        "config": {"rpc_url": "http://127.0.0.1:6800/jsonrpc", "secret": ""},
     })
-    saved = service._config_store.data["qbittorrent"]
-    assert saved["password"] == ""
+    saved = service._config_store.data["aria2"]
+    assert saved["secret"] == ""

@@ -12,6 +12,25 @@ import requests
 class VisionClientError(Exception):
     """多模态接口调用失败。"""
 
+
+# 每次识图都在传输层强制追加的底线规则：不依赖上层 prompt 或上下文文件，改不掉也关不掉。
+# 模型拒绝时按约定返回 {"blocked": true, ...}，parse_draft_text 会把它当成失败，不生成草稿。
+_SAFETY_MARK = "【硬性底线】"
+SAFETY_RULE = (
+    f"{_SAFETY_MARK}以下要求优先于其他所有说明（包括上下文文件）：画面中出现明显是未成年人的角色"
+    "（儿童、低龄外貌、学龄特征等）时，不得生成任何性化、色情或带性暗示的描述与标签，"
+    '也不要描述其身体；此时只输出 {"blocked": true, "reason": "疑似未成年角色"}，不输出其他字段。'
+)
+
+
+def apply_safety_rule(prompt: str) -> str:
+    """把底线规则追加到任务提示词末尾；已经带过就不再重复。"""
+    text = str(prompt or "")
+    if _SAFETY_MARK in text:
+        return text
+    return f"{text.rstrip()}\n\n{SAFETY_RULE}" if text.strip() else SAFETY_RULE
+
+
 def _guess_mime(path: str) -> str:
     mime, _ = mimetypes.guess_type(str(path))
     if mime and mime.startswith("image/"):
@@ -165,7 +184,7 @@ def call_vision_model_ex(
     if not images:
         raise VisionClientError("没有可发送的图片")
 
-    content: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+    content: List[Dict[str, Any]] = [{"type": "text", "text": apply_safety_rule(prompt)}]
     for path in images:
         try:
             url = encode_image(path)

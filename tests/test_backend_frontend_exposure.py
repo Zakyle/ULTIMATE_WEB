@@ -18,7 +18,8 @@ def test_backend_proxy_mode_does_not_serve_frontend_routes(tmp_path):
                 "backend": {"ssl_enabled": False},
                 "frontend": {},
                 "storage": {"data_dir": str(tmp_path / "data")},
-                "auth": {"enabled": False},
+                # 开着登录：正常空间没登录时静态文件也要 401（关掉登录时谁都不用登录）
+                "auth": {"enabled": True, "password": "synthetic-test-password"},
             }
         ),
         encoding="utf-8",
