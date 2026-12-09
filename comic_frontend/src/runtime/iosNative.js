@@ -1,0 +1,68 @@
+// iOS App 里换成原生界面的部分：视频本地库、视频详情、漫画阅读器（ios_app/Sources/Native/）。
+// 网页留在底下：原生详情页点播放时，网页静默打开这个视频（?native=1），沿用这里的字幕、续播、连播，再拉起原生播放器。
+import { iosFeatures, iosPost, isIosApp, onIosEvent } from './iosShell'
+
+/** 这个版本的 App 有原生页面 */
+export const nativeUi = isIosApp && iosFeatures.has('native')
+
+/** 给原生页面放视频用的路由，不算一页 */
+export const isNativeRoute = (route) => route?.query?.native === '1'
+
+export function setupIosNative(router) {
+  if (!nativeUi) return
+  let releasing = false
+
+  router.beforeEach((to, from) => {
+    // 打开 App 时的第一页、明确要网页版的、原生页面自己用的，都不拦
+    if (!from.matched.length || to.query.web === '1' || isNativeRoute(to)) return
+    if (to.name === 'VideoDetail' && !to.query.platform) {
+      iosPost('native.video', { id: String(to.params.id) })
+      return false
+    }
+    if (to.name === 'ComicReader' && to.query.mode !== 'third_party') {
+      iosPost('native.reader', { id: String(to.params.id), page: Number(to.query.page) || 0 })
+      return false
+    }
+    // 从放视频用的那页离开：直接换掉它，返回时不会再回到那里
+    if (isNativeRoute(from) && !releasing && !to.redirectedFrom) {
+      return { path: to.path, query: to.query, hash: to.hash, replace: true }
+    }
+  })
+
+  router.afterEach((to, _from, failure) => {
+    releasing = false
+    if (failure) return
+    iosPost('route', { path: to.path, name: String(to.name || ''), native: isNativeRoute(to), web: to.query.web === '1' })
+  })
+
+  onIosEvent((type, data) => {
+    const current = router.currentRoute.value
+    if (type === 'native.play') {
+      const id = String(data.id || '')
+      if (!id) return
+      const query = { native: '1', autoplay: '1' }
+      if (Number(data.episode) > 0) query.ep = String(data.episode)
+      if (isNativeRoute(current) && current.name === 'VideoDetail' && String(current.params.id) === id && String(current.query.ep || '') === String(query.ep || '')) {
+        window.dispatchEvent(new CustomEvent('ulw-native-replay'))
+        return
+      }
+      const target = { name: 'VideoDetail', params: { id }, query }
+      if (isNativeRoute(current)) router.replace(target)
+      else router.push(target)
+    } else if (type === 'native.release') {
+      if (!isNativeRoute(current)) return
+      releasing = true
+      router.back()
+    } else if (type === 'native.open') {
+      // 原生页面里点「网页版」
+      if (isNativeRoute(current)) {
+        releasing = true
+        router.replace(data.path)
+      } else {
+        router.push(data.path)
+      }
+    } else if (type === 'native.readerClosed') {
+      window.dispatchEvent(new CustomEvent('ulw-reader-closed', { detail: data }))
+    }
+  })
+}

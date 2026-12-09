@@ -1315,7 +1315,14 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('ulw-reader-closed', onReaderClosed)
 })
+
+// iOS App 的原生阅读器关掉了：读到哪页要刷新
+function onReaderClosed(event) {
+  if (String(event.detail?.id || '') === String(comic.value?.id || '')) fetchComicDetail()
+}
+window.addEventListener('ulw-reader-closed', onReaderClosed)
 
 function onWindowResize() {
   updatePreviewColumns()

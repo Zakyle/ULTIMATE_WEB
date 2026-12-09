@@ -2229,7 +2229,7 @@ function openNative() {
   // 系统播放器放不了的格式（mkv / avi 等），App 会改用这个地址：电脑实时换封装
   const local = localStreamInfo(url)
   const fallback = local ? `${local.base}/local-hls/${local.rawId}/index.m3u8${local.query}` : ''
-  iosPost('player.open', { ...nativeInfo(), url, fallback, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
+  iosPost('player.open', { ...nativeInfo(), url, fallback, videoKey: effectiveSeriesKey.value || key, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
   pushNativeSubs()
   return true
 }
@@ -2301,7 +2301,8 @@ function pushNativeSubs() {
       loading: subLoading.value,
       offset: subOffset.value,
       ass: ass?.key || 0,
-      cues: activeSub.value && !ass ? subCues.map((cue) => ({ start: cue.start, end: cue.end, text: cueText(cue) })) : []
+      // 特效字幕也给纯文字：App 的小窗里用
+      cues: activeSub.value ? subCues.map((cue) => ({ start: cue.start, end: cue.end, text: cueText(cue) })) : []
     })
   }, 100)
 }

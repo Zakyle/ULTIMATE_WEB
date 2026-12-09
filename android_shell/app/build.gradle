@@ -14,8 +14,8 @@ android {
         minSdk 26
         targetSdk 36
         buildConfigField 'String', 'BUILD_STAMP', "\"${new Date().format('MMdd-HHmm')}\""
-        versionCode Integer.parseInt((project.findProperty('ulwVersionCode') ?: '1').toString())
-        versionName (project.findProperty('ulwVersionName') ?: '1.0.0').toString()
+        versionCode Integer.parseInt((project.findProperty('ulwVersionCode') ?: '63').toString())
+        versionName (project.findProperty('ulwVersionName') ?: '0.62.0').toString()
     }
 
     signingConfigs {

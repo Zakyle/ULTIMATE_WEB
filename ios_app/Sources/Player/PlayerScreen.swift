@@ -422,6 +422,29 @@ private struct ProgressRow: View {
 
 // ---------- 普通字幕（特效字幕在 AssRenderer）
 
+/// 小窗里的字幕，大小跟着小窗走
+struct PipCaptionView: View {
+    let model: PlayerModel
+
+    var body: some View {
+        GeometryReader { geo in
+            let style = model.subtitleStyle
+            let text = model.pipSubtitle
+            if !text.isEmpty {
+                VStack {
+                    Spacer(minLength: 0)
+                    SubtitleText(text: text, style: style, size: max(10, geo.size.height * 0.07) * CGFloat(style.scale / 100))
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, geo.size.height * 0.05)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
 private struct SubtitleLayer: View {
     let model: PlayerModel
     let raised: CGFloat

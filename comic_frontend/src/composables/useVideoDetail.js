@@ -156,6 +156,8 @@ export function useVideoDetail({
   function recordOpenActivity(contentId) {
     if (!contentId || lastOpenedActivityId === contentId) return
     lastOpenedActivityId = contentId
+    // 原生详情页已经记过一次
+    if (new URLSearchParams(window.location.search).get('native') === '1') return
     videoApi.recordActivity({ videoId: contentId, source, opened: true }).then((response) => {
       if (media.value?.id === contentId) mergeActivityScore(media.value, response)
     }).catch((error) => {

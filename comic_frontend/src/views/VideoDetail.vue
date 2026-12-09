@@ -696,7 +696,7 @@ import VideoStats from '@/components/video/VideoStats.vue'
 import { compositeScoreHint } from '@/components/video/videoStats'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
-import { ref, computed,   watch } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from 'vant'
 import { useVideoStore, useListStore, useActorStore, useTagStore, useConfigStore } from '@/stores'
@@ -1357,6 +1357,15 @@ function selectPlayerEpisode(episode) {
   return episode.id ? playFolderItem(episode) : playEpisode(episode)
 }
 
+// iOS App 的原生详情页又点了一次播放（这一页就是给它放视频用的）
+function onNativeReplay() {
+  const el = videoPlayer.value
+  if (showPlayer.value && el?.src) el.play().catch(() => {})
+  else if (canPlayPrimary.value) loadPlayUrls()
+}
+onMounted(() => window.addEventListener('ulw-native-replay', onNativeReplay))
+onUnmounted(() => window.removeEventListener('ulw-native-replay', onNativeReplay))
+
 async function playFolderItem(item) {
   if (item.id === videoId.value) {
     if (!showPlayer.value) handleCoverPlayClick()
@@ -1488,7 +1497,8 @@ async function loadVideo({ keepPlayer = false } = {}) {
   if (route.query.autoplay === '1') {
     // 没有可播放的正片时停在详情页，封面上会说明怎么拿到正片
     if (canPlayPrimary.value) {
-      loadPlayUrls()
+      const episodeIndex = Number(route.query.ep) || 0
+      loadPlayUrls(episodeIndex > 0 ? { episodeIndex } : {})
     } else {
       showToast('这部视频还没有可播放的正片')
     }

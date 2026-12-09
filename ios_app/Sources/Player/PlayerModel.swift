@@ -55,10 +55,21 @@ final class PlayerModel: NSObject {
     var accent = Color(red: 0.42, green: 0.41, blue: 0.94)
     var enhance = EnhanceSettings.load() {
         didSet {
+            guard enhance != oldValue else { return }
             enhance.save()
             stage.surface.settings = enhance
+            // 在这个视频里开关过：下次打开这个视频还是这样
+            if enhance.on != oldValue.on, !videoKey.isEmpty {
+                var saved = UserDefaults.standard.dictionary(forKey: "enhanceByVideo") as? [String: Bool] ?? [:]
+                saved[videoKey] = enhance.on
+                UserDefaults.standard.set(saved, forKey: "enhanceByVideo")
+            }
         }
     }
+    /// 没开关过画质增强的视频，打开时默认开着
+    private(set) var enhanceByDefault = UserDefaults.standard.bool(forKey: "enhanceByDefault")
+    /// 小窗里显示的字幕（特效字幕也给纯文字）
+    private(set) var pipSubtitle = ""
     /// 控制栏显示着才刷新进度，藏起来时省电
     var controlsVisible = true { didSet { if controlsVisible { publish() } } }
 
@@ -97,6 +108,11 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var seekTarget: Double?
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var oriented = false
+    @ObservationIgnored private var videoKey = ""
+    @ObservationIgnored private var pipOrientation: UIInterfaceOrientationMask?
+    @ObservationIgnored private var pendingOrientation: UIInterfaceOrientationMask?
+    @ObservationIgnored private weak var pipWindow: UIWindow?
+    @ObservationIgnored private var pipCaption: UIHostingController<PipCaptionView>?
     @ObservationIgnored private var sleepEnds = Date.distantFuture
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var cues: [Cue] = []
@@ -134,7 +150,22 @@ final class PlayerModel: NSObject {
             MainActor.assumeIsolated { self?.stage.surface.suspended = false }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.returned() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let mask = self.pendingOrientation {
+                    self.pendingOrientation = nil
+                    if self.isOpen, !self.pictureInPicture { Orientation.lock(mask) }
+                }
+                self.returned()
+            }
+        }
+        // 系统的小窗窗口：字幕加在它上面
+        center.addObserver(forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let window = note.object as? UIWindow, Self.isPipWindow(window) else { return }
+                self?.pipWindow = window
+                if self?.pictureInPicture == true { self?.showPipCaption() }
+            }
         }
         stage.onGravity = { [weak self] in self?.kernel?.setGravity($0) }
         stage.ass.clock = { [weak self] in
@@ -151,6 +182,11 @@ final class PlayerModel: NSObject {
         request = MediaRequest(url: url, start: start, cookies: cookies, server: server)
         wantsPlay = true
         fallback = (data["fallback"] as? String).flatMap { URL(string: $0) }
+        videoKey = ""
+        let key = data["videoKey"] as? String ?? ""
+        let saved = (UserDefaults.standard.dictionary(forKey: "enhanceByVideo") as? [String: Bool])?[key]
+        enhance.on = saved ?? enhanceByDefault
+        videoKey = key
         oriented = isOpen
         position = start
         time = start
@@ -313,6 +349,9 @@ final class PlayerModel: NSObject {
         isPlaying = false
         pictureInPicture = false
         UIApplication.shared.isIdleTimerDisabled = false
+        pendingOrientation = nil
+        pipOrientation = nil
+        hidePipCaption()
         Orientation.unlock()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         notify?("close", ["time": position])
@@ -467,6 +506,19 @@ final class PlayerModel: NSObject {
         } else if attachedItem != nil || attachedView != nil {
             makePip()
         }
+    }
+
+    func setEnhanceByDefault(_ value: Bool) {
+        enhanceByDefault = value
+        UserDefaults.standard.set(value, forKey: "enhanceByDefault")
+    }
+
+    /// 关着时选了某一项就当作打开
+    func changeEnhance(on turnsOn: Bool, _ change: (inout EnhanceSettings) -> Void) {
+        var next = enhance
+        change(&next)
+        if turnsOn { next.on = true }
+        enhance = next
     }
 
     func toggleOrientation() {
@@ -835,7 +887,10 @@ final class PlayerModel: NSObject {
         var lines: [String] = []
         for cue in cues where cue.start <= t && t < cue.end && !lines.contains(cue.text) { lines.append(cue.text) }
         let text = lines.joined(separator: "\n")
-        if text != subtitleText { subtitleText = text }
+        if text != pipSubtitle { pipSubtitle = text }
+        // 特效字幕自己画，这里的纯文字只给小窗用
+        let shown = assWanted != 0 ? "" : text
+        if shown != subtitleText { subtitleText = shown }
     }
 }
 
@@ -893,19 +948,62 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         pictureInPicture = true
         kernel?.pictureInPictureChanged(true)
+        pipOrientation = Orientation.mask
         Orientation.unlock()
+        showPipCaption()
+        // 窗口有时晚一点才出来
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            if self?.pictureInPicture == true { self?.showPipCaption() }
+        }
+    }
+
+    func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        hidePipCaption()
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         pictureInPicture = false
         kernel?.pictureInPictureChanged(false)
+        hidePipCaption()
         if backgroundAudio, controller === pip { dropPip() }
+        // 回到进小窗之前的横竖屏；还在别的应用里就等回来再转
+        let mask = pipOrientation
+        pipOrientation = nil
+        guard isOpen, let mask, mask != .allButUpsideDown, mask != .all else { return }
+        if UIApplication.shared.applicationState == .background { pendingOrientation = mask } else { Orientation.lock(mask) }
     }
 
     func pictureInPictureController(
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) { completionHandler(true) }
+}
+
+// ---------- 小窗字幕：系统只把视频画面放进小窗，字幕要自己加到小窗的窗口上
+
+extension PlayerModel {
+    static func isPipWindow(_ window: UIWindow) -> Bool {
+        NSStringFromClass(type(of: window)).contains("PGHosted") || window.windowLevel.rawValue == -10_000_000
+    }
+
+    func showPipCaption() {
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let window = pipWindow ?? all.first(where: Self.isPipWindow) else { return }
+        pipWindow = window
+        let host = pipCaption ?? UIHostingController(rootView: PipCaptionView(model: self))
+        pipCaption = host
+        host.view.backgroundColor = .clear
+        host.view.isUserInteractionEnabled = false
+        host.view.frame = window.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if host.view.superview !== window { window.addSubview(host.view) }
+        window.bringSubviewToFront(host.view)
+    }
+
+    func hidePipCaption() {
+        pipCaption?.view.removeFromSuperview()
+    }
 }
 
 /// 播放器里锁定横屏 / 竖屏。

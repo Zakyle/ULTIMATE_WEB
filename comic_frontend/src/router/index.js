@@ -2,6 +2,7 @@ import { setupOverlayBack } from '@/runtime/overlayBack'
 import { trackPageHistory } from '@/runtime/pageHistory'
 import { isFolderMove, pageReady } from '@/runtime/pageReady'
 import { setupIosPages } from '@/runtime/iosPages'
+import { setupIosNative } from '@/runtime/iosNative'
 import { createRouter, createWebHistory } from 'vue-router'
 import { showFailToast } from 'vant'
 import { setDocumentTitle } from '@/runtime/browser'
@@ -360,6 +361,7 @@ router.beforeResolve((to, from) => {
 })
 
 setupIosPages(router)
+setupIosNative(router)
 
 // 标题在导航真正完成后再更新，避免导航失败时标题与页面不一致
 router.afterEach((to, from, failure) => {

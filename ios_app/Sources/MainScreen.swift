@@ -15,32 +15,65 @@ struct MainScreen: View {
     }
 
     var body: some View {
+        let native = web.native
+        let libraryShown = native.libraryVisible(mode: web.mode)
+        let covering = libraryShown || native.overlayRoot != nil || native.reader != nil
+        // 停在原生本地库的首页：底部导航、悬浮按钮照常显示
+        let nativeRoot = libraryShown && native.libraryPath.isEmpty && native.overlayRoot == nil && native.reader == nil
+        let showTabs = !web.tabs.isEmpty && (nativeRoot || (web.navVisible && !covering))
+        let showMode = (nativeRoot && web.modeAllowed) || (web.modeVisible && !covering)
         ZStack {
             web.background.ignoresSafeArea()
             WebContainer(web: web).ignoresSafeArea()
+            if native.libraryCreated {
+                // 不在本地库时只是藏起来，回来还在原来的位置
+                VideoLibraryView(model: native)
+                    .opacity(libraryShown ? 1 : 0)
+                    .allowsHitTesting(libraryShown)
+                    .accessibilityHidden(!libraryShown)
+            }
+            if let root = native.overlayRoot {
+                NativeOverlay(model: native, root: root)
+                    .transition(.move(edge: .trailing))
+                    .zIndex(1)
+            }
             VStack {
                 Spacer()
-                if web.navVisible, !web.tabs.isEmpty {
+                if showTabs {
                     GlassTabBar(web: web)
                         .padding(.horizontal, 20)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .ignoresSafeArea(.keyboard)
-            if web.modeVisible {
-                GlassModeButton(web: web).transition(.scale(scale: 0.6).combined(with: .opacity))
+            .zIndex(2)
+            if showMode {
+                GlassModeButton(web: web)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .zIndex(2)
             }
-            if !web.error.isEmpty { failure }
+            if !web.error.isEmpty { failure.zIndex(3) }
+            if let reader = native.reader {
+                ReaderScreen(model: reader)
+                    .transition(.opacity)
+                    .zIndex(4)
+            }
             if web.player.isOpen {
                 // 小窗播放时让出界面，可以接着浏览
                 PlayerScreen(model: web.player)
                     .opacity(web.player.pictureInPicture ? 0 : 1)
                     .allowsHitTesting(!web.player.pictureInPicture)
                     .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
+                    .zIndex(5)
             }
         }
-        .animation(.spring(duration: 0.32), value: web.navVisible)
-        .animation(.spring(duration: 0.28, bounce: 0.2), value: web.modeVisible)
+        .tint(web.player.accent)
+        .animation(.spring(duration: 0.32), value: showTabs)
+        .animation(.smooth(duration: 0.3), value: native.overlayRoot)
+        .onChange(of: web.player.isOpen) { _, open in
+            if !open { native.playerClosed() }
+        }
+        .animation(.spring(duration: 0.28, bounce: 0.2), value: showMode)
         .animation(.smooth(duration: 0.25), value: web.player.isOpen)
         .preferredColorScheme(web.dark.map { $0 ? ColorScheme.dark : ColorScheme.light })
         .onAppear {
@@ -193,11 +226,14 @@ private struct GlassModeButton: View {
 final class WebModel: NSObject {
     let server: Server
     let player = PlayerModel()
+    let native: NativeModel
     private(set) var tabs: [WebTab] = []
     private(set) var activeTab = ""
     private(set) var navVisible = false
     private(set) var mode = ""
     private(set) var modeVisible = false
+    /// 设置里开着悬浮按钮（原生首页上要知道）
+    private(set) var modeAllowed = false
     private(set) var dark: Bool?
     private(set) var background = Color(.systemBackground)
     private(set) var error = ""
@@ -222,7 +258,7 @@ final class WebModel: NSObject {
         config.userContentController.add(MessageTarget(self), name: "ultimate")
         // 告诉网页这个版本的 App 会什么
         config.userContentController.addUserScript(WKUserScript(
-            source: "window.__ulwFeatures = ['modeSwitch']", injectionTime: .atDocumentStart, forMainFrameOnly: true
+            source: "window.__ulwFeatures = ['modeSwitch', 'native']", injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
         config.userContentController.addScriptMessageHandler(CallTarget(self), contentWorld: .page, name: "ultimateCall")
         let view = WKWebView(frame: .zero, configuration: config)
@@ -247,8 +283,11 @@ final class WebModel: NSObject {
 
     init(server: Server) {
         self.server = server
+        native = NativeModel(server: server)
         super.init()
         player.notify = { [weak self] type, data in self?.emit("player.\(type)", data) }
+        native.emit = { [weak self] type, data in self?.emit(type, data) }
+        native.playerOpen = { [weak self] in self?.player.isOpen ?? false }
     }
 
     func load() {
@@ -260,6 +299,11 @@ final class WebModel: NSObject {
 
     /// 点底部导航；已经在这一页就滚回顶上。
     func select(_ path: String) {
+        // 原生本地库：点本地库回到首页
+        if path == "/library", native.libraryVisible(mode: mode) {
+            native.libraryPath = []
+            return
+        }
         if path == activeTab {
             webView.scrollView.setContentOffset(.zero, animated: true)
         }
@@ -305,6 +349,16 @@ final class WebModel: NSObject {
             navVisible = body["visible"] as? Bool ?? false
             mode = body["mode"] as? String ?? mode
             modeVisible = body["modeSwitch"] as? Bool ?? false
+            if modeVisible { modeAllowed = true }
+        case "route":
+            native.routeChanged(path: body["path"] as? String ?? "", native: body["native"] as? Bool ?? false,
+                                web: body["web"] as? Bool ?? false)
+        case "native.video":
+            if let id = body["id"] as? String { native.openVideo(id) }
+        case "native.reader":
+            if let id = body["id"] as? String {
+                withAnimation(.easeOut(duration: 0.22)) { native.openReader(id, page: body["page"] as? Int ?? 0) }
+            }
         case "theme":
             dark = body["dark"] as? Bool
             if let rgb = body["color"] as? [Double], rgb.count == 3 {

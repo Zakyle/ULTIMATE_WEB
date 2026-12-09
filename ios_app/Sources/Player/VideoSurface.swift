@@ -41,7 +41,10 @@ struct EnhanceSettings: Equatable {
     var smooth = SmoothMode.off
     var upscale = false
     var hdr = HdrMode.off
-    var active: Bool { smooth != .off || upscale || hdr != .off }
+    /// 总开关；关着时上面几项保留，下次打开还是这样
+    var on = true
+    var chosen: Bool { smooth != .off || upscale || hdr != .off }
+    var active: Bool { on && chosen }
 
     static func load() -> EnhanceSettings {
         let d = UserDefaults.standard

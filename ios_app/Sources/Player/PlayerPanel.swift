@@ -197,19 +197,21 @@ struct PlayerPanel: View {
     }
 
     @ViewBuilder private var enhance: some View {
+        toggle("开启画质增强", "只对这个视频，下次打开还是这样；新视频默认开不开在「更多设置」里选", $model.enhance.on)
         section("插帧")
         chips {
             ForEach(SmoothMode.allCases) { item in
-                chip(item.label, on: item == model.enhance.smooth) { model.enhance.smooth = item }
+                chip(item.label, on: model.enhance.on ? item == model.enhance.smooth : item == .off) { model.changeEnhance(on: item != .off) { $0.smooth = item } }
             }
         }
         .disabled(!InterpolationStage.supported)
         note(InterpolationStage.supported ? "用神经网络引擎补出中间画面，动作更流畅。发热时会自动降档。" : "这台设备不支持插帧。")
-        toggle("超分", "低清视频用 AI 放大，高清视频放大到屏幕分辨率并适度锐化", $model.enhance.upscale)
+        toggle("超分", "低清视频用 AI 放大，高清视频放大到屏幕分辨率并适度锐化",
+               Binding(get: { model.enhance.on && model.enhance.upscale }, set: { v in model.changeEnhance(on: v) { $0.upscale = v } }))
         section("HDR")
         chips {
             ForEach(HdrMode.allCases) { item in
-                chip(item.label, on: item == model.enhance.hdr) { model.enhance.hdr = item }
+                chip(item.label, on: model.enhance.on ? item == model.enhance.hdr : item == .off) { model.changeEnhance(on: item != .off) { $0.hdr = item } }
             }
         }
         note("把普通视频的高光提亮，肤色和暗部基本不变。")
@@ -359,6 +361,8 @@ struct PlayerPanel: View {
     }
 
     @ViewBuilder private var settings: some View {
+        toggle("默认开启画质增强", "新打开的视频自动开启；在视频里开关过的，按那个视频上次的来",
+               Binding(get: { model.enhanceByDefault }, set: { model.setEnhanceByDefault($0) }))
         toggle("进度条预览图", "拖动进度条时显示画面", Binding(get: { model.hoverPreview }, set: { model.setHoverPreview($0) }))
         toggle("显示视频参数", "左下角显示编码、分辨率、帧率、码率", Binding(get: { model.showInfo }, set: { model.setShowInfo($0) }))
         toggle("滑动手势", "左侧调亮度、右侧调音量，左右滑拖进度", Binding(get: { model.gestures }, set: { model.setGestures($0) }))

@@ -1,5 +1,8 @@
 <template>
+  <!-- iOS App 的视频本地库是原生的，这里不用画 -->
+  <div v-if="nativeVideo" class="library-native" />
   <MediaBrowsePage
+    v-else
     class="library-page"
     :browse="browse"
     label="本地库"
@@ -53,6 +56,7 @@ import MediaBrowsePage from '@/components/library/MediaBrowsePage.vue'
 import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
 import { useMediaBrowse } from '@/composables/useMediaBrowse'
 import { buildBatchTaskActions } from '@/utils'
+import { nativeUi } from '@/runtime/iosNative'
 
 const router = useRouter()
 const route = useRoute()
@@ -93,6 +97,7 @@ const {
   initializePage,
   pullRefreshing
 } = browse
+const nativeVideo = computed(() => nativeUi && isVideoMode.value && route.query.web !== '1')
 
 const showBatchTaskSheet = ref(false)
 const showMissingDialog = ref(false)

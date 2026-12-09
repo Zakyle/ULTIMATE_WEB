@@ -3,6 +3,7 @@
 import { nextTick } from 'vue'
 import { isFolderMove, pageReady } from './pageReady'
 import { iosCall, iosPost, isIosApp, onIosEvent } from './iosShell'
+import { isNativeRoute } from './iosNative'
 
 const TAB_ROOTS = new Set(['Library', 'Preview', 'RandomFeed', 'TeleDriveImport', 'Subscribe', 'Mine'])
 const READERS = new Set(['ComicReader', 'RecommendationReader'])
@@ -95,6 +96,8 @@ export function setupIosPages(router) {
   router.beforeResolve(async (to, from) => {
     const back = popped
     popped = false
+    // 原生页面盖着的时候网页怎么换都看不见
+    if (isNativeRoute(to) || isNativeRoute(from) || to.query.web === '1' && from.name === to.name) return
     if (swiping || !from.matched.length || (to.path === from.path && !isFolderMove(to, from)) || replacing) return
     const delta = back ? position() - last : 1
     let kind = delta < 0 ? 'pop' : 'push'
