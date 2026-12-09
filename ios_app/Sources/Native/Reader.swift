@@ -147,10 +147,17 @@ final class ReaderModel {
     @ObservationIgnored var stripOffset: CGFloat = 0
     @ObservationIgnored var stripViewport: CGFloat = 800
     @ObservationIgnored var stripContent: CGFloat = 0
-    init(api: Api, id: String, startPage: Int, onClose: @escaping (Int) -> Void) {
+    /// 预览库的漫画：页面先下载到电脑上的缓存，边下边看
+    let preview: Bool
+    /// 预览库还在下载的提示
+    private(set) var note = ""
+    @ObservationIgnored private var rawDims: [Any] = []
+
+    init(api: Api, id: String, startPage: Int, preview: Bool = false, onClose: @escaping (Int) -> Void) {
         self.api = api
         self.id = id
         self.startPage = startPage
+        self.preview = preview
         self.onClose = onClose
         let bounds = UIScreen.main.bounds
         pixels = min(3200, Int(max(bounds.width, bounds.height) * UIScreen.main.scale))
@@ -161,6 +168,10 @@ final class ReaderModel {
     func load() async {
         loading = true
         failure = ""
+        if preview {
+            await loadPreview()
+            return
+        }
         let payload: Any
         do {
             payload = try await api.call("/v1/comic/images", [("comic_id", id)], timeout: 120)
@@ -199,6 +210,83 @@ final class ReaderModel {
             guard index < dims.count, let pair = dims[index] as? [NSNumber], pair.count == 2, pair[0].doubleValue > 0 else { return 0 }
             return CGFloat(pair[1].doubleValue / pair[0].doubleValue)
         }
+        let first = min(max(1, startPage > 0 ? startPage : detail.int("current_page")), max(1, pages.count))
+        savedPage = first
+        page = first
+        position = first
+        strip.scrollTo(id: first, anchor: .top)
+        loading = false
+        preload()
+    }
+
+    // ---------- 预览库
+
+    private func cachedPages() async -> [Int] {
+        let status = try? await api.object("/v1/recommendation/cache/status", [("recommendation_id", id)])
+        let pages = (status?["cached_pages"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }.filter { $0 > 0 }
+        return Array(Set(pages)).sorted()
+    }
+
+    private func applyPreview(_ numbers: [Int]) {
+        guard numbers.count != pages.count || pages.isEmpty else { return }
+        pages = numbers.compactMap { number in
+            var parts = URLComponents(string: api.server.origin + "/api/v1/recommendation/cache/image")
+            parts?.queryItems = [URLQueryItem(name: "recommendation_id", value: id), URLQueryItem(name: "page_num", value: String(number))]
+            return parts?.url
+        }
+        ratios = numbers.map { number in
+            guard number - 1 < rawDims.count, let pair = rawDims[number - 1] as? [NSNumber], pair.count == 2, pair[0].doubleValue > 0 else { return 0 }
+            return CGFloat(pair[1].doubleValue / pair[0].doubleValue)
+        }
+    }
+
+    private func loadPreview() async {
+        let detail = (try? await api.object("/v1/recommendation/detail", [("recommendation_id", id)])) ?? [:]
+        title = detail.str("title")
+        let declared = detail.int("total_page")
+        var cached = await cachedPages()
+        if cached.isEmpty || cached.count < declared {
+            // 没缓存完：让电脑接着下，这边每隔一会儿看看又下好了几页
+            note = "正在下载到电脑缓存…"
+            Task { [weak self] in
+                guard let self else { return }
+                var failed = false
+                do {
+                    _ = try await self.api.call("/v1/recommendation/cache/download", method: "POST", body: ["recommendation_id": self.id], timeout: 1800)
+                } catch {
+                    failed = true
+                }
+                let done = await self.cachedPages()
+                if !self.loading { self.applyPreview(done) }
+                self.note = failed && !done.isEmpty ? "下载失败，只显示已缓存的页面" : ""
+                if failed, done.isEmpty, self.loading {
+                    self.failure = "下载失败，稍后再试"
+                    self.loading = false
+                }
+            }
+            let started = Date.now
+            while cached.isEmpty, !note.isEmpty, failure.isEmpty, !closed, Date.now.timeIntervalSince(started) < 60 {
+                try? await Task.sleep(for: .milliseconds(400))
+                cached = await cachedPages()
+            }
+            Task { [weak self] in
+                while true {
+                    guard let self, !self.note.isEmpty, !self.closed else { return }
+                    try? await Task.sleep(for: .milliseconds(900))
+                    let latest = await self.cachedPages()
+                    self.note = declared > 0 ? "正在下载到电脑缓存… \(latest.count)/\(declared)" : "正在下载到电脑缓存… \(latest.count) 页"
+                    self.applyPreview(latest)
+                }
+            }
+        }
+        guard failure.isEmpty else { return }
+        guard !cached.isEmpty else {
+            failure = "还没有缓存好的页面，稍后再试"
+            loading = false
+            return
+        }
+        rawDims = (try? await api.object("/v1/recommendation/cache/page_dims", [("recommendation_id", id)]))?["dims"] as? [Any] ?? []
+        applyPreview(cached)
         let first = min(max(1, startPage > 0 ? startPage : detail.int("current_page")), max(1, pages.count))
         savedPage = first
         page = first
@@ -337,7 +425,11 @@ final class ReaderModel {
     private func save() {
         guard page != savedPage, count > 0 else { return }
         savedPage = page
-        api.send("/v1/comic/progress", method: "PUT", body: ["comic_id": id, "current_page": page])
+        if preview {
+            api.send("/v1/recommendation/progress", method: "PUT", body: ["recommendation_id": id, "current_page": page])
+        } else {
+            api.send("/v1/comic/progress", method: "PUT", body: ["comic_id": id, "current_page": page])
+        }
     }
 
     func close() {
@@ -347,7 +439,7 @@ final class ReaderModel {
         saveTask?.cancel()
         save()
         let seconds = Int(Date.now.timeIntervalSince(openedAt))
-        if seconds >= 3 { api.send("/v1/comic/activity", body: ["comic_id": id, "read_seconds": seconds]) }
+        if seconds >= 3, !preview { api.send("/v1/comic/activity", body: ["comic_id": id, "read_seconds": seconds]) }
         UIApplication.shared.isIdleTimerDisabled = false
         onClose(page)
     }
@@ -483,6 +575,15 @@ struct ReaderScreen: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
+            if !model.note.isEmpty {
+                Text(model.note)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.top, 8)
+            }
             Spacer()
             VStack(spacing: 12) {
                 HStack(spacing: 18) {

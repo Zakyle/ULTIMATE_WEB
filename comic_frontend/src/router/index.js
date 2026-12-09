@@ -2,13 +2,16 @@ import { setupOverlayBack } from '@/runtime/overlayBack'
 import { trackPageHistory } from '@/runtime/pageHistory'
 import { isFolderMove, pageReady } from '@/runtime/pageReady'
 import { setupIosPages } from '@/runtime/iosPages'
-import { setupIosNative } from '@/runtime/iosNative'
+import { nativeTabs, setupIosNative } from '@/runtime/iosNative'
 import { createRouter, createWebHistory } from 'vue-router'
 import { showFailToast } from 'vant'
 import { setDocumentTitle } from '@/runtime/browser'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { useModeStore } from '@/stores/mode'
 import { useAuthStore } from '@/stores/auth'
+
+// iOS App 里预览库、随机流、订阅是原生的，网页这几页换成空页面，不再取数据
+const nativeTab = (loader) => (nativeTabs ? () => import('@/views/NativeBlank.vue') : loader)
 
 const routes = [
   {
@@ -38,13 +41,13 @@ const routes = [
       {
         path: 'preview',
         name: 'Preview',
-        component: () => import('@/views/preview/Preview.vue'),
+        component: nativeTab(() => import('@/views/preview/Preview.vue')),
         meta: { title: '预览库' }
       },
       {
         path: 'random-feed',
         name: 'RandomFeed',
-        component: () => import('@/views/RandomFeed.vue'),
+        component: nativeTab(() => import('@/views/RandomFeed.vue')),
         meta: { title: '随机流' }
       },
       {
@@ -56,7 +59,7 @@ const routes = [
       {
         path: 'subscribe',
         name: 'Subscribe',
-        component: () => import('@/views/subscribe/SubscriptionList.vue'),
+        component: nativeTab(() => import('@/views/subscribe/SubscriptionList.vue')),
         meta: { title: '订阅' }
       },
       {
@@ -125,12 +128,6 @@ const routes = [
         name: 'ThirdPartyPluginConfig',
         component: () => import('@/views/ThirdPartyPluginConfig.vue'),
         meta: { title: '插件配置', requiresNormalSpace: true }
-      },
-      {
-        path: 'sync',
-        name: 'SyncCenter',
-        component: () => import('@/views/SyncCenter.vue'),
-        meta: { title: '数据同步' }
       },
       {
         path: 'trash',

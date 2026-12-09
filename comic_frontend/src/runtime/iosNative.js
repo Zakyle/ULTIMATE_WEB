@@ -8,6 +8,8 @@ export const nativeUi = isIosApp && iosFeatures.has('native')
 export const nativeComics = isIosApp && iosFeatures.has('nativeComic')
 /** 「我的」和里面的页面是原生的 */
 export const nativeMine = isIosApp && iosFeatures.has('nativeMine')
+/** 预览库、随机流、订阅（含作者 / 演员页）也是原生的 */
+export const nativeTabs = isIosApp && iosFeatures.has('nativeTabs')
 
 /** 给原生页面放视频用的路由，不算一页 */
 export const isNativeRoute = (route) => route?.query?.native === '1'
@@ -25,6 +27,18 @@ export function setupIosNative(router) {
     }
     if (nativeComics && to.name === 'ComicDetail' && !to.query.platform) {
       iosPost('native.comic', { id: String(to.params.id) })
+      return false
+    }
+    if (nativeTabs && to.name === 'RecommendationDetail') {
+      iosPost('native.preview', { id: String(to.params.id), content: 'comic' })
+      return false
+    }
+    if (nativeTabs && to.name === 'VideoRecommendationDetail') {
+      iosPost('native.preview', { id: String(to.params.id), content: 'video' })
+      return false
+    }
+    if (nativeTabs && to.name === 'CreatorDetail') {
+      iosPost('native.creator', { name: String(to.params.name) })
       return false
     }
     if (to.name === 'ComicReader' && to.query.mode !== 'third_party') {
@@ -54,7 +68,13 @@ export function setupIosNative(router) {
         window.dispatchEvent(new CustomEvent('ulw-native-replay'))
         return
       }
-      const target = { name: 'VideoDetail', params: { id }, query }
+      // 预览库的视频在另一个详情页里放
+      const name = data.preview ? 'VideoRecommendationDetail' : 'VideoDetail'
+      if (isNativeRoute(current) && current.name === name && String(current.params.id) === id && String(current.query.ep || '') === String(query.ep || '')) {
+        window.dispatchEvent(new CustomEvent('ulw-native-replay'))
+        return
+      }
+      const target = { name, params: { id }, query }
       if (isNativeRoute(current)) router.replace(target)
       else router.push(target)
     } else if (type === 'native.release') {

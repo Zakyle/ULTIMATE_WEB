@@ -45,6 +45,24 @@ struct MainScreen: View {
                     .allowsHitTesting(shown == .mine)
                     .accessibilityHidden(shown != .mine)
             }
+            if native.created.contains(.preview) {
+                PreviewLibraryView(model: native)
+                    .opacity(shown == .preview ? 1 : 0)
+                    .allowsHitTesting(shown == .preview)
+                    .accessibilityHidden(shown != .preview)
+            }
+            if native.created.contains(.random) {
+                RandomFeedView(model: native)
+                    .opacity(shown == .random ? 1 : 0)
+                    .allowsHitTesting(shown == .random)
+                    .accessibilityHidden(shown != .random)
+            }
+            if native.created.contains(.subscribe) {
+                SubscribeView(model: native)
+                    .opacity(shown == .subscribe ? 1 : 0)
+                    .allowsHitTesting(shown == .subscribe)
+                    .accessibilityHidden(shown != .subscribe)
+            }
             if let root = native.overlayRoot {
                 NativeOverlay(model: native, root: root)
                     .transition(.move(edge: .trailing))
@@ -272,7 +290,7 @@ final class WebModel: NSObject {
         config.userContentController.add(MessageTarget(self), name: "ultimate")
         // 告诉网页这个版本的 App 会什么
         config.userContentController.addUserScript(WKUserScript(
-            source: "window.__ulwFeatures = ['modeSwitch', 'native', 'nativeComic', 'nativeMine']", injectionTime: .atDocumentStart, forMainFrameOnly: true
+            source: "window.__ulwFeatures = ['modeSwitch', 'native', 'nativeComic', 'nativeMine', 'nativeTabs']", injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
         config.userContentController.addScriptMessageHandler(CallTarget(self), contentWorld: .page, name: "ultimateCall")
         let view = WKWebView(frame: .zero, configuration: config)
@@ -325,6 +343,11 @@ final class WebModel: NSObject {
         }
         if path == "/mine", native.shownPage == .mine {
             native.minePath = []
+            return
+        }
+        let tabPages: [String: NativePage] = ["/preview": .preview, "/random-feed": .random, "/subscribe": .subscribe]
+        if let page = tabPages[path], native.shownPage == page {
+            native.resetPath(page)
             return
         }
         if path == activeTab {
@@ -387,6 +410,10 @@ final class WebModel: NSObject {
             if let id = body["id"] as? String { native.openVideo(id) }
         case "native.comic":
             if let id = body["id"] as? String { native.openComic(id) }
+        case "native.preview":
+            if let id = body["id"] as? String { native.openPreview(id, content: body["content"] as? String == "video" ? .video : .comic) }
+        case "native.creator":
+            if let name = body["name"] as? String { native.openCreator(name, content: native.mode == "video" ? .video : .comic) }
         case "native.reader":
             if let id = body["id"] as? String {
                 withAnimation(.easeOut(duration: 0.22)) { native.openReader(id, page: body["page"] as? Int ?? 0) }

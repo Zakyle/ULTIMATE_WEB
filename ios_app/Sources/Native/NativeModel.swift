@@ -8,6 +8,10 @@ enum NativeRoute: Hashable {
     case comic(String)
     case page(MinePage)
     case list(String, ContentKind)
+    /// 预览库里的漫画 / 视频
+    case preview(String, ContentKind)
+    /// 作者 / 演员的作品
+    case creator(String, ContentKind)
 }
 
 /// 「我的」里的页面
@@ -18,11 +22,14 @@ enum MinePage: Hashable {
     case trash(ContentKind)
     case tasks
     case settings
+    case organize(ContentKind)
+    case storage
+    case imports(ContentKind)
 }
 
 /// 现在盖在网页上的是哪个原生首页
-enum NativePage {
-    case video, comic, mine
+enum NativePage: Hashable {
+    case video, comic, mine, preview, random, subscribe
 }
 
 /// 原生界面（视频本地库、视频详情、漫画阅读器）的状态。网页在它们下面，播放、管理功能还是交给网页。
@@ -48,12 +55,20 @@ final class NativeModel {
     let comics: ComicLibraryState
     var comicPath: [NativeRoute] = []
     var minePath: [NativeRoute] = []
+    var previewPath: [NativeRoute] = []
+    var randomPath: [NativeRoute] = []
+    var subscribePath: [NativeRoute] = []
     /// 网页现在是漫画还是视频
     var mode = ""
     /// 网页当前在「我的」
     private(set) var onMinePage = false
-    private(set) var comicsCreated = false
-    private(set) var mineCreated = false
+    /// 网页当前在预览库、随机流、订阅
+    private(set) var onTab: NativePage?
+    /// 第一次显示过的原生首页
+    private(set) var created: Set<NativePage> = []
+    var comicsCreated: Bool { created.contains(.comic) }
+    var mineCreated: Bool { created.contains(.mine) }
+    let preview: PreviewLibraryState
     /// 要移入回收站的是视频还是漫画
     var trashContent = ContentKind.video
     let toast = NativeToast()
@@ -80,6 +95,7 @@ final class NativeModel {
         comicCatalog = Catalog(api: api, content: .comic)
         library = LibraryState(api: api, catalog: catalog)
         comics = ComicLibraryState(api: api, catalog: comicCatalog)
+        preview = PreviewLibraryState(api: api)
         ImageStore.shared.api = api
     }
 
@@ -88,6 +104,7 @@ final class NativeModel {
     /// 盖在网页上的原生首页
     var shownPage: NativePage? {
         if onMinePage { return .mine }
+        if let onTab { return onTab }
         guard onLibraryPage else { return nil }
         switch mode {
         case "video": return .video
@@ -102,9 +119,40 @@ final class NativeModel {
         case .video: libraryPath.isEmpty && !library.selecting
         case .comic: comicPath.isEmpty && !comics.selecting
         case .mine: minePath.isEmpty
+        case .preview: previewPath.isEmpty && !preview.selecting
+        case .random: randomPath.isEmpty
+        case .subscribe: subscribePath.isEmpty
         case nil: false
         }
     }
+
+    /// 某个原生首页的路径
+    func path(_ page: NativePage) -> [NativeRoute] {
+        switch page {
+        case .video: libraryPath
+        case .comic: comicPath
+        case .mine: minePath
+        case .preview: previewPath
+        case .random: randomPath
+        case .subscribe: subscribePath
+        }
+    }
+
+    func resetPath(_ page: NativePage) {
+        switch page {
+        case .video: libraryPath = []
+        case .comic: comicPath = []
+        case .mine: minePath = []
+        case .preview: previewPath = []
+        case .random: randomPath = []
+        case .subscribe: subscribePath = []
+        }
+    }
+
+    private static let tabPaths: [String: NativePage] = ["/preview": .preview, "/random-feed": .random, "/subscribe": .subscribe]
+
+    /// 这个网页路径由原生页面接管
+    static func handles(_ path: String) -> Bool { path == "/library" || path == "/mine" || tabPaths[path] != nil }
 
     /// 网页换了页面
     func routeChanged(path: String, native: Bool, web: Bool) {
@@ -112,10 +160,12 @@ final class NativeModel {
         if !native {
             onLibraryPage = path == "/library" && !web
             onMinePage = path == "/mine" && !web
+            onTab = web ? nil : Self.tabPaths[path]
         }
         if onLibraryPage, !libraryCreated, mode == "video" { libraryCreated = true }
-        if onLibraryPage, !comicsCreated, mode == "comic" { comicsCreated = true }
-        if onMinePage, !mineCreated { mineCreated = true }
+        if onLibraryPage, mode == "comic" { created.insert(.comic) }
+        if onMinePage { created.insert(.mine) }
+        if let onTab { created.insert(onTab) }
         if !native { releaseWanted = false }
     }
 
@@ -123,7 +173,7 @@ final class NativeModel {
         guard value != mode, !value.isEmpty else { return }
         mode = value
         if onLibraryPage, value == "video" { libraryCreated = true }
-        if onLibraryPage, value == "comic" { comicsCreated = true }
+        if onLibraryPage, value == "comic" { created.insert(.comic) }
     }
 
     /// 网页那边保存的本机设置（主题、悬浮按钮）
@@ -233,6 +283,8 @@ final class NativeModel {
             libraryPath.removeAll(where: shown)
             comicPath.removeAll(where: shown)
             minePath.removeAll(where: shown)
+            randomPath.removeAll(where: shown)
+            subscribePath.removeAll(where: shown)
             overlayPath.removeAll(where: shown)
             if let root = overlayRoot, shown(root) { closeOverlay() }
             revision += 1
@@ -264,13 +316,53 @@ final class NativeModel {
         }
     }
 
-    func play(_ id: String, episode: Int = 0) {
+    func play(_ id: String, episode: Int = 0, preview: Bool = false) {
         releaseWanted = false
-        emit?("native.play", ["id": id, "episode": episode])
+        emit?("native.play", ["id": id, "episode": episode, "preview": preview])
     }
 
-    func openReader(_ id: String, page: Int) {
-        reader = ReaderModel(api: api, id: id, startPage: page) { [weak self] last in
+    /// 打开预览库里的东西：在哪个原生首页就推到哪个页面里，不在原生首页就盖一层
+    func openPreview(_ id: String, content: ContentKind) {
+        push(.preview(id, content))
+    }
+
+    func openCreator(_ name: String, content: ContentKind) {
+        push(.creator(name, content))
+    }
+
+    /// 删掉了的页面从各处退出来
+    func pop(_ route: NativeRoute) {
+        libraryPath.removeAll { $0 == route }
+        comicPath.removeAll { $0 == route }
+        minePath.removeAll { $0 == route }
+        previewPath.removeAll { $0 == route }
+        randomPath.removeAll { $0 == route }
+        subscribePath.removeAll { $0 == route }
+        overlayPath.removeAll { $0 == route }
+        if overlayRoot == route { closeOverlay() }
+    }
+
+    /// 随机流、订阅等页面点开的本地库内容
+    func push(_ route: NativeRoute) {
+        if overlayRoot != nil {
+            overlayPath.append(route)
+            return
+        }
+        switch shownPage {
+        case .video: libraryPath.append(route)
+        case .comic: comicPath.append(route)
+        case .mine: minePath.append(route)
+        case .preview: previewPath.append(route)
+        case .random: randomPath.append(route)
+        case .subscribe: subscribePath.append(route)
+        case nil:
+            overlayPath = []
+            overlayRoot = route
+        }
+    }
+
+    func openReader(_ id: String, page: Int, preview: Bool = false) {
+        reader = ReaderModel(api: api, id: id, startPage: page, preview: preview) { [weak self] last in
             withAnimation(.easeOut(duration: 0.22)) { self?.reader = nil }
             self?.emit?("native.readerClosed", ["id": id, "page": last])
         }
@@ -288,12 +380,8 @@ final class NativeModel {
 
     /// 放视频时停着的那个原生页面已经退回首页
     private var stackEmpty: Bool {
-        switch shownPage {
-        case .video: libraryPath.isEmpty
-        case .comic: comicPath.isEmpty
-        case .mine: minePath.isEmpty
-        case nil: true
-        }
+        guard let shownPage else { return true }
+        return path(shownPage).isEmpty
     }
 
     func playerClosed() {

@@ -638,23 +638,17 @@ struct ComicCardView: View {
                     .padding(5)
                 }
                 .overlay(alignment: .topTrailing) {
-                    if !card.badges.isEmpty {
-                        VStack(alignment: .trailing, spacing: 3) {
-                            ForEach(card.badges, id: \.self) { NameBadge(text: $0, small: compact) }
-                        }
-                        .padding(5)
+                    if favorite {
+                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow).shadow(radius: 2).padding(6)
                     }
                 }
-                .overlay(alignment: .bottomLeading) {
+                .overlay(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 4) {
-                            if let composite = card.composite {
-                                CoverTag(text: (compact ? "" : "综合 ") + String(format: "%.2f", composite.score), icon: "star.fill")
-                            } else if card.score > 0 {
-                                CoverTag(text: Format.score(card.score), icon: "star.fill")
-                            }
+                        // 左下角版本标签，右下角评分
+                        HStack(alignment: .bottom, spacing: 4) {
+                            if !card.badges.isEmpty { CoverBadges(badges: card.badges, small: compact) }
                             Spacer(minLength: 0)
-                            if favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow).shadow(radius: 2) }
+                            CoverScore(composite: card.composite, score: card.score, compact: compact)
                         }
                         .padding(5)
                         if card.progress > 0 {

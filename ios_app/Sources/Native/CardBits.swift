@@ -71,7 +71,8 @@ struct CompositeScore: Equatable {
     }
 }
 
-/// 版本标签（无码、汉化……）的颜色和网页一样
+/// 版本标签（无码、汉化……），颜色和桌面端一样：
+/// 无码 / 无修正 红，汉化 蓝，DL版 青，全彩 琥珀，其他（LTX去码、普通去码）紫
 struct NameBadge: View {
     let text: String
     var small = false
@@ -80,18 +81,48 @@ struct NameBadge: View {
         Text(text)
             .font(.system(size: small ? 9 : 11, weight: .bold))
             .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, small ? 4 : 6)
             .padding(.vertical, small ? 1 : 2)
-            .background(color, in: .rect(cornerRadius: 4))
+            .background(Self.color(text).opacity(0.92), in: .rect(cornerRadius: 4))
+            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
     }
 
-    private var color: Color {
+    static func color(_ text: String) -> Color {
         switch text {
-        case "无码", "无修正": .red
-        case "汉化": .blue
-        case "DL版": .purple
-        case "全彩": .orange
-        default: .pink
+        case "无码", "无修正": Color(red: 220 / 255, green: 38 / 255, blue: 38 / 255)
+        case "汉化": Color(red: 37 / 255, green: 99 / 255, blue: 235 / 255)
+        case "DL版": Color(red: 13 / 255, green: 148 / 255, blue: 136 / 255)
+        case "全彩": Color(red: 217 / 255, green: 119 / 255, blue: 6 / 255)
+        default: Color(red: 124 / 255, green: 58 / 255, blue: 237 / 255)
+        }
+    }
+}
+
+/// 封面左下角的一排版本标签
+struct CoverBadges: View {
+    let badges: [String]
+    var small = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(badges, id: \.self) { NameBadge(text: $0, small: small) }
+        }
+    }
+}
+
+/// 封面右下角的评分：综合评分优先，没有就用自评
+struct CoverScore: View {
+    var composite: CompositeScore?
+    var score: Double = 0
+    var compact = false
+
+    var body: some View {
+        if let composite {
+            CoverTag(text: (compact ? "" : "综合 ") + String(format: "%.2f", composite.score), icon: "star.fill")
+        } else if score > 0 {
+            CoverTag(text: Format.score(score), icon: "star.fill")
         }
     }
 }
@@ -104,7 +135,11 @@ struct CoverTag: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            if let icon { Image(systemName: icon).font(.system(size: 8, weight: .bold)) }
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(icon == "star.fill" ? Color(red: 1, green: 197 / 255, blue: 61 / 255) : .white)
+            }
             Text(text)
         }
         .font(.system(size: 10, weight: .semibold))

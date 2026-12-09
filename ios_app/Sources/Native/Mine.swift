@@ -46,27 +46,22 @@ private struct MineHome: View {
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+            }
+            Section {
+                // 一个列表行里放多个按钮时，点哪都会触发全部按钮，所以每个卡片用 borderless 按钮自己跳
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(tiles(catalog)) { tile in
-                        if let route = tile.route {
-                            NavigationLink(value: route) { tileView(tile) }.buttonStyle(.plain)
-                        } else {
-                            Button { model.emit?("navigate", ["path": "/library"]) } label: { tileView(tile) }.buttonStyle(.plain)
-                        }
+                        Button { open(tile) } label: { tileView(tile) }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("\(tile.label) \(tile.value)")
                     }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
             Section {
-                if content == .video {
-                    Button { model.sheet = .importVideos } label: {
-                        row("导入视频", "square.and.arrow.down", detail: "从电脑上的文件夹导入")
-                    }
-                } else {
-                    Button { model.openWeb("/import") } label: {
-                        row("导入漫画", "square.and.arrow.down", detail: "本地导入 · 文件夹同步 · ID 导入")
-                    }
+                NavigationLink(value: NativeRoute.page(.imports(content))) {
+                    row("导入\(content.noun)", "square.and.arrow.down", detail: "本地导入 · 文件夹同步 · ID 导入", chevron: false)
                 }
                 NavigationLink(value: NativeRoute.page(.tasks)) {
                     LabeledContent {
@@ -77,9 +72,12 @@ private struct MineHome: View {
                 }
             }
             Section {
-                Button { model.openWeb("/sync") } label: { row("数据同步", "arrow.triangle.2.circlepath", detail: "") }
-                Button { model.openWeb("/organize") } label: { row("数据库整理", "wand.and.stars", detail: "") }
-                Button { model.openWeb("/storage") } label: { row("存储管理", "internaldrive", detail: "") }
+                NavigationLink(value: NativeRoute.page(.organize(content))) {
+                    row("数据库整理", "wand.and.stars", detail: "修复封面、查重、补全信息", chevron: false)
+                }
+                NavigationLink(value: NativeRoute.page(.storage)) {
+                    row("存储管理", "internaldrive", detail: "占用空间、清理缓存、大文件排行", chevron: false)
+                }
             }
             Section {
                 NavigationLink(value: NativeRoute.page(.settings)) { Label("系统设置", systemImage: "gearshape") }
@@ -116,24 +114,45 @@ private struct MineHome: View {
             StatTile(id: "tags", icon: "tag", label: "标签", value: "\(catalog.tags.count)", route: .page(.tags(content))),
             StatTile(id: "lists", icon: "list.bullet.rectangle", label: "清单", value: "\(catalog.lists.count)", route: .page(.lists(content))),
             StatTile(id: "favorites", icon: "star", label: "收藏", value: favorite.map { "\($0.count)" } ?? "—",
-                     route: favorite.map { .list($0.id, content) }),
+                     route: favorite.map { NativeRoute.list($0.id, content) } ?? .page(.lists(content))),
             StatTile(id: "trash", icon: "trash", label: "回收站", value: text(trash), route: .page(.trash(content)))
         ]
     }
 
-    private func tileView(_ tile: StatTile) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: tile.icon).font(.system(size: 18)).foregroundStyle(Color.accentColor)
-            Text(tile.value).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(.primary)
-            Text(tile.label).font(.caption).foregroundStyle(.secondary)
+    private func open(_ tile: StatTile) {
+        if let route = tile.route {
+            model.minePath.append(route)
+        } else {
+            model.emit?("navigate", ["path": "/library"])
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
-        .contentShape(.rect)
     }
 
-    private func row(_ title: String, _ icon: String, detail: String) -> some View {
+    /// 六个卡片一样大：图标、数字、名称各占固定高度
+    private func tileView(_ tile: StatTile) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: tile.icon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(height: 22)
+            Text(tile.value)
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(height: 26)
+            Text(tile.label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(height: 16)
+        }
+        .frame(maxWidth: .infinity, minHeight: 92)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
+        .contentShape(.rect(cornerRadius: 16, style: .continuous))
+    }
+
+    private func row(_ title: String, _ icon: String, detail: String, chevron: Bool = true) -> some View {
         HStack {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
@@ -144,7 +163,9 @@ private struct MineHome: View {
                 Image(systemName: icon)
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            if chevron {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
         }
         .contentShape(.rect)
     }
@@ -180,6 +201,9 @@ struct MinePageView: View {
         case .trash(let content): TrashPage(model: model, content: content)
         case .tasks: TasksPage(model: model)
         case .settings: SettingsPage(model: model)
+        case .organize(let content): OrganizePage(model: model, content: content)
+        case .storage: StoragePage(model: model)
+        case .imports(let content): ImportCenterPage(model: model, content: content)
         }
     }
 }

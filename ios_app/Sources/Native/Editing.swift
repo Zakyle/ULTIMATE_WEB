@@ -49,13 +49,13 @@ extension Catalog {
     }
 
     func missing(refresh: Bool) async throws -> JSON {
-        var query = [("content_type", "video")]
+        var query = [("content_type", content.rawValue)]
         if refresh { query.append(("refresh", "1")) }
         return try await api.call("/v1/local-library/missing", query, timeout: 300) as? JSON ?? [:]
     }
 
     func cleanupMissing(ids: [String]?) async throws -> JSON {
-        var body: JSON = ["content_type": "video"]
+        var body: JSON = ["content_type": content.rawValue]
         if let ids { body["ids"] = ids } else { body["all"] = true }
         return try await api.call("/v1/local-library/missing/cleanup", method: "POST", body: body, timeout: 300) as? JSON ?? [:]
     }
@@ -685,7 +685,7 @@ struct ImportSheet: View {
 }
 
 /// 浏览电脑上的文件夹
-private struct DirectoryBrowser: View {
+struct DirectoryBrowser: View {
     let model: NativeModel
     @Binding var path: String
     @State private var current = ""
@@ -757,6 +757,7 @@ private struct DirectoryBrowser: View {
 
 struct MissingSheet: View {
     let model: NativeModel
+    var content = ContentKind.video
     @State private var items: [JSON] = []
     @State private var chosen: Set<String> = []
     @State private var loading = false
@@ -768,7 +769,7 @@ struct MissingSheet: View {
         NavigationStack {
             List {
                 if !loading, items.isEmpty {
-                    ContentUnavailableView("没有失效的视频", systemImage: "checkmark.circle")
+                    ContentUnavailableView("没有失效的\(content.noun)", systemImage: "checkmark.circle")
                 }
                 Section {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -796,7 +797,7 @@ struct MissingSheet: View {
             .refreshable { await load(refresh: true) }
             .overlay { if loading { ProgressView() } }
             .disabled(busy)
-            .navigationTitle("失效的视频")
+            .navigationTitle("失效的\(content.noun)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
@@ -821,9 +822,9 @@ struct MissingSheet: View {
 
     private func load(refresh: Bool) async {
         loading = true
-        if let data = try? await model.catalog.missing(refresh: refresh) {
+        if let data = try? await model.catalogFor(content).missing(refresh: refresh) {
             items = data.list("items")
-            model.library.missingCount = data.int("count")
+            if content == .video { model.library.missingCount = data.int("count") }
         }
         chosen = chosen.filter { id in items.contains { $0.str("id") == id } }
         loading = false
@@ -832,12 +833,12 @@ struct MissingSheet: View {
     private func cleanup(_ ids: [String]?) async {
         busy = true
         do {
-            let result = try await model.catalog.cleanupMissing(ids: ids)
+            let result = try await model.catalogFor(content).cleanupMissing(ids: ids)
             var parts: [String] = []
             if result.int("removed_count") > 0 { parts.append("移除 \(result.int("removed_count")) 个") }
             if result.int("pruned_count") > 0 { parts.append("\(result.int("pruned_count")) 个视频去掉了失效分P") }
             model.toast.show(parts.isEmpty ? "没有需要清理的" : parts.joined(separator: "，"))
-            model.library.refresh()
+            if content == .video { model.library.refresh() } else { model.comics.refresh() }
             chosen = []
             await load(refresh: true)
         } catch {

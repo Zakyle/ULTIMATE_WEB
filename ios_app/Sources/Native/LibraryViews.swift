@@ -69,6 +69,11 @@ struct RouteView: View {
             MinePageView(model: model, page: page, zoom: zoom)
         case .list(let id, let content):
             ListDetailPage(model: model, id: id, content: content, zoom: zoom)
+        case .preview(let id, let content):
+            PreviewDetailPage(model: model, id: id, content: content)
+                .navigationTransition(.zoom(sourceID: id, in: zoom))
+        case .creator(let name, let content):
+            CreatorPage(model: model, name: name, content: content)
         }
     }
 }
@@ -522,24 +527,26 @@ struct VideoCardView: View {
                     .padding(5)
                 }
                 .overlay(alignment: .topTrailing) {
-                    if !card.badges.isEmpty {
-                        VStack(alignment: .trailing, spacing: 3) {
-                            ForEach(card.badges, id: \.self) { NameBadge(text: $0, small: compact) }
-                        }
-                        .padding(5)
+                    if favorite {
+                        Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).shadow(radius: 2).padding(6)
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if card.general, card.duration > 0 {
-                        CoverTag(text: Format.clock(card.duration)).padding(5)
-                    } else if let composite = card.composite, !card.general {
-                        CoverTag(text: (compact ? "" : "综合 ") + String(format: "%.2f", composite.score), icon: "star.fill").padding(5)
+                    // 左下角：版本标签；普通视频下面再垫一行时长
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !card.badges.isEmpty { CoverBadges(badges: card.badges, small: compact) }
+                        if card.general, card.duration > 0 { CoverTag(text: Format.clock(card.duration)) }
                     }
+                    .padding(5)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    HStack(spacing: 4) {
-                        if favorite { Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).shadow(radius: 2) }
-                        if card.general, card.size > 0, !compact { CoverTag(text: Format.size(card.size)) }
+                    // 右下角：评分；普通视频没有评分，放文件大小
+                    Group {
+                        if card.general {
+                            if card.size > 0, !compact { CoverTag(text: Format.size(card.size)) }
+                        } else {
+                            CoverScore(composite: card.composite, compact: compact)
+                        }
                     }
                     .padding(5)
                 }

@@ -502,7 +502,7 @@ import VideoStats from '@/components/video/VideoStats.vue'
 import { compositeScoreHint } from '@/components/video/videoStats'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
-import { ref, computed,   watch } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {  showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from 'vant'
 import { useVideoRecommendationStore, useListStore, useActorStore } from '@/stores'
@@ -773,6 +773,16 @@ async function loadVideo() {
 
   schedulePreviewAssetRefresh()
 
+  // iOS App 的原生预览库详情点了播放：网页静默打开这页（?native=1&autoplay=1）再拉起原生播放器
+  if (route.query.autoplay === '1') {
+    if (canPlayPrimary.value) {
+      const episodeIndex = Number(route.query.ep) || 0
+      loadPlayUrls(episodeIndex > 0 ? { episodeIndex } : {})
+    } else {
+      showFailToast('这部视频还没有可播放的正片')
+    }
+  }
+
   Promise.allSettled([
     listStore.fetchLists('video'),
     actorStore.fetchList()
@@ -780,6 +790,15 @@ async function loadVideo() {
     console.warn('加载附加数据失败:', error)
   })
 }
+
+// 原生详情页又点了一次播放
+function onNativeReplay() {
+  const el = videoPlayer.value
+  if (showPlayer.value && el?.src) el.play().catch(() => {})
+  else if (canPlayPrimary.value) loadPlayUrls()
+}
+onMounted(() => window.addEventListener('ulw-native-replay', onNativeReplay))
+onUnmounted(() => window.removeEventListener('ulw-native-replay', onNativeReplay))
 
 async function openEdit() {
   editForm.value = {
