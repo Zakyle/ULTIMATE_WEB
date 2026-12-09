@@ -73,12 +73,14 @@ final class Api {
     }
 
     /// 调接口，返回 data 字段。
-    func call(_ path: String, _ query: [(String, String)] = [], method: String = "GET", body: JSON? = nil) async throws -> Any {
+    func call(_ path: String, _ query: [(String, String)] = [], method: String = "GET", body: JSON? = nil,
+              timeout: TimeInterval = 60) async throws -> Any {
         guard var parts = URLComponents(string: server.origin + "/api" + path) else { throw ApiError.invalid }
         if !query.isEmpty { parts.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) } }
         guard let url = parts.url else { throw ApiError.invalid }
         var request = await authorized(url)
         request.httpMethod = method
+        request.timeoutInterval = timeout
         if let body {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -169,18 +171,78 @@ final class ImageStore {
     }
 }
 
+/// 封面铺满框时显示原图的哪一块
+enum CoverFocus: Equatable {
+    case center
+    /// 横版的影片封面：正面在右半边
+    case trailing
+    /// 用户框选的区域，原图上的比例（0～1）
+    case crop(CGRect)
+}
+
+/// 一张图按 focus 铺满给定的框
+struct CoverImage: View {
+    let image: UIImage
+    let mode: ContentMode
+    let focus: CoverFocus
+
+    var body: some View {
+        if mode == .fit {
+            Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+        } else if focus == .center {
+            Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+        } else {
+            GeometryReader { geo in
+                let natural = image.size
+                let region = Self.region(focus, box: geo.size, natural: natural)
+                let scale = geo.size.width / max(1, region.width)
+                Image(uiImage: image)
+                    .resizable()
+                    .frame(width: natural.width * scale, height: natural.height * scale)
+                    .offset(x: -region.minX * scale, y: -region.minY * scale)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            }
+        }
+    }
+
+    /// 原图上要显示的区域（像素），和框同样的宽高比
+    static func region(_ focus: CoverFocus, box: CGSize, natural: CGSize) -> CGRect {
+        let nw = natural.width, nh = natural.height
+        guard box.width > 0, box.height > 0, nw > 0, nh > 0 else { return CGRect(origin: .zero, size: natural) }
+        let ratio = box.width / box.height
+        if case .crop(let crop) = focus {
+            let cx = crop.midX * nw, cy = crop.midY * nh
+            var rw = crop.width * nw, rh = crop.height * nh
+            if rw / rh < ratio { rw = rh * ratio } else { rh = rw / ratio }
+            if rw > nw { rw = nw; rh = rw / ratio }
+            if rh > nh { rh = nh; rw = rh * ratio }
+            let x = min(max(cx - rw / 2, 0), max(0, nw - rw))
+            let y = min(max(cy - rh / 2, 0), max(0, nh - rh))
+            return CGRect(x: x, y: y, width: rw, height: rh)
+        }
+        if nw / nh > ratio {
+            let rw = nh * ratio
+            return CGRect(x: focus == .trailing ? nw - rw : (nw - rw) / 2, y: 0, width: rw, height: nh)
+        }
+        let rh = nw / ratio
+        return CGRect(x: 0, y: (nh - rh) / 2, width: nw, height: rh)
+    }
+}
+
 /// 电脑上的图片。铺满给定的框，多出来的裁掉。
 struct RemoteImage: View {
     let url: URL?
     let size: Int
     let mode: ContentMode
+    let focus: CoverFocus
     @State private var image: UIImage?
     @State private var failed = false
 
-    init(_ url: URL?, size: Int = 600, mode: ContentMode = .fill) {
+    init(_ url: URL?, size: Int = 600, mode: ContentMode = .fill, focus: CoverFocus = .center) {
         self.url = url
         self.size = size
         self.mode = mode
+        self.focus = focus
         _image = State(initialValue: ImageStore.shared.cached(url, size: size))
     }
 
@@ -189,7 +251,7 @@ struct RemoteImage: View {
             .fill(Color.secondary.opacity(0.12))
             .overlay {
                 if let image {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: mode)
+                    CoverImage(image: image, mode: mode, focus: focus)
                 } else if failed {
                     Image(systemName: "photo").font(.title3).foregroundStyle(.tertiary)
                 }
@@ -227,6 +289,22 @@ enum Format {
             unit += 1
         }
         return value >= 100 || unit < 2 ? "\(Int(value.rounded())) \(units[unit])" : String(format: "%.1f %@", value, units[unit])
+    }
+
+    /// 评分：整数不带小数点
+    static func score(_ value: Double) -> String {
+        value.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(value)) : String(format: "%.1f", value)
+    }
+
+    /// 一段时长，说成「2 小时 5 分」
+    static func span(_ seconds: Double) -> String {
+        let minutes = Int(seconds / 60)
+        return minutes >= 60 ? "\(minutes / 60) 小时 \(minutes % 60) 分" : "\(minutes) 分钟"
+    }
+
+    /// "2026-12-04T14:22:18" → "2026-12-04"
+    static func day(_ text: String) -> String {
+        String(text.prefix(10))
     }
 
     static func resolution(_ width: Int, _ height: Int) -> String {

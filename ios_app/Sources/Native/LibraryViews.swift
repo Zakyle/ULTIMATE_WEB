@@ -10,6 +10,8 @@ struct VideoLibraryView: View {
             LibraryHome(model: model, zoom: zoom)
                 .navigationDestination(for: NativeRoute.self) { RouteView(model: model, route: $0, zoom: zoom) }
         }
+        // 详情盖在网页上时由它弹面板，这里不弹，免得弹两次
+        .nativeSheets(model, active: model.overlayRoot == nil)
         .onChange(of: model.libraryPath.isEmpty) { _, empty in
             if empty { model.release() }
         }
@@ -34,6 +36,7 @@ struct NativeOverlay: View {
                 }
                 .navigationDestination(for: NativeRoute.self) { RouteView(model: model, route: $0, zoom: zoom) }
         }
+        .nativeSheets(model, active: true)
         // 第一页没有系统的侧滑返回，自己补一个
         .simultaneousGesture(
             DragGesture(minimumDistance: 20).onEnded { value in
@@ -72,44 +75,72 @@ private struct LibraryHome: View {
     var body: some View {
         @Bindable var state = model.library
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 Picker("类型", selection: $state.kind) {
                     ForEach(VideoKind.allCases) { kind in
                         Text(label(kind, state.list.kindCounts)).tag(kind)
                     }
                 }
                 .pickerStyle(.segmented)
+                if state.missingCount > 0, !state.missingDismissed, !state.selecting {
+                    MissingBanner(model: model)
+                }
+                if !state.filter.isEmpty {
+                    FilterChips(model: model)
+                }
                 ListContent(model: model, list: state.list, zoom: zoom)
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 96)
+            .padding(.bottom, state.selecting ? 24 : 96)
         }
         .background(Color(.systemBackground))
-        .navigationTitle("本地库")
-        .searchable(text: $state.keyword, prompt: "搜索视频")
+        .navigationTitle(state.selecting ? "已选 \(state.selection.count) 个" : "本地库")
+        .navigationBarTitleDisplayMode(state.selecting ? .inline : .automatic)
+        // 搜索框放在标题下面，不和底部导航栏挤在一起
+        .searchable(text: $state.keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索标题、番号、演员")
         .task(id: state.keyword) {
             // 停下来再搜，不用每打一个字就请求
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             if state.keyword.trimmingCharacters(in: .whitespaces) != state.list.keyword { state.refresh() }
         }
-        .refreshable { await state.list.reload() }
-        .task { if !state.list.loaded, !state.list.loading { await state.list.reload() } }
-        .toolbar {
+        .refreshable {
+            await state.list.reload()
+            await model.catalog.loadLists(force: true)
+        }
+        .task {
+            if !state.list.loaded, !state.list.loading { await state.list.reload() }
+            await model.catalog.loadLists()
+            if let data = try? await model.catalog.missing(refresh: false) { state.missingCount = data.int("count") }
+        }
+        .toolbar { toolbar }
+        .safeAreaInset(edge: .bottom) {
+            if state.selecting { SelectionBar(model: model) }
+        }
+        .animation(.snappy(duration: 0.25), value: state.selecting)
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        let state = model.library
+        if state.selecting {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("取消") { state.selecting = false }
+            }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("排序", selection: $state.sort) {
-                        ForEach(SortOption.options(for: state.kind)) { Text($0.label).tag($0) }
-                    }
-                    if state.kind == .general {
-                        Toggle("按文件夹看", isOn: $state.byFolder)
-                    }
-                    Divider()
-                    Button("筛选、批量管理（网页版）", systemImage: "safari") { model.openWeb("/library?web=1") }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                let all = Set(state.list.items.map(\.id))
+                Button(state.selection == all && !all.isEmpty ? "全不选" : "全选") {
+                    state.selection = state.selection == all ? [] : all
                 }
-                .accessibilityLabel("排序和更多")
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { model.sheet = .filter } label: {
+                    Image(systemName: state.filter.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .accessibilityLabel(state.filter.isEmpty ? "筛选" : "筛选，已选 \(state.filter.count) 项")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                LibraryMenu(model: model)
             }
         }
     }
@@ -117,6 +148,178 @@ private struct LibraryHome: View {
     private func label(_ kind: VideoKind, _ counts: [String: Int]) -> String {
         let count = kind == .all ? counts.values.reduce(0, +) : counts[kind.rawValue] ?? 0
         return count > 0 ? "\(kind.label) \(count)" : kind.label
+    }
+}
+
+private struct LibraryMenu: View {
+    let model: NativeModel
+
+    var body: some View {
+        @Bindable var state = model.library
+        Menu {
+            Picker("显示", selection: $state.layout) {
+                ForEach(CardLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+            }
+            .pickerStyle(.palette)
+            Menu("排序：" + state.sort.label, systemImage: "arrow.up.arrow.down") {
+                Picker("排序", selection: $state.sort) {
+                    ForEach(SortOption.options(for: state.kind)) { Text($0.label).tag($0) }
+                }
+            }
+            if state.kind == .general {
+                Toggle("按文件夹看", systemImage: "folder", isOn: $state.byFolder)
+            }
+            Button("多选管理", systemImage: "checkmark.circle") { state.selecting = true }
+            Divider()
+            Button("导入视频", systemImage: "square.and.arrow.down") { model.sheet = .importVideos }
+            Button(state.missingCount > 0 ? "失效的视频（\(state.missingCount)）" : "检查失效的视频", systemImage: "exclamationmark.triangle") {
+                model.sheet = .missing
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("排序、显示和更多")
+    }
+}
+
+/// 有视频的本地文件被移动或删除了
+private struct MissingBanner: View {
+    let model: NativeModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text("有 \(model.library.missingCount) 个视频的本地文件已被移动或删除").font(.footnote)
+            Spacer(minLength: 4)
+            Button("查看") { model.sheet = .missing }.font(.footnote.weight(.semibold))
+            Button { model.library.missingDismissed = true } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            }
+            .accessibilityLabel("暂时忽略")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.12), in: .rect(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// 当前的筛选条件，点一下去掉
+private struct FilterChips: View {
+    let model: NativeModel
+
+    private struct Chip: Identifiable {
+        let id: String
+        let text: String
+        let remove: (inout VideoFilter) -> Void
+    }
+
+    private var chips: [Chip] {
+        let filter = model.library.filter
+        let catalog = model.catalog
+        var chips: [Chip] = []
+        for tag in filter.includeTags {
+            chips.append(Chip(id: "i" + tag, text: "#" + catalog.tagName(tag)) { $0.includeTags.removeAll { $0 == tag } })
+        }
+        for tag in filter.excludeTags {
+            chips.append(Chip(id: "e" + tag, text: "不含 " + catalog.tagName(tag)) { $0.excludeTags.removeAll { $0 == tag } })
+        }
+        for name in filter.actors {
+            chips.append(Chip(id: "a" + name, text: name) { $0.actors.removeAll { $0 == name } })
+        }
+        for name in filter.makers {
+            chips.append(Chip(id: "m" + name, text: name) { $0.makers.removeAll { $0 == name } })
+        }
+        for list in filter.lists {
+            chips.append(Chip(id: "l" + list, text: catalog.listName(list)) { $0.lists.removeAll { $0 == list } })
+        }
+        if filter.minScore > 0 {
+            chips.append(Chip(id: "s", text: "\(Int(filter.minScore)) 星以上") { $0.minScore = 0 })
+        }
+        if filter.unratedOnly {
+            chips.append(Chip(id: "u", text: "未评分") { $0.unratedOnly = false })
+        }
+        let media = VideoFilter.durationOptions + VideoFilter.resolutionOptions + VideoFilter.orientationOptions
+        for value in filter.durations + filter.resolutions + filter.orientations {
+            let text = media.first { $0.0 == value }?.1 ?? value
+            chips.append(Chip(id: "d" + value, text: text) {
+                $0.durations.removeAll { $0 == value }
+                $0.resolutions.removeAll { $0 == value }
+                $0.orientations.removeAll { $0 == value }
+            })
+        }
+        return chips
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(chips) { chip in
+                    Button {
+                        var next = model.library.filter
+                        chip.remove(&next)
+                        model.library.apply(filter: next)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(chip.text).lineLimit(1)
+                            Image(systemName: "xmark").font(.caption2.weight(.bold))
+                        }
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.accentColor.opacity(0.15), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button("清空") { model.library.apply(filter: VideoFilter()) }
+                    .font(.footnote)
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+/// 多选时底部的操作
+private struct SelectionBar: View {
+    let model: NativeModel
+
+    var body: some View {
+        let ids = Array(model.library.selection)
+        HStack(spacing: 0) {
+            Button { model.sheet = .lists(ids) } label: { item("加入清单", "text.badge.plus") }
+            Button { model.sheet = .tags(.batch(ids)) } label: { item("打标签", "tag") }
+            Menu {
+                Button("改为影片", systemImage: "film") { Task { await model.setKind(ids, kind: .movie) } }
+                Button("改为普通视频", systemImage: "video") { Task { await model.setKind(ids, kind: .general) } }
+                Button("合并为分P", systemImage: "rectangle.stack") { model.sheet = .merge(ids) }
+                    .disabled(ids.count < 2)
+                Divider()
+                Button("批量补全信息", systemImage: "arrow.triangle.2.circlepath") {
+                    Task { await model.batchTask("/v1/video/local-metadata/refresh/batch", ids, name: "补全信息") }
+                }
+                Button("批量更新预览图", systemImage: "photo.stack") {
+                    Task { await model.batchTask("/v1/video/local-thumbnails/generate/batch", ids, name: "更新预览图") }
+                }
+            } label: {
+                item("更多", "ellipsis.circle")
+            }
+            Button(role: .destructive) { model.pendingTrash = ids } label: { item("回收站", "trash") }
+                .foregroundStyle(.red)
+        }
+        .foregroundStyle(.primary)
+        .disabled(ids.isEmpty)
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+
+    private func item(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon).font(.system(size: 18))
+            Text(title).font(.caption2)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(.rect)
     }
 }
 
@@ -152,12 +355,12 @@ private struct ListContent: View {
     let model: NativeModel
     let list: VideoList
     let zoom: Namespace.ID
-    private let columns = [GridItem(.adaptive(minimum: 158), spacing: 12, alignment: .top)]
 
     var body: some View {
+        let layout = model.library.layout
         VStack(alignment: .leading, spacing: 18) {
-            if !list.folders.isEmpty {
-                LazyVGrid(columns: columns, spacing: 16) {
+            if !list.folders.isEmpty, !model.library.selecting {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 12, alignment: .top)], spacing: 16) {
                     ForEach(list.folders) { folder in
                         NavigationLink(value: NativeRoute.folder(folder.path)) { FolderTile(folder: folder) }
                             .buttonStyle(.plain)
@@ -166,15 +369,22 @@ private struct ListContent: View {
             }
             if list.items.isEmpty {
                 placeholder
+            } else if list.loaded, !list.filter.isEmpty || !list.keyword.isEmpty {
+                Text("找到 \(list.total) 个").font(.footnote).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(list.items) { card in
-                    NavigationLink(value: NativeRoute.video(card.id)) { VideoCardView(card: card) }
-                        .buttonStyle(.plain)
-                        .matchedTransitionSource(id: card.id, in: zoom)
-                        .onAppear {
-                            if card.id == list.items.last?.id { Task { await list.loadMore() } }
-                        }
+            if layout == .list {
+                LazyVStack(spacing: 0) {
+                    ForEach(list.items) { card in
+                        VideoCell(model: model, list: list, card: card, zoom: zoom)
+                        Divider().padding(.leading, 132)
+                    }
+                }
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: layout.minimum), spacing: 12, alignment: .top)],
+                          spacing: layout == .small ? 12 : 18) {
+                    ForEach(list.items) { card in
+                        VideoCell(model: model, list: list, card: card, zoom: zoom)
+                    }
                 }
             }
             if list.loaded, list.loading, list.hasMore {
@@ -195,35 +405,101 @@ private struct ListContent: View {
         } else if !list.loaded {
             ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
         } else if list.folders.isEmpty {
-            ContentUnavailableView(list.keyword.isEmpty ? "没有视频" : "没有找到「\(list.keyword)」", systemImage: "film.stack")
-                .padding(.top, 40)
+            ContentUnavailableView(
+                list.keyword.isEmpty ? (list.filter.isEmpty ? "没有视频" : "没有符合筛选的视频") : "没有找到「\(list.keyword)」",
+                systemImage: "film.stack"
+            )
+            .padding(.top, 40)
         }
+    }
+}
+
+/// 一个视频：平时点开详情、长按出菜单，多选时点了选中
+private struct VideoCell: View {
+    let model: NativeModel
+    let list: VideoList
+    let card: VideoCard
+    let zoom: Namespace.ID
+
+    var body: some View {
+        let state = model.library
+        let selected = state.selection.contains(card.id)
+        Group {
+            if state.selecting {
+                Button {
+                    if selected { state.selection.remove(card.id) } else { state.selection.insert(card.id) }
+                } label: {
+                    content
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, selected ? Color.accentColor : Color.black.opacity(0.35))
+                                .padding(6)
+                        }
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: selected)
+            } else {
+                NavigationLink(value: NativeRoute.video(card.id)) { content }
+                    .buttonStyle(.plain)
+                    .matchedTransitionSource(id: card.id, in: zoom)
+                    .contextMenu { menu }
+            }
+        }
+        .onAppear {
+            if card.id == list.items.last?.id { Task { await list.loadMore() } }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.library.layout {
+        case .list: VideoRowView(card: card, favorite: model.isFavorite(card.id, listIds: card.listIds))
+        case .small: VideoCardView(card: card, compact: true)
+        default: VideoCardView(card: card)
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        let favorite = model.isFavorite(card.id, listIds: card.listIds)
+        Button(favorite ? "取消收藏" : "收藏", systemImage: favorite ? "heart.slash" : "heart") {
+            Task { await model.toggleFavorite(card.id, listIds: card.listIds) }
+        }
+        Button("加入清单", systemImage: "text.badge.plus") { model.sheet = .lists([card.id]) }
+        Button("编辑标签", systemImage: "tag") { model.sheet = .tags(.video(card.id)) }
+        Button("多选", systemImage: "checkmark.circle") {
+            model.library.selecting = true
+            model.library.selection = [card.id]
+        }
+        Divider()
+        Button("移入回收站", systemImage: "trash", role: .destructive) { model.pendingTrash = [card.id] }
     }
 }
 
 struct VideoCardView: View {
     let card: VideoCard
+    var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            RemoteImage(card.cover, size: 520)
+        VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            RemoteImage(card.cover, size: compact ? 360 : 640, mode: card.fit ? .fit : .fill, focus: card.focus)
                 .aspectRatio(card.aspect, contentMode: .fit)
                 .overlay(alignment: .bottomLeading) {
                     if card.general, card.duration > 0 { tag(Format.clock(card.duration)) }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if card.general, card.size > 0 {
+                    if card.general, card.size > 0, !compact {
                         tag(Format.size(card.size))
                     } else if !card.general, card.score > 0 {
-                        tag("★ " + String(format: card.score.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f" : "%.1f", card.score))
+                        tag("★ " + Format.score(card.score))
                     }
                 }
-                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                .clipShape(.rect(cornerRadius: compact ? 8 : 12, style: .continuous))
             Text(card.title)
-                .font(.subheadline.weight(.semibold))
+                .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-            if !card.subtitle.isEmpty {
+            if !card.subtitle.isEmpty, !compact {
                 Text(card.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
@@ -239,6 +515,43 @@ struct VideoCardView: View {
             .padding(.vertical, 1.5)
             .background(.black.opacity(0.6), in: .rect(cornerRadius: 4))
             .padding(4)
+    }
+}
+
+/// 列表模式的一行：小封面 + 完整信息
+private struct VideoRowView: View {
+    let card: VideoCard
+    let favorite: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            RemoteImage(card.cover, size: 360, mode: card.fit ? .fit : .fill, focus: card.focus)
+                .frame(width: card.general ? 120 : 80, height: (card.general ? 120 : 80) / max(0.5, card.aspect))
+                .clipShape(.rect(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if favorite { Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink) }
+                    Text(card.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                }
+                if !card.subtitle.isEmpty {
+                    Text(card.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if !meta.isEmpty {
+                    Text(meta).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .contentShape(.rect)
+    }
+
+    private var meta: String {
+        [
+            Format.clock(card.duration), card.resolution, Format.size(card.size),
+            card.score > 0 ? "★ " + Format.score(card.score) : "",
+            card.views > 0 ? "看过 \(card.views) 次" : ""
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -268,275 +581,6 @@ private struct FolderTile: View {
             RemoteImage(folder.covers[index], size: 280)
         } else {
             Rectangle().fill(Color.secondary.opacity(0.12))
-        }
-    }
-}
-
-// ---------- 视频详情
-
-private struct InfoRow: Hashable {
-    let label: String
-    let value: String
-}
-
-struct PlaylistItem: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let duration: Double
-}
-
-struct EpisodeItem: Identifiable, Hashable {
-    let index: Int
-    let name: String
-    var id: Int { index }
-}
-
-@MainActor
-@Observable
-final class VideoDetailModel {
-    let api: Api
-    let id: String
-    private(set) var detail: JSON = [:]
-    private(set) var playlist: [PlaylistItem] = []
-    private(set) var episodes: [EpisodeItem] = []
-    private(set) var loaded = false
-    private(set) var error = ""
-    var score = 0.0
-    @ObservationIgnored private var recorded = false
-
-    init(api: Api, id: String) {
-        self.api = api
-        self.id = id
-    }
-
-    var title: String { detail.str("title").isEmpty ? detail.str("code") : detail.str("title") }
-    var general: Bool { detail.str("video_kind") == "general" }
-    var cover: URL? { api.url(detail.str("cover_url")) }
-    var scale: Double { detail.num("score_scale") > 0 ? detail.num("score_scale") : 5 }
-    var playable: Bool { detail.obj("playback").obj("primary").bool("available") }
-
-    func load() async {
-        do {
-            detail = try await api.object("/v1/video/detail", [("video_id", id)])
-            score = detail.num("score")
-            episodes = detail.obj("playback").obj("primary").list("episodes").map {
-                EpisodeItem(index: $0.int("index"), name: $0.str("name"))
-            }
-            loaded = true
-            error = ""
-            if !recorded {
-                recorded = true
-                api.send("/v1/video/activity", body: ["video_id": id, "source": "local", "opened": true])
-            }
-            if general {
-                let list = (try? await api.call("/v1/video/folder-playlist", [("video_id", id)])) as? [JSON] ?? []
-                playlist = list.map { PlaylistItem(id: $0.str("id"), title: $0.str("title"), duration: $0.num("duration")) }
-            }
-        } catch {
-            if !loaded { self.error = error.localizedDescription }
-        }
-    }
-
-    func rate(_ stars: Int) {
-        let value = Double(stars) * scale / 5
-        score = score == value ? 0 : value
-        api.send("/v1/video/score", method: "PUT", body: ["video_id": id, "score": score])
-    }
-}
-
-struct VideoDetailPage: View {
-    let model: NativeModel
-    let id: String
-    @State private var detail: VideoDetailModel
-
-    init(model: NativeModel, id: String) {
-        self.model = model
-        self.id = id
-        _detail = State(initialValue: VideoDetailModel(api: model.api, id: id))
-    }
-
-    var body: some View {
-        ScrollView {
-            if detail.loaded {
-                content
-            } else if !detail.error.isEmpty {
-                ContentUnavailableView {
-                    Label("打不开这个视频", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(detail.error)
-                } actions: {
-                    Button("重试") { Task { await detail.load() } }.buttonStyle(.glass)
-                }
-                .padding(.top, 80)
-            } else {
-                ProgressView().padding(.top, 120)
-            }
-        }
-        .background(Color(.systemBackground))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("在网页中打开（编辑、标签、清单、删除）", systemImage: "safari") { model.openWeb("/video/\(id)?web=1") }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .accessibilityLabel("更多")
-            }
-        }
-        .task { if !detail.loaded { await detail.load() } }
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            hero
-            VStack(alignment: .leading, spacing: 6) {
-                Text(detail.title).font(.title3.weight(.bold)).textSelection(.enabled)
-                let meta = [detail.detail.str("code"), detail.detail.str("date")].filter { !$0.isEmpty }.joined(separator: " · ")
-                if !meta.isEmpty { Text(meta).font(.subheadline).foregroundStyle(.secondary) }
-            }
-            facts
-            Button { model.play(id) } label: {
-                Label("播放", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
-            }
-            .buttonStyle(.glassProminent)
-            .disabled(!detail.playable)
-            rating
-            if detail.episodes.count > 1 { episodes }
-            if detail.playlist.count > 1 { playlist }
-            info
-        }
-        .padding(16)
-        .padding(.bottom, 24)
-    }
-
-    private var hero: some View {
-        RemoteImage(detail.cover, size: 1400)
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 18, style: .continuous))
-            .overlay {
-                if detail.playable {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 64, height: 64)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                }
-            }
-            .contentShape(.rect)
-            .onTapGesture { if detail.playable { model.play(id) } }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("播放")
-    }
-
-    private var facts: some View {
-        let d = detail.detail
-        let size = d.num("video_file_size_bytes") > 0 ? d.num("video_file_size_bytes") : d.num("media_size")
-        let items = [
-            Format.clock(d.num("media_duration")),
-            d.int("media_width") > 0 ? "\(d.int("media_width"))×\(d.int("media_height"))" : "",
-            Format.size(size),
-            d.obj("composite_score").int("view_count") > 0 ? "点开 \(d.obj("composite_score").int("view_count")) 次" : ""
-        ].filter { !$0.isEmpty }
-        return ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(items, id: \.self) { text in
-                    Text(text)
-                        .font(.footnote.weight(.medium))
-                        .monospacedDigit()
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.secondary.opacity(0.12), in: .capsule)
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-    }
-
-    private var rating: some View {
-        let stars = Int((detail.score / detail.scale * 5).rounded())
-        return HStack(spacing: 6) {
-            Text("评分").font(.subheadline).foregroundStyle(.secondary)
-            ForEach(1...5, id: \.self) { n in
-                Button { detail.rate(n) } label: {
-                    Image(systemName: n <= stars ? "star.fill" : "star")
-                        .font(.system(size: 20))
-                        .foregroundStyle(n <= stars ? Color.orange : Color.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(n) 星")
-            }
-        }
-        .sensoryFeedback(.selection, trigger: detail.score)
-    }
-
-    private var episodes: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("分集 · \(detail.episodes.count)").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
-                ForEach(detail.episodes) { episode in
-                    Button { model.play(id, episode: episode.index) } label: {
-                        HStack(spacing: 8) {
-                            Text("\(episode.index)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                            Text(episode.name).font(.subheadline).lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 42)
-                        .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private var playlist: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            let folder = detail.detail.str("library_folder").split(separator: "/").last.map(String.init) ?? ""
-            Text((folder.isEmpty ? "同一文件夹" : folder) + " · \(detail.playlist.count)").font(.headline)
-            LazyVStack(spacing: 0) {
-                ForEach(Array(detail.playlist.enumerated()), id: \.element.id) { index, item in
-                    Button { model.play(item.id) } label: {
-                        HStack(spacing: 12) {
-                            Text("\(index + 1)").font(.footnote).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 24)
-                            Text(item.title)
-                                .font(.subheadline.weight(item.id == id ? .semibold : .regular))
-                                .foregroundStyle(item.id == id ? Color.accentColor : Color.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text(Format.clock(item.duration)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 44)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    if index < detail.playlist.count - 1 { Divider().padding(.leading, 48) }
-                }
-            }
-            .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))
-        }
-    }
-
-    private var info: some View {
-        let d = detail.detail
-        let rows = [
-            InfoRow(label: "文件夹", value: d.str("library_folder")),
-            InfoRow(label: "演员", value: d.strings("actors").joined(separator: "、")),
-            InfoRow(label: "制作", value: d.str("creator")),
-            InfoRow(label: "系列", value: d.str("series")),
-            InfoRow(label: "标签", value: d.list("tags").map { $0.str("name") }.filter { !$0.isEmpty }.joined(separator: " · ")),
-            InfoRow(label: "简介", value: d.str("desc"))
-        ].filter { !$0.value.isEmpty }
-        return VStack(alignment: .leading, spacing: 12) {
-            ForEach(rows, id: \.label) { row in
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text(row.label).font(.subheadline).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                    Text(row.value).font(.subheadline).textSelection(.enabled)
-                    Spacer(minLength: 0)
-                }
-            }
         }
     }
 }

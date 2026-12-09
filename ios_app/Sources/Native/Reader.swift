@@ -35,6 +35,23 @@ struct ReaderSettings: Equatable {
     var rightToLeft = false
     var background = Background.black
     var keepAwake = true
+    var showPageNumber = true
+    /// 点屏幕翻页的左右位置互换
+    var tapInvert = false
+    /// 上下模式：页与页之间的空隙、左右留白（占屏宽的比例）
+    var pageGap = 0.0
+    var sidePadding = 0.0
+    /// 色彩
+    var brightness = 1.0
+    var contrast = 1.0
+    var warm = 0.0
+    var grayscale = false
+    var invert = false
+    /// 自动阅读：左右模式每几秒翻一页，上下模式每秒滚多少点
+    var autoInterval = 6.0
+    var autoSpeed = 80.0
+
+    var colorChanged: Bool { brightness != 1 || contrast != 1 || warm != 0 || grayscale || invert }
 
     static func load() -> ReaderSettings {
         let d = UserDefaults.standard
@@ -43,6 +60,17 @@ struct ReaderSettings: Equatable {
         value.rightToLeft = d.bool(forKey: "reader.rtl")
         value.background = Background(rawValue: d.string(forKey: "reader.background") ?? "") ?? .black
         value.keepAwake = d.object(forKey: "reader.keepAwake") as? Bool ?? true
+        value.showPageNumber = d.object(forKey: "reader.pageNumber") as? Bool ?? true
+        value.tapInvert = d.bool(forKey: "reader.tapInvert")
+        value.pageGap = d.double(forKey: "reader.pageGap")
+        value.sidePadding = d.double(forKey: "reader.sidePadding")
+        value.brightness = d.object(forKey: "reader.brightness") as? Double ?? 1
+        value.contrast = d.object(forKey: "reader.contrast") as? Double ?? 1
+        value.warm = d.double(forKey: "reader.warm")
+        value.grayscale = d.bool(forKey: "reader.grayscale")
+        value.invert = d.bool(forKey: "reader.invert")
+        value.autoInterval = d.object(forKey: "reader.autoInterval") as? Double ?? 6
+        value.autoSpeed = d.object(forKey: "reader.autoSpeed") as? Double ?? 80
         return value
     }
 
@@ -52,6 +80,17 @@ struct ReaderSettings: Equatable {
         d.set(rightToLeft, forKey: "reader.rtl")
         d.set(background.rawValue, forKey: "reader.background")
         d.set(keepAwake, forKey: "reader.keepAwake")
+        d.set(showPageNumber, forKey: "reader.pageNumber")
+        d.set(tapInvert, forKey: "reader.tapInvert")
+        d.set(pageGap, forKey: "reader.pageGap")
+        d.set(sidePadding, forKey: "reader.sidePadding")
+        d.set(brightness, forKey: "reader.brightness")
+        d.set(contrast, forKey: "reader.contrast")
+        d.set(warm, forKey: "reader.warm")
+        d.set(grayscale, forKey: "reader.grayscale")
+        d.set(invert, forKey: "reader.invert")
+        d.set(autoInterval, forKey: "reader.autoInterval")
+        d.set(autoSpeed, forKey: "reader.autoSpeed")
     }
 }
 
@@ -73,35 +112,46 @@ final class ReaderModel {
     private(set) var ratios: [CGFloat] = []
     private(set) var chapters: [Chapter] = []
     private(set) var loading = true
+    /// 打不开时的原因
+    private(set) var failure = ""
+    /// 加密压缩包要密码
+    var password: PasswordRequest?
     /// 当前页，从 1 开始
     private(set) var page = 1
-    /// 滚动位置（ScrollView 用），改它就会跳页
+    /// 左右模式的滚动位置，改它就会跳页
     var position: Int?
-    var menu = false
+    /// 上下模式的滚动位置
+    var strip = ScrollPosition(idType: Int.self)
+    var menu = false {
+        didSet { if menu { stopAuto() } }
+    }
+    var panel: ReaderPanel?
+    private(set) var autoReading = false
     var settings = ReaderSettings.load() {
         didSet {
             settings.save()
             UIApplication.shared.isIdleTimerDisabled = settings.keepAwake
+            if settings.mode != oldValue.mode { modeChanged() }
         }
     }
 
     private let onClose: (Int) -> Void
-    private let fallback: () -> Void
     private let openedAt = Date()
     /// 解码到多大：屏幕长边的像素，放大时也够清楚
     let pixels: Int
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var savedPage = 0
     @ObservationIgnored private var closed = false
-    /// 菜单里点了「网页版阅读器」，参数是当前页
-    @ObservationIgnored var onWebOpen: ((Int) -> Void)?
-
-    init(api: Api, id: String, startPage: Int, onClose: @escaping (Int) -> Void, fallback: @escaping () -> Void) {
+    /// 上下模式现在滚到哪、一屏多高
+    @ObservationIgnored var stripOffset: CGFloat = 0
+    @ObservationIgnored var stripViewport: CGFloat = 800
+    @ObservationIgnored var stripContent: CGFloat = 0
+    init(api: Api, id: String, startPage: Int, onClose: @escaping (Int) -> Void) {
         self.api = api
         self.id = id
         self.startPage = startPage
         self.onClose = onClose
-        self.fallback = fallback
         let bounds = UIScreen.main.bounds
         pixels = min(3200, Int(max(bounds.width, bounds.height) * UIScreen.main.scale))
     }
@@ -109,15 +159,42 @@ final class ReaderModel {
     var count: Int { pages.count }
 
     func load() async {
-        let images = (try? await api.call("/v1/comic/images", [("comic_id", id)])) as? [String] ?? []
-        guard !images.isEmpty else { return fallback() }
+        loading = true
+        failure = ""
+        let payload: Any
+        do {
+            payload = try await api.call("/v1/comic/images", [("comic_id", id)], timeout: 120)
+        } catch {
+            failure = error.localizedDescription
+            loading = false
+            return
+        }
+        var images = payload as? [String] ?? []
+        if let object = payload as? JSON {
+            images = object.strings("images")
+            let challenge = object.obj("password_required")
+            if !challenge.isEmpty {
+                password = PasswordRequest(label: challenge.str("archive_label"), fingerprint: challenge.str("archive_fingerprint"))
+                return
+            }
+        }
+        guard !images.isEmpty else {
+            failure = "这本漫画没有可以显示的页面"
+            loading = false
+            return
+        }
         let detail = (try? await api.object("/v1/comic/detail", [("comic_id", id)])) ?? [:]
         let dims = (try? await api.object("/v1/comic/page_dims", [("comic_id", id)]))?["dims"] as? [Any] ?? []
         title = detail.str("title")
         chapters = detail.list("chapters")
             .map { Chapter(title: $0.str("title"), start: $0.int("start_page")) }
             .filter { $0.start > 0 }
-        pages = images.compactMap { api.url($0) }
+        // 和网页一样按页码拼地址
+        pages = images.indices.compactMap { index in
+            var parts = URLComponents(string: api.server.origin + "/api/v1/comic/image")
+            parts?.queryItems = [URLQueryItem(name: "comic_id", value: id), URLQueryItem(name: "page_num", value: String(index + 1))]
+            return parts?.url
+        }
         ratios = pages.indices.map { index in
             guard index < dims.count, let pair = dims[index] as? [NSNumber], pair.count == 2, pair[0].doubleValue > 0 else { return 0 }
             return CGFloat(pair[1].doubleValue / pair[0].doubleValue)
@@ -126,6 +203,7 @@ final class ReaderModel {
         savedPage = first
         page = first
         position = first
+        strip.scrollTo(id: first, anchor: .top)
         loading = false
         preload()
     }
@@ -138,6 +216,14 @@ final class ReaderModel {
     func image(_ number: Int) async -> UIImage? {
         guard number >= 1, number <= pages.count else { return nil }
         return await ImageStore.shared.image(pages[number - 1], size: pixels)
+    }
+
+    /// 页面缩略图：电脑上的页面图要小图
+    func thumbnail(_ number: Int) -> URL? {
+        guard number >= 1, number <= pages.count else { return nil }
+        let url = pages[number - 1]
+        guard url.absoluteString.contains("/v1/comic/image?") else { return url }
+        return URL(string: url.absoluteString + "&thumb=1")
     }
 
     /// 滚动停在了哪一页
@@ -155,12 +241,25 @@ final class ReaderModel {
 
     func jump(_ number: Int, animated: Bool = false) {
         let target = min(max(1, number), count)
-        if animated {
-            withAnimation(.snappy(duration: 0.28)) { position = target }
+        if settings.mode == .paged {
+            if animated {
+                withAnimation(.snappy(duration: 0.28)) { position = target }
+            } else {
+                position = target
+            }
+        } else if animated {
+            withAnimation(.snappy(duration: 0.3)) { strip.scrollTo(id: target, anchor: .top) }
         } else {
-            position = target
+            strip.scrollTo(id: target, anchor: .top)
         }
         scrolled(to: target)
+    }
+
+    /// 上下模式往下 / 往上翻一屏
+    private func scrollScreen(_ direction: CGFloat) {
+        let limit = max(0, stripContent - stripViewport)
+        let target = min(max(0, stripOffset + direction * stripViewport * 0.85), limit)
+        withAnimation(.snappy(duration: 0.3)) { strip.scrollTo(y: target) }
     }
 
     /// 点了屏幕：x 是左右位置（0～1）。两边翻页，中间呼出菜单。
@@ -169,15 +268,64 @@ final class ReaderModel {
             menu = false
             return
         }
-        let forward = settings.rightToLeft ? x < 0.3 : x > 0.7
-        let backward = settings.rightToLeft ? x > 0.7 : x < 0.3
-        if forward, page < count {
+        if autoReading {
+            stopAuto()
+            return
+        }
+        let flipped = settings.tapInvert != (settings.mode == .paged && settings.rightToLeft)
+        let right = x > 0.7, left = x < 0.3
+        let forward = flipped ? left : right
+        let backward = flipped ? right : left
+        if !forward, !backward {
+            menu = true
+        } else if settings.mode == .scroll {
+            scrollScreen(forward ? 1 : -1)
+        } else if forward, page < count {
             jump(page + 1, animated: true)
         } else if backward, page > 1 {
             jump(page - 1, animated: true)
-        } else if !forward, !backward {
-            menu = true
         }
+    }
+
+    private func modeChanged() {
+        let current = page
+        position = current
+        strip.scrollTo(id: current, anchor: .top)
+        stopAuto()
+    }
+
+    // 自动阅读
+
+    func startAuto() {
+        stopAuto()
+        menu = false
+        autoReading = true
+        autoTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if settings.mode == .paged {
+                    try? await Task.sleep(for: .seconds(settings.autoInterval))
+                    guard !Task.isCancelled else { return }
+                    if page >= count { break }
+                    jump(page + 1, animated: true)
+                } else {
+                    // 每秒一段匀速动画，接起来就是一直往下滚
+                    let limit = max(0, stripContent - stripViewport)
+                    if stripOffset >= limit - 1 { break }
+                    let target = min(stripOffset + settings.autoSpeed, limit)
+                    withAnimation(.linear(duration: 1)) { strip.scrollTo(y: target) }
+                    try? await Task.sleep(for: .seconds(1))
+                    stripOffset = target
+                }
+            }
+            self?.autoReading = false
+        }
+    }
+
+    func stopAuto() {
+        autoTask?.cancel()
+        autoTask = nil
+        if autoReading { autoReading = false }
     }
 
     private func preload() {
@@ -195,6 +343,7 @@ final class ReaderModel {
     func close() {
         guard !closed else { return }
         closed = true
+        stopAuto()
         saveTask?.cancel()
         save()
         let seconds = Int(Date.now.timeIntervalSince(openedAt))
@@ -203,45 +352,78 @@ final class ReaderModel {
         onClose(page)
     }
 
-    /// 网页版阅读器设置更多
-    func openWeb() {
-        guard !closed else { return }
-        closed = true
-        saveTask?.cancel()
-        save()
-        UIApplication.shared.isIdleTimerDisabled = false
-        onWebOpen?(page)
+    /// 输了压缩包密码，再取一次
+    func unlock(_ text: String, _ request: PasswordRequest) async {
+        do {
+            _ = try await api.call("/v1/comic/softref/password", method: "POST",
+                                   body: ["comic_id": id, "archive_fingerprint": request.fingerprint, "password": text])
+            await load()
+        } catch {
+            failure = error.localizedDescription
+            loading = false
+        }
     }
+}
+
+struct PasswordRequest: Equatable {
+    let label: String
+    let fingerprint: String
+}
+
+enum ReaderPanel: String, Identifiable {
+    case settings, pages
+    var id: String { rawValue }
 }
 
 struct ReaderScreen: View {
     @Bindable var model: ReaderModel
     @State private var sliderValue = 1.0
     @State private var sliding = false
+    @State private var passwordText = ""
 
     var body: some View {
         ZStack {
             model.settings.background.color.ignoresSafeArea()
-            if model.loading {
+            if !model.failure.isEmpty {
+                ContentUnavailableView {
+                    Label("打不开这本漫画", systemImage: "book.closed")
+                } description: {
+                    Text(model.failure)
+                } actions: {
+                    Button("重试") { Task { await model.load() } }.buttonStyle(.glass)
+                    Button("返回") { model.close() }
+                }
+                .environment(\.colorScheme, .dark)
+            } else if model.loading {
                 ProgressView().tint(.gray)
             } else if model.settings.mode == .paged {
                 PagedReader(model: model)
             } else {
                 ScrollReader(model: model)
             }
+            if model.settings.warm > 0 {
+                // 暖色：盖一层橙色，用相乘混合，暗处不发灰
+                Color(red: 1, green: 0.6, blue: 0.2)
+                    .opacity(model.settings.warm * 0.35)
+                    .blendMode(.multiply)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
             if model.menu, !model.loading {
                 chrome.transition(.opacity)
             } else if !model.loading, model.count > 0 {
                 VStack {
                     Spacer()
-                    Text("\(model.page) / \(model.count)")
-                        .font(.caption2.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.black.opacity(0.45), in: .capsule)
-                        .padding(.bottom, 6)
+                    if model.settings.showPageNumber || model.autoReading {
+                        Text("\(model.page) / \(model.count)" + (model.autoReading ? " · 自动" : ""))
+                            .font(.caption2.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.black.opacity(0.45), in: .capsule)
+                            .padding(.bottom, 6)
+                    }
                 }
                 .allowsHitTesting(false)
             }
@@ -251,7 +433,33 @@ struct ReaderScreen: View {
         .persistentSystemOverlays(model.menu ? .automatic : .hidden)
         .task { await model.load() }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = model.settings.keepAwake }
-        .onChange(of: model.position) { _, value in model.scrolled(to: value) }
+        .onDisappear { model.stopAuto() }
+        .onChange(of: model.position) { _, value in
+            if model.settings.mode == .paged { model.scrolled(to: value) }
+        }
+        .alert("压缩包有密码", isPresented: Binding(get: { model.password != nil }, set: { if !$0, model.password != nil { model.close() } }),
+               presenting: model.password) { request in
+            SecureField("密码", text: $passwordText)
+            Button("取消", role: .cancel) {
+                passwordText = ""
+                model.password = nil
+                model.close()
+            }
+            Button("打开") {
+                let text = passwordText
+                passwordText = ""
+                model.password = nil
+                Task { await model.unlock(text, request) }
+            }
+        } message: { request in
+            Text(request.label.isEmpty ? "这本漫画的压缩包加密了，请输入密码。" : "请输入压缩包「\(request.label)」的密码。")
+        }
+        .sheet(item: $model.panel) { panel in
+            switch panel {
+            case .settings: ReaderSettingsSheet(model: model)
+            case .pages: PageGridSheet(model: model)
+            }
+        }
     }
 
     private var chrome: some View {
@@ -267,7 +475,7 @@ struct ReaderScreen: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .shadow(color: .black.opacity(0.5), radius: 4)
-                Menu { settingsMenu } label: {
+                Button { model.panel = .settings } label: {
                     Image(systemName: "textformat.size").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
@@ -276,8 +484,8 @@ struct ReaderScreen: View {
             .padding(.horizontal, 16)
             .padding(.top, 4)
             Spacer()
-            VStack(spacing: 10) {
-                HStack {
+            VStack(spacing: 12) {
+                HStack(spacing: 18) {
                     Text("\(sliding ? Int(sliderValue) : model.page) / \(model.count)")
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
@@ -288,15 +496,24 @@ struct ReaderScreen: View {
                                 Button(chapter.title) { model.jump(chapter.start) }
                             }
                         } label: {
-                            Label("目录", systemImage: "list.bullet").font(.subheadline)
+                            Image(systemName: "list.bullet").font(.system(size: 17))
                         }
+                        .accessibilityLabel("目录")
                     }
+                    Button { model.panel = .pages } label: {
+                        Image(systemName: "square.grid.3x3").font(.system(size: 17))
+                    }
+                    .accessibilityLabel("全部页面")
+                    Button { model.startAuto() } label: {
+                        Image(systemName: "play.circle").font(.system(size: 19))
+                    }
+                    .accessibilityLabel(model.settings.mode == .paged ? "自动翻页" : "自动滚动")
                 }
                 if model.count > 1 {
-                    Slider(value: $sliderValue, in: 1...Double(model.count), step: 1) { editing in
+                    Slider(value: $sliderValue, in: 1...Double(model.count), step: 1, onEditingChanged: { editing in
                         sliding = editing
                         if !editing { model.jump(Int(sliderValue)) }
-                    }
+                    })
                     .environment(\.layoutDirection, model.settings.mode == .paged && model.settings.rightToLeft ? .rightToLeft : .leftToRight)
                 }
             }
@@ -310,20 +527,171 @@ struct ReaderScreen: View {
         .onAppear { sliderValue = Double(model.page) }
         .onChange(of: model.page) { _, value in if !sliding { sliderValue = Double(value) } }
     }
+}
 
-    @ViewBuilder private var settingsMenu: some View {
-        Picker("翻页方式", selection: $model.settings.mode) {
-            ForEach(ReaderSettings.Mode.allCases) { Text($0.label).tag($0) }
+/// 页面的色彩调整：亮度、对比度、黑白、反色
+private struct PageLook: ViewModifier {
+    let settings: ReaderSettings
+
+    func body(content: Content) -> some View {
+        if settings.colorChanged {
+            let adjusted = content
+                .brightness(settings.brightness - 1)
+                .contrast(settings.contrast)
+                .grayscale(settings.grayscale ? 1 : 0)
+            if settings.invert {
+                adjusted.colorInvert()
+            } else {
+                adjusted
+            }
+        } else {
+            content
         }
-        if model.settings.mode == .paged {
-            Toggle("从右往左翻（日漫）", isOn: $model.settings.rightToLeft)
+    }
+}
+
+// ---------- 设置、全部页面
+
+private struct ReaderSettingsSheet: View {
+    @Bindable var model: ReaderModel
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("翻页") {
+                    Picker("方式", selection: $model.settings.mode) {
+                        ForEach(ReaderSettings.Mode.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if model.settings.mode == .paged {
+                        Toggle("从右往左翻（日漫）", isOn: $model.settings.rightToLeft)
+                    }
+                    Toggle("点击翻页区域左右互换", isOn: $model.settings.tapInvert)
+                }
+                Section("画面") {
+                    Picker("背景", selection: $model.settings.background) {
+                        ForEach(ReaderSettings.Background.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if model.settings.mode == .scroll {
+                        Picker("页间距", selection: $model.settings.pageGap) {
+                            Text("无").tag(0.0)
+                            Text("小").tag(8.0)
+                            Text("中").tag(16.0)
+                            Text("大").tag(32.0)
+                        }
+                        slider("左右留白", value: $model.settings.sidePadding, in: 0...0.35, step: 0.05, percent: true)
+                    }
+                    Toggle("显示页码", isOn: $model.settings.showPageNumber)
+                    Toggle("保持屏幕常亮", isOn: $model.settings.keepAwake)
+                }
+                Section {
+                    slider("亮度", value: $model.settings.brightness, in: 0.3...1.3, step: 0.05, percent: true)
+                    slider("对比度", value: $model.settings.contrast, in: 0.6...1.6, step: 0.05, percent: true)
+                    slider("暖色", value: $model.settings.warm, in: 0...1, step: 0.1, percent: true)
+                    Toggle("黑白显示", isOn: $model.settings.grayscale)
+                    Toggle("反色", isOn: $model.settings.invert)
+                } header: {
+                    HStack {
+                        Text("色彩")
+                        Spacer()
+                        if model.settings.colorChanged || model.settings.warm > 0 {
+                            Button("恢复") {
+                                model.settings.brightness = 1
+                                model.settings.contrast = 1
+                                model.settings.warm = 0
+                                model.settings.grayscale = false
+                                model.settings.invert = false
+                            }
+                            .font(.footnote)
+                            .textCase(nil)
+                        }
+                    }
+                }
+                Section("自动阅读") {
+                    if model.settings.mode == .paged {
+                        Stepper("每 \(Int(model.settings.autoInterval)) 秒翻一页", value: $model.settings.autoInterval, in: 2...30)
+                    } else {
+                        Stepper("每秒滚动 \(Int(model.settings.autoSpeed)) 点", value: $model.settings.autoSpeed, in: 20...400, step: 20)
+                    }
+                    Button("开始", systemImage: "play.fill") {
+                        model.panel = nil
+                        model.startAuto()
+                    }
+                }
+            }
+            .navigationTitle("阅读设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { model.panel = nil }
+                }
+            }
         }
-        Picker("背景", selection: $model.settings.background) {
-            ForEach(ReaderSettings.Background.allCases) { Text($0.label).tag($0) }
+        .presentationDetents([.medium, .large])
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+    }
+
+    private func slider(_ title: String, value: Binding<Double>, in range: ClosedRange<Double>, step: Double, percent: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(percent ? "\(Int((value.wrappedValue * 100).rounded()))%" : "\(value.wrappedValue)")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Slider(value: value, in: range, step: step)
         }
-        Toggle("保持屏幕常亮", isOn: $model.settings.keepAwake)
-        Divider()
-        Button("网页版阅读器（更多设置）", systemImage: "safari") { model.openWeb() }
+    }
+}
+
+/// 所有页面的缩略图，点了跳过去
+private struct PageGridSheet: View {
+    let model: ReaderModel
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 10)], spacing: 14) {
+                        ForEach(1...max(1, model.count), id: \.self) { number in
+                            Button {
+                                model.panel = nil
+                                model.jump(number)
+                            } label: {
+                                VStack(spacing: 4) {
+                                    RemoteImage(model.thumbnail(number), size: 300)
+                                        .aspectRatio(1 / model.ratio(number), contentMode: .fit)
+                                        .clipShape(.rect(cornerRadius: 6))
+                                        .overlay {
+                                            if number == model.page {
+                                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
+                                            }
+                                        }
+                                    Text("\(number)")
+                                        .font(.caption.weight(number == model.page ? .bold : .regular))
+                                        .monospacedDigit()
+                                        .foregroundStyle(number == model.page ? Color.accentColor : Color.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .id(number)
+                        }
+                    }
+                    .padding(16)
+                }
+                .onAppear { proxy.scrollTo(model.page, anchor: .center) }
+            }
+            .navigationTitle("全部页面")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { model.panel = nil }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -361,6 +729,7 @@ private struct ZoomPage: View {
         ZStack {
             if let image {
                 ZoomView(image: image) { x in model.tap(x) }
+                    .modifier(PageLook(settings: model.settings))
             } else {
                 ProgressView()
                     .tint(.gray)
@@ -374,7 +743,7 @@ private struct ZoomPage: View {
 }
 
 /// 一页图：双指放大、双击放大 / 还原，单击告诉外面点在哪
-private struct ZoomView: UIViewRepresentable {
+struct ZoomView: UIViewRepresentable {
     let image: UIImage
     let onTap: (CGFloat) -> Void
 
@@ -456,20 +825,35 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
 
 private struct ScrollReader: View {
     @Bindable var model: ReaderModel
+    @State private var width: CGFloat = 400
 
     var body: some View {
+        let settings = model.settings
         ScrollView(.vertical) {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: settings.pageGap) {
                 ForEach(1...max(1, model.count), id: \.self) { number in
-                    StripPage(model: model, number: number).id(number)
+                    StripPage(model: model, number: number)
+                        .containerRelativeFrame(.horizontal) { length, _ in length * (1 - settings.sidePadding) }
+                        .id(number)
                 }
             }
+            .frame(maxWidth: .infinity)
             .scrollTargetLayout()
         }
-        .scrollPosition(id: $model.position, anchor: .top)
+        .scrollPosition($model.strip, anchor: .top)
+        .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { ids in
+            // 屏幕上能看到的最上面一页
+            if let top = ids.min() { model.scrolled(to: top) }
+        }
+        .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
+            model.stripOffset = geometry.contentOffset.y
+            model.stripViewport = geometry.containerSize.height
+            model.stripContent = geometry.contentSize.height
+            if width != geometry.containerSize.width { width = geometry.containerSize.width }
+        }
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
-        .onTapGesture { model.menu.toggle() }
+        .onTapGesture { location in model.tap(location.x / max(1, width)) }
     }
 }
 
@@ -482,7 +866,7 @@ private struct StripPage: View {
         let ratio = image.map { $0.size.height / max(1, $0.size.width) } ?? model.ratio(number)
         Group {
             if let image {
-                Image(uiImage: image).resizable()
+                Image(uiImage: image).resizable().modifier(PageLook(settings: model.settings))
             } else {
                 Color.gray.opacity(0.08).overlay {
                     Text("\(number)").font(.title3.monospacedDigit()).foregroundStyle(.gray)
@@ -490,7 +874,6 @@ private struct StripPage: View {
             }
         }
         .aspectRatio(1 / ratio, contentMode: .fit)
-        .frame(maxWidth: .infinity)
         .task(id: number) { image = await model.image(number) }
     }
 }

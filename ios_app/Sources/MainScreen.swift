@@ -20,6 +20,7 @@ struct MainScreen: View {
         let covering = libraryShown || native.overlayRoot != nil || native.reader != nil
         // 停在原生本地库的首页：底部导航、悬浮按钮照常显示
         let nativeRoot = libraryShown && native.libraryPath.isEmpty && native.overlayRoot == nil && native.reader == nil
+            && !native.library.selecting
         let showTabs = !web.tabs.isEmpty && (nativeRoot || (web.navVisible && !covering))
         let showMode = (nativeRoot && web.modeAllowed) || (web.modeVisible && !covering)
         ZStack {
@@ -53,6 +54,7 @@ struct MainScreen: View {
                     .zIndex(2)
             }
             if !web.error.isEmpty { failure.zIndex(3) }
+            ToastView(toast: native.toast).zIndex(3)
             if let reader = native.reader {
                 ReaderScreen(model: reader)
                     .transition(.opacity)
