@@ -155,8 +155,8 @@ final class ComicList {
     private(set) var loading = false
     private(set) var loaded = false
     private(set) var error = ""
-    @ObservationIgnored private var page = 0
-    @ObservationIgnored private var pages = 1
+    private(set) var page = 0
+    private(set) var pages = 1
     @ObservationIgnored private var generation = 0
 
     init(api: Api, keyword: String = "", sort: SortOption, filter: ComicFilter = ComicFilter(), state: ComicLibraryState? = nil) {
@@ -193,8 +193,24 @@ final class ComicList {
         loading = false
     }
 
+    /// 分页模式：直接换到第几页
+    func go(_ number: Int) async {
+        guard !loading, number >= 1, number <= pages, number != page else { return }
+        let mine = generation
+        loading = true
+        do {
+            let data = try await fetch(number)
+            guard mine == generation else { return }
+            apply(data, append: false)
+        } catch {
+            guard mine == generation else { return }
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+
     func loadMore() async {
-        guard !loading, hasMore else { return }
+        guard !ListPaging.paged, !loading, hasMore else { return }
         let mine = generation
         loading = true
         do {
@@ -210,7 +226,7 @@ final class ComicList {
 
     private func fetch(_ number: Int) async throws -> JSON {
         var query: [(String, String)] = [
-            ("paginate", "1"), ("summary", "1"), ("page", "\(number)"), ("page_size", "30"), ("include_available_authors", "1")
+            ("paginate", "1"), ("summary", "1"), ("page", "\(number)"), ("page_size", "\(ListPaging.querySize)"), ("include_available_authors", "1")
         ]
         if !sort.field.isEmpty { query += [("sort_type", sort.field), ("sort_order", sort.order)] }
         if !keyword.isEmpty { query.append(("keyword", keyword)) }
@@ -313,6 +329,8 @@ private struct ComicHome: View {
     let model: NativeModel
     let zoom: Namespace.ID
 
+    @State private var position = ScrollPosition(edge: .top)
+
     var body: some View {
         @Bindable var state = model.comics
         ScrollView {
@@ -322,6 +340,10 @@ private struct ComicHome: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, state.selecting ? 24 : 96)
+        }
+        .scrollPosition($position)
+        .onChange(of: state.list.page) { old, _ in
+            if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
         .background(Color(.systemBackground))
         .navigationTitle(state.selecting ? "已选 \(state.selection.count) 本" : "漫画")
@@ -551,9 +573,10 @@ private struct ComicListContent: View {
             ComicGrid(model: model, items: list.items, layout: model.comics.layout, zoom: zoom, selecting: model.comics.selecting) {
                 Task { await list.loadMore() }
             }
-            if list.loaded, list.loading, list.hasMore {
+            if list.loaded, list.loading, list.hasMore, !ListPaging.paged {
                 ProgressView().frame(maxWidth: .infinity)
             }
+            if !list.items.isEmpty { PageBar(list: list) }
         }
     }
 }

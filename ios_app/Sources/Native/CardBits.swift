@@ -240,3 +240,138 @@ func platformBadge(_ item: JSON) -> String {
     if badge["show_platform_label"] is NSNumber, !badge.bool("show_platform_label") { return "" }
     return label
 }
+
+// ---------- 分集 / 章节分页
+
+/// 每页几条：系统设置里改，只存在这台手机上
+enum EpisodePaging {
+    static let options = [10, 20, 30, 50, 100]
+    static var size: Int {
+        let value = UserDefaults.standard.integer(forKey: "native.episodePageSize")
+        return options.contains(value) ? value : 20
+    }
+}
+
+/// 分集、章节太多时按区间分段（1-20、21-40 …），点一段只显示那一段
+struct SegmentBar: View {
+    let count: Int
+    let size: Int
+    @Binding var segment: Int
+
+    private var total: Int { (count + size - 1) / max(1, size) }
+
+    var body: some View {
+        if total > 1 {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(0..<total, id: \.self) { index in
+                            let start = index * size + 1
+                            let end = min(count, start + size - 1)
+                            let active = index == segment
+                            Button { segment = index } label: {
+                                Text(start == end ? "\(start)" : "\(start)-\(end)")
+                                    .font(.footnote.weight(active ? .semibold : .regular))
+                                    .monospacedDigit()
+                                    .foregroundStyle(active ? Color.white : Color.primary)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 30)
+                                    .background(active ? Color.accentColor : Color.secondary.opacity(0.12), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .id(index)
+                        }
+                    }
+                }
+                .onAppear { proxy.scrollTo(segment, anchor: .center) }
+                .onChange(of: segment) { _, value in withAnimation { proxy.scrollTo(value, anchor: .center) } }
+            }
+        }
+    }
+
+    /// 第 segment 段里的那几条
+    static func slice<T>(_ items: [T], segment: Int, size: Int) -> ArraySlice<T> {
+        guard items.count > size else { return items[...] }
+        let start = min(max(0, segment) * size, max(0, items.count - 1))
+        return items[start..<min(items.count, start + size)]
+    }
+}
+
+// ---------- 列表：滚到底自动加载，或者分页
+
+/// 系统设置里选，只存在这台手机上
+enum ListPaging {
+    static let options = [20, 30, 40, 60, 100]
+    static var paged: Bool { UserDefaults.standard.string(forKey: "native.listMode") == "pages" }
+    static var size: Int {
+        let value = UserDefaults.standard.integer(forKey: "native.listPageSize")
+        return options.contains(value) ? value : 30
+    }
+    /// 滚动加载每次取 30 个，分页按设置的每页数量
+    static var querySize: Int { paged ? size : 30 }
+}
+
+@MainActor
+protocol PagedSource: AnyObject {
+    var page: Int { get }
+    var pages: Int { get }
+    var loading: Bool { get }
+    func go(_ number: Int) async
+}
+
+extension VideoList: PagedSource {}
+extension ComicList: PagedSource {}
+extension PreviewList: PagedSource {}
+
+/// 分页模式下列表底部的翻页条：首页、上一页、当前页（点了输入页码）、下一页、末页
+struct PageBar<Source: PagedSource>: View {
+    let list: Source
+    @State private var jumping = false
+    @State private var input = ""
+
+    var body: some View {
+        if ListPaging.paged, list.pages > 1 {
+            HStack(spacing: 10) {
+                arrow("chevron.backward.2", "第一页", to: 1, enabled: list.page > 1)
+                arrow("chevron.backward", "上一页", to: list.page - 1, enabled: list.page > 1)
+                Button {
+                    input = ""
+                    jumping = true
+                } label: {
+                    HStack(spacing: 6) {
+                        if list.loading { ProgressView().controlSize(.small) }
+                        Text("\(list.page) / \(list.pages)").font(.subheadline.weight(.semibold)).monospacedDigit()
+                    }
+                    .frame(minWidth: 84, minHeight: 36)
+                }
+                .buttonStyle(.glass)
+                .accessibilityLabel("第 \(list.page) 页，共 \(list.pages) 页，点按跳页")
+                arrow("chevron.forward", "下一页", to: list.page + 1, enabled: list.page < list.pages)
+                arrow("chevron.forward.2", "最后一页", to: list.pages, enabled: list.page < list.pages)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .disabled(list.loading)
+            .alert("跳到第几页", isPresented: $jumping) {
+                TextField("1 – \(list.pages)", text: $input).keyboardType(.numberPad)
+                Button("跳转") {
+                    if let number = Int(input.trimmingCharacters(in: .whitespaces)) {
+                        Task { await list.go(min(max(1, number), list.pages)) }
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("共 \(list.pages) 页")
+            }
+        }
+    }
+
+    private func arrow(_ icon: String, _ label: String, to number: Int, enabled: Bool) -> some View {
+        Button { Task { await list.go(number) } } label: {
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold)).frame(width: 36, height: 36)
+        }
+        .buttonStyle(.glass)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+}

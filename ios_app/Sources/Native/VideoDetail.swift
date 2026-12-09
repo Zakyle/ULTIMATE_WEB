@@ -159,6 +159,9 @@ struct VideoDetailPage: View {
     let model: NativeModel
     let id: String
     @State private var detail: VideoDetailModel
+    @State private var episodeSegment = 0
+    /// 文件夹播放列表分页：nil 表示停在当前视频那一段
+    @State private var playlistSegment: Int?
 
     init(model: NativeModel, id: String) {
         self.model = model
@@ -438,8 +441,9 @@ struct VideoDetailPage: View {
     private var episodes: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("分集 · \(detail.episodes.count)").font(.headline)
+            SegmentBar(count: detail.episodes.count, size: EpisodePaging.size, segment: $episodeSegment)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
-                ForEach(detail.episodes) { episode in
+                ForEach(SegmentBar.slice(detail.episodes, segment: episodeSegment, size: EpisodePaging.size)) { episode in
                     Button { model.play(id, episode: episode.index) } label: {
                         HStack(spacing: 8) {
                             Text("\(episode.index)").font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -466,8 +470,14 @@ struct VideoDetailPage: View {
                     NavigationLink(value: NativeRoute.folder(folder)) { Text("打开文件夹").font(.subheadline) }
                 }
             }
+            let size = EpisodePaging.size
+            let all = Array(detail.playlist.enumerated())
+            let here = detail.playlist.firstIndex(where: { $0.id == id }) ?? 0
+            let segment = playlistSegment ?? here / size
+            let shown = SegmentBar.slice(all, segment: segment, size: size)
+            SegmentBar(count: all.count, size: size, segment: Binding(get: { segment }, set: { playlistSegment = $0 }))
             LazyVStack(spacing: 0) {
-                ForEach(Array(detail.playlist.enumerated()), id: \.element.id) { index, item in
+                ForEach(shown, id: \.element.id) { index, item in
                     Button { model.play(item.id) } label: {
                         HStack(spacing: 12) {
                             Text("\(index + 1)").font(.footnote).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 24)
@@ -483,7 +493,7 @@ struct VideoDetailPage: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    if index < detail.playlist.count - 1 { Divider().padding(.leading, 48) }
+                    if index < (shown.last?.offset ?? 0) { Divider().padding(.leading, 48) }
                 }
             }
             .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))

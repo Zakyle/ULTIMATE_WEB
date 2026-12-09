@@ -84,6 +84,8 @@ private struct LibraryHome: View {
     let model: NativeModel
     let zoom: Namespace.ID
 
+    @State private var position = ScrollPosition(edge: .top)
+
     var body: some View {
         @Bindable var state = model.library
         ScrollView {
@@ -104,6 +106,11 @@ private struct LibraryHome: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, state.selecting ? 24 : 96)
+        }
+        .scrollPosition($position)
+        .onChange(of: state.list.page) { old, _ in
+            // 分页模式换页后回到顶部
+            if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
         .background(Color(.systemBackground))
         .navigationTitle(state.selecting ? "已选 \(state.selection.count) 个" : "本地库")
@@ -344,6 +351,7 @@ private struct FolderPage: View {
     let path: String
     let zoom: Namespace.ID
     @State private var list: VideoList
+    @State private var position = ScrollPosition(edge: .top)
 
     init(model: NativeModel, path: String, zoom: Namespace.ID) {
         self.model = model
@@ -357,6 +365,10 @@ private struct FolderPage: View {
             ListContent(model: model, list: list, zoom: zoom)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
+        }
+        .scrollPosition($position)
+        .onChange(of: list.page) { old, _ in
+            if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
         .background(Color(.systemBackground))
         .navigationTitle(path.split(separator: "/").last.map(String.init) ?? "文件夹")
@@ -402,9 +414,10 @@ private struct ListContent: View {
                     }
                 }
             }
-            if list.loaded, list.loading, list.hasMore {
+            if list.loaded, list.loading, list.hasMore, !ListPaging.paged {
                 ProgressView().frame(maxWidth: .infinity)
             }
+            if !list.items.isEmpty { PageBar(list: list) }
         }
     }
 

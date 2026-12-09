@@ -1,6 +1,7 @@
 // iOS App 里换成原生界面的部分：视频本地库、视频详情、漫画阅读器（ios_app/Sources/Native/）。
 // 网页留在底下：原生详情页点播放时，网页静默打开这个视频（?native=1），沿用这里的字幕、续播、连播，再拉起原生播放器。
 import { iosFeatures, iosPost, isIosApp, onIosEvent } from './iosShell'
+import { readPlayerPrefs, resetPlayerPrefs, writePlayerPrefs } from '@/components/video/player/playerPrefs'
 
 /** 这个版本的 App 有原生页面 */
 export const nativeUi = isIosApp && iosFeatures.has('native')
@@ -89,6 +90,12 @@ export function setupIosNative(router) {
       } else {
         router.push(data.path)
       }
+    } else if (String(type).startsWith('native.playerPrefs.')) {
+      // 原生系统设置页读写播放器偏好：和网页播放器同一份
+      const prefs = type === 'native.playerPrefs.set'
+        ? writePlayerPrefs(data.patch || {})
+        : type === 'native.playerPrefs.reset' ? resetPlayerPrefs() : readPlayerPrefs()
+      iosPost('native.playerPrefs', { prefs })
     } else if (type === 'native.readerClosed') {
       window.dispatchEvent(new CustomEvent('ulw-reader-closed', { detail: data }))
     }

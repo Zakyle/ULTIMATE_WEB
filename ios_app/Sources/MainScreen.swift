@@ -412,6 +412,8 @@ final class WebModel: NSObject {
             if let id = body["id"] as? String { native.openComic(id) }
         case "native.preview":
             if let id = body["id"] as? String { native.openPreview(id, content: body["content"] as? String == "video" ? .video : .comic) }
+        case "native.playerPrefs":
+            native.playerPrefs = body["prefs"] as? [String: Any] ?? [:]
         case "native.creator":
             if let name = body["name"] as? String { native.openCreator(name, content: native.mode == "video" ? .video : .comic) }
         case "native.reader":

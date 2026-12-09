@@ -88,6 +88,8 @@ struct ComicDetailPage: View {
     let id: String
     @State private var detail: ComicDetailModel
     @State private var previewLimit = 12
+    /// 章节分页：nil 表示停在正在读的那一段
+    @State private var chapterSegment: Int?
 
     init(model: NativeModel, id: String) {
         self.model = model
@@ -311,9 +313,15 @@ struct ComicDetailPage: View {
     }
 
     private var chapters: some View {
-        section("章节 · \(detail.chapters.count)") {
+        let size = EpisodePaging.size
+        let reading: Int? = detail.hasProgress ? detail.chapters.firstIndex(where: { detail.current >= $0.start && detail.current <= $0.end }) : nil
+        let segment = chapterSegment ?? (reading ?? 0) / size
+        let all = Array(detail.chapters.enumerated())
+        let shown = SegmentBar.slice(all, segment: segment, size: size)
+        return section("章节 · \(detail.chapters.count)") {
+            SegmentBar(count: all.count, size: size, segment: Binding(get: { segment }, set: { chapterSegment = $0 }))
             VStack(spacing: 0) {
-                ForEach(Array(detail.chapters.enumerated()), id: \.element.id) { index, chapter in
+                ForEach(shown, id: \.element.id) { index, chapter in
                     let here = detail.current >= chapter.start && detail.current <= chapter.end && detail.hasProgress
                     let done = detail.current > chapter.end
                     Button { read(chapter.start) } label: {
@@ -335,7 +343,7 @@ struct ComicDetailPage: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    if index < detail.chapters.count - 1 { Divider().padding(.leading, 46) }
+                    if index < (shown.last?.offset ?? 0) { Divider().padding(.leading, 46) }
                 }
             }
             .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))

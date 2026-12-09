@@ -84,6 +84,8 @@ final class NativeModel {
     private(set) var favorites: [String: Bool] = [:]
 
     @ObservationIgnored var emit: ((String, [String: Any]) -> Void)?
+    /// 播放器偏好（存在网页的本地存储里），系统设置页打开时向网页要一次
+    var playerPrefs: [String: Any]?
     /// 换连别的电脑
     @ObservationIgnored var switchServer: (() -> Void)?
     @ObservationIgnored var playerOpen: () -> Bool = { false }
@@ -610,8 +612,8 @@ final class VideoList {
     private(set) var loading = false
     private(set) var loaded = false
     private(set) var error = ""
-    @ObservationIgnored private var page = 0
-    @ObservationIgnored private var pages = 1
+    private(set) var page = 0
+    private(set) var pages = 1
     @ObservationIgnored private var generation = 0
 
     init(api: Api, kind: VideoKind, folder: String?, keyword: String = "", sort: SortOption, filter: VideoFilter = VideoFilter(),
@@ -658,8 +660,24 @@ final class VideoList {
         loading = false
     }
 
+    /// 分页模式：直接换到第几页
+    func go(_ number: Int) async {
+        guard !loading, number >= 1, number <= pages, number != page else { return }
+        let mine = generation
+        loading = true
+        do {
+            let data = try await fetch(number)
+            guard mine == generation else { return }
+            apply(data, append: false)
+        } catch {
+            guard mine == generation else { return }
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+
     func loadMore() async {
-        guard !loading, hasMore else { return }
+        guard !ListPaging.paged, !loading, hasMore else { return }
         let mine = generation
         loading = true
         do {
@@ -675,7 +693,7 @@ final class VideoList {
 
     private func fetch(_ number: Int) async throws -> JSON {
         var query: [(String, String)] = [
-            ("paginate", "1"), ("summary", "1"), ("page", "\(number)"), ("page_size", "30"), ("include_available_authors", "1")
+            ("paginate", "1"), ("summary", "1"), ("page", "\(number)"), ("page_size", "\(ListPaging.querySize)"), ("include_available_authors", "1")
         ]
         if !sort.field.isEmpty {
             query += [("sort_type", sort.field), ("sort_order", sort.order)]

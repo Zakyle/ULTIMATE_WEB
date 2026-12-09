@@ -463,7 +463,7 @@ struct PasswordRequest: Equatable {
 }
 
 enum ReaderPanel: String, Identifiable {
-    case settings, pages
+    case settings, pages, chapters
     var id: String { rawValue }
 }
 
@@ -550,6 +550,7 @@ struct ReaderScreen: View {
             switch panel {
             case .settings: ReaderSettingsSheet(model: model)
             case .pages: PageGridSheet(model: model)
+            case .chapters: ChapterListSheet(model: model)
             }
         }
     }
@@ -592,11 +593,7 @@ struct ReaderScreen: View {
                         .monospacedDigit()
                     Spacer()
                     if model.chapters.count > 1 {
-                        Menu {
-                            ForEach(model.chapters) { chapter in
-                                Button(chapter.title) { model.jump(chapter.start) }
-                            }
-                        } label: {
+                        Button { model.panel = .chapters } label: {
                             Image(systemName: "list.bullet").font(.system(size: 17))
                         }
                         .accessibilityLabel("目录")
@@ -748,6 +745,61 @@ private struct ReaderSettingsSheet: View {
 }
 
 /// 所有页面的缩略图，点了跳过去
+/// 目录：打开时滚到正在看的那一章
+private struct ChapterListSheet: View {
+    let model: ReaderModel
+
+    private var current: Int? {
+        model.chapters.last { $0.start <= model.page }?.start ?? model.chapters.first?.start
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(Array(model.chapters.enumerated()), id: \.element.id) { index, chapter in
+                        let next = index + 1 < model.chapters.count ? model.chapters[index + 1].start - 1 : model.count
+                        Button {
+                            model.panel = nil
+                            model.jump(chapter.start)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(chapter.title.isEmpty ? "第 \(index + 1) 章" : chapter.title)
+                                    .fontWeight(chapter.start == current ? .semibold : .regular)
+                                    .foregroundStyle(chapter.start == current ? Color.accentColor : Color.primary)
+                                    .lineLimit(2)
+                                Spacer(minLength: 8)
+                                Text(next > chapter.start ? "\(chapter.start)–\(next)" : "\(chapter.start)")
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                if chapter.start == current {
+                                    Image(systemName: "book.fill").font(.caption).foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .contentShape(.rect)
+                        }
+                        .listRowBackground(chapter.start == current ? Color.accentColor.opacity(0.12) : nil)
+                        .id(chapter.start)
+                    }
+                }
+                .listStyle(.plain)
+                .onAppear {
+                    if let current { proxy.scrollTo(current, anchor: .center) }
+                }
+            }
+            .navigationTitle("目录 · \(model.chapters.count) 章")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { model.panel = nil }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 private struct PageGridSheet: View {
     let model: ReaderModel
 

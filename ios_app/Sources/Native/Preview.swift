@@ -29,8 +29,8 @@ final class PreviewList {
     private(set) var loading = false
     private(set) var loaded = false
     private(set) var error = ""
-    @ObservationIgnored private var page = 0
-    @ObservationIgnored private var pages = 1
+    private(set) var page = 0
+    private(set) var pages = 1
     @ObservationIgnored private var generation = 0
 
     init(api: Api, content: ContentKind, keyword: String, sort: SortOption) {
@@ -67,8 +67,24 @@ final class PreviewList {
         loading = false
     }
 
+    /// 分页模式：直接换到第几页
+    func go(_ number: Int) async {
+        guard !loading, number >= 1, number <= pages, number != page else { return }
+        let mine = generation
+        loading = true
+        do {
+            let data = try await fetch(number)
+            guard mine == generation else { return }
+            apply(data, append: false)
+        } catch {
+            guard mine == generation else { return }
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+
     func loadMore() async {
-        guard !loading, hasMore else { return }
+        guard !ListPaging.paged, !loading, hasMore else { return }
         let mine = generation
         loading = true
         do {
@@ -83,7 +99,7 @@ final class PreviewList {
     }
 
     private func fetch(_ number: Int) async throws -> JSON {
-        var query: [(String, String)] = [("paginate", "1"), ("summary", "1"), ("page", "\(number)"), ("page_size", "30")]
+        var query: [(String, String)] = [("paginate", "1"), ("summary", "1"), ("page", "\(number)"), ("page_size", "\(ListPaging.querySize)")]
         if !sort.field.isEmpty { query += [("sort_type", sort.field), ("sort_order", sort.order)] }
         if !keyword.isEmpty { query.append(("keyword", keyword)) }
         let data = try await api.object(path, query)
@@ -219,6 +235,7 @@ private struct PreviewHome: View {
     let model: NativeModel
     let zoom: Namespace.ID
     @State private var confirmTrash = false
+    @State private var position = ScrollPosition(edge: .top)
 
     private var content: ContentKind { model.mode == "video" ? .video : .comic }
 
@@ -250,11 +267,16 @@ private struct PreviewHome: View {
                     Text(list.keyword.isEmpty ? "共 \(list.total) 项" : "找到 \(list.total) 项")
                         .font(.footnote).foregroundStyle(.secondary)
                     grid(list)
-                    if list.loading, list.hasMore { ProgressView().frame(maxWidth: .infinity) }
+                    if list.loading, list.hasMore, !ListPaging.paged { ProgressView().frame(maxWidth: .infinity) }
+                    PageBar(list: list)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, state.selecting ? 24 : 96)
+        }
+        .scrollPosition($position)
+        .onChange(of: list.page) { old, _ in
+            if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
         .background(Color(.systemBackground))
         .navigationTitle(state.selecting ? "已选 \(state.selection.count) 项" : "预览库")
@@ -377,7 +399,8 @@ private struct PreviewHome: View {
                 }
             }
         } else {
-            let minimum: CGFloat = list.content == .video ? (layout == .large ? 300 : layout == .small ? 150 : 220) : (layout == .large ? 220 : layout.minimum - 20)
+            // 和本地库一样：大图一列、中图两列、小图三列
+            let minimum: CGFloat = list.content == .video ? layout.minimum : (layout == .large ? 220 : layout.minimum - 20)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 12, alignment: .top)], spacing: layout == .small ? 12 : 18) {
                 ForEach(list.items) { item in
                     cell(item, layout: layout)
