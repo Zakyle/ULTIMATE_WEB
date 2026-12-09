@@ -10,7 +10,7 @@
       :style="{ background: 'transparent' }"
     >
       <template #right>
-        <span class="mode-switch" :title="isSinglePageBrowsing ? '当前单页浏览，点击切换为多页' : '当前多页浏览，点击切换为单页'" @click="toggleSinglePageBrowsing">
+        <span class="mode-switch glass-button" role="button" :title="isSinglePageBrowsing ? '当前单页浏览，点击切换为多页' : '当前多页浏览，点击切换为单页'" @click="toggleSinglePageBrowsing">
           {{ isSinglePageBrowsing ? '单页' : '多页' }}
         </span>
       </template>

@@ -137,3 +137,31 @@ def test_folder_playlist_lists_same_folder_in_name_order():
     service._video_repo = SimpleNamespace(get_all=lambda: videos)
     assert [item["id"] for item in service.general_folder_playlist("a").data] == ["b", "a"]
     assert service.general_folder_playlist("d").data == []
+
+
+def test_folder_list_fills_missing_file_sizes(tmp_path, monkeypatch):
+    from application.video_app_service import VideoAppService
+    from domain.video import Video
+
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x" * 100)
+    video = Video.from_dict({"id": "LOCALV_1", "title": "a", "video_kind": "general", "library_folder": "home/sub"})
+    video.media_width = 1920
+
+    class Repo:
+        def get_all(self):
+            return [video]
+
+        def update_many_by_ids(self, _ids, mutate):
+            mutate(video)
+
+    service = VideoAppService.__new__(VideoAppService)
+    service._video_repo = Repo()
+    monkeypatch.setattr(service, "resolve_local_video_file_path", lambda *_a: str(clip), raising=False)
+    folder = service.list_general_folders("home").data[0]
+    assert (folder["name"], folder["count"], folder["size"]) == ("sub", 1, 100)
+    assert (video.media_size, video.media_parts) == (100, 1)
+    assert not service._needs_media_size(video)
+    # 并进来一个分P：要重算
+    video.display = {"local_episodes": [{"index": 1}, {"index": 2}]}
+    assert service._needs_media_size(video)

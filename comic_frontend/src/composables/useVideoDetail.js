@@ -1,7 +1,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview } from 'vant'
-import { useListStore, useActorStore } from '@/stores'
+import { useListStore, useActorStore, useConfigStore } from '@/stores'
 import { historyApi } from '@/api/history'
 import { videoApi } from '@/api/video'
 import { getCompositeScore, mergeActivityScore } from '@/components/video/videoStats'
@@ -50,13 +50,13 @@ export function useVideoDetail({
   const allTags = ref([])
   let assetRefreshTimer = null
 
-  // 分P / 选集太多时按 40 个一段分页，默认停在正在播放的那一段
+  // 分P / 选集太多时分页（每页几个在系统设置里改），默认停在正在播放的那一段
   const {
     segments: episodeSegments,
     activeSegment: episodeSegment,
     pagedItems: pagedEpisodeList
   } = useSegmentedList(detailEpisodeList, {
-    pageSize: 40,
+    pageSize: computed(() => useConfigStore().episodePageSize),
     activeIndex: () => detailEpisodeList.value.findIndex(episode => episode.index === currentEpisodeIndex.value)
   })
 

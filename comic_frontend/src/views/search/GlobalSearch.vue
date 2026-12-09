@@ -2,7 +2,7 @@
   <div class="search-page">
     <div class="search-header">
       <div class="search-input-wrapper">
-        <van-icon name="arrow-left" class="back-icon" @click="$router.back()" />
+        <van-icon name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
         <van-search
           v-model="keyword"
           :placeholder="searchPlaceholder"
@@ -514,9 +514,8 @@ onBeforeUnmount(saveScrollTop)
 }
 
 .back-icon {
-  font-size: 20px;
-  padding: 10px;
-  color: var(--text-primary);
+  flex-shrink: 0;
+  margin-right: 10px;
 }
 
 .search-input-wrapper :deep(.van-search) {

@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 
 const ids = new Map()
+const visited = new Map()
 const current = ref(0)
 let counter = 0
 let lastPosition = -1
@@ -20,6 +21,15 @@ export function getHistoryEntryId() {
   return current.value
 }
 
+/** 同一页里往回数，第几条记录是这个地址；没有返回 0。 */
+export function stepsBackTo(target) {
+  const here = currentPosition()
+  for (let position = here - 1; visited.get(position)?.path === target.path; position -= 1) {
+    if (visited.get(position).fullPath === target.fullPath) return here - position
+  }
+  return 0
+}
+
 export function trackPageHistory(router) {
   let popping = false
   router.beforeEach(() => {
@@ -33,6 +43,7 @@ export function trackPageHistory(router) {
     const opened = !popping && position !== lastPosition
     if (opened || !ids.has(position)) ids.set(position, ++counter)
     lastPosition = position
+    visited.set(position, { path: to.path, fullPath: to.fullPath })
     current.value = ids.get(position)
   })
 }

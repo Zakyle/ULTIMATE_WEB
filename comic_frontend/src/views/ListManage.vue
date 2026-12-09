@@ -133,7 +133,7 @@
           
           <div class="import-step" v-if="currentStep === 2">
             <div class="step-header">
-              <van-icon name="arrow-left" size="20" @click="currentStep = 1" />
+              <van-icon name="arrow-left" class="glass-button" role="button" aria-label="返回" @click="currentStep = 1" />
               <h4>选择导入方式</h4>
             </div>
             <van-radio-group v-model="importMethod">
@@ -187,7 +187,7 @@
           
           <div class="import-step" v-if="currentStep === 3">
             <div class="step-header">
-              <van-icon name="arrow-left" size="20" @click="currentStep = 2" />
+              <van-icon name="arrow-left" class="glass-button" role="button" aria-label="返回" @click="currentStep = 2" />
               <h4>确认导入</h4>
             </div>
             

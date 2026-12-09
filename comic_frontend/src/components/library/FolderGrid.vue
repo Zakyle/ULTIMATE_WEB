@@ -7,7 +7,7 @@
       </span>
       <span class="folder-tile__text">
         <span class="folder-tile__name" :title="item.name"><van-icon name="folder-o" />{{ item.name }}</span>
-        <span class="folder-tile__count">{{ item.count }} 个视频</span>
+        <span class="folder-tile__count">{{ item.count }} 个视频<template v-if="item.size"> · {{ formatSize(item.size) }}</template></span>
       </span>
     </button>
   </div>
@@ -15,6 +15,7 @@
 
 <script setup>
 import { toBackendUrl } from '@/utils/url'
+import { formatSize } from '@/utils/videoKind'
 
 defineProps({
   folders: { type: Array, required: true },

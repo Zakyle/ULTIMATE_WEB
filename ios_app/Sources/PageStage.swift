@@ -101,7 +101,7 @@ final class PageStage: UIView, UIGestureRecognizerDelegate {
         guard let next = pending else { return dropCover(animated: true) }
         pending = nil
         switch next.kind {
-        case "pop": pop(next)
+        case "pop", "up": pop(next)
         case "tab": tab(next)
         default: push(next)
         }
@@ -207,8 +207,9 @@ final class PageStage: UIView, UIGestureRecognizerDelegate {
     }
 
     private func pop(_ next: Pending) {
-        history.removeLast(min(next.count, history.count))
         let shot = next.shot
+        // 动画是返回，实际是往前走了一步
+        if next.kind == "up" { remember(shot) } else { history.removeLast(min(next.count, history.count)) }
         shot.clipsToBounds = true
         shot.layer.cornerCurve = .continuous
         shot.layer.cornerRadius = corner

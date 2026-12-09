@@ -1,7 +1,7 @@
 <template>
   <div class="tag-search-page">
     <div class="page-header">
-      <van-icon name="arrow-left" class="back-icon" @click="$router.back()" />
+      <van-icon name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
       <div class="header-copy">
       <div class="header-title">{{ currentPlatformLabel }} 标签搜索</div>
       <div class="header-subtitle">多选平台内置标签后搜索并导入</div>
@@ -747,18 +747,8 @@ onUnmounted(() => {
 }
 
 .back-icon {
-  font-size: 20px;
-  padding: 8px;
-  color: var(--text-primary);
-  border-radius: var(--radius-full);
-  transition:
-    color var(--motion-fast) var(--ease-standard),
-    background-color var(--motion-fast) var(--ease-standard);
-}
-
-.back-icon:hover {
-  color: var(--brand-600);
-  background: rgb(var(--brand-rgb) / 0.12);
+  flex-shrink: 0;
+  margin-right: 10px;
 }
 
 .header-copy {

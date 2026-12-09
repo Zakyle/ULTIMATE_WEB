@@ -8,8 +8,8 @@ const enabled = (el) => Boolean(el?.isConnected && el.animate && !reduced?.match
 export function slideIn(el, direction = 0) {
   if (!enabled(el)) return
   el.animate(
-    [{ opacity: 0, transform: `translate3d(${direction * 40}px, 0, 0)` }, { opacity: 1, transform: 'none' }],
-    { duration: 260, easing: EASE }
+    [{ opacity: 0, transform: `translate3d(${direction * 72}px, 0, 0)` }, { opacity: 1, transform: 'none' }],
+    { duration: 340, easing: EASE }
   )
 }
 

@@ -55,6 +55,7 @@ from infrastructure.persistence.cache import CacheManager
 from infrastructure.common.result import ServiceResult
 from infrastructure.logger import app_logger, error_logger
 from core.host_platform_fallback import infer_host_video_platform, merge_host_video_display
+from core.storage_layout import get_current_space_mode, set_current_space_mode
 from application import video_kind
 from application.card_magnet import build_card_magnet
 from application.composite_score import build_composite_score
@@ -443,6 +444,7 @@ class VideoAppService(BaseContentAppService):
             "media_duration": video.media_duration,
             "media_width": video.media_width,
             "media_height": video.media_height,
+            "media_size": video.media_size,
             "source": "local",
         }
         payload.update(cls._storage_fields_from_item(video))
@@ -594,6 +596,8 @@ class VideoAppService(BaseContentAppService):
     ) -> ServiceResult:
         try:
             video_filter = video_kind.normalize_filter(video_filter)
+            if video_filter.get("kind") == video_kind.GENERAL:
+                self._fill_media_sizes(self._general_videos())
             if paginate and not include_storage_usage:
                 tags = self._tag_repo.get_all()
                 tag_map = {t.id: t.name for t in tags}
@@ -2847,19 +2851,80 @@ class VideoAppService(BaseContentAppService):
             return ""
 
     def read_media_fields(self, video: Video) -> Dict[str, Any]:
-        """普通视频的时长和画面尺寸，筛选、排序用。"""
-        if not video_kind.is_general(video) or video.media_width:
+        """普通视频的时长、画面尺寸和文件大小。多个分P时，时长和大小是加起来的。"""
+        if not video_kind.is_general(video) or (video.media_width and not self._needs_media_size(video)):
             return {}
         path = self.resolve_local_video_file_path(video.id)
         if not path or not os.path.isfile(path):
             return {}
         from application.video_media_info_service import video_media_info_service
 
-        fields = video_kind.media_fields(video_media_info_service.probe(path))
-        return fields if fields["media_width"] else {}
+        episodes = self._local_episodes(video)
+        fields: Dict[str, Any] = {}
+        # 以前读过的单个文件不用再读，问一下大小就行
+        if not video.media_width or len(episodes) > 1 or video.media_parts > 1:
+            fields = video_kind.media_fields(video_media_info_service.probe(path))
+            if not fields["media_width"]:
+                return {}
+        paths = [self._extract_local_episode_path(video, episode) for episode in episodes] if len(episodes) > 1 else [path]
+        paths = [item for item in paths if item] or [path]
+        if len(paths) > 1:
+            fields["media_duration"] = round(
+                sum(float(video_media_info_service.probe(item).get("duration") or 0) for item in paths), 1
+            )
+        fields["media_size"] = sum(os.path.getsize(item) for item in paths)
+        fields["media_parts"] = max(1, len(episodes))
+        return fields
+
+    @staticmethod
+    def _local_episodes(video: Video) -> List[Dict[str, Any]]:
+        episodes = (video.display or {}).get("local_episodes")
+        return [item for item in episodes if isinstance(item, dict)] if isinstance(episodes, list) else []
+
+    def _needs_media_size(self, video: Video) -> bool:
+        return not video.media_size or video.media_parts != max(1, len(self._local_episodes(video)))
+
+    _media_size_lock = threading.Lock()
+    # 试过但读不到的（文件不在了、硬盘没接上），本次运行不再试
+    _media_size_failed: set = set()
+
+    def _fill_media_sizes(self, videos: Iterable[Video]) -> bool:
+        """后台补上还没有文件大小的普通视频；等一小会儿，来得及就这次显示。补了东西返回 True。"""
+        wanted = [v for v in videos if v.id not in self._media_size_failed and self._needs_media_size(v)]
+        if not wanted or not self._media_size_lock.acquire(blocking=False):
+            return False
+        mode = get_current_space_mode()
+
+        def run() -> None:
+            try:
+                set_current_space_mode(mode)
+                pending: Dict[str, Dict[str, Any]] = {}
+                for video in wanted:
+                    try:
+                        fields = self.read_media_fields(video)
+                    except Exception as exc:
+                        error_logger.warning(f"读取视频大小失败: id={video.id}, error={exc}")
+                        fields = {}
+                    if fields:
+                        pending[video.id] = fields
+                    else:
+                        self._media_size_failed.add(video.id)
+                self.apply_processed_fields(pending)
+            finally:
+                self._media_size_lock.release()
+
+        worker = threading.Thread(target=run, name="video-media-size", daemon=True)
+        worker.start()
+        worker.join(1.5)
+        return not worker.is_alive()
+
+    def _general_videos(self) -> List[Video]:
+        return [v for v in self._video_repo.get_all() if not v.is_deleted and video_kind.is_general(v)]
 
     def list_general_folders(self, parent: str = "") -> ServiceResult:
-        videos = [v for v in self._video_repo.get_all() if not v.is_deleted and video_kind.is_general(v)]
+        videos = self._general_videos()
+        if self._fill_media_sizes(videos):
+            videos = self._general_videos()
         folders = video_kind.list_folders(videos, parent)
         for folder in folders:
             cards = [self._video_to_card_dict(video) for video in folder.pop("items")]
@@ -2872,7 +2937,7 @@ class VideoAppService(BaseContentAppService):
         """和这个普通视频在同一个文件夹里的视频，按名字排好；影片没有。"""
         from application.content_sorting import natural_text_key
 
-        videos = [v for v in self._video_repo.get_all() if not v.is_deleted and video_kind.is_general(v)]
+        videos = self._general_videos()
         current = next((v for v in videos if v.id == video_id), None)
         if current is None:
             return ServiceResult.ok([])

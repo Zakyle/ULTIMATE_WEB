@@ -9,6 +9,7 @@ import {
   DEFAULT_CONFIG,
   PAGE_MODE,
   BACKGROUND,
+  EPISODE_PAGE_SIZE_OPTIONS,
   LIST_PAGE_SIZE_OPTIONS,
   PAGE_TURN_EFFECTS,
   STORAGE_KEYS
@@ -28,6 +29,7 @@ export const useConfigStore = defineStore('config', () => {
   const singlePageBrowsing = ref(DEFAULT_CONFIG.SINGLE_PAGE_BROWSING)
   const showFloatingModeSwitch = ref(DEFAULT_CONFIG.SHOW_FLOATING_MODE_SWITCH)
   const listPageSize = ref(DEFAULT_CONFIG.LIST_PAGE_SIZE)
+  const episodePageSize = ref(DEFAULT_CONFIG.EPISODE_PAGE_SIZE)
   const videoPreviewCount = ref(DEFAULT_CONFIG.VIDEO_PREVIEW_COUNT)
   const leftRightReadingReversed = ref(DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED)
   // 翻页效果：只保存在本机（手机 / 电脑可以各自选）
@@ -131,6 +133,7 @@ export const useConfigStore = defineStore('config', () => {
     singlePageBrowsing: singlePageBrowsing.value,
     showFloatingModeSwitch: showFloatingModeSwitch.value,
     listPageSize: listPageSize.value,
+    episodePageSize: episodePageSize.value,
     leftRightReadingReversed: leftRightReadingReversed.value,
     pageTurnEffect: pageTurnEffect.value,
     debugMode: debugMode.value
@@ -172,6 +175,7 @@ export const useConfigStore = defineStore('config', () => {
       DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED
     )
     pageTurnEffect.value = normalizePageTurnEffect(saved.pageTurnEffect)
+    if (EPISODE_PAGE_SIZE_OPTIONS.includes(saved.episodePageSize)) episodePageSize.value = saved.episodePageSize
     applyAppTheme()
   }
 
@@ -298,6 +302,11 @@ export const useConfigStore = defineStore('config', () => {
     saveConfig()
   }
 
+  function setEpisodePageSize(size) {
+    episodePageSize.value = size
+    saveConfig()
+  }
+
   // 截图在后端做，这一项只存在后端，所有设备共用
   async function setVideoPreviewCount(count) {
     const res = await configApi.update({ video_preview_count: count })
@@ -320,6 +329,7 @@ export const useConfigStore = defineStore('config', () => {
     singlePageBrowsing.value = DEFAULT_CONFIG.SINGLE_PAGE_BROWSING
     showFloatingModeSwitch.value = DEFAULT_CONFIG.SHOW_FLOATING_MODE_SWITCH
     listPageSize.value = DEFAULT_CONFIG.LIST_PAGE_SIZE
+    episodePageSize.value = DEFAULT_CONFIG.EPISODE_PAGE_SIZE
     await setVideoPreviewCount(DEFAULT_CONFIG.VIDEO_PREVIEW_COUNT).catch(() => {})
     leftRightReadingReversed.value = DEFAULT_CONFIG.LEFT_RIGHT_READING_REVERSED
     debugMode.value = DEFAULT_CONFIG.DEBUG_MODE
@@ -374,6 +384,7 @@ export const useConfigStore = defineStore('config', () => {
     singlePageBrowsing,
     showFloatingModeSwitch,
     listPageSize,
+    episodePageSize,
     videoPreviewCount,
     leftRightReadingReversed,
     pageTurnEffect,
@@ -395,6 +406,7 @@ export const useConfigStore = defineStore('config', () => {
     setPageTurnEffect,
     setShowFloatingModeSwitch,
     setListPageSize,
+    setEpisodePageSize,
     setVideoPreviewCount,
     setLeftRightReadingReversed,
     resetConfig,

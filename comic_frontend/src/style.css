@@ -696,6 +696,96 @@ html[data-theme='dark'] .van-button--primary:not(.van-button--plain) {
   opacity: 0.55;
 }
 
+/* ---------------------------------- 液态玻璃按钮 ----------------------------------
+   所有返回键只留图标；.glass-button 可以单独用在别的按钮上。 */
+.glass-button,
+.van-nav-bar__left:has(.van-nav-bar__arrow) {
+  --glass-tint: rgba(255, 255, 255, 0.58);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --glass-rim: rgba(0, 0, 0, 0.06);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--glass-tint);
+  box-shadow:
+    inset 0 0 0 0.5px var(--glass-edge),
+    inset 1px 1.5px 1.5px -1px var(--glass-edge),
+    inset -1px -1.5px 1.5px -1px var(--glass-edge),
+    0 0 0 0.5px var(--glass-rim),
+    0 3px 12px rgba(0, 0, 0, 0.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.8);
+  backdrop-filter: blur(10px) saturate(1.8);
+  color: var(--text-strong);
+  font-size: 18px;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 320ms cubic-bezier(0.2, 1.5, 0.4, 1), filter 160ms ease;
+}
+
+html[data-theme='dark'] .glass-button,
+html[data-theme='dark'] .van-nav-bar__left:has(.van-nav-bar__arrow),
+html .comic-reader .glass-button,
+html .comic-reader .van-nav-bar__left:has(.van-nav-bar__arrow) {
+  --glass-tint: rgba(120, 120, 130, 0.28);
+  --glass-edge: rgba(255, 255, 255, 0.26);
+  --glass-rim: rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+
+.van-nav-bar__left:has(.van-nav-bar__arrow) {
+  top: 50%;
+  bottom: auto;
+  left: 12px;
+  margin-top: -19px;
+}
+
+.van-nav-bar__left .van-nav-bar__arrow {
+  margin: 0;
+  font-size: 18px;
+}
+
+.van-nav-bar__arrow + .van-nav-bar__text {
+  display: none;
+}
+
+.glass-button:hover,
+.van-nav-bar__left:has(.van-nav-bar__arrow):hover {
+  filter: brightness(1.06);
+}
+
+.glass-button:active,
+.van-nav-bar__left:has(.van-nav-bar__arrow):active {
+  opacity: 1;
+  transform: scale(1.12);
+  filter: brightness(1.12);
+  transition-duration: 120ms;
+}
+
+/* 桌面端视频页：画面上不能有毛玻璃（见 video-detail.css） */
+@media (min-width: 768px) {
+  .video-detail .van-nav-bar__left:has(.van-nav-bar__arrow) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* iOS App 里用系统的 Liquid Glass */
+@supports (-apple-visual-effect: -apple-system-glass-material) {
+  html.ulw-app .glass-button,
+  html.ulw-app .van-nav-bar__left:has(.van-nav-bar__arrow) {
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -apple-visual-effect: -apple-system-glass-material;
+  }
+}
+
 /* ---------------------------------- 弹层 ---------------------------------- */
 .van-tag {
   border-radius: var(--radius-full);
@@ -1305,24 +1395,11 @@ html .comic-reader .reader-nav .van-nav-bar__text {
 }
 
 html .comic-reader .mode-switch {
-  padding: 5px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: var(--radius-full);
-  background: rgba(20, 20, 24, 0.5);
+  width: auto;
+  padding: 0 16px;
   color: #fff;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  transition: background-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
-}
-
-html .comic-reader .mode-switch:hover {
-  background: rgba(40, 40, 48, 0.7);
-}
-
-html .comic-reader .mode-switch:active {
-  transform: scale(0.95);
 }
 
 html .comic-reader .control-bar {

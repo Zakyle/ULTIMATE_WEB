@@ -125,7 +125,7 @@ def matches(item: Any, condition: Dict[str, Any]) -> bool:
 
 
 def list_folders(items: Iterable[Any], parent: str = "") -> List[Dict[str, Any]]:
-    """parent 下一级的文件夹：名字、含子文件夹的视频数、最多 4 个用来拼封面的视频。"""
+    """parent 下一级的文件夹：名字、含子文件夹的视频数和总大小、最多 4 个用来拼封面的视频。"""
     parent = normalize_folder(parent)
     prefix = f"{parent}/" if parent else ""
     folders: Dict[str, Dict[str, Any]] = {}
@@ -134,8 +134,9 @@ def list_folders(items: Iterable[Any], parent: str = "") -> List[Dict[str, Any]]
         if not folder.startswith(prefix) or folder == parent:
             continue
         name = folder[len(prefix):].split("/", 1)[0]
-        entry = folders.setdefault(name, {"name": name, "path": prefix + name, "count": 0, "items": []})
+        entry = folders.setdefault(name, {"name": name, "path": prefix + name, "count": 0, "size": 0, "items": []})
         entry["count"] += 1
+        entry["size"] += int(_get(item, "media_size") or 0)
         if len(entry["items"]) < 4:
             entry["items"].append(item)
     return sorted(

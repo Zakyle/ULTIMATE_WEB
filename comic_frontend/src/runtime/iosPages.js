@@ -1,5 +1,7 @@
 // iOS App 的切页动画：画面由 App 来动（推入、退出、从封面放大、侧滑返回），网页只管切内容。
 // 顺序：切之前 page.prepare（App 给旧页面拍一张盖住）→ 网页换成新页面 → page.run（开始动）。
+import { nextTick } from 'vue'
+import { isFolderMove, pageReady } from './pageReady'
 import { iosCall, iosPost, isIosApp, onIosEvent } from './iosShell'
 
 const TAB_ROOTS = new Set(['Library', 'Preview', 'RandomFeed', 'TeleDriveImport', 'Subscribe', 'Mine'])
@@ -93,10 +95,12 @@ export function setupIosPages(router) {
   router.beforeResolve(async (to, from) => {
     const back = popped
     popped = false
-    if (swiping || !from.matched.length || to.path === from.path || replacing) return
+    if (swiping || !from.matched.length || (to.path === from.path && !isFolderMove(to, from)) || replacing) return
     const delta = back ? position() - last : 1
     let kind = delta < 0 ? 'pop' : 'push'
-    if (TAB_ROOTS.has(String(to.name)) && TAB_ROOTS.has(String(from.name))) kind = 'tab'
+    // 点路径回到上级文件夹，但浏览记录里没有它
+    if (kind === 'push' && isFolderMove(to, from) && String(from.query.folder || '').startsWith(String(to.query.folder || ''))) kind = 'up'
+    if (to.name !== from.name && TAB_ROOTS.has(String(to.name)) && TAB_ROOTS.has(String(from.name))) kind = 'tab'
     if (to.name === 'Login' || from.name === 'Login') kind = 'tab'
     prepared = true
     await iosCall('page.prepare', { kind, count: Math.abs(delta), cover: kind === 'push' ? tappedCover(to) : null })
@@ -114,6 +118,8 @@ export function setupIosPages(router) {
     last = position()
     if (!prepared && !fromSwipe) return
     prepared = false
+    await nextTick()
+    await pageReady()
     await nextFrame()
     iosPost('page.run')
   })

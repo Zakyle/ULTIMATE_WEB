@@ -699,7 +699,7 @@ import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed,   watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from 'vant'
-import { useVideoStore, useListStore, useActorStore, useTagStore } from '@/stores'
+import { useVideoStore, useListStore, useActorStore, useTagStore, useConfigStore } from '@/stores'
 import { videoApi } from '@/api/video'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
@@ -1330,7 +1330,7 @@ const {
   segments: folderSegments,
   activeSegment: folderSegment,
   pagedItems: pagedFolderEpisodes
-} = useSegmentedList(folderEpisodes, { pageSize: 40, activeIndex: () => folderIndex.value })
+} = useSegmentedList(folderEpisodes, { pageSize: computed(() => useConfigStore().episodePageSize), activeIndex: () => folderIndex.value })
 // 有多个分P的，选集里放分P；上一个 / 下一个走完分P再换视频
 const inFolderPlaylist = computed(() => folderEpisodes.value.length > 1 && folderIndex.value >= 0 && detailEpisodeList.value.length < 2)
 const playingFileName = computed(() => {

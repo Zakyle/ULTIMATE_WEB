@@ -33,7 +33,7 @@
       @ratechange="onRateChange"
       @enterpictureinpicture="pip = true"
       @leavepictureinpicture="pip = false"
-      @error="emit('error', $event)"
+      @error="onVideoError"
     ></video>
 
     <!-- 实时 HDR、插帧：盖在视频上重画一遍（画好第一帧才显示），比例 / 旋转 / 镜像跟视频一样 -->
@@ -606,6 +606,8 @@ function togglePlay() {
   const el = videoRef.value
   // iOS 不预载元数据，loadedmetadata 要等开始播放才来，所以按「设置了播放源」判断
   if (!el || !(hasSource.value || elementHasSource(el))) return
+  // App 里直接交给原生播放器：网页放不了 mkv 等格式，先 play() 会失败
+  if ((el.paused || el.ended) && openNative()) return
   if (el.paused || el.ended) {
     loading.value = true
     el.play().catch((error) => {
@@ -2199,12 +2201,22 @@ function onPlay() {
   playing.value = true
 }
 
+function onVideoError(event) {
+  const el = videoRef.value
+  // 有原生播放器在，网页放不了不要紧
+  if (isIosApp && el && !nativeFailed.has(String(el.src || el.currentSrc || ''))) {
+    loading.value = false
+    return
+  }
+  emit('error', event)
+}
+
 function openNative() {
   const el = videoRef.value
   const url = String(el?.src || el?.currentSrc || '')
   if (!isIosApp || !/^https?:/.test(url) || nativeFailed.has(url)) return false
   const key = props.storageKey || url
-  let start = nativeKey === key ? el.currentTime || nativeTime : readProgress()
+  let start = nativeKey === key ? (el.readyState ? el.currentTime : nativeTime) : readProgress()
   if (nativeKey !== key && skip.value.enabled && start < skip.value.intro) start = skip.value.intro
   if (nativeKey !== key) duration.value = 0
   nativeOn = true
@@ -2357,9 +2369,10 @@ function onNativeEvent(type, data) {
     case 'player.close':
       nativeOn = false
       playing.value = false
+      loading.value = false
       nativeTime = data.time
       flushWatch()
-      if (el) el.currentTime = data.time
+      if (el?.readyState) el.currentTime = data.time
       break
   }
 }

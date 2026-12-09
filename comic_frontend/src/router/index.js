@@ -1,5 +1,6 @@
 import { setupOverlayBack } from '@/runtime/overlayBack'
 import { trackPageHistory } from '@/runtime/pageHistory'
+import { isFolderMove, pageReady } from '@/runtime/pageReady'
 import { setupIosPages } from '@/runtime/iosPages'
 import { createRouter, createWebHistory } from 'vue-router'
 import { showFailToast } from 'vant'
@@ -265,6 +266,10 @@ const router = createRouter({
   // 切页时滚动位置原本没人管，浏览器会把旧位置夹到新页面高度内，安卓上就是
   // 「切换时上下跳一下」。统一处理：后退/前进恢复原位置，其余一律回顶部。
   scrollBehavior(to, from, savedPosition) {
+    // 进出文件夹：等新内容换上再滚，旧内容先别动
+    if (isFolderMove(to, from) && (savedPosition || !window.history.state?.replaced)) {
+      return pageReady().then(() => savedPosition || { top: 0, left: 0 })
+    }
     if (savedPosition) {
       return savedPosition
     }

@@ -372,6 +372,15 @@ final class VideoSurface: UIView {
         if queue.count > 24 { queue.removeFirst(queue.count - 24) }
     }
 
+    /// 从后台回来：屏幕上的画面可能已经被系统清掉
+    func refresh() {
+        if let player, pictureView == nil {
+            playerLayer.player = nil
+            playerLayer.player = player
+        }
+        needsRedraw = true
+    }
+
     /// 当前这一帧，截图用
     func capture() async -> UIImage? {
         var buffer = link != nil ? queue.first?.buffer : nil

@@ -51,6 +51,11 @@ protocol Kernel: AnyObject {
     var audioTracks: [AudioTrack] { get }
     var activeAudio: Int? { get }
 
+    /// 在后台被系统收走了，要重新打开才能接着放
+    var needsReload: Bool { get }
+    /// 经本机转发：App 被冻结过，连接就断了
+    var usesLoopback: Bool { get }
+
     func load(_ request: MediaRequest)
     func play(rate: Float)
     func pause()
@@ -118,6 +123,9 @@ final class SystemKernel: Kernel {
 
     var isPlaying: Bool { swapping ? wantsPlay : player.timeControlStatus != .paused }
     var isBuffering: Bool { player.timeControlStatus == .waitingToPlayAtSpecifiedRate || (loadTask != nil && !ready) }
+
+    var needsReload: Bool { !swapping && (player.status == .failed || player.currentItem?.status == .failed) }
+    var usesLoopback: Bool { proxy != nil }
 
     func load(_ request: MediaRequest) {
         reset()
@@ -379,6 +387,10 @@ final class FFmpegKernel: Kernel {
 
     var activeAudio: Int? { engine.activeAudioTrackIndex }
 
+    /// 暂停着退到后台，过十几秒内核会自己把画面拆掉
+    var needsReload: Bool { ready && (engine.needsForegroundVideoRestore || engine.state == .idle) }
+    let usesLoopback = false
+
     func load(_ request: MediaRequest) {
         loadTask?.cancel()
         self.request = request
@@ -397,12 +409,14 @@ final class FFmpegKernel: Kernel {
         // 字幕和字体由电脑给
         options.skipsContainerAttachments = true
         engine.setNowPlayingInfo(request.nowPlaying)
-        loadTask = Task { @MainActor [weak self, engine] in
+        loadTask = Task { @MainActor [weak self, engine, options] in
+            var options = options
+            if let self { options.autoplay = self.wantsPlay }
             do {
                 try await engine.load(url: request.url, startPosition: request.start > 1 ? request.start : nil, options: options)
                 guard let self, !Task.isCancelled else { return }
                 self.ready = true
-                if self.rate != 1 { self.apply(self.rate) }
+                if self.rate != 1, self.wantsPlay { self.apply(self.rate) }
                 self.delegate?.kernelReady(self)
                 self.delegate?.kernelPictureChanged(self)
             } catch {

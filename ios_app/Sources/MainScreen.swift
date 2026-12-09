@@ -215,6 +215,10 @@ final class WebModel: NSObject {
         // 后台播放换下一集要靠网页，别让它睡着
         config.preferences.inactiveSchedulingPolicy = .none
         config.mediaTypesRequiringUserActionForPlayback = []
+        // 网页里的返回键等用系统的 Liquid Glass（-apple-visual-effect）；系统没有这个开关就用网页自己画的
+        if config.preferences.responds(to: NSSelectorFromString("_setUseSystemAppearance:")) {
+            config.preferences.setValue(true, forKey: "useSystemAppearance")
+        }
         config.userContentController.add(MessageTarget(self), name: "ultimate")
         // 告诉网页这个版本的 App 会什么
         config.userContentController.addUserScript(WKUserScript(

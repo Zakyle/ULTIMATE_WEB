@@ -31,7 +31,7 @@ defineEmits(['update:modelValue'])
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 
 .segment-tab {

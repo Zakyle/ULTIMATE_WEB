@@ -62,7 +62,7 @@
             <span v-if="shouldRenderPlatformBadge(item)" class="media-platform is-inline">{{ getPlatformBadgeLabel(item) }}</span>
           </div>
 
-          <div v-if="getNameBadges(item).length" class="cover-badges">
+          <div v-if="getNameBadges(item).length" class="cover-badges" :class="{ 'is-raised': isGeneralVideo(item) }">
             <span
               v-for="badge in getNameBadges(item)"
               :key="badge"
@@ -91,7 +91,10 @@
             </div>
           </div>
 
-          <span v-if="isGeneralVideo(item) && formatClock(item.media_duration)" class="cover-duration">{{ formatClock(item.media_duration) }}</span>
+          <template v-if="isGeneralVideo(item)">
+            <span v-if="formatClock(item.media_duration)" class="cover-fact is-left">{{ formatClock(item.media_duration) }}</span>
+            <span v-if="formatSize(item.media_size)" class="cover-fact is-right">{{ formatSize(item.media_size) }}</span>
+          </template>
 
           <div v-if="!selectable" class="cover-tools">
             <button
@@ -319,7 +322,7 @@ import { copyTextToClipboard } from '@/runtime/browser'
 import { useModeStore } from '@/stores'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { getCoverCrop } from '@/utils/coverCrop'
-import { folderName, formatClock, isGeneralVideo, isPortraitVideo, resolutionLabel } from '@/utils/videoKind'
+import { folderName, formatClock, formatSize, isGeneralVideo, isPortraitVideo, resolutionLabel } from '@/utils/videoKind'
 import {
   buildDisplayCoverStyle,
   getCoverUrl as resolveCoverUrl,
@@ -846,7 +849,7 @@ function formatScore(score) {
 
 function displaySubtitle(item) {
   if (isGeneralVideo(item)) {
-    return [folderName(item), formatClock(item.media_duration), resolutionLabel(item)].filter(Boolean).join(' · ')
+    return [folderName(item), formatClock(item.media_duration), formatSize(item.media_size), resolutionLabel(item)].filter(Boolean).join(' · ')
   }
   if (isVideoItem(item)) {
     const actorText = Array.isArray(item.actors) && item.actors.length > 0
@@ -966,7 +969,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => [props.items.length, resolvedViewMode.value, isMobile.value],
+  () => [props.items, resolvedViewMode.value, isMobile.value],
   () => nextTick(updateViewportState)
 )
 </script>
@@ -1069,19 +1072,31 @@ watch(
   height: 42px;
 }
 
-.cover-duration {
+.cover-fact {
   position: absolute;
-  right: 8px;
-  bottom: 9px;
+  bottom: 4px;
   z-index: 4;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  background: rgba(10, 10, 14, 0.7);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(10, 10, 14, 0.65);
   color: #fff;
-  font-size: 12px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
-  line-height: 20px;
+  line-height: 15px;
+  white-space: nowrap;
   pointer-events: none;
+}
+
+.cover-fact.is-left {
+  left: 4px;
+}
+
+.cover-fact.is-right {
+  right: 4px;
+}
+
+.media-cover .cover-badges.is-raised {
+  bottom: 24px;
 }
 
 /* ============================== 卡片 ============================== */

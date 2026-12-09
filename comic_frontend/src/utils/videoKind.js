@@ -59,6 +59,19 @@ export function formatClock(seconds) {
   return hours ? `${hours}:${pad(minutes)}:${pad(total % 60)}` : `${minutes}:${pad(total % 60)}`
 }
 
+/** 1536 → 1.5 KB */
+export function formatSize(bytes) {
+  let value = Number(bytes) || 0
+  if (value <= 0) return ''
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let unit = 0
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value >= 100 || unit < 2 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`
+}
+
 /** 按短边算：竖屏 1080×1920 也是 1080p */
 export function resolutionLabel(item) {
   const side = Math.min(Number(item?.media_width) || 0, Number(item?.media_height) || 0)

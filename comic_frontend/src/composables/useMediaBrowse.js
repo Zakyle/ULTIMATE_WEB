@@ -3,6 +3,8 @@ import { useRouter, useRoute } from 'vue-router'
 import { showToast, showConfirmDialog } from 'vant'
 import { useModeStore, useTagStore, useListStore, useConfigStore } from '@/stores'
 import { uiStateApi } from '@/api'
+import { stepsBackTo } from '@/runtime/pageHistory'
+import { holdPage } from '@/runtime/pageReady'
 import { useDevice } from '@/composables/useDevice'
 import { usePersistentPage } from '@/composables/useClientPagination'
 import { toBackendUrl } from '@/utils/url'
@@ -368,7 +370,7 @@ export function useMediaBrowse(config) {
     }))
   })
   const folderCrumbs = computed(() => {
-    const parts = folder.value.split('/').filter(Boolean)
+    const parts = shownFolder.value.split('/').filter(Boolean)
     return [
       { name: '全部文件夹', path: '' },
       ...parts.map((name, index) => ({ name, path: parts.slice(0, index + 1).join('/') }))
@@ -1019,7 +1021,11 @@ export function useMediaBrowse(config) {
     const query = { ...route.query }
     delete query.folder
     if (path) query.folder = path
-    router.push({ path: route.path, query })
+    const target = router.resolve({ path: route.path, query })
+    // 刚从那里进来的就按返回处理，不越点越深
+    const steps = stepsBackTo(target)
+    if (steps) router.go(-steps)
+    else router.push(target)
   }
 
   async function loadData(force = false, options = {}) {
@@ -1044,6 +1050,7 @@ export function useMediaBrowse(config) {
       if (JSON.stringify(nextFolders) !== JSON.stringify(folders.value)) folders.value = nextFolders
       shownKind.value = kind
       shownFolder.value = path
+      folderShown()
     }
     await support
     if (isVideo === isVideoMode.value) ensureWithinRange(currentStore.value.queryTotalPages)
@@ -1140,10 +1147,46 @@ export function useMediaBrowse(config) {
     else onFolderChange()
   })
 
+  // 来过的文件夹：列表、子文件夹、页码
+  const folderLists = new Map()
+  let folderShown = () => {}
+
+  function stashFolder(path) {
+    if (shownFolder.value !== path || shownKind.value !== 'general' || currentStore.value.loading) return
+    folderLists.set(path, {
+      list: currentStore.value.snapshotList(),
+      folders: folders.value,
+      page: currentPage.value,
+      filters: JSON.stringify(currentFilterState())
+    })
+  }
+
   function onFolderChange() {
     if (!pageActive || switchingKind || !pageWatchReady.value || folder.value === loadedFolder) return
-    window.scrollTo({ top: 0 })
-    return applyFilters({ closePanel: false })
+    const from = loadedFolder
+    const path = folder.value
+    stashFolder(from)
+    const ready = new Promise((resolve) => { folderShown = resolve })
+    const cached = folderLists.get(path)
+    const back = !path || from.startsWith(`${path}/`)
+    // 回到来过的：先原样摆出来，再在后台核对有没有变化
+    if (cached && cached.filters === JSON.stringify(currentFilterState()) && (back || cached.page === 1)) {
+      loadVersion += 1
+      loadedFolder = path
+      clearSelection()
+      skipNextPageFetch.value = currentPage.value !== cached.page
+      currentPage.value = cached.page
+      currentStore.value.restoreList(cached.list)
+      folders.value = cached.folders
+      shownFolder.value = path
+      holdPage(nextTick())
+      if (currentSortField.value === 'random') return
+      keepContent.value = true
+      return loadData().finally(() => { keepContent.value = false })
+    }
+    const loading = applyFilters({ closePanel: false })
+    holdPage(Promise.race([ready, loading]))
+    return loading
   }
   watch(folder, onFolderChange)
 

@@ -39,6 +39,7 @@ export const DEFAULT_CONFIG = {
   SINGLE_PAGE_BROWSING: false,
   SHOW_FLOATING_MODE_SWITCH: true,
   LIST_PAGE_SIZE: 20,
+  EPISODE_PAGE_SIZE: 20,
   VIDEO_PREVIEW_COUNT: 10,
   LEFT_RIGHT_READING_REVERSED: false,
   PAGE_TURN_EFFECT: 'none',
@@ -49,6 +50,9 @@ export const DEFAULT_CONFIG = {
 export const PAGE_TURN_EFFECTS = ['none', 'fade', 'slide']
 
 export const LIST_PAGE_SIZE_OPTIONS = [20, 40, 60]
+
+// 视频分P、选集、文件夹播放列表一页几条
+export const EPISODE_PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100]
 
 // 详情页从视频里截几张预览图
 export const VIDEO_PREVIEW_COUNT_OPTIONS = [5, 10, 15, 20, 30]

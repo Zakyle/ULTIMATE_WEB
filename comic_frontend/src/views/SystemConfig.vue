@@ -51,6 +51,13 @@
           </div>
           <span class="select-value">{{ pageSizeLabel }} <van-icon name="arrow-down" size="12" /></span>
         </div>
+        <div class="select-row" @click.stop="toggleDropdown('episodePageSize', $event)">
+          <div class="setting-copy">
+            <span class="select-label">视频分P每页数量</span>
+            <span class="setting-description">视频详情页的分P、选集和文件夹播放列表，超过就分页。仅保存在当前设备</span>
+          </div>
+          <span class="select-value">每页 {{ configStore.episodePageSize }} 条 <van-icon name="arrow-down" size="12" /></span>
+        </div>
         <div class="select-row" @click.stop="toggleDropdown('previewCount', $event)">
           <div class="setting-copy">
             <span class="select-label">视频预览图数量</span>
@@ -480,7 +487,7 @@ import PrefList from '@/components/settings/PrefList.vue'
 import { PLAYER_SCHEMA, readPlayerPrefs, resetPlayerPrefs, writePlayerPrefs } from '@/components/video/player/playerPrefs'
 import { READER_SCHEMA, readerPrefs, resetReaderPrefs, setReaderPref } from '@/composables/readerPrefs'
 import { useDevice } from '@/composables/useDevice'
-import { VIDEO_PREVIEW_COUNT_OPTIONS } from '@/utils/constants'
+import { EPISODE_PAGE_SIZE_OPTIONS, VIDEO_PREVIEW_COUNT_OPTIONS } from '@/utils/constants'
 import { slideIn, vSlider } from '@/utils/motion'
 
 const configStore = useConfigStore()
@@ -833,6 +840,7 @@ const dropdownColumnMap = {
   pageMode: pageModeColumns,
   pageSize: pageSizeColumns,
   previewCount: previewCountColumns,
+  episodePageSize: EPISODE_PAGE_SIZE_OPTIONS.map(n => ({ text: `每页 ${n} 条`, value: n })),
   appTheme: appThemeColumns,
 }
 
@@ -846,6 +854,7 @@ const dropdownValueMap = computed(() => ({
   pageMode: pageModeSelection.value,
   pageSize: pageSizeValue.value,
   previewCount: configStore.videoPreviewCount,
+  episodePageSize: configStore.episodePageSize,
   appTheme: configStore.appTheme,
 }))
 
@@ -926,6 +935,8 @@ async function onDropdownSelect(value) {
     if (pageSizeValue.value === value) return
     pageSizeValue.value = value
     configStore.setListPageSize(pageSizeValue.value)
+  } else if (name === 'episodePageSize') {
+    configStore.setEpisodePageSize(value)
   } else if (name === 'previewCount') {
     if (configStore.videoPreviewCount === value) return
     try {

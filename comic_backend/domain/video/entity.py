@@ -50,6 +50,9 @@ class Video(BaseContent):
     media_duration: float = 0.0
     media_width: int = 0
     media_height: int = 0
+    # 文件大小（字节）；media_parts：大小和时长是按几个分P算的，数量变了要重算
+    media_size: int = 0
+    media_parts: int = 0
 
     @property
     def actors(self) -> List[str]:
@@ -125,6 +128,8 @@ class Video(BaseContent):
             media_duration=float(data.get("media_duration") or 0),
             media_width=int(data.get("media_width") or 0),
             media_height=int(data.get("media_height") or 0),
+            media_size=int(data.get("media_size") or 0),
+            media_parts=int(data.get("media_parts") or 0),
             _actors=BaseContent._normalize_unique_values(data.get("actors") or [])
         )
     
@@ -176,6 +181,8 @@ class Video(BaseContent):
             "media_duration": self.media_duration,
             "media_width": self.media_width,
             "media_height": self.media_height,
+            "media_size": self.media_size,
+            "media_parts": self.media_parts,
             "actors": self._actors
         })
         return base_dict

@@ -99,7 +99,8 @@
             tip-align="end"
             tip="刷新列表：重新加载当前列表、标签和清单"
             icon="replay"
-            @click="initializePage(true)"
+            :class="{ 'is-spinning': refreshing }"
+            @click="refresh"
           />
         </div>
       </div>
@@ -125,7 +126,7 @@
       </button>
     </div>
 
-    <nav v-if="folderCrumbs.length > 1" class="folder-crumbs" aria-label="当前文件夹">
+    <nav v-if="showKinds && shownKind === 'general' && (folderCrumbs.length > 1 || !flatFolders)" class="folder-crumbs" aria-label="当前文件夹">
       <template v-for="(crumb, index) in folderCrumbs" :key="crumb.path">
         <van-icon v-if="index" name="arrow" class="folder-crumbs__arrow" />
         <button
@@ -339,6 +340,8 @@ import ContentOrderEditor from '@/components/common/ContentOrderEditor.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MediaGridSkeleton from '@/components/common/MediaGridSkeleton.vue'
 import { nextTick, ref, watch } from 'vue'
+import { showToast } from 'vant'
+import { isIosApp } from '@/runtime/iosShell'
 import { encodeSortSelection } from '@/utils'
 import { captureLayout, slideIn, vSlider } from '@/utils/motion'
 
@@ -441,6 +444,23 @@ const {
 const rootEl = ref(null)
 const contentEl = ref(null)
 
+const refreshing = ref(false)
+
+async function refresh() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    // 很快就好也转满一圈，看得出来刷新过
+    await Promise.all([initializePage(true), new Promise((resolve) => setTimeout(resolve, 600))])
+    showToast('已刷新')
+  } catch (error) {
+    console.error('刷新失败:', error)
+    showToast('刷新失败')
+  } finally {
+    refreshing.value = false
+  }
+}
+
 function switchKind(kind) {
   // 换内容的瞬间页面会变短，先撑住，免得滚动位置跳一下
   if (rootEl.value) rootEl.value.style.minHeight = `${Math.ceil(window.innerHeight + window.scrollY)}px`
@@ -456,6 +476,8 @@ watch([isVideoMode, shownKind, shownFolder], ([video, kind, folder], [oldVideo, 
   if (video !== oldVideo) direction = video ? 1 : -1
   else if (!video) return
   else if (kind !== oldKind) direction = Math.sign(kindIndex(kind) - kindIndex(oldKind))
+  // App 里进出文件夹由系统来动，见 iosPages.js
+  else if (isIosApp) return
   else direction = Math.sign(folderDepth(folder) - folderDepth(oldFolder))
   slideIn(contentEl.value, direction)
 }, { flush: 'post' })
@@ -528,6 +550,16 @@ watch(mediaViewMode, async () => {
 
 .kind-tab.is-active {
   color: var(--brand-600);
+}
+
+.is-spinning :deep(.van-icon) {
+  animation: refresh-spin 600ms linear infinite;
+}
+
+@keyframes refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .actions-group--views :deep(.tib.is-active) {
@@ -830,8 +862,15 @@ watch(mediaViewMode, async () => {
   .actions {
     width: 100%;
     justify-content: space-between;
-    overflow-x: auto;
-    scrollbar-width: none;
+  }
+
+  .actions-group {
+    min-width: 0;
+  }
+
+  .actions :deep(.tib) {
+    flex: 0 1 34px;
+    min-width: 26px;
   }
 
   .custom-sort-banner {

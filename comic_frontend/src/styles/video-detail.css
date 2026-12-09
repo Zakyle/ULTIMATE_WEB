@@ -1086,6 +1086,10 @@ html[data-theme='dark'] .video-stage .hero-backdrop {
   font-weight: 650;
 }
 
+.episode-segments {
+  padding: 2px 16px 14px;
+}
+
 .episode-grid {
   padding: 0 16px 16px;
 }

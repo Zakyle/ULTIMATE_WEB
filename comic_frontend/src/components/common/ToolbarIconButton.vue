@@ -100,6 +100,12 @@ defineEmits(['click'])
   transform: translate(0, -4px);
 }
 
+@media (hover: none) {
+  .tib::after {
+    display: none;
+  }
+}
+
 @media (hover: hover) {
   .tib:hover::after,
   .tib:focus-visible::after {

@@ -76,6 +76,9 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var request: MediaRequest?
     @ObservationIgnored private var fallback: URL?
     @ObservationIgnored private var ready = false
+    /// 用户想放着还是暂停着
+    @ObservationIgnored private var wantsPlay = true
+    @ObservationIgnored private var leftAt: Double?
     @ObservationIgnored private var retriedAt = 0.0
     @ObservationIgnored private weak var attachedItem: AVPlayerItem?
     @ObservationIgnored private weak var attachedView: UIView?
@@ -121,12 +124,17 @@ final class PlayerModel: NSObject {
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isOpen, self.backgroundAudio, !self.pictureInPicture else { return }
+                guard let self, self.isOpen, !self.pictureInPicture else { return }
+                self.leftAt = CACurrentMediaTime()
+                guard self.backgroundAudio else { return }
                 self.stage.surface.suspended = true
             }
         }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stage.surface.suspended = false }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.returned() }
         }
         stage.onGravity = { [weak self] in self?.kernel?.setGravity($0) }
         stage.ass.clock = { [weak self] in
@@ -141,6 +149,7 @@ final class PlayerModel: NSObject {
         guard let url = URL(string: data["url"] as? String ?? "") else { return }
         let start = data["start"] as? Double ?? 0
         request = MediaRequest(url: url, start: start, cookies: cookies, server: server)
+        wantsPlay = true
         fallback = (data["fallback"] as? String).flatMap { URL(string: $0) }
         oriented = isOpen
         position = start
@@ -311,8 +320,36 @@ final class PlayerModel: NSObject {
 
     // ---------- 播放
 
-    func play() { kernel?.play(rate: rate) }
-    func pause() { kernel?.pause() }
+    func play() {
+        wantsPlay = true
+        if let kernel, kernel.needsReload { return reload() }
+        kernel?.play(rate: rate)
+    }
+
+    func pause() {
+        wantsPlay = false
+        kernel?.pause()
+    }
+
+    /// 从后台回来：画面没了就从原来的位置重新打开，暂停着的还是暂停。
+    private func returned() {
+        guard let left = leftAt else { return }
+        leftAt = nil
+        guard isOpen, !pictureInPicture, let kernel else { return }
+        // 锁屏上按的暂停，有的不经过这里
+        if ready, !kernel.isPlaying { wantsPlay = false }
+        if kernel.needsReload || (ready && kernel.usesLoopback && !kernel.isPlaying && CACurrentMediaTime() - left > 5) {
+            return reload()
+        }
+        stage.surface.refresh()
+        // 暂停着不会自己出画面，原地跳一下
+        if ready, !kernel.isPlaying { seek(position) }
+    }
+
+    private func reload() {
+        attempts.insert(attempt, at: 0)
+        startNext(at: position)
+    }
 
     func toggle() {
         if isPlaying {
@@ -387,22 +424,49 @@ final class PlayerModel: NSObject {
     }
 
     func togglePictureInPicture() {
+        if let pip, pip.isPictureInPictureActive { return pip.stopPictureInPicture() }
+        if pip == nil { makePip() }
         guard let pip else { return flash("这个视频不能小窗播放") }
-        pip.isPictureInPictureActive ? pip.stopPictureInPicture() : pip.startPictureInPicture()
+        Task { @MainActor [weak self] in
+            // 刚建好的要等一下才能用
+            for _ in 0..<20 where !pip.isPictureInPicturePossible { try? await Task.sleep(for: .milliseconds(50)) }
+            guard let self, self.pip === pip else { return }
+            pip.isPictureInPicturePossible ? pip.startPictureInPicture() : self.flash("这个视频不能小窗播放")
+        }
+    }
+
+    private func makePip() {
+        dropPip()
+        guard let kernel, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        pip = kernel.makePictureInPicture(stage.surface.playerLayer)
+        pip?.canStartPictureInPictureAutomaticallyFromInline = !backgroundAudio
+        pip?.delegate = self
+    }
+
+    private func dropPip() {
+        pip?.canStartPictureInPictureAutomaticallyFromInline = false
+        pip?.delegate = nil
+        pip = nil
     }
 
     func toggleBackgroundAudio() {
         backgroundAudio.toggle()
         UserDefaults.standard.set(backgroundAudio, forKey: "backgroundAudio")
         applyBackgroundAudio()
-        if backgroundAudio { pip?.stopPictureInPicture() }
         flash(backgroundAudio ? "后台播放：开，退出应用只放声音" : "后台播放：关")
     }
 
     private func applyBackgroundAudio() {
         // FFmpeg 内核在后台本来就接着放声音
         system.player.audiovisualBackgroundPlaybackPolicy = backgroundAudio ? .continuesIfPossible : .automatic
-        pip?.canStartPictureInPictureAutomaticallyFromInline = !backgroundAudio
+        // 只把自动小窗的开关关掉不管用，退出应用还是会弹：后台播放时干脆不留小窗，要用时再建
+        if pictureInPicture {
+            if backgroundAudio { pip?.stopPictureInPicture() }
+        } else if backgroundAudio {
+            dropPip()
+        } else if attachedItem != nil || attachedView != nil {
+            makePip()
+        }
     }
 
     func toggleOrientation() {
@@ -630,7 +694,7 @@ final class PlayerModel: NSObject {
         next.nowPlaying = nowPlayingInfo
         if picked === system { setupRemote() } else { nowPlaying = nil }
         picked.load(next)
-        picked.play(rate: rate)
+        wantsPlay ? picked.play(rate: rate) : picked.pause()
     }
 
     private func giveUp(_ message: String) {
@@ -645,11 +709,7 @@ final class PlayerModel: NSObject {
         attachedView = kernel.pictureView
         stage.surface.attach(kernel.avPlayer, view: kernel.pictureView)
         kernel.setGravity(stage.surface.gravity)
-        if !pictureInPicture, AVPictureInPictureController.isPictureInPictureSupported() {
-            pip = kernel.makePictureInPicture(stage.surface.playerLayer)
-            pip?.canStartPictureInPictureAutomaticallyFromInline = !backgroundAudio
-            pip?.delegate = self
-        }
+        if !pictureInPicture { backgroundAudio ? dropPip() : makePip() }
         loadInfo()
     }
 
@@ -816,6 +876,8 @@ extension PlayerModel: KernelDelegate {
     func kernelFailed(_ kernel: any Kernel, message: String) {
         guard isOpen, kernel === self.kernel else { return }
         if !ready { return attempts.isEmpty ? giveUp(message) : startNext(at: position) }
+        // 暂停着在后台断的：回来再重新打开
+        if !wantsPlay, leftAt != nil { return }
         // 片尾缺几帧，当作播完
         if duration > 0, position > duration - 10 { return kernelEnded(kernel) }
         // 放到一半断了：从断的地方重来一次
@@ -837,6 +899,7 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         pictureInPicture = false
         kernel?.pictureInPictureChanged(false)
+        if backgroundAudio, controller === pip { dropPip() }
     }
 
     func pictureInPictureController(
