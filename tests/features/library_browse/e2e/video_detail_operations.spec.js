@@ -8,27 +8,11 @@ const {
 const PRIMARY_VIDEO_ID = "VA900001";
 const VIDEO_TITLE = "Seed Video";
 
+// 直接调接口恢复，和回收站页面长什么样（手机版 / 桌面版）无关
 async function restoreVideoIfInTrash(page) {
-  let lastError = null;
-  for (let i = 0; i < 3; i++) {
-    try {
-      await page.goto("/trash", { waitUntil: "domcontentloaded" });
-      lastError = null;
-      break;
-    } catch (error) {
-      lastError = error;
-      await page.waitForTimeout(300);
-    }
-  }
-  if (lastError) {
-    throw lastError;
-  }
-  await page.waitForLoadState("networkidle");
-  const trashItem = page.locator(".media-item", { hasText: VIDEO_TITLE }).first();
-  if (await trashItem.isVisible().catch(() => false)) {
-    await trashItem.getByRole("button", { name: "恢复" }).click();
-    await page.waitForTimeout(500);
-  }
+  await page.request
+    .put(`${process.env.E2E_BACKEND_BASE_URL || "http://127.0.0.1:5010"}/api/v1/video/trash/restore`, { data: { video_id: PRIMARY_VIDEO_ID } })
+    .catch(() => {});
 }
 
 test("video detail page updates score via API", async ({ page }) => {
@@ -101,7 +85,9 @@ test("video detail page moves to trash via API", async ({ page }) => {
 
     await page.waitForTimeout(300);
 
-    const confirmButton = page.locator(".van-dialog__confirm");
+    // 手机版是 Vant 确认框，桌面版是 Fluent 对话框
+    const confirmButton = page.locator(".van-dialog__confirm, .f-dialog [data-role=\"primary\"]").first();
+    await confirmButton.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
     if (await confirmButton.isVisible().catch(() => false)) {
       await confirmButton.click();
     }

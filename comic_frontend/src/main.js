@@ -12,6 +12,7 @@ import './style.css'
 // 桌面版（Fluent）令牌和强调色：只在 html.ui-desktop 下生效
 import './desktop/fluent.css'
 import './desktop/library.css'
+import './desktop/dialog-forms.css'
 import './desktop/detail.css'
 import './desktop/search.css'
 import './desktop/accent'

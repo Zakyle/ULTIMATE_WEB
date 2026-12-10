@@ -79,7 +79,7 @@
 <script setup>
 // 识图补全的批量任务、失败重试和待确认草稿；模型和接口在「系统设置 → 漫画 → 检索方式」里配置
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { showFailToast, showSuccessToast } from 'vant'
+import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 
 import { semanticApi } from '@/api/semantic'
 import { useRuntimeStore } from '@/stores'

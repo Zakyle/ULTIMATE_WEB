@@ -195,7 +195,7 @@
 </template>
 
 <script setup>
-import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from '@/composables/vantFeedback'
 import DownloadTaskCard from '@/components/download/DownloadTaskCard.vue'
 import DownloadComposer from '@/components/download/DownloadComposer.vue'
 import VisionTasks from '@/components/tasks/VisionTasks.vue'

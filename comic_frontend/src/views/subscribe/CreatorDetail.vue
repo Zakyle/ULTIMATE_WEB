@@ -117,7 +117,7 @@
 import { ref } from 'vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { showToast, showConfirmDialog } from 'vant'
+import { showToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { useCreatorDetail } from '@/composables/useCreatorDetail'
 
 defineOptions({ name: 'CreatorDetailMobile' })

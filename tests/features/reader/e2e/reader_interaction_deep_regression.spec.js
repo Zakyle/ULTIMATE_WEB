@@ -1,5 +1,8 @@
 const { test, expect, startApiRequestRecorder } = require("../../../shared/e2e_helpers");
 
+// 这里按旧控制栏（非桌面版界面）断言；820 宽时阅读引擎仍走电脑端逻辑。桌面版工具栏见 reader_desktop_chrome.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 const COMIC_ID = "CA100003";
 const TOTAL_PAGE = 5;
 const BACKEND_BASE_URL = "http://127.0.0.1:5010";
@@ -256,31 +259,7 @@ test("desktop reader supports wheel paging zoom pan and fullscreen toggle", asyn
   }
 });
 
-/**
- * 用例描述:
- * - 用例目的: 看护“从漫画详情页进入阅读页时自动定位到 current_page”主链路。
- * - 测试步骤:
- *   1. 先通过后端接口把 COMIC_ALPHA100003 进度写到第4页。
- *   2. 从 /comic/COMIC_ALPHA100003 点击“继续阅读”进入阅读页。
- *   3. 校验阅读页页码定位到 4/5。
- * - 预期结果:
- *   1. 路由跳转到 /reader/COMIC_ALPHA100003。
- *   2. 阅读页首屏页码为 4/5。
- * - 历史变更:
- *   - 2026-03-24: 初始创建，补齐详情入口继续阅读看护。
- */
-test("comic detail continue reading opens reader at saved progress", async ({ page }) => {
-  await setComicProgress(page, COMIC_ID, 5);
-
-  await page.goto(`/comic/${COMIC_ID}`);
-  const readButton = page.locator(".read-button");
-  await expect(readButton).toBeVisible();
-  await readButton.click();
-
-  await expect(page).toHaveURL(new RegExp(`/reader/${COMIC_ID}$`));
-  await showReaderMenuByKeyboard(page);
-  await waitPageIndicator(page, "5/5");
-});
+// 「详情页继续阅读回到保存的进度」挪到了 reader_desktop_chrome.spec.js（按桌面版工具栏断言）
 
 test.describe("mobile touch reader interactions", () => {
   test.use({

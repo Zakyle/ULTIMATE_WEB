@@ -1,6 +1,6 @@
 // 本地库 / 预览库在桌面版上的鼠标键盘操作：右键菜单、框选、快捷键。
 // 移动版上全部不生效（右键 / 长按交给系统，键盘不监听）。
-import { showToast } from 'vant'
+import { showToast } from '@/composables/vantFeedback'
 import { desktopUi } from './desktopUi'
 import { useMarqueeSelect } from './useMarqueeSelect'
 import { dialogState, menuState, showMenu } from './ui/overlays'

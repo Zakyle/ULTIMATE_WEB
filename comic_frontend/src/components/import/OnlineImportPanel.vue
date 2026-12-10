@@ -120,7 +120,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { showFailToast, showSuccessToast } from 'vant'
+import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 
 import { useConfigStore, useImportTaskStore, useModeStore } from '@/stores'
 import { fetchProtocolPlatformOptions } from '@/utils'

@@ -1,9 +1,9 @@
 <template>
-  <ReaderView :reader="reader" />
+  <ReaderView :reader="reader" :meta="readerMeta" />
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive } from 'vue'
 import { useComicStore } from '@/stores'
 import { comicApi } from '@/api'
 import { buildImageUrl } from '@/api/image'
@@ -66,6 +66,8 @@ const {
 } = reader
 
 const comicStore = useComicStore()
+// 桌面版阅读器顶栏显示的标题和目录
+const readerMeta = reactive({ title: '', chapters: [] })
 
 const isThirdPartyMode = computed(() => route.query.mode === 'third_party')
 
@@ -152,6 +154,8 @@ const loadImages = async () => {
       const response = await comicApi.thirdPartyDetail(comicId.value, platform.value)
       if (response.code === 200 && response.data) {
         const urls = response.data.image_urls || []
+        readerMeta.title = response.data.title || response.data.name || ''
+        readerMeta.chapters = Array.isArray(response.data.chapters) ? response.data.chapters : []
         if (urls.length === 0) {
           throw new Error('empty images')
         }
@@ -179,6 +183,8 @@ const loadImages = async () => {
       const dimsComicId = comicId.value
       const dimsPromise = fetchPageDims(dimsComicId)
       const comic = await comicStore.fetchComicDetail(comicId.value)
+      readerMeta.title = comic?.title || ''
+      readerMeta.chapters = Array.isArray(comic?.chapters) ? comic.chapters : []
       const imageData = await fetchImagesWithSoftRefPasswordFallback()
 
       if (!imageData || imageData.length === 0) {

@@ -8,7 +8,7 @@
  * - logContext:     () => object，可选；播放失败时附加到日志
  */
 import { computed, nextTick, onUnmounted, ref } from 'vue'
-import { closeToast, showFailToast, showLoadingToast } from 'vant'
+import { closeToast, showFailToast, showLoadingToast } from '@/composables/vantFeedback'
 import { isIosApp } from '@/runtime/iosShell'
 import { toBackendUrl } from '@/utils/url'
 import {

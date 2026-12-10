@@ -113,7 +113,7 @@
 </template>
 
 <script setup>
-import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from '@/composables/vantFeedback'
 import MediaGrid from '@/components/common/MediaGrid.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import { useTagDetail } from '@/composables/useTagDetail'

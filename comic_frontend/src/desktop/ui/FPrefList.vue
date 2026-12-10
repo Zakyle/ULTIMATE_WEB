@@ -33,6 +33,7 @@
 </template>
 
 <script setup>
+import { desktopUi } from '@/desktop/desktopUi'
 // 按清单渲染的一组设置（阅读器、播放器共用的 schema）：开关 / 下拉 / 滑块，桌面版样式
 import { computed } from 'vue'
 import { isAndroidShell } from '@/runtime/androidShell'
@@ -47,5 +48,5 @@ const props = defineProps({
 })
 const emit = defineEmits(['change'])
 
-const visibleItems = computed(() => props.items.filter((item) => !item.androidOnly || isAndroidShell))
+const visibleItems = computed(() => props.items.filter((item) => (!item.androidOnly || isAndroidShell) && (!item.desktopOnly || desktopUi.value)))
 </script>

@@ -367,14 +367,17 @@
     />
     
     <!-- 清单选择弹窗 -->
-    <van-popup 
+    <AdaptiveSheet 
       v-model:show="showListPopup" 
       position="bottom" 
       round 
       :style="{ height: '60%' }"
+      title="加入清单"
+      primary-text="保存"
+      @primary="addToLists"
     >
       <div class="list-popup">
-        <van-nav-bar title="加入清单">
+        <van-nav-bar v-if="!desktopUi" title="加入清单">
           <template #right>
             <van-button type="primary" size="small" @click="addToLists">保存</van-button>
           </template>
@@ -399,21 +402,24 @@
           </van-cell-group>
         </van-checkbox-group>
         
-        <div class="list-action">
+        <div v-if="!desktopUi" class="list-action">
           <van-button type="primary" block @click="addToLists">保存</van-button>
         </div>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
     <!-- 编辑弹窗 -->
-    <van-popup 
+    <AdaptiveSheet 
       v-model:show="showEditPopup" 
       position="bottom" 
       round 
       :style="{ height: '60%' }"
+      title="编辑视频信息"
+      primary-text="保存"
+      @primary="saveEdit"
     >
       <div class="edit-popup">
-        <van-nav-bar title="编辑视频信息">
+        <van-nav-bar v-if="!desktopUi" title="编辑视频信息">
           <template #right>
             <van-button type="primary" size="small" @click="saveEdit">保存</van-button>
           </template>
@@ -443,17 +449,20 @@
           />
         </van-cell-group>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
     <!-- 标签弹窗 -->
-    <van-popup 
+    <AdaptiveSheet 
       v-model:show="showTagPopup" 
       position="bottom" 
       round 
       :style="{ height: '60%' }"
+      title="添加标签"
+      primary-text="保存"
+      @primary="saveTags"
     >
       <div class="tag-popup">
-        <van-nav-bar title="添加标签">
+        <van-nav-bar v-if="!desktopUi" title="添加标签">
           <template #right>
             <van-button type="primary" size="small" @click="saveTags">保存</van-button>
           </template>
@@ -480,7 +489,7 @@
           </van-checkbox-group>
         </div>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
     <TagAddPopup
       v-model:show="showAddTag"
@@ -495,6 +504,8 @@
 </template>
 
 <script setup>
+import { desktopUi } from '@/desktop/desktopUi'
+import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
 import { useVideoDetail } from '@/composables/useVideoDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
@@ -504,7 +515,7 @@ import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import {  showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from 'vant'
+import {  showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from '@/composables/vantFeedback'
 import { useVideoRecommendationStore, useListStore, useActorStore } from '@/stores'
 import { tagApi } from '@/api/tag'
 import { EmptyState } from '@/components'

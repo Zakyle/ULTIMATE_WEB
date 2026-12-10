@@ -2,7 +2,7 @@
   <div class="search-page">
     <div class="search-header">
       <div class="search-input-wrapper">
-        <van-icon name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
+        <van-icon v-if="!desktopUi" name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
         <van-search
           v-model="keyword"
           :placeholder="searchPlaceholder"
@@ -20,7 +20,8 @@
       <div class="search-subtitle">仅搜索全网内容，输入关键词后点击搜索或按回车触发。</div>
 
       <div v-if="isVideoMode" class="tag-search-entry">
-        <van-button size="small" plain type="primary" icon="filter-o" @click="goToTagSearch">
+        <FButton v-if="desktopUi" glyph="&#xE71C;" @click="goToTagSearch">标签搜索</FButton>
+        <van-button v-else size="small" plain type="primary" icon="filter-o" @click="goToTagSearch">
           标签搜索
         </van-button>
       </div>
@@ -36,7 +37,11 @@
       />
 
       <div v-else class="results-container">
-        <div class="remote-select-bar">
+        <div v-if="desktopUi" class="remote-select-bar remote-select-bar--desktop">
+          <span class="selected-count">共 {{ normalizedResults.length }} 项 · 点击卡片选择，Ctrl+A 全选</span>
+          <FButton variant="subtle" glyph="&#xE8B3;" @click="toggleSelectAllRemote">{{ isAllRemoteSelected ? '取消全选' : '全选' }}</FButton>
+        </div>
+        <div v-else class="remote-select-bar">
           <span class="selected-count">已选 {{ selectedIds.length }} 项</span>
           <van-button size="small" plain type="primary" @click="toggleSelectAllRemote">
             {{ isAllRemoteSelected ? '取消全选' : '全选' }}
@@ -79,7 +84,11 @@
           </div>
         </div>
 
-        <div v-if="selectedIds.length > 0" class="floating-import-bar">
+        <FCommandBar v-if="desktopUi" :count="selectedIds.length" label="导入选中的结果" @clear="searchStore.clearSelection()">
+          <FButton glyph="&#xE896;" @click="confirmImport('home')">导入到本地库</FButton>
+          <FButton glyph="&#xE8B7;" @click="confirmImport('recommendation')">导入到预览库</FButton>
+        </FCommandBar>
+        <div v-else-if="selectedIds.length > 0" class="floating-import-bar">
           <span class="floating-selection-info">已选 {{ selectedIds.length }} 项</span>
           <van-button type="primary" @click="handleImport">导入选中</van-button>
         </div>
@@ -99,14 +108,17 @@
               </div>
             </template>
           </div>
-          <van-button block plain :loading="loadingMore" @click="loadMore">
+          <FButton v-if="desktopUi" class="load-more-btn" :disabled="loadingMore" @click="loadMore">
+            <FSpinner v-if="loadingMore" size="16" />{{ loadingMore ? '正在加载…' : '加载更多' }}
+          </FButton>
+          <van-button v-else block plain :loading="loadingMore" @click="loadMore">
             加载更多
           </van-button>
         </div>
       </div>
     </div>
 
-    <van-action-sheet v-model:show="showImportSheet" title="导入位置">
+    <van-action-sheet v-if="!desktopUi" v-model:show="showImportSheet" title="导入位置">
       <div class="sheet-content">
         <van-button block type="primary" @click="confirmImport('home')">导入到本地库</van-button>
         <van-button block type="success" @click="confirmImport('recommendation')">导入到预览库</van-button>
@@ -121,7 +133,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useModeStore, useComicStore, useImportTaskStore, useVideoStore, useGlobalSearchStore } from '@/stores'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { showConfirmDialog, showToast } from 'vant'
+import FButton from '@/desktop/ui/FButton.vue'
+import FCommandBar from '@/desktop/ui/FCommandBar.vue'
+import FSpinner from '@/desktop/ui/FSpinner.vue'
+import { desktopUi } from '@/desktop/desktopUi'
+import { isTypingTarget } from '@/composables/useAppNav'
+import { showConfirmDialog, showToast } from '@/composables/vantFeedback'
 import {
   buildDisplayCoverStyle,
   fetchProtocolPlatformOptions,
@@ -256,6 +273,20 @@ function goToDetail(item) {
     router.push({ name: routeName, params: { id }, query: { platform } })
   }
 }
+
+// 桌面版：Ctrl+A 全选结果，Esc 取消选择
+function onSearchKeydown(event) {
+  if (!desktopUi.value || isTypingTarget(event.target) || !normalizedResults.value.length) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+    event.preventDefault()
+    if (!isAllRemoteSelected.value) toggleSelectAllRemote()
+  } else if (event.key === 'Escape' && selectedIds.value.length) {
+    event.preventDefault()
+    searchStore.clearSelection()
+  }
+}
+onMounted(() => window.addEventListener('keydown', onSearchKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onSearchKeydown))
 
 function toggleSelectAllRemote() {
   toggleSelectAll(selectedIds, normalizedResults.value, (item) => getItemId(item))

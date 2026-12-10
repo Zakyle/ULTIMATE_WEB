@@ -1,5 +1,8 @@
 const { test, expect, hasApiCall, startApiRequestRecorder } = require("../../../shared/e2e_helpers");
 
+// 这里按手机版（Vant）页面结构断言；桌面版见 global_search_desktop_import.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 /**
  * 用例描述:
  * - 用例目的: 看护前端“VA 标签搜索 -> 导入”链路与后端第三方接口契约，防止 tag_ids/page/import body 参数回归。

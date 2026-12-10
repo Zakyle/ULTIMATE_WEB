@@ -1,4 +1,4 @@
-import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import { localLibraryApi } from '@/api/localLibrary'
 
 function normalizePath(value) {

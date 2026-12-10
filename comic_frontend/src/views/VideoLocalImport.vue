@@ -181,7 +181,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { desktopReady, onDesktopDrop } from '@/runtime/desktopShell'
 import { offerWatchFolder } from '@/utils/watchFolderOffer'
-import { closeToast, showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
+import { closeToast, showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from '@/composables/vantFeedback'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import { videoApi } from '@/api'
 import { useVideoStore } from '@/stores'

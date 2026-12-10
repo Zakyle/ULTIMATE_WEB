@@ -43,7 +43,7 @@
 </template>
 
 <script setup>
-import { closeToast, showFailToast, showConfirmDialog, showLoadingToast } from 'vant'
+import { closeToast, showFailToast, showConfirmDialog, showLoadingToast } from '@/composables/vantFeedback'
 import { useOrganize } from '@/composables/useOrganize'
 
 const {

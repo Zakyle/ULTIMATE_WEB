@@ -78,7 +78,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { showToast } from 'vant'
+import { showToast } from '@/composables/vantFeedback'
 import { useDevice } from '@/composables/useDevice'
 
 const props = defineProps({

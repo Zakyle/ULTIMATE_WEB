@@ -267,7 +267,7 @@
 
 <script setup>
 import { computed, defineComponent, h, onMounted, ref } from 'vue'
-import { closeToast, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
+import { closeToast, showFailToast, showLoadingToast, showSuccessToast } from '@/composables/vantFeedback'
 import { teledriveApi } from '@/api'
 import { openExternalUrl } from '@/runtime/browser'
 

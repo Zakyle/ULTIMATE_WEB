@@ -168,7 +168,7 @@
 import { computed, ref, watch } from 'vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
-import { showToast, showConfirmDialog } from 'vant'
+import { showToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { useClientPagination } from '@/composables/useClientPagination'
 import { useSubscriptionList } from '@/composables/useSubscriptionList'
 

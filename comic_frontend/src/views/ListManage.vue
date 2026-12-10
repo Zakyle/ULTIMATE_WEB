@@ -212,7 +212,7 @@
 </template>
 
 <script setup>
-import { showConfirmDialog, showSuccessToast, showFailToast } from 'vant'
+import { showConfirmDialog, showSuccessToast, showFailToast } from '@/composables/vantFeedback'
 import { useDevice } from '@/composables/useDevice'
 import { useListManage } from '@/composables/useListManage'
 

@@ -40,6 +40,7 @@
 </template>
 
 <script setup>
+import { desktopUi } from '@/desktop/desktopUi'
 import { computed } from 'vue'
 import { isAndroidShell } from '@/runtime/androidShell'
 
@@ -50,7 +51,7 @@ const props = defineProps({
 })
 defineEmits(['change'])
 
-const visibleItems = computed(() => props.items.filter((item) => !item.androidOnly || isAndroidShell))
+const visibleItems = computed(() => props.items.filter((item) => (!item.androidOnly || isAndroidShell) && (!item.desktopOnly || desktopUi.value)))
 </script>
 
 <style scoped>

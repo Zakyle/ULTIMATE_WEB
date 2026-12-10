@@ -338,7 +338,7 @@
 
 <script setup>
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { showFailToast, showSuccessToast } from 'vant'
+import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import { useDevice } from '@/composables/useDevice'
 import { desktopUi } from '@/desktop/desktopUi'
 import {

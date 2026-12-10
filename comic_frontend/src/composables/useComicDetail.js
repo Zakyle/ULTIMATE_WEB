@@ -1,6 +1,6 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
+import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { useListStore, useTagStore } from '@/stores'
 import { authorApi } from '@/api'
 import { historyApi } from '@/api/history'

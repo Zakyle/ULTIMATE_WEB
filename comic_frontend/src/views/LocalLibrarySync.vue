@@ -208,7 +208,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from '@/composables/vantFeedback'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
 import { localLibraryApi } from '@/api/localLibrary'

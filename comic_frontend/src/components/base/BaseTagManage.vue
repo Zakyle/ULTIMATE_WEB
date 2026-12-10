@@ -297,7 +297,7 @@
 </template>
 
 <script setup>
-import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from '@/composables/vantFeedback'
 import AdvancedFilter from '@/components/filter/AdvancedFilter.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import { getCoverUrl } from '@/utils'

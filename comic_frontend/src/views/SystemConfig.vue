@@ -475,7 +475,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import PrefList from '@/components/settings/PrefList.vue'
 import { useSystemConfig } from '@/composables/useSystemConfig'
 import { slideIn, vSlider } from '@/utils/motion'

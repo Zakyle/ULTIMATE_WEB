@@ -1,6 +1,8 @@
 <template>
   <div class="comic-reader" :class="readerClass" :style="readerStyle" ref="readerRoot">
+    <ReaderDesktopChrome v-if="desktopUi" :reader="reader" :meta="meta" />
     <van-nav-bar 
+      v-else
       class="reader-nav"
       v-show="showMenu"
       title="" 
@@ -49,12 +51,16 @@
       >
         <div class="page-track page-track-horizontal" :style="getContentStyle">
           <div 
-            v-for="(pageNum, index) in displayedPageNumbers" 
-            :key="`lr-${pageNum}-${index}`"
+            v-for="(slot, index) in displayedSlots" 
+            :key="`lr-${slot.join('-')}-${index}`"
             class="page"
+            :class="{ 'is-spread': isDoublePage, 'is-pair': slot.length > 1 }"
             :data-display-index="index"
           >
             <img 
+              v-for="pageNum in slot"
+              :key="pageNum"
+              :data-page="pageNum"
               :src="getImageSrc(pageNum) || undefined" 
               class="comic-image"
               :class="{ 'is-placeholder': isPagePlaceholder(pageNum) }"
@@ -140,7 +146,7 @@
     </div>
     
     <!-- 底部控制栏 -->
-    <div v-if="showMenu" class="control-bar">
+    <div v-if="showMenu && !desktopUi" class="control-bar">
       <div class="progress-section">
         <span class="page-indicator">{{ Math.round(currentPage) }} / {{ totalPage }}</span>
         <div class="progress-slider-container">
@@ -185,12 +191,16 @@
 <script setup>
 import { supportsFullscreen } from '@/runtime/browser'
 import ReaderExtras from '@/components/reader/ReaderExtras.vue'
+import ReaderDesktopChrome from '@/components/reader/ReaderDesktopChrome.vue'
+import { desktopUi } from '@/desktop/desktopUi'
 
 // 两个阅读器共用的界面。reader 是 useReaderPage() 的返回值（一组 ref 和方法，不会整体替换）
 const props = defineProps({
   reader: { type: Object, required: true },
   // 加载时 / 阅读时显示的状态文字，比如预览库正在下载到缓存
-  statusText: { type: String, default: '' }
+  statusText: { type: String, default: '' },
+  // 桌面版工具栏用：{ title, chapters }
+  meta: { type: Object, default: () => ({}) }
 })
 
 const canFullscreen = supportsFullscreen()
@@ -223,6 +233,8 @@ const {
   isSinglePageBrowsing,
   currentZoomImage,
   displayedPageNumbers,
+  displayedSlots,
+  isDoublePage,
   getContainerStyle,
   getContentStyle,
   getPagePlaceholderStyle,

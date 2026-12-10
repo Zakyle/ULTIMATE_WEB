@@ -377,7 +377,7 @@
 </template>
 
 <script setup>
-import { showConfirmDialog, showSuccessToast, showFailToast } from 'vant'
+import { showConfirmDialog, showSuccessToast, showFailToast } from '@/composables/vantFeedback'
 import AdvancedFilter from '@/components/filter/AdvancedFilter.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import { useListDetail } from '@/composables/useListDetail'

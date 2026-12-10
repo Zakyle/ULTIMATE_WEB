@@ -82,7 +82,7 @@
 </template>
 
 <script setup>
-import { showToast, showConfirmDialog } from 'vant'
+import { showToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { getCoverUrl } from '@/utils'
 import { useTrash } from '@/composables/useTrash'
 import AppPagination from '@/components/common/AppPagination.vue'

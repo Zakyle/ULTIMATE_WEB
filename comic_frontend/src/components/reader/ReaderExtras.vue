@@ -4,7 +4,7 @@
       {{ page }} / {{ total }}<template v-if="autoPlaying"> · 自动</template>
     </div>
 
-    <template v-if="panel">
+    <template v-if="panel === 'settings' || panel === 'thumbs'">
       <div class="reader-panel-mask" @click="$emit('update:panel', '')" />
       <section v-if="panel === 'settings'" class="reader-panel" role="dialog" aria-label="阅读设置">
         <header class="reader-panel-head">

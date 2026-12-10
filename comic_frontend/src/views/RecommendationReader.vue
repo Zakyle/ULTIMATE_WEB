@@ -1,9 +1,9 @@
 <template>
-  <ReaderView :reader="reader" :status-text="downloadProgress" />
+  <ReaderView :reader="reader" :status-text="downloadProgress" :meta="readerMeta" />
 </template>
 
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, reactive } from 'vue'
 import { useRecommendationStore } from '@/stores'
 import { recommendationApi } from '@/api/recommendation'
 import {
@@ -65,6 +65,16 @@ const {
 } = reader
 
 const recommendationStore = useRecommendationStore()
+// 桌面版阅读器顶栏显示的标题和目录（拿不到不影响阅读）
+const readerMeta = reactive({ title: '', chapters: [] })
+async function loadReaderMeta() {
+  try {
+    const response = await recommendationApi.getDetail(recommendationId.value)
+    const data = response?.data || {}
+    readerMeta.title = data.title || data.name || ''
+    readerMeta.chapters = Array.isArray(data.chapters) ? data.chapters : []
+  } catch (_) {}
+}
 
 const downloadProgress = ref('')
 
@@ -333,6 +343,7 @@ const bootstrapReaderAtPage = async (initialPage, restoreSession = getRestoreSes
 }
 
 const loadImages = async () => {
+  void loadReaderMeta()
   loading.value = true
   error.value = false
   clearMobileSingleTapTimer()

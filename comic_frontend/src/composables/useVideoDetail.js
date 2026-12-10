@@ -1,6 +1,6 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview } from 'vant'
+import { showToast, showSuccessToast, showFailToast, showConfirmDialog, showImagePreview } from '@/composables/vantFeedback'
 import { useListStore, useActorStore, useConfigStore } from '@/stores'
 import { historyApi } from '@/api/history'
 import { videoApi } from '@/api/video'

@@ -108,7 +108,7 @@
 <script setup>
 import { computed, nextTick, onActivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import { showFailToast } from 'vant'
+import { showFailToast } from '@/composables/vantFeedback'
 import { imageApi } from '@/api'
 import { useModeStore, useRandomFeedStore } from '@/stores'
 import { updateViewportHeightCssVar } from '@/composables/readerShared'

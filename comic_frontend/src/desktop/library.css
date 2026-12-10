@@ -384,3 +384,31 @@ html.ui-desktop .toolbar-search--desktop { flex: 0 1 340px; min-width: 200px; }
 .f-infobar.is-warning { border-color: color-mix(in srgb, var(--f-caution) 40%, transparent); background: var(--f-caution-bg); }
 .f-infobar.is-warning > .f-glyph { color: var(--f-caution); }
 .missing-infobar { margin: 0 0 12px; }
+
+/* ---------- 通用的 Fluent 选项卡（Pivot） ---------- */
+.f-pivot { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+.f-pivot__item {
+  position: relative;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--f-radius-control);
+  background: transparent;
+  color: var(--f-text-2);
+  font: 400 14px/20px var(--f-font);
+  cursor: default;
+}
+.f-pivot__item:hover { background: var(--f-subtle-hover); color: var(--f-text-1); }
+.f-pivot__item.is-active { color: var(--f-text-1); font-weight: 600; }
+.f-pivot__item.is-active::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--f-accent);
+  transform: translateX(-50%);
+}
+.f-pivot__count { margin-left: 6px; color: var(--f-text-3); font: 400 12px/16px var(--f-font-small, var(--f-font)); }

@@ -196,7 +196,7 @@
 </template>
 
 <script setup>
-import { closeToast, showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
+import { closeToast, showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from '@/composables/vantFeedback'
 import { useStorageManage } from '@/composables/useStorageManage'
 
 defineOptions({ name: 'StorageManageMobile' })

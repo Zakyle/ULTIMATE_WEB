@@ -5,7 +5,7 @@
  * loading: 详情是否仍在加载（ref）；加载完成后才挂载视频源
  */
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { showFailToast } from 'vant'
+import { showFailToast } from '@/composables/vantFeedback'
 import { toBackendUrl } from '@/utils/url'
 import { resolveVideoPlaybackModel } from '@/utils/videoPlaybackModel'
 import {

@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { resolveApiBaseUrl } from '@/runtime/endpoint'
-import { showFailToast } from 'vant'
+import { showFailToast } from '@/composables/vantFeedback'
 
 let _authStore = null
 function _getAuthStore() {

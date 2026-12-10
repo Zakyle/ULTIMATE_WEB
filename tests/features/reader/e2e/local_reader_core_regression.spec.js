@@ -5,6 +5,9 @@ const {
   hasApiCall,
 } = require("../../../shared/e2e_helpers");
 
+// 这里按旧控制栏（非桌面版界面）断言；820 宽时阅读引擎仍走电脑端逻辑。桌面版工具栏见 reader_desktop_chrome.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 const COMIC_ID = "CA100001";
 const SECONDARY_COMIC_ID = "CA100002";
 

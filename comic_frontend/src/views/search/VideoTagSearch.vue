@@ -1,7 +1,7 @@
 <template>
   <div class="tag-search-page">
     <div class="page-header">
-      <van-icon name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
+      <van-icon v-if="!desktopUi" name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
       <div class="header-copy">
       <div class="header-title">{{ currentPlatformLabel }} 标签搜索</div>
       <div class="header-subtitle">多选平台内置标签后搜索并导入</div>
@@ -41,7 +41,11 @@
     <div class="filters-card">
     <div class="filter-actions">
       <span class="selected-summary">已选 {{ selectedTagIds.length }} 个标签</span>
-      <div class="filter-action-btns">
+      <div v-if="desktopUi" class="filter-action-btns">
+        <FButton variant="subtle" :disabled="selectedTagIds.length === 0" @click="clearSelectedTags">清空</FButton>
+        <FButton variant="accent" glyph="&#xE721;" :disabled="selectedTagIds.length === 0 || loadingTags || loading" @click="handleSearch">搜索</FButton>
+      </div>
+      <div v-else class="filter-action-btns">
         <van-button
           size="small"
           plain
@@ -62,7 +66,17 @@
       </div>
     </div>
 
-    <div v-if="selectedTags.length > 0" class="selected-tags">
+    <div v-if="desktopUi && selectedTags.length > 0" class="f-chips selected-tags" aria-label="已选标签">
+      <button
+        v-for="tag in selectedTags"
+        :key="tag.id"
+        type="button"
+        class="f-chip"
+        :aria-label="`去掉标签：${tag.name}`"
+        @click="removeSelectedTag(tag.id)"
+      >{{ tag.name }}<i class="f-glyph" aria-hidden="true">&#xE711;</i></button>
+    </div>
+    <div v-else-if="selectedTags.length > 0" class="selected-tags">
       <van-tag
         v-for="tag in selectedTags"
         :key="tag.id"
@@ -78,7 +92,19 @@
 
     <template v-else>
       <div class="tags-container">
-        <van-tabs v-model:active="activeCategory" shrink>
+        <div v-if="desktopUi" class="f-pivot tag-category-pivot" role="tablist" aria-label="标签分类">
+          <button
+            v-for="category in categoryTabs"
+            :key="category.key"
+            type="button"
+            role="tab"
+            class="f-pivot__item"
+            :class="{ 'is-active': activeCategory === category.key }"
+            :aria-selected="activeCategory === category.key"
+            @click="activeCategory = category.key"
+          >{{ category.name }}<span class="f-pivot__count">{{ category.count }}</span></button>
+        </div>
+        <van-tabs v-else v-model:active="activeCategory" shrink>
           <van-tab
             v-for="category in categoryTabs"
             :key="category.key"
@@ -124,7 +150,11 @@
     />
 
     <div v-else class="results-container">
-      <div class="remote-select-bar">
+      <div v-if="desktopUi" class="remote-select-bar remote-select-bar--desktop">
+        <span class="selected-count">共 {{ normalizedResults.length }} 项 · 点击卡片选择</span>
+        <FButton variant="subtle" glyph="&#xE8B3;" @click="toggleSelectAllResults">{{ isAllResultsSelected ? '取消全选' : '全选' }}</FButton>
+      </div>
+      <div v-else class="remote-select-bar">
         <span class="selected-count">已选 {{ selectedResultIds.length }} 项</span>
         <van-button size="small" plain type="primary" @click="toggleSelectAllResults">
           {{ isAllResultsSelected ? '取消全选' : '全选' }}
@@ -166,7 +196,10 @@
         <div v-if="paginationInfo" class="pagination-info">
           <span class="page-info">第 {{ paginationInfo.page }} 页</span>
         </div>
-        <van-button block plain :loading="loadingMore" @click="loadMore">
+        <FButton v-if="desktopUi" class="load-more-btn" :disabled="loadingMore" @click="loadMore">
+          <FSpinner v-if="loadingMore" size="16" />{{ loadingMore ? '正在加载…' : '加载更多' }}
+        </FButton>
+        <van-button v-else block plain :loading="loadingMore" @click="loadMore">
           加载更多
         </van-button>
       </div>
@@ -174,12 +207,16 @@
     </div>
   </template>
 
-    <div v-if="selectedResultIds.length > 0" class="floating-import-bar">
+    <FCommandBar v-if="desktopUi" :count="selectedResultIds.length" label="导入选中的结果" @clear="selectedResultIds = []">
+      <FButton glyph="&#xE896;" @click="confirmImport('home')">导入到本地库</FButton>
+      <FButton glyph="&#xE8B7;" @click="confirmImport('recommendation')">导入到预览库</FButton>
+    </FCommandBar>
+    <div v-else-if="selectedResultIds.length > 0" class="floating-import-bar">
       <span class="floating-selection-info">已选 {{ selectedResultIds.length }} 项</span>
       <van-button type="primary" @click="showImportSheet = true">导入选中</van-button>
     </div>
 
-    <van-action-sheet v-model:show="showImportSheet" title="导入位置">
+    <van-action-sheet v-if="!desktopUi" v-model:show="showImportSheet" title="导入位置">
       <div class="sheet-content">
         <van-button block type="primary" @click="confirmImport('home')">导入到本地库</van-button>
         <van-button block type="success" @click="confirmImport('recommendation')">导入到预览库</van-button>
@@ -196,7 +233,11 @@ import { useModeStore, useImportTaskStore } from '@/stores'
 import { uiStateApi, videoApi } from '@/api'
 import { comicApi } from '@/api/comic'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { showConfirmDialog, showToast } from 'vant'
+import FButton from '@/desktop/ui/FButton.vue'
+import FCommandBar from '@/desktop/ui/FCommandBar.vue'
+import FSpinner from '@/desktop/ui/FSpinner.vue'
+import { desktopUi } from '@/desktop/desktopUi'
+import { showConfirmDialog, showToast } from '@/composables/vantFeedback'
 import {
   buildUiStateScope,
   buildDisplayCoverStyle,

@@ -133,12 +133,17 @@ export function showActionMenu(target, actions, onSelect) {
 export const toastState = reactive({ items: [] })
 let toastSeq = 0
 
+/** duration 为 0 时一直显示（用于「正在…」），返回 id，用 closeToast(id) 关掉 */
 export function toast(message, kind = 'info', duration = 2600) {
   const text = String(message || '').trim()
-  if (!text) return
+  if (!text) return 0
   const id = ++toastSeq
   toastState.items = [...toastState.items.filter((item) => item.text !== text).slice(-2), { id, text, kind }]
-  setTimeout(() => {
-    toastState.items = toastState.items.filter((item) => item.id !== id)
-  }, duration)
+  if (duration > 0) setTimeout(() => closeToast(id), duration)
+  return id
+}
+
+/** 不传 id：关掉所有一直显示的提示（kind 为 loading 的） */
+export function closeToast(id) {
+  toastState.items = toastState.items.filter((item) => (id ? item.id !== id : item.kind !== 'loading'))
 }

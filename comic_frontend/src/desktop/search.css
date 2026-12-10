@@ -238,3 +238,17 @@ html.ui-desktop .tb-search input:focus-visible {
 /* 本地库自己带了清空按钮（顺带重置分页），vant 自带的那个不要 */
 html.ui-desktop .media-browse .toolbar-search .van-field__clear { display: none; }
 html.ui-desktop .search-page .van-search { position: relative; }
+
+/* 全网搜索结果：桌面版的选择提示和加载更多 */
+html.ui-desktop .remote-select-bar--desktop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html.ui-desktop .remote-select-bar--desktop .selected-count { color: var(--f-text-2); font: 400 12px/16px var(--f-font-small, var(--f-font)); }
+html.ui-desktop .load-more .load-more-btn { display: flex; gap: 8px; margin: 8px auto 0; min-width: 160px; justify-content: center; }

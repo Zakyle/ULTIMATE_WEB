@@ -1,15 +1,28 @@
 <template>
-  <van-popup
+  <AdaptiveSheet
     :show="show"
+    title="添加标签"
+    primary-text="添加"
+    :busy="adding"
     round
     position="bottom"
     :style="{ height: '50%' }"
     @update:show="emit('update:show', $event)"
+    @primary="submit"
   >
     <div class="tag-add-popup">
-      <van-nav-bar title="添加标签" left-text="取消" @click-left="close" />
+      <van-nav-bar v-if="!desktopUi" title="添加标签" left-text="取消" @click-left="close" />
       <div class="tag-add-content">
+        <FTextBox
+          v-if="desktopUi"
+          v-model="keyword"
+          glyph="&#xE721;"
+          placeholder="搜索已有标签，或输入新标签"
+          aria-label="搜索或新建标签"
+          clearable
+        />
         <van-search
+          v-else
           v-model="keyword"
           shape="round"
           placeholder="搜索已有标签，或输入新标签"
@@ -32,15 +45,18 @@
         <div v-else class="tag-option-empty">
           {{ keyword.trim() ? '没有匹配的已有标签，可直接新建。' : '输入关键词后会实时显示可选标签。' }}
         </div>
-        <van-button type="primary" block :loading="adding" class="tag-add-submit" @click="submit">
+        <van-button v-if="!desktopUi" type="primary" block :loading="adding" class="tag-add-submit" @click="submit">
           添加
         </van-button>
       </div>
     </div>
-  </van-popup>
+  </AdaptiveSheet>
 </template>
 
 <script setup>
+import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
+import FTextBox from '@/desktop/ui/FTextBox.vue'
+import { desktopUi } from '@/desktop/desktopUi'
 /**
  * 详情页「添加标签」弹窗（漫画 / 视频 / 推荐通用）。
  *
@@ -48,7 +64,7 @@
  * 页面只需提供 bind(tagId, { created })：完成绑定并刷新详情；失败时抛错，错误信息会提示给用户。
  */
 import { computed, ref, watch } from 'vue'
-import { showFailToast, showSuccessToast } from 'vant'
+import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import { tagApi } from '@/api/tag'
 
 const props = defineProps({

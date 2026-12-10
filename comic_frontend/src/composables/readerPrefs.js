@@ -26,6 +26,8 @@ export const READER_DEFAULTS = Object.freeze({
   autoInterval: 5,
   autoSpeed: 80,
   rememberMode: false,
+  doublePage: false,
+  doublePageCover: true,
   keepAwake: true
 })
 
@@ -67,6 +69,8 @@ export const READER_SCHEMA = [
       { key: 'tapInvert', label: '翻页区域反向', desc: '上一页和下一页的位置互换', type: 'switch' },
       { key: 'clickTurn', label: '鼠标单击也按区域翻页', desc: '关闭时鼠标单击只呼出菜单', type: 'switch' },
       { key: 'volumeKeys', label: '音量键翻页', desc: '阅读时音量减为下一页、音量加为上一页', type: 'switch', androidOnly: true },
+      { key: 'doublePage', label: '双页并排', desc: '电脑上左右翻页、窗口够宽时一屏显示两页；横向的跨页图单独一屏', type: 'switch', desktopOnly: true },
+      { key: 'doublePageCover', label: '双页时封面单独一屏', desc: '大多数漫画第 1 页是封面，之后 2-3、4-5 成对；关掉则从第 1 页开始成对', type: 'switch', desktopOnly: true },
       { key: 'rememberMode', label: '每本漫画单独记住翻页模式', desc: '在阅读器里切换上下 / 左右时只影响这一本', type: 'switch' }
     ]
   },

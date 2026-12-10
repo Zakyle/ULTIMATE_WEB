@@ -8,6 +8,9 @@ const {
   hasApiCall,
 } = require("../../../shared/e2e_helpers");
 
+// 这里按旧控制栏（非桌面版界面）断言；820 宽时阅读引擎仍走电脑端逻辑。桌面版工具栏见 reader_desktop_chrome.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 const BACKEND_BASE_URL = process.env.E2E_BACKEND_BASE_URL || "http://127.0.0.1:5010";
 const CACHED_RECOMMENDATION_ID = "CA910001";
 const UNCACHED_RECOMMENDATION_ID = "CA910002";

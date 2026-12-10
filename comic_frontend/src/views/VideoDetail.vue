@@ -527,15 +527,21 @@
       @select="onQualitySelect"
     />
 
-    <van-popup
+    <AdaptiveSheet
       v-model:show="showThumbnailPicker"
       position="bottom"
       round
       class="thumbnail-picker-popup"
+      wide
       :style="thumbnailPickerPopupStyle"
+      title="选择视频封面"
+      primary-text="设为封面"
+      :primary-disabled="!canSubmitThumbnailCover"
+      :busy="savingThumbnailCover"
+      @primary="saveThumbnailCoverSelection"
     >
       <div class="thumbnail-picker">
-        <van-nav-bar title="选择视频封面">
+        <van-nav-bar v-if="!desktopUi" title="选择视频封面">
           <template #right>
             <van-button
               type="primary"
@@ -586,16 +592,19 @@
           还没有预览图，请先点「获取预览图」。
         </div>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
-    <van-popup 
+    <AdaptiveSheet 
       v-model:show="showEditPopup" 
       position="bottom" 
       round 
       :style="{ height: '60%' }"
+      title="编辑视频信息"
+      primary-text="保存"
+      @primary="saveEdit"
     >
       <div class="edit-popup">
-        <van-nav-bar title="编辑视频信息">
+        <van-nav-bar v-if="!desktopUi" title="编辑视频信息">
           <template #right>
             <van-button type="primary" size="small" @click="saveEdit">保存</van-button>
           </template>
@@ -639,18 +648,21 @@
           <p class="metadata-refresh-hint">会用远端数据覆盖标题、演员、标签，并重新下载封面、截图和预览视频。</p>
         </div>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
     
     <!-- 清单选择弹窗 -->
-    <van-popup 
+    <AdaptiveSheet 
       v-model:show="showListPopup" 
       position="bottom" 
       round 
       :style="{ height: '60%' }"
+      title="加入清单"
+      primary-text="保存"
+      @primary="addToLists"
     >
       <div class="list-popup">
-        <van-nav-bar title="加入清单">
+        <van-nav-bar v-if="!desktopUi" title="加入清单">
           <template #right>
             <van-button type="primary" size="small" @click="addToLists">保存</van-button>
           </template>
@@ -675,11 +687,11 @@
           </van-cell-group>
         </van-checkbox-group>
         
-        <div class="list-action">
+        <div v-if="!desktopUi" class="list-action">
           <van-button type="primary" block @click="addToLists">保存</van-button>
         </div>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
     <TagAddPopup
       v-model:show="showAddTag"
@@ -703,6 +715,7 @@
 </template>
 
 <script setup>
+import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
 import { useVideoDetail } from '@/composables/useVideoDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
@@ -712,7 +725,7 @@ import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showToast, showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from 'vant'
+import { showToast, showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from '@/composables/vantFeedback'
 import { useVideoStore, useListStore, useActorStore, useTagStore, useConfigStore } from '@/stores'
 import { videoApi } from '@/api/video'
 import { EmptyState } from '@/components'

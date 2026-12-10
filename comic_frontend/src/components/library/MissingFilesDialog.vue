@@ -93,7 +93,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import { localLibraryApi } from '@/api/localLibrary'
 
 const props = defineProps({

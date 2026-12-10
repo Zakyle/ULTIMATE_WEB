@@ -286,7 +286,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onDesktopDrop } from '@/runtime/desktopShell'
 import { useRoute } from 'vue-router'
-import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import { comicApi } from '@/api'
 import { useComicStore, useTagStore } from '@/stores'

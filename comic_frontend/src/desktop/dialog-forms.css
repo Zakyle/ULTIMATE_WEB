@@ -1,0 +1,136 @@
+/* 桌面版：放进 Fluent 对话框（AdaptiveSheet / FDialog）和导入中心、TeleDrive 页里的 Vant 表单控件，换成 Fluent 的样子。
+   只作用在这些容器里面，手机版的底部弹层不受影响。 */
+.f-dialog .adaptive-sheet { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.f-dialog .adaptive-sheet > div { padding: 0 !important; background: transparent; height: auto; }
+
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-cell-group,
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-cell-group--inset {
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: visible;
+}
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-hairline--top-bottom::after,
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-cell::after { display: none; }
+
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-cell {
+  padding: 6px 0;
+  background: transparent;
+  color: var(--f-text-1);
+  font: 400 14px/20px var(--f-font);
+  align-items: flex-start;
+}
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__label {
+  width: 76px;
+  margin-right: 12px;
+  padding-top: 6px;
+  color: var(--f-text-2);
+  font: 400 14px/20px var(--f-font);
+}
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__body {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--f-control-stroke);
+  border-bottom-color: var(--f-control-stroke-strong, var(--f-control-stroke));
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+}
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__body:hover { background: var(--f-control-hover); }
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__body:focus-within {
+  background: var(--f-control-focus, var(--f-card));
+  border-bottom: 2px solid var(--f-accent);
+  padding-bottom: 0;
+}
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__control {
+  min-height: 30px;
+  color: var(--f-text-1);
+  font: 400 14px/20px var(--f-font);
+}
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__control:focus,
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__control:focus-visible { outline: none; box-shadow: none; }
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) textarea.van-field__control { padding: 6px 0; }
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-field__control::placeholder { color: var(--f-text-3); }
+
+/* 清单勾选列表 */
+.f-dialog .list-popup .van-cell {
+  align-items: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--f-radius-control);
+  cursor: default;
+}
+.f-dialog .list-popup .van-cell:hover { background: var(--f-subtle-hover); }
+.f-dialog .list-popup .van-cell:active { background: var(--f-subtle-pressed, var(--f-subtle-hover)); }
+.f-dialog .list-popup .list-count { margin-left: 6px; color: var(--f-text-3); font-size: 12px; }
+.f-dialog .list-popup .van-checkbox-group { max-height: 50vh; overflow: auto; }
+
+.f-dialog .van-checkbox__icon .van-icon {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--f-control-stroke-strong, var(--f-text-3));
+  border-radius: 4px;
+  background: var(--f-control);
+  font-size: 12px;
+  line-height: 16px;
+}
+.f-dialog .van-checkbox__icon--checked .van-icon {
+  border-color: var(--f-accent);
+  background: var(--f-accent);
+  color: #fff;
+}
+.f-dialog .van-checkbox__label { color: var(--f-text-1); font: 400 14px/20px var(--f-font); }
+
+/* 对话框里的次要按钮（按标题更新信息等） */
+.f-dialog .van-button--plain,
+.f-dialog .van-button--default {
+  height: 32px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+  color: var(--f-text-1);
+  font: 400 14px/20px var(--f-font);
+}
+.f-dialog .van-button--plain:hover,
+.f-dialog .van-button--default:hover { background: var(--f-control-hover); }
+.f-dialog .metadata-refresh-hint { margin: 6px 0 0; color: var(--f-text-3); font-size: 12px; }
+
+/* 添加标签 */
+.f-dialog .tag-add-content { padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.f-dialog .tag-option-list { max-height: 40vh; overflow: auto; }
+
+/* ---------- 桌面版：Vant 开关换成 Fluent 的拨动开关 ---------- */
+html.ui-desktop .van-switch {
+  --van-switch-width: 40px;
+  --van-switch-height: 20px;
+  width: 40px;
+  height: 20px;
+  border: 1px solid var(--f-text-2);
+  border-radius: 10px;
+  background: var(--f-control-alt, transparent);
+  font-size: 12px;
+  transition: background 120ms, border-color 120ms;
+}
+html.ui-desktop .van-switch:hover { background: var(--f-control-alt-hover, var(--f-subtle-hover)); }
+html.ui-desktop .van-switch__node {
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  background: var(--f-text-2);
+  box-shadow: none;
+  transform: translateX(0);
+  transition: transform 167ms cubic-bezier(0, 0, 0, 1), width 120ms, background 120ms;
+}
+html.ui-desktop .van-switch:hover .van-switch__node { width: 14px; height: 14px; top: 2px; left: 2px; }
+html.ui-desktop .van-switch--on {
+  border-color: var(--f-accent);
+  background: var(--f-accent);
+}
+html.ui-desktop .van-switch--on:hover { background: var(--f-accent-hover, var(--f-accent)); }
+html.ui-desktop .van-switch--on .van-switch__node {
+  background: #fff;
+  transform: translateX(20px);
+}
+html.ui-desktop .van-switch--disabled { opacity: 0.4; }

@@ -85,7 +85,7 @@
 </template>
 
 <script setup>
-import { showFailToast, showConfirmDialog, showSuccessToast } from 'vant'
+import { showFailToast, showConfirmDialog, showSuccessToast } from '@/composables/vantFeedback'
 import { useMinePage } from '@/composables/useMinePage'
 
 defineOptions({ name: 'MineMobile' })

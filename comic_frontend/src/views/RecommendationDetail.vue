@@ -12,7 +12,7 @@
         <van-icon
           name="ellipsis"
           class="nav-icon"
-          @click="showActionSheet = true"
+          @click="openMore"
           title="更多操作"
         />
       </template>
@@ -209,14 +209,17 @@
       @select="onActionSelect"
     />
 
-    <van-popup
+    <AdaptiveSheet
       v-model:show="showEditPopup"
       position="bottom"
       round
       :style="{ height: '60%' }"
+      title="编辑漫画信息"
+      primary-text="保存"
+      @primary="saveEdit"
     >
       <div class="edit-popup">
-        <van-nav-bar title="编辑漫画信息">
+        <van-nav-bar v-if="!desktopUi" title="编辑漫画信息">
           <template #right>
             <van-button type="primary" size="small" @click="saveEdit">保存</van-button>
           </template>
@@ -234,16 +237,19 @@
           />
         </van-cell-group>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
-    <van-popup
+    <AdaptiveSheet
       v-model:show="showListPopup"
       position="bottom"
       round
       :style="{ height: '50%' }"
+      title="加入清单"
+      primary-text="保存"
+      @primary="addToLists"
     >
       <div class="list-popup">
-        <van-nav-bar title="加入清单" left-text="取消" @click-left="showListPopup = false" />
+        <van-nav-bar v-if="!desktopUi" title="加入清单" left-text="取消" @click-left="showListPopup = false" />
 
         <van-checkbox-group v-model="selectedListIds">
           <van-cell-group inset>
@@ -264,11 +270,11 @@
           </van-cell-group>
         </van-checkbox-group>
 
-        <div class="list-action">
+        <div v-if="!desktopUi" class="list-action">
           <van-button type="primary" block @click="addToLists">保存</van-button>
         </div>
       </div>
-    </van-popup>
+    </AdaptiveSheet>
 
     <TagAddPopup
       v-model:show="showAddTag"
@@ -283,6 +289,9 @@
 </template>
 
 <script setup>
+import { desktopUi } from '@/desktop/desktopUi'
+import { showActionMenu } from '@/desktop/ui/overlays'
+import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
 import { useComicDetail } from '@/composables/useComicDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
@@ -291,7 +300,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRecommendationStore, useTagStore, useListStore } from '@/stores'
-import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
+import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
 import {   getCoverUrl } from '@/utils'
 
 const route = useRoute()
@@ -342,6 +351,12 @@ const {
 })
 const isLoading = ref(true)
 const showActionSheet = ref(false)
+
+// 桌面版「更多」弹下拉菜单，手机版用底部动作面板
+function openMore(event) {
+  if (desktopUi.value) showActionMenu(event.currentTarget, actions.value, onActionSelect)
+  else showActionSheet.value = true
+}
 const showPreview = ref(false)
 const previewIndex = ref(0)
 const scoreValue = ref(null)

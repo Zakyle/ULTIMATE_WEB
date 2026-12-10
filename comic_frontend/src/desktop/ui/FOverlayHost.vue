@@ -39,6 +39,7 @@
               :variant="dialogState.options.danger ? 'standard' : 'accent'"
               :class="{ 'f-btn--danger': dialogState.options.danger }"
               data-autofocus
+              data-role="primary"
               @click="finishDialog('primary')"
             >
               {{ dialogState.options.primaryText }}
@@ -46,7 +47,7 @@
             <FButton v-if="dialogState.options.secondaryText" @click="finishDialog('secondary')">
               {{ dialogState.options.secondaryText }}
             </FButton>
-            <FButton v-if="dialogState.options.closeText" @click="finishDialog('close')">
+            <FButton v-if="dialogState.options.closeText" data-role="close" @click="finishDialog('close')">
               {{ dialogState.options.closeText }}
             </FButton>
           </div>
@@ -58,7 +59,8 @@
     <div class="f-toasts" aria-live="polite">
       <transition-group name="f-toast">
         <div v-for="item in toastState.items" :key="item.id" class="f-toast" :class="`is-${item.kind}`" role="status">
-          <i class="f-glyph f-toast__icon" aria-hidden="true">{{ toastGlyph(item.kind) }}</i>
+          <FSpinner v-if="item.kind === 'loading'" class="f-toast__icon" size="16" />
+          <i v-else class="f-glyph f-toast__icon" aria-hidden="true">{{ toastGlyph(item.kind) }}</i>
           <span>{{ item.text }}</span>
         </div>
       </transition-group>
@@ -73,6 +75,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import FButton from './FButton.vue'
 import FMenuList from './FMenuList.vue'
+import FSpinner from './FSpinner.vue'
 import { closeMenu, dialogState, finishDialog, hideTip, menuState, tipState, toastState } from './overlays'
 
 const TOAST_GLYPHS = { info: '\uE946', success: '\uE73E', error: '\uE783', warning: '\uE7BA' }
@@ -142,8 +145,13 @@ onUnmounted(() => {
   box-shadow: var(--f-shadow-dialog);
   overflow: hidden;
   outline: none;
+  /* 内容多时正文滚动，底部按钮一直看得见 */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
 }
-.f-dialog__body { padding: 24px; }
+.f-dialog__body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 24px; }
+.f-dialog__footer { flex: none; }
 .f-dialog__title {
   margin: 0 0 12px;
   font: 600 20px/28px var(--f-font-display);

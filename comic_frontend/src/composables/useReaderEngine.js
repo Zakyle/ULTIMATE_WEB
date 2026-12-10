@@ -224,6 +224,66 @@ export function useReaderEngine(hooks) {
     pageMode.value === 'left_right' && Boolean(configStore.leftRightReadingReversed)
   )
 
+  // ---------- 双页并排：电脑上左右翻页 + 单页浏览、窗口够宽时，一屏放两页
+  // 一屏叫一「组」（1 页或 2 页）：封面可单独一组，横向的跨页大图单独一组。
+  // 页码按组算：每组的「当前页」取这一组的最后一页，这样读到最后一组时进度就是最后一页。
+  const isWideViewport = () => {
+    const win = getWindow()
+    return Boolean(win) && win.innerWidth >= 900 && win.innerWidth > win.innerHeight
+  }
+  const viewportWide = ref(isWideViewport())
+  const isDoublePage = computed(() =>
+    Boolean(readerPrefs.doublePage) &&
+    pageMode.value === 'left_right' &&
+    isSinglePageBrowsing.value &&
+    !isMobile.value &&
+    viewportWide.value
+  )
+  // 后端没给页面尺寸时，用图片加载后的真实宽高补上（只记横竖，避免每张图都触发重新分组）
+  const loadedWidePages = ref({})
+  const isWidePage = (page) => {
+    if (page in loadedWidePages.value) return loadedWidePages.value[page]
+    const dims = pageDims.value[page - 1]
+    return Boolean(dims && dims.w > dims.h * 1.1)
+  }
+  const spreads = computed(() => {
+    const total = totalPage.value
+    if (!isDoublePage.value || total <= 0) return []
+    const list = []
+    let page = 1
+    if (readerPrefs.doublePageCover) {
+      list.push([1])
+      page = 2
+    }
+    while (page <= total) {
+      if (page === total || isWidePage(page) || isWidePage(page + 1)) {
+        list.push([page])
+        page += 1
+      } else {
+        list.push([page, page + 1])
+        page += 2
+      }
+    }
+    return list
+  })
+  const spreadIndexByPage = computed(() => {
+    const map = []
+    spreads.value.forEach((spread, index) => spread.forEach((page) => { map[page] = index }))
+    return map
+  })
+  const spreadIndexOf = (page) => spreadIndexByPage.value[clampPage(page, totalPage.value)] ?? 0
+  const spreadEndPage = (index) => {
+    const spread = spreads.value[Math.max(0, Math.min(spreads.value.length - 1, index))]
+    return spread ? spread[spread.length - 1] : 1
+  }
+  /** 当前这一组的页码文字：双页时是「4-5」，否则就是页码 */
+  const currentPageLabel = computed(() => {
+    const page = clampPage(Math.round(currentPage.value || 1), totalPage.value || 1)
+    if (!isDoublePage.value || !spreads.value.length) return String(page)
+    const spread = spreads.value[spreadIndexOf(page)] || [page]
+    return spread.join('-')
+  })
+
   const lastCommittedPage = ref(1)
 
   const lastSavedPage = ref(0)
@@ -319,7 +379,19 @@ export function useReaderEngine(hooks) {
     return Array.from({ length: totalPage.value }, (_, index) => index + 1)
   })
 
+  // 左右模式里每个 .page 放哪几页（按屏幕上从左到右的顺序）；不是双页时每格一页
+  const displayedSlots = computed(() => {
+    if (!isDoublePage.value) return displayedPageNumbers.value.map((page) => [page])
+    const reversed = isLeftRightReadingReversed.value
+    const ordered = reversed ? [...spreads.value].reverse() : spreads.value
+    return ordered.map((spread) => (reversed ? [...spread].reverse() : spread))
+  })
+
   const getDisplayIndexFromPage = (page, total = totalPage.value) => {
+    if (isDoublePage.value && spreads.value.length) {
+      const index = spreadIndexOf(page)
+      return isLeftRightReadingReversed.value ? spreads.value.length - 1 - index : index
+    }
     if (total <= 0) return 0
     const safePage = clampPage(page, total)
     if (isLeftRightReadingReversed.value) {
@@ -329,6 +401,11 @@ export function useReaderEngine(hooks) {
   }
 
   const getPageFromDisplayIndex = (index, total = totalPage.value) => {
+    if (isDoublePage.value && spreads.value.length) {
+      const count = spreads.value.length
+      const safeIndex = Math.max(0, Math.min(count - 1, Number(index) || 0))
+      return spreadEndPage(isLeftRightReadingReversed.value ? count - 1 - safeIndex : safeIndex)
+    }
     if (total <= 0) return 1
     const safeIndex = Math.max(0, Math.min(total - 1, Number(index) || 0))
     if (isLeftRightReadingReversed.value) {
@@ -538,6 +615,7 @@ export function useReaderEngine(hooks) {
 
   const updateDeviceState = () => {
     if (!getWindow()) return
+    viewportWide.value = isWideViewport()
     isMobile.value = detectMobileDevice()
     supportsTouch.value = detectTouchSupport()
   }
@@ -929,6 +1007,7 @@ export function useReaderEngine(hooks) {
       return
     }
     visiblePageTracker.observe(container, getPageElements(container))
+    probeMissingPageDims()
   }
 
   const getLoadFocusPage = () => {
@@ -1031,8 +1110,32 @@ export function useReaderEngine(hooks) {
     scheduleRestoreRetry(undefined, restoreSession)
   }
 
+  // 双页时缺尺寸的页：屏幕外的图是懒加载、不会触发 load，这里用图片地址在后台探一下宽高
+  const probingPages = new Set()
+  const probeMissingPageDims = () => {
+    const container = activeContainer.value
+    const win = getWindow()
+    if (!isDoublePage.value || !container || !win?.Image) return
+    for (const img of container.querySelectorAll('img[data-page]')) {
+      const pageNum = Number(img.dataset.page)
+      const src = img.getAttribute('src')
+      if (!src || pageDims.value[pageNum - 1] || pageNum in loadedWidePages.value || probingPages.has(pageNum)) continue
+      probingPages.add(pageNum)
+      const probe = new win.Image()
+      probe.onload = () => {
+        probingPages.delete(pageNum)
+        if (probe.naturalWidth && probe.naturalHeight) {
+          loadedWidePages.value = { ...loadedWidePages.value, [pageNum]: probe.naturalWidth > probe.naturalHeight * 1.1 }
+        }
+      }
+      probe.onerror = () => probingPages.delete(pageNum)
+      probe.src = src
+    }
+  }
+
   const handlePageImageLoad = (pageNum) => {
     renderedPages.value.add(getRenderKey(pageNum))
+    probeMissingPageDims()
     const pendingPage = pendingRestorePage.value
     if (pendingPage == null) return
 
@@ -1050,7 +1153,8 @@ export function useReaderEngine(hooks) {
 
   const getPageImageElement = (container, page) => {
     const element = getPageElementByNumber(container, page)
-    return element ? element.querySelector('img') : null
+    // 双页时一格里有两张图，按页码找
+    return element ? element.querySelector(`img[data-page="${page}"]`) || element.querySelector('img') : null
   }
 
   const decodePageImage = (container, page) => {
@@ -1081,7 +1185,10 @@ export function useReaderEngine(hooks) {
   const jumpToPage = async (page, smooth = true, options = {}) => {
     if (totalPage.value <= 0) return
     const reason = options.reason || 'navigation'
-    const targetPage = clampPage(page, totalPage.value)
+    // 双页时跳到某一页，就是跳到它所在的那一组
+    const targetPage = isDoublePage.value && spreads.value.length
+      ? spreadEndPage(spreadIndexOf(page))
+      : clampPage(page, totalPage.value)
     const behavior = smooth ? 'smooth' : 'auto'
     const useInstantTurn =
       smooth && reason === 'step' && zoomLevel.value <= 1 && pageTurnEffect.value !== 'slide'
@@ -1111,7 +1218,7 @@ export function useReaderEngine(hooks) {
       if (turnToken !== instantTurnToken) return
       const instantPosition = getPageElementByNumber(instantContainer, targetPage)
         ? getPageScrollOffset(instantContainer, targetPage)
-        : (targetPage - 1) * getViewportExtent(instantContainer)
+        : (isDoublePage.value ? getDisplayIndexFromPage(targetPage) : targetPage - 1) * getViewportExtent(instantContainer)
       lastObservedScrollPosition = instantPosition
       lastSinglePageDirection = 0
       markProgrammaticScroll(120)
@@ -1124,7 +1231,7 @@ export function useReaderEngine(hooks) {
     const container = activeContainer.value
     if (container) {
       const preferredOffset = getPageScrollOffset(container, targetPage)
-      const fallbackOffset = (targetPage - 1) * getViewportExtent(container)
+      const fallbackOffset = (isDoublePage.value ? getDisplayIndexFromPage(targetPage) : targetPage - 1) * getViewportExtent(container)
       const hasPreferredElement = Boolean(getPageElementByNumber(container, targetPage))
       const scrollPosition =
         hasPreferredElement ? preferredOffset : fallbackOffset
@@ -1152,11 +1259,21 @@ export function useReaderEngine(hooks) {
   }
 
   const prevPage = () => {
+    if (isDoublePage.value && spreads.value.length) {
+      const index = spreadIndexOf(currentPage.value)
+      if (index > 0) void jumpToPage(spreadEndPage(index - 1), true, { reason: 'step' })
+      return
+    }
     const targetPage = Math.max(1, clampPage(currentPage.value, totalPage.value) - 1)
     void jumpToPage(targetPage, true, { reason: 'step' })
   }
 
   const nextPage = () => {
+    if (isDoublePage.value && spreads.value.length) {
+      const index = spreadIndexOf(currentPage.value)
+      if (index < spreads.value.length - 1) void jumpToPage(spreadEndPage(index + 1), true, { reason: 'step' })
+      return
+    }
     const targetPage = Math.min(totalPage.value, clampPage(currentPage.value, totalPage.value) + 1)
     void jumpToPage(targetPage, true, { reason: 'step' })
   }
@@ -2026,13 +2143,27 @@ export function useReaderEngine(hooks) {
   }, { flush: 'post' })
 
   watch(
-    () => [displayedPageNumbers.value, pageMode.value, activeContainer.value],
+    () => [displayedSlots.value, pageMode.value, activeContainer.value],
     async () => {
       await nextTick()
       refreshVisiblePageTracking()
     },
     { flush: 'post' }
   )
+
+  // 换了一本 / 一章：清掉上一本按加载图片记下的横竖
+  watch(() => route.params.id, () => { loadedWidePages.value = {} })
+  watch(totalPage, () => { loadedWidePages.value = {} })
+
+  // 开关双页、窗口变宽变窄：重新对齐到当前这一组
+  watch(isDoublePage, async () => {
+    if (totalPage.value <= 0) return
+    const anchorPage = clampPage(currentPage.value, totalPage.value)
+    await nextTick()
+    await nextAnimationFrame()
+    refreshVisiblePageTracking()
+    await jumpToPage(anchorPage, false, { reason: 'viewport-align' })
+  }, { flush: 'post' })
 
   watch(() => route.params.id, async (newId, oldId) => {
     if (newId && newId !== oldId) {
@@ -2204,6 +2335,10 @@ export function useReaderEngine(hooks) {
     activeContainer,
     currentZoomImage,
     displayedPageNumbers,
+    displayedSlots,
+    isDoublePage,
+    spreads,
+    currentPageLabel,
     getDisplayIndexFromPage,
     getPageFromDisplayIndex,
     getContainerStyle,

@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { showFailToast, showSuccessToast, showToast } from 'vant'
+import { showFailToast, showSuccessToast, showToast } from '@/composables/vantFeedback'
 import { downloadApi } from '@/api/download'
 import { copyTextToClipboard } from '@/runtime/browser'
 import { desktopReady, openDesktopMagnet } from '@/runtime/desktopShell'
