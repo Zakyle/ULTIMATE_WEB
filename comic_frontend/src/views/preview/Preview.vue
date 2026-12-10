@@ -23,7 +23,8 @@
       </ToolbarIconButton>
     </template>
     <template #manage-after>
-      <van-button size="small" type="primary" :disabled="selectedIds.length === 0" @click="batchImportToLocal">
+      <FButton v-if="desktopUi" glyph="&#xE896;" :disabled="selectedIds.length === 0" @click="batchImportToLocal">导入本地库</FButton>
+      <van-button v-else size="small" type="primary" :disabled="selectedIds.length === 0" @click="batchImportToLocal">
         导入本地库
       </van-button>
     </template>
@@ -32,7 +33,10 @@
 
 <script setup>
 import { ref } from 'vue'
-import { showToast } from 'vant'
+import { notify } from '@/composables/uiFeedback'
+import FButton from '@/desktop/ui/FButton.vue'
+// 提示和确认按界面选：桌面版 Fluent，手机版 Vant（调用方式和 Vant 一样）
+const showToast = (message) => notify(message, /失败|至少|没有|不能|无法/.test(String(message)) ? 'error' : 'info')
 import { useRecommendationStore, useVideoRecommendationStore, useImportTaskStore } from '@/stores'
 import { librarySyncApi } from '@/api'
 import MediaBrowsePage from '@/components/library/MediaBrowsePage.vue'

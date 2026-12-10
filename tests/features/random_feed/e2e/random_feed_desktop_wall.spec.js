@@ -95,7 +95,8 @@ test("desktop random feed keeps scroll position after visiting a detail page", a
 
   await page.goBack();
   await expect.poll(() => new URL(page.url()).pathname).toBe("/random-feed");
-  await expect.poll(() => scroller.evaluate((node) => Math.round(node.scrollTop))).toBe(800);
+  // 上方图片晚加载时浏览器的滚动锚定会让位置差几个像素（看到的内容不变），允许小误差
+  await expect.poll(() => scroller.evaluate((node) => Math.abs(Math.round(node.scrollTop) - 800))).toBeLessThanOrEqual(24);
 });
 
 test("desktop random feed works in video mode", async ({ page }) => {

@@ -7,10 +7,11 @@ import { comicApi } from '@/api/comic'
 import { useConfigStore, useModeStore, useRuntimeStore } from '@/stores'
 import { APP_THEME } from '@/utils/constants'
 import { getHistoryEntryId } from '@/runtime/pageHistory'
+import { desktopUi } from '@/desktop/desktopUi'
 
 // keep-alive 缓存的视图：从详情页返回时不重新请求数据（组件名，即 .vue 文件名）
 export const CACHED_VIEW_NAMES = [
-  'Library', 'Preview', 'RandomFeed', 'SubscriptionList', 'Mine',
+  'Home', 'Library', 'Preview', 'RandomFeed', 'SubscriptionList', 'Mine',
   'ReadingHistory', 'ListManage', 'ListDetail', 'TagManage', 'VideoTagManage', 'TagDetail', 'VideoTagDetail',
   'GlobalSearch', 'VideoTagSearch', 'CreatorDetail'
 ]
@@ -26,6 +27,8 @@ export function viewKey(viewRoute) {
 }
 
 export const NAV_ITEMS = [
+  // 首页只有桌面版有
+  { path: '/home', label: '首页', icon: 'home', glyph: '\uE80F', desktopOnly: true },
   { path: '/library', label: '本地库', icon: 'library', glyph: '' },
   { path: '/preview', label: '预览库', icon: 'eye', glyph: '' },
   { path: '/random-feed', label: '随机流', icon: 'shuffle', glyph: '' },
@@ -81,8 +84,10 @@ export function useAppNav(options = {}) {
 
   // ---------- 导航项与高亮
   const showTeleDriveNav = ref(false)
-  const visibleNavItems = computed(() => NAV_ITEMS.filter((item) => !item.teledrive || showTeleDriveNav.value))
-  const lastNavPath = ref('/library')
+  const visibleNavItems = computed(() => NAV_ITEMS.filter((item) => (
+    (!item.teledrive || showTeleDriveNav.value) && (!item.desktopOnly || desktopUi.value)
+  )))
+  const lastNavPath = ref(desktopUi.value ? '/home' : '/library')
 
   function matchNavPath(path, name) {
     const direct = NAV_ITEMS.find((item) => path === item.path || path.startsWith(`${item.path}/`))

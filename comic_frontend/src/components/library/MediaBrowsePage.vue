@@ -1,23 +1,19 @@
 <template>
-  <div ref="rootEl" class="media-browse" :class="{ 'is-manage-mode': isManageMode, 'has-home': showHome }" @pointerdown="marquee.onPointerDown">
-    <!-- 桌面版本地库首屏：大图 + 继续看 + 最近添加 -->
-    <LibraryHome
-      v-if="showHome"
-      :is-video="isVideoMode"
-      :kind="showKinds ? shownKind || '' : ''"
-      @open="onItemClick"
-      @play="emit('play', $event)"
-      @read="emit('direct-read', $event)"
-      @context-menu="onCardContextMenu"
-    />
-    <div v-if="showHome" class="browse-section-head">
-      <h2>{{ isVideoMode ? '全部视频' : '全部漫画' }}</h2>
-      <span>{{ totalItems.toLocaleString() }} 部</span>
-    </div>
-
+  <div ref="rootEl" class="media-browse" :class="{ 'is-manage-mode': isManageMode }" @pointerdown="marquee.onPointerDown">
     <!-- Filter & Sort Bar -->
     <div class="toolbar">
+      <FTextBox
+        v-if="desktopUi"
+        v-model="searchKeyword"
+        class="toolbar-search toolbar-search--desktop"
+        glyph="&#xE721;"
+        :placeholder="searchPlaceholder"
+        :aria-label="searchPlaceholder"
+        clearable
+        esc-clears
+      />
       <van-search
+        v-else
         v-model="searchKeyword"
         class="toolbar-search"
         type="text"
@@ -44,7 +40,7 @@
             :tip="sortTip"
             icon="sort"
             :active="Boolean(currentSortField)"
-            @click="showSortPanel = true"
+            @click="onSortClick"
           />
           <ToolbarIconButton
             label="筛选"
@@ -155,7 +151,18 @@
     </nav>
 
     <!-- Active Filters -->
-    <div v-if="activeFilters.length > 0" class="active-filters">
+    <div v-if="desktopUi && activeFilters.length > 0" class="f-chips browse-chips" aria-label="当前筛选">
+      <button
+        v-for="filter in activeFilters"
+        :key="filter.id"
+        type="button"
+        class="f-chip"
+        :aria-label="`去掉筛选：${filter.label}`"
+        @click="removeFilter(filter)"
+      >{{ filter.label }}<i class="f-glyph" aria-hidden="true">&#xE711;</i></button>
+      <FButton variant="subtle" compact @click="clearAllFilters">全部清除</FButton>
+    </div>
+    <div v-else-if="activeFilters.length > 0" class="active-filters">
       <van-tag 
         v-for="filter in activeFilters" 
         :key="filter.id" 
@@ -168,7 +175,12 @@
       <van-button size="mini" plain @click="clearAllFilters">清空</van-button>
     </div>
 
-    <div v-if="showCustomSortBanner" class="custom-sort-banner">
+    <div v-if="showCustomSortBanner && desktopUi" class="f-infobar browse-infobar" role="status">
+      <i class="f-glyph" aria-hidden="true">&#xE946;</i>
+      <span>当前按自定义顺序显示</span>
+      <FButton compact @click="openCustomOrderEditor">调整顺序</FButton>
+    </div>
+    <div v-else-if="showCustomSortBanner" class="custom-sort-banner">
       <div class="custom-sort-banner__copy">当前按自定义顺序显示</div>
       <van-button size="small" plain type="primary" @click="openCustomOrderEditor">
         调整顺序
@@ -178,7 +190,7 @@
     <slot name="banner" />
 
     <!-- Content Area -->
-    <van-pull-refresh v-model="pullRefreshing" class="browse-pull" :success-text="pullText" @refresh="emit('pull')">
+    <van-pull-refresh v-model="pullRefreshing" class="browse-pull" :disabled="desktopUi" :success-text="pullText" @refresh="emit('pull')">
     <div ref="contentEl" class="content-area" :class="{ 'is-refreshing': isRefreshing }">
       <KeepAlive>
         <FolderGrid v-if="isVideoMode && folders.length" :folders="folders" :mode="mediaViewMode" @open="openFolder" />
@@ -229,7 +241,21 @@
     </van-pull-refresh>
 
     <!-- Management Bar (Bottom) -->
-    <transition name="slide-up">
+    <FCommandBar
+      v-if="desktopUi"
+      :show="isManageMode"
+      :count="selectedIds.length"
+      :label="`${label}批量操作`"
+      class="browse-cmdbar"
+      @clear="exitManageMode"
+    >
+      <FButton glyph="&#xE8B3;" @click="toggleSelectAllItems">{{ isAllItemsSelected ? '取消全选' : '全选全部' }}</FButton>
+      <slot name="manage-before" />
+      <FButton glyph="&#xE8FD;" :disabled="selectedIds.length === 0" @click="openBatchListPopup">加入清单</FButton>
+      <slot name="manage-after" />
+      <FButton class="browse-danger" glyph="&#xE74D;" :disabled="selectedIds.length === 0" @click="batchMoveToTrash">移入回收站</FButton>
+    </FCommandBar>
+    <transition v-else name="slide-up">
       <div v-if="isManageMode" class="manage-bar">
         <div class="selection-info">已选 {{ selectedIds.length }} 项</div>
         <div class="manage-btns">
@@ -251,13 +277,46 @@
 
     <!-- Panels -->
     <SortPanel
+      v-if="!desktopUi"
       v-model:show="showSortPanel"
       :options="sortOptions"
       :model-value="encodeSortSelection(currentSortField, currentSortOrder)"
       @confirm="onSortConfirm"
     />
 
+    <FDialog
+      v-if="desktopUi"
+      v-model:open="showFilterPanel"
+      title="筛选"
+      primary-text="应用"
+      wide
+      @primary="applyFilters()"
+    >
+      <AdvancedFilter
+        v-model:include-tags="includeTags"
+        v-model:exclude-tags="excludeTags"
+        v-model:selected-authors="selectedAuthors"
+        v-model:selected-makers="selectedMakers"
+        v-model:selected-list-ids="selectedListIds"
+        v-model:min-score="minScore"
+        v-model:reading-status="readingStatus"
+        v-model:badges="selectedBadges"
+        v-model:unrated-only="unratedOnly"
+        v-model:selected-series="selectedSeries"
+        v-model:unread-only="unreadOnly"
+        :enhanced="enhancedFilters"
+        :facets="filterFacets"
+        :tags="filterTags"
+        :authors="availableAuthors"
+        :makers="availableMakers"
+        :lists="availableLists"
+        :is-video-mode="isVideoMode"
+        :general="isGeneral"
+        v-model:media="mediaFilters"
+      />
+    </FDialog>
     <van-popup
+      v-else
       v-model:show="showFilterPanel"
       :position="isDesktop ? 'center' : 'bottom'"
       round
@@ -298,7 +357,30 @@
     </van-popup>
 
     <!-- Batch List Popup -->
+    <FDialog
+      v-if="desktopUi"
+      v-model:open="showBatchListPopup"
+      title="加入清单"
+      primary-text="加入"
+      :primary-disabled="batchSelectedListIds.length === 0"
+      @primary="batchAddToLists"
+    >
+      <p class="f-dialog__hint">把选中的 {{ selectedIds.length }} 项加入下面勾选的清单。</p>
+      <div v-if="availableLists.length" class="browse-lists" role="group" aria-label="清单">
+        <label v-for="list in availableLists" :key="list.id" class="browse-list">
+          <input
+            type="checkbox"
+            :checked="batchSelectedListIds.includes(list.id)"
+            @change="toggleBatchListItem(list.id)"
+          >
+          <span class="browse-list__name">{{ list.name }}</span>
+          <span class="browse-list__count">{{ list.item_count || 0 }}</span>
+        </label>
+      </div>
+      <p v-else class="f-dialog__hint">还没有清单，先到「管理 → 清单」新建一个。</p>
+    </FDialog>
     <van-popup
+      v-else
       v-model:show="showBatchListPopup"
       position="bottom"
       round
@@ -358,9 +440,13 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import MediaGridSkeleton from '@/components/common/MediaGridSkeleton.vue'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { desktopUi } from '@/desktop/desktopUi'
-import LibraryHome from '@/desktop/LibraryHome.vue'
 import { useLibraryDesktop } from '@/desktop/useLibraryDesktop'
-import { showToast } from 'vant'
+import { notify } from '@/composables/uiFeedback'
+import FButton from '@/desktop/ui/FButton.vue'
+import FCommandBar from '@/desktop/ui/FCommandBar.vue'
+import FDialog from '@/desktop/ui/FDialog.vue'
+import FTextBox from '@/desktop/ui/FTextBox.vue'
+import { showMenu } from '@/desktop/ui/overlays'
 import { isIosApp } from '@/runtime/iosShell'
 import { encodeSortSelection } from '@/utils'
 import { captureLayout, slideIn, vSlider } from '@/utils/motion'
@@ -464,19 +550,6 @@ const {
 const rootEl = ref(null)
 const contentEl = ref(null)
 
-// 桌面版本地库的首屏：第一页、没搜没筛、不在批量管理、不在某个文件夹里
-const showHome = computed(() => (
-  desktopUi.value
-  && props.label === '本地库'
-  && currentPage.value === 1
-  && !String(searchKeyword.value || '').trim()
-  && activeFilters.value.length === 0
-  && !isManageMode.value
-  && !shownFolder.value
-  && (!isVideoMode.value || shownKind.value !== 'general' || flatFolders.value)
-  && displayItems.value.length > 0
-))
-
 // ---------- 桌面版：右键菜单、框选、快捷键
 const { marquee, onCardContextMenu, bindKeys, unbindKeys } = useLibraryDesktop({
   browse: props.browse,
@@ -497,13 +570,27 @@ async function refresh() {
   try {
     // 很快就好也转满一圈，看得出来刷新过
     await Promise.all([initializePage(true), new Promise((resolve) => setTimeout(resolve, 600))])
-    showToast('已刷新')
+    notify('已刷新', 'success')
   } catch (error) {
     console.error('刷新失败:', error)
-    showToast('刷新失败')
+    notify('刷新失败', 'error')
   } finally {
     refreshing.value = false
   }
+}
+
+// 排序：桌面版直接弹菜单，点了就生效；手机版用底部选择器
+function onSortClick(event) {
+  if (!desktopUi.value) {
+    showSortPanel.value = true
+    return
+  }
+  const current = encodeSortSelection(currentSortField.value, currentSortOrder.value)
+  showMenu(event.currentTarget || event, sortOptions.value.map((option) => ({
+    label: option.text,
+    glyph: option.value === current ? '\uE73E' : ' ',
+    onClick: () => onSortConfirm({ selectedOptions: [option] })
+  })))
 }
 
 function switchKind(kind) {
@@ -552,33 +639,8 @@ watch(mediaViewMode, async () => {
   --manage-bar-reserved-space: 112px;
 }
 
-/* 首屏的大图和横排要伸到内容区两边的留白里，换分类时的左右滑动改在网格这一层裁掉 */
-.media-browse.has-home {
-  overflow-x: visible;
-}
-.media-browse.has-home .content-area {
-  overflow-x: clip;
-}
-
 .media-browse.is-manage-mode .content-pagination {
   margin-bottom: 92px;
-}
-
-/* 桌面版首屏下面「全部 xx」的小标题 */
-.browse-section-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin: 30px 0 10px;
-}
-.browse-section-head h2 {
-  margin: 0;
-  color: var(--f-text-1);
-  font: 600 18px/24px var(--f-font-display);
-}
-.browse-section-head span {
-  color: var(--f-text-3);
-  font: 400 13px/18px var(--f-font);
 }
 
 /* ---------- 影片 / 普通视频 ---------- */

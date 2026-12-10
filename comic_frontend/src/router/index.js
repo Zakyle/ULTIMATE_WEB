@@ -11,6 +11,7 @@ import AppLayout from '@/layouts/AppLayout.vue'
 import { useModeStore } from '@/stores/mode'
 import { useAuthStore } from '@/stores/auth'
 import { desktopView } from '@/desktop/desktopView'
+import { desktopUi } from '@/desktop/desktopUi'
 
 // iOS App 里预览库、随机流、订阅是原生的，网页这几页换成空页面，不再取数据
 const nativeTab = (loader) => (nativeTabs ? () => import('@/views/NativeBlank.vue') : loader)
@@ -32,8 +33,15 @@ const routes = [
   {
     path: '/',
     component: AppLayout,
-    redirect: '/library',
+    // 桌面版先到首页，手机版没有首页，直接进本地库
+    redirect: () => (desktopUi.value ? '/home' : '/library'),
     children: [
+      {
+        path: 'home',
+        name: 'Home',
+        component: desktopView('Home', () => import('@/views/library/Library.vue'), () => import('@/desktop/pages/HomeDesktop.vue')),
+        meta: { title: '首页' }
+      },
       {
         path: 'library',
         name: 'Library',

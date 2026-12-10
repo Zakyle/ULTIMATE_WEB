@@ -311,3 +311,76 @@ html.ui-desktop .mode-small .cover-hover__fav { width: 26px; }
 
 /* 「未读」是默认状态，不再在每张封面上标一遍；已读 / 在读和进度条照旧 */
 html.ui-desktop .media-card .read-status.is-unread { display: none; }
+
+/* ---------- 本地库 / 预览库：桌面版控件 ---------- */
+html.ui-desktop .toolbar-search--desktop { flex: 0 1 340px; min-width: 200px; }
+
+.f-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.f-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: 13px;
+  background: var(--f-control);
+  color: var(--f-text-1);
+  font: 400 12px/16px var(--f-font-small);
+  cursor: default;
+}
+.f-chip:hover { background: var(--f-control-hover); }
+.f-chip .f-glyph { font-size: 9px; color: var(--f-text-2); }
+.browse-chips { margin: 4px 0 12px; }
+
+.f-infobar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--f-card-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-card);
+  color: var(--f-text-1);
+  font: 400 13px/18px var(--f-font);
+}
+.f-infobar > .f-glyph { color: var(--f-accent); font-size: 14px; }
+.f-infobar > span { flex: 1; }
+.browse-infobar { margin: 0 0 12px; }
+
+.browse-danger { color: var(--f-danger); }
+
+.browse-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.browse-list {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--f-radius-control);
+  color: var(--f-text-1);
+  font: 400 14px/20px var(--f-font);
+  cursor: default;
+}
+.browse-list:hover { background: var(--f-subtle-hover); }
+.browse-list input { width: 16px; height: 16px; margin: 0; accent-color: var(--f-accent); }
+.browse-list__name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.browse-list__count { color: var(--f-text-3); font-size: 12px; }
+
+/* 筛选放进对话框后，对话框标题已经是「筛选」 */
+.f-dialog .advanced-filter .filter-title { display: none; }
+.f-dialog .advanced-filter { border: 0; background: transparent; box-shadow: none; padding: 0; }
+.f-infobar.is-warning { border-color: color-mix(in srgb, var(--f-caution) 40%, transparent); background: var(--f-caution-bg); }
+.f-infobar.is-warning > .f-glyph { color: var(--f-caution); }
+.missing-infobar { margin: 0 0 12px; }

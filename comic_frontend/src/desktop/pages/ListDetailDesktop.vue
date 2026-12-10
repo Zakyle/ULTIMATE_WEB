@@ -290,8 +290,3 @@ useSelectionKeys({
 .ld-danger { color: var(--f-danger); }
 </style>
 
-<style>
-/* 筛选放进对话框后，对话框标题已经是「筛选」 */
-.f-dialog .advanced-filter .filter-title { display: none; }
-.f-dialog .advanced-filter { border: 0; background: transparent; box-shadow: none; padding: 0; }
-</style>

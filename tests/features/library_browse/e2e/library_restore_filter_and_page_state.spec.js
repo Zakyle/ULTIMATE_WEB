@@ -1,5 +1,8 @@
 const { test, expect, buildPaginatedData } = require("../../../shared/e2e_helpers");
 
+// 这里按手机版（Vant）页面结构断言；桌面版见 library_desktop_browse.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 function buildComic(index, tagIds) {
   const padded = String(index).padStart(2, "0");
   return {

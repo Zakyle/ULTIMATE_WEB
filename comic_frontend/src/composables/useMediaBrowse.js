@@ -1,6 +1,6 @@
 import { ref, computed, watch, onActivated, onDeactivated, onMounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { showToast } from 'vant'
+import { notify } from '@/composables/uiFeedback'
 import { askConfirm } from '@/utils/askConfirm'
 import { useModeStore, useTagStore, useListStore, useConfigStore } from '@/stores'
 import { uiStateApi } from '@/api'
@@ -482,7 +482,7 @@ export function useMediaBrowse(config) {
       }
     } catch (e) {
       console.error('排序失败:', e)
-      showToast('排序失败')
+      notify('排序失败', 'error')
     }
   }
 
@@ -501,7 +501,7 @@ export function useMediaBrowse(config) {
       showCustomOrderEditor.value = true
     } catch (error) {
       console.error('加载自定义顺序失败:', error)
-      showToast('加载自定义顺序失败')
+      notify('加载自定义顺序失败', 'error')
     }
   }
 
@@ -509,7 +509,7 @@ export function useMediaBrowse(config) {
     try {
       const response = await currentStore.value.saveCustomOrder?.(itemIds)
       if (!response || response.code !== 200) {
-        showToast(response?.msg || response?.message || '保存自定义顺序失败')
+        notify(response?.msg || response?.message || '保存自定义顺序失败', 'error')
         return
       }
 
@@ -518,10 +518,10 @@ export function useMediaBrowse(config) {
       await loadData(true)
       goFirst()
       await persistViewState()
-      showToast('自定义顺序已保存')
+      notify('自定义顺序已保存', 'success')
     } catch (error) {
       console.error('保存自定义顺序失败:', error)
-      showToast('保存自定义顺序失败')
+      notify('保存自定义顺序失败', 'error')
     }
   }
 
@@ -744,7 +744,7 @@ export function useMediaBrowse(config) {
       rememberSelectedItems(scopeItems)
     } catch (error) {
       console.error('加载全选范围失败:', error)
-      showToast('加载列表失败，请稍后重试')
+      notify('加载列表失败，请稍后重试', 'error')
     }
   }
 
@@ -816,14 +816,14 @@ export function useMediaBrowse(config) {
     try {
       const result = await currentStore.value.batchMoveToTrash(selectedIds.value)
       if (result !== true && result?.code !== 200) {
-        showToast(result?.msg || '移入回收站失败')
+        notify(result?.msg || '移入回收站失败', 'error')
         return
       }
-      showToast('已移入回收站')
+      notify('已移入回收站', 'success')
       exitManageMode()
       await loadData(true)
     } catch {
-      showToast('移入回收站失败')
+      notify('移入回收站失败', 'error')
     }
   }
 
@@ -838,7 +838,7 @@ export function useMediaBrowse(config) {
 
   async function batchAddToLists() {
     if (batchSelectedListIds.value.length === 0) {
-      showToast('请选择清单')
+      notify('请选择清单', 'error')
       return
     }
 
@@ -863,10 +863,10 @@ export function useMediaBrowse(config) {
       exitManageMode()
       const contentType = isVideoMode.value ? 'video' : 'comic'
       await listStore.fetchLists(contentType)
-      showToast(`已添加到 ${successCount} 个清单`)
+      notify(`已添加到 ${successCount} 个清单`, 'success')
     } catch (error) {
       console.error('批量加入清单失败:', error)
-      showToast('操作失败')
+      notify('操作失败', 'error')
     }
   }
 

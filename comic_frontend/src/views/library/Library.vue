@@ -11,7 +11,13 @@
     @direct-read="onDirectRead"
   >
     <template #banner>
-      <div v-if="missingCount > 0 && !missingDismissed" class="missing-banner" role="status">
+      <div v-if="desktopUi && missingCount > 0 && !missingDismissed" class="f-infobar is-warning missing-infobar" role="status">
+        <i class="f-glyph" aria-hidden="true">&#xE7BA;</i>
+        <span>有 {{ missingCount }} 个{{ isVideoMode ? '视频' : '漫画' }}的本地文件已被移动或删除</span>
+        <FButton compact @click="showMissingDialog = true">查看并清理</FButton>
+        <FButton v-tip="'暂时忽略'" variant="subtle" compact glyph="&#xE711;" aria-label="暂时忽略" @click="dismissMissingBanner" />
+      </div>
+      <div v-else-if="missingCount > 0 && !missingDismissed" class="missing-banner" role="status">
         <van-icon name="warning-o" class="missing-banner-icon" />
         <span class="missing-banner-copy">
           有 {{ missingCount }} 个{{ isVideoMode ? '视频' : '漫画' }}的本地文件已被移动或删除
@@ -24,12 +30,14 @@
     </template>
 
     <template #manage-before>
-      <van-button size="small" type="primary" plain :disabled="selectedIds.length === 0" @click="openBatchTaskSheet">
+      <FButton v-if="desktopUi" glyph="&#xE9F5;" :disabled="selectedIds.length === 0" @click="openBatchTaskMenu($event.currentTarget)">批量处理</FButton>
+      <van-button v-else size="small" type="primary" plain :disabled="selectedIds.length === 0" @click="openBatchTaskSheet">
         批量处理
       </van-button>
     </template>
 
     <van-action-sheet
+      v-if="!desktopUi"
       v-model:show="showBatchTaskSheet"
       title="批量处理"
       :actions="batchTaskActions"
@@ -48,11 +56,17 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { showToast, showConfirmDialog } from 'vant'
+import { confirmAction, notify } from '@/composables/uiFeedback'
+// 提示和确认按界面选：桌面版 Fluent，手机版 Vant（调用方式和 Vant 一样）
+const showToast = (message) => notify(message, /失败|至少|没有|不能|无法/.test(String(message)) ? 'error' : 'info')
+const showConfirmDialog = (options) => confirmAction(options).then((ok) => { if (!ok) throw new Error('cancel') })
 import { useModeStore, useComicStore, useVideoStore, useImportTaskStore, useRuntimeStore } from '@/stores'
 import { localLibraryApi } from '@/api/localLibrary'
 import { videoApi } from '@/api/video'
 import MediaBrowsePage from '@/components/library/MediaBrowsePage.vue'
+import FButton from '@/desktop/ui/FButton.vue'
+import { showMenu, vTip } from '@/desktop/ui/overlays'
+import { desktopUi } from '@/desktop/desktopUi'
 import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
 import { useMediaBrowse } from '@/composables/useMediaBrowse'
 import { buildBatchTaskActions } from '@/utils'
@@ -140,6 +154,22 @@ function onItemPlay(item) {
 function onDirectRead(item) {
   if (isManageMode.value) return
   router.push({ name: 'ComicDetail', params: { id: item.id }, query: { autoread: '1' } })
+}
+
+// 桌面版：批量处理直接弹菜单，做不了的项灰着并写明原因
+async function openBatchTaskMenu(target) {
+  if (selectedIds.value.length === 0) return
+  await runtimeStore.fetchRuntime(true)
+  const actions = batchTaskActions.value
+  if (!actions.length) {
+    showToast('选中的内容没有可用的批量处理')
+    return
+  }
+  showMenu(target, actions.map((action) => ({
+    label: action.disabled && action.reason ? `${action.name}（${action.reason}）` : action.name,
+    disabled: Boolean(action.disabled),
+    onClick: () => handleBatchTaskAction(action)
+  })))
 }
 
 async function openBatchTaskSheet() {

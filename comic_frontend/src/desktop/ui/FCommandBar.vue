@@ -1,6 +1,6 @@
 <template>
   <transition name="f-cmdbar">
-    <div v-if="count > 0" class="f-cmdbar" role="toolbar" :aria-label="label">
+    <div v-if="show ?? count > 0" class="f-cmdbar" role="toolbar" :aria-label="label">
       <span class="f-cmdbar__count">已选 {{ count }} 项</span>
       <slot />
       <FButton v-tip="'清除选择（Esc）'" variant="subtle" glyph="&#xE711;" aria-label="清除选择" @click="emit('clear')" />
@@ -15,6 +15,8 @@ import { vTip } from './overlays'
 
 defineProps({
   count: { type: Number, default: 0 },
+  // 不传时有选中项才显示；本地库的批量管理模式下没选也要显示
+  show: { type: Boolean, default: undefined },
   label: { type: String, default: '对选中的项目操作' }
 })
 const emit = defineEmits(['clear'])
