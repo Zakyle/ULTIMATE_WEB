@@ -11,7 +11,9 @@
         'is-selectable': selectable
       }"
       :style="{ '--card-delay': `${Math.min(index, 12) * 28}ms` }"
+      :data-select-id="item.id"
       @click="$emit('click', item)"
+      @contextmenu="$emit('context-menu', $event, item)"
     >
       <template v-if="!isListMode">
         <div
@@ -128,6 +130,31 @@
             >
               <AppIcon name="play" :size="14" />
             </button>
+          </div>
+
+          <!-- 桌面版：悬停时从底部浮出作者和主按钮，平时封面上只留角标 -->
+          <div v-if="desktopUi && !selectable" class="cover-hover">
+            <div v-if="hoverWho(item)" class="cover-hover__who">{{ hoverWho(item) }}</div>
+            <div class="cover-hover__go">
+              <button
+                type="button"
+                class="cover-hover__main"
+                @click.stop="isVideoItem(item) ? $emit('play', item) : $emit('direct-read', item)"
+              >
+                <span class="f-glyph" aria-hidden="true">&#xE768;</span>{{ isVideoItem(item) ? '播放' : (hasProgress(item) ? '继续阅读' : '阅读') }}
+              </button>
+              <button
+                v-if="showFavorite"
+                type="button"
+                class="cover-hover__fav"
+                :class="{ active: isFavorited(item) }"
+                :title="isFavorited(item) ? '取消收藏' : '收藏'"
+                :aria-label="isFavorited(item) ? '取消收藏' : '收藏'"
+                @click.stop="$emit('toggle-favorite', item)"
+              >
+                <span class="f-glyph" aria-hidden="true">{{ isFavorited(item) ? '\uE735' : '\uE734' }}</span>
+              </button>
+            </div>
           </div>
 
           <div v-if="showProgress && progressPercent(item) > 0" class="media-progress" aria-hidden="true">
@@ -313,6 +340,7 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { showFailToast, showSuccessToast } from 'vant'
 import { useDevice } from '@/composables/useDevice'
+import { desktopUi } from '@/desktop/desktopUi'
 import {
   formatMagnetSize,
   pickBestMagnet,
@@ -387,7 +415,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['click', 'toggle-favorite', 'select', 'play', 'direct-read', 'filter'])
+const emit = defineEmits(['click', 'toggle-favorite', 'select', 'play', 'direct-read', 'filter', 'context-menu'])
 const {
   sendingKey: magnetSendingKey,
   showEnginePicker,
@@ -523,6 +551,14 @@ function getPeople(item) {
   }
   const cleaned = [...new Set(names.map(name => String(name || '').trim()).filter(Boolean))]
   return { names: cleaned.slice(0, MAX_PEOPLE), more: Math.max(0, cleaned.length - MAX_PEOPLE), all: cleaned }
+}
+
+/** 桌面版悬停层里的一行：作者 / 演员，普通视频是所在文件夹 */
+function hoverWho(item) {
+  if (isGeneralVideo(item)) return folderName(item)
+  const names = getPeople(item).all
+  if (!names.length) return ''
+  return names.slice(0, 3).join('、') + (names.length > 3 ? ` 等 ${names.length} 人` : '')
 }
 
 function personChipTitle(item, name) {
@@ -750,9 +786,11 @@ const estimatedRowHeight = computed(() => {
   const usableWidth = Math.max(1, gridWidth.value - config.padding * 2 - config.gap * Math.max(0, columns - 1))
   const cardWidth = Math.max(60, usableWidth / columns)
   // 卡片有 1px 边框；视频是 7:10 竖版海报，漫画默认 2:3
-  const coverHeight = (cardWidth - 2) * (props.landscape ? 9 / 16 : props.contentType === 'video' ? 10 / 7 : 1.5)
+  // 桌面版卡片没有边框
+  const border = desktopUi.value ? 0 : 2
+  const coverHeight = (cardWidth - border) * (props.landscape ? 9 / 16 : props.contentType === 'video' ? 10 / 7 : 1.5)
   const infoHeight = getInfoHeight()
-  return Math.ceil(coverHeight + infoHeight + 2 + (config.rowGap ?? config.gap))
+  return Math.ceil(coverHeight + infoHeight + border + (config.rowGap ?? config.gap))
 })
 
 const virtualWindow = computed(() => {
@@ -874,6 +912,8 @@ const showCardActions = computed(() => {
 
 // 与样式中 .media-info 的固定高度保持一致，虚拟滚动据此估算行高
 function getInfoHeight() {
+  // 桌面版卡片：封面下面只有标题 + 一行说明，见 desktop/library.css
+  if (desktopUi.value) return resolvedViewMode.value === 'small' ? 44 : 50
   if (props.landscape) {
     if (isMobile.value) return { large: 70, small: 42 }[resolvedViewMode.value] || 61
     return resolvedViewMode.value === 'small' ? 67 : 78

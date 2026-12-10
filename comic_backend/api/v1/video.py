@@ -1388,6 +1388,9 @@ def stream_local_video(video_id):
 
         # Handle Range requests. Mobile browsers often probe with "bytes=0-";
         # keep that first response bounded so playback can start quickly.
+        # 安卓 App 的原生播放器（Media3 / mpv）把「短了的 206」当成文件被截断，
+        # 它们带着 X-Ultimate-Native 来，开放 Range 给到文件末尾。
+        native_player = request.headers.get("X-Ultimate-Native") == "1"
         range_header = request.headers.get("Range")
         if range_header:
             range_match = re.match(r"bytes=(\d+)-(\d*)", range_header)
@@ -1396,6 +1399,8 @@ def stream_local_video(video_id):
                 end_str = range_match.group(2)
                 if end_str:
                     end = int(end_str)
+                elif native_player:
+                    end = file_size - 1
                 else:
                     end = start + LOCAL_VIDEO_STREAM_OPEN_RANGE_SIZE - 1
                 end = min(end, file_size - 1)

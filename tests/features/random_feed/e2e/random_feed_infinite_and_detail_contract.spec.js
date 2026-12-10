@@ -5,6 +5,9 @@ const {
   hasApiCall,
 } = require("../../../shared/e2e_helpers");
 
+// 这里看护的是手机 / 平板版的单张纵向随机流；桌面版（瀑布流墙 + 大图）见 random_feed_desktop_wall.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 async function setInitialMode(page, mode = "comic") {
   await page.addInitScript((targetMode) => {
     window.localStorage.setItem("app_mode", targetMode);
@@ -98,7 +101,8 @@ test("random feed supports video mode and detail jump by button", async ({ page 
   await setInitialMode(page, "comic");
   await openRandomFeed(page);
 
-  await page.locator(".mode-switch").first().click();
+  // 切换漫画 / 视频：点「内容类型」里没选中的那个（桌面版在标题栏，移动版在侧栏 / 顶栏）
+  await page.getByRole("group", { name: "内容类型" }).first().locator('button[aria-pressed="false"]').click();
   await expect(page.getByTestId("random-feed-card").first()).toBeVisible();
 
   await ensureFeedControlsVisible(page);

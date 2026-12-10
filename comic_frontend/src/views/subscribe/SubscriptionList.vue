@@ -165,42 +165,46 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch, reactive, onActivated, onDeactivated } from 'vue'
-import { onPageReturn } from '@/composables/useKeptPage'
-import { useRouter } from 'vue-router'
-import { useModeStore, useActorStore, useAuthorStore } from '@/stores'
+import { computed, ref, watch } from 'vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import { showToast, showConfirmDialog } from 'vant'
-import { buildCoverUrl } from '@/api/image'
 import { useClientPagination } from '@/composables/useClientPagination'
+import { useSubscriptionList } from '@/composables/useSubscriptionList'
 
-const router = useRouter()
-const modeStore = useModeStore()
-const actorStore = useActorStore()
-const authorStore = useAuthorStore()
+defineOptions({ name: 'SubscriptionListMobile' })
 
-const loading = ref(false)
-const items = ref([])
-const searchKeyword = ref('')
 const showAddPopup = ref(false)
-const newSubscriptionName = ref('')
-const showManualActorSource = ref(false)
-const manualActorPlatform = ref('')
-const manualActorSource = ref('')
-const checkingUpdates = ref(false)
-const unsubscribingIds = reactive(new Set())
 
-const isVideoMode = computed(() => modeStore.isVideoMode)
-const currentStore = computed(() => isVideoMode.value ? actorStore : authorStore)
-const addDialogTitle = computed(() => isVideoMode.value ? '添加演员订阅' : '添加作者订阅')
-
-const filteredItems = computed(() => {
-  const safeItems = items.value || []
-  if (!searchKeyword.value) return safeItems
-  return safeItems.filter(item => 
-    item.name?.toLowerCase().includes(searchKeyword.value.toLowerCase())
-  )
+const {
+  isVideoMode,
+  loading,
+  filteredItems,
+  searchKeyword,
+  checkingUpdates,
+  unsubscribingIds,
+  addDialogTitle,
+  newSubscriptionName,
+  showManualActorSource,
+  manualActorPlatform,
+  manualActorSource,
+  getCoverUrl,
+  getLatestTitle,
+  getInitials,
+  getPlaceholderStyle,
+  formatCheckTime,
+  checkAllUpdates,
+  resetAddForm,
+  goToDetail,
+  latestPresenceList,
+  latestPresenceLabel,
+  openLatestPresence,
+  addSubscription,
+  unsubscribe
+} = useSubscriptionList({
+  notify: (message) => showToast(message),
+  confirm: (title, message) => showConfirmDialog({ title, message }).then(() => true, () => false),
+  onModeChange: () => goFirst()
 })
 
 const paginationStorageKey = computed(() => `subscription_list_${isVideoMode.value ? 'video' : 'comic'}`)
@@ -211,226 +215,13 @@ const {
   goFirst
 } = useClientPagination(filteredItems, paginationStorageKey)
 
-function getCoverCandidate(item) {
-  const latestWork = item?.latest_work && typeof item.latest_work === 'object' ? item.latest_work : {}
-  return String(
-    item?.latest_work_cover_url ||
-    latestWork.cover_path_local ||
-    latestWork.cover_path ||
-    latestWork.cover_url ||
-    item?.avatar_url ||
-    ''
-  ).trim()
-}
-
-function getCoverUrl(item) {
-  const cover = getCoverCandidate(item)
-  return cover ? buildCoverUrl(cover) : ''
-}
-
-function getLatestTitle(item) {
-  const latestWork = item?.latest_work && typeof item.latest_work === 'object' ? item.latest_work : {}
-  return String(item?.last_work_title || latestWork.title || '').trim() || '暂无更新'
-}
-
-function getInitials(name) {
-  const text = String(name || '').trim()
-  if (!text) return isVideoMode.value ? '演' : '作'
-  return Array.from(text).slice(0, 2).join('')
-}
-
-function getPlaceholderStyle(item) {
-  const seed = Array.from(String(item?.name || '')).reduce((sum, char) => sum + char.charCodeAt(0), 0)
-  const hue = seed % 360
-  return {
-    background: `linear-gradient(135deg, hsl(${hue} 72% 38%), hsl(${(hue + 48) % 360} 78% 58%))`
-  }
-}
-
-function formatCheckTime(value) {
-  const text = String(value || '').trim()
-  if (!text) return '尚未检查'
-  const normalized = text.replace('T', ' ')
-  return `检查 ${normalized.slice(0, 16)}`
-}
-
-async function loadData({ silent = false } = {}) {
-  if (!silent) {
-    loading.value = true
-    items.value = []
-  }
-  
-  try {
-    await currentStore.value.fetchList()
-    items.value = currentStore.value.actors || []
-  } catch (e) {
-    showToast('加载失败')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function checkAllUpdates() {
-  if (checkingUpdates.value) return
-  checkingUpdates.value = true
-  try {
-    const res = await currentStore.value.checkUpdates()
-    if (res) {
-      await loadData()
-      const total = res?.total_new_works || 0
-      if (total > 0) {
-        showToast(`共 ${total} 个新作品`)
-      } else {
-        showToast('暂无新作品')
-      }
-    } else {
-      showToast('检查更新失败')
-    }
-  } catch (e) {
-    showToast('检查更新失败')
-  } finally {
-    checkingUpdates.value = false
-  }
-}
+watch(searchKeyword, () => {
+  goFirst()
+})
 
 function openAddDialog() {
   resetAddForm()
   showAddPopup.value = true
-}
-
-function resetAddForm() {
-  newSubscriptionName.value = ''
-  showManualActorSource.value = false
-  manualActorPlatform.value = ''
-  manualActorSource.value = ''
-}
-
-function extractActorIdFromManualSource(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-
-  const actorPathMatch = raw.match(/\/(?:actors?|stars?|persons?)\/([^/?#]+)/i)
-  if (actorPathMatch?.[1]) {
-    return decodeURIComponent(actorPathMatch[1]).trim()
-  }
-
-  try {
-    const url = new URL(raw.includes('://') ? raw : `https://${raw}`)
-    const segments = url.pathname.split('/').filter(Boolean)
-    const markerIndex = segments.findIndex(segment =>
-      ['actor', 'actors', 'star', 'stars', 'person', 'persons'].includes(segment.toLowerCase())
-    )
-    if (markerIndex >= 0 && segments[markerIndex + 1]) {
-      return decodeURIComponent(segments[markerIndex + 1]).trim()
-    }
-  } catch (_e) {
-    // Plain actor IDs are valid manual input.
-  }
-
-  return raw
-}
-
-function buildManualActorSubscribeOptions(actorName) {
-  if (!isVideoMode.value) {
-    return {}
-  }
-
-  const sourceValue = String(manualActorSource.value || '').trim()
-  const platform = String(manualActorPlatform.value || '').trim().toLowerCase()
-  if (!sourceValue) {
-    return {}
-  }
-  if (!platform) {
-    return { error: '请填写平台名称' }
-  }
-
-  const actorId = extractActorIdFromManualSource(sourceValue)
-  if (!actorId) {
-    return { error: '请填写有效的演员链接或ID' }
-  }
-
-  return {
-    actorRefs: [
-      {
-        platform,
-        actor_id: actorId,
-        actor_name: actorName,
-        actor_url: sourceValue.includes('/') ? sourceValue : ''
-      }
-    ]
-  }
-}
-
-async function goToDetail(item) {
-  const subscriptionId = String(item?.id || '').trim()
-  if (subscriptionId && Number(item?.new_work_count || 0) > 0) {
-    try {
-      await currentStore.value.clearNewCount(subscriptionId)
-      items.value = (items.value || []).map(entry => {
-        if (String(entry?.id || '') !== subscriptionId) {
-          return entry
-        }
-        return {
-          ...entry,
-          new_work_count: 0
-        }
-      })
-    } catch (_) {
-      // Ignore clear failure and continue navigation.
-    }
-  }
-  router.push(`/creator/${encodeURIComponent(item.name)}`)
-}
-
-function latestPresenceList(item) {
-  const work = item?.latest_work
-  const list = Array.isArray(work?.library_presences) ? work.library_presences : []
-  if (list.length) return list.filter((presence) => presence && presence.id)
-  return work?.library_presence?.id ? [work.library_presence] : []
-}
-
-function latestPresenceLabel(presence) {
-  return presence?.source === 'preview' ? '预览库' : '本地库'
-}
-
-function openLatestPresence(presence) {
-  const id = String(presence?.id || '').trim()
-  if (!id) return
-  const isPreview = presence.source === 'preview'
-  const name = isVideoMode.value
-    ? (isPreview ? 'VideoRecommendationDetail' : 'VideoDetail')
-    : (isPreview ? 'RecommendationDetail' : 'ComicDetail')
-  router.push({ name, params: { id } })
-}
-
-async function addSubscription() {
-  const subscriptionName = String(newSubscriptionName.value || '').trim()
-  if (!subscriptionName) {
-    showToast(isVideoMode.value ? '请输入演员名称' : '请输入作者名称')
-    return false
-  }
-  
-  try {
-    const options = buildManualActorSubscribeOptions(subscriptionName)
-    if (options.error) {
-      showToast(options.error)
-      return false
-    }
-
-    const res = await currentStore.value.subscribe(subscriptionName, options)
-    if (res.success) {
-      showToast('已订阅')
-    } else {
-      showToast(res.message || '订阅失败')
-      return false
-    }
-    await loadData()
-    resetAddForm()
-    return true
-  } catch (e) {
-    showToast('操作失败')
-    return false
-  }
 }
 
 async function beforeAddDialogClose(action) {
@@ -438,59 +229,8 @@ async function beforeAddDialogClose(action) {
     resetAddForm()
     return true
   }
-
   return addSubscription()
 }
-
-async function unsubscribe(item) {
-  const subId = String(item?.id || '').trim()
-  if (!subId || unsubscribingIds.has(subId)) return
-
-  try {
-    await showConfirmDialog({
-      title: '取消订阅',
-      message: `确定取消订阅 ${item.name} 吗？`
-    })
-  } catch (_e) {
-    return
-  }
-
-  unsubscribingIds.add(subId)
-  try {
-    const success = await currentStore.value.unsubscribe(subId)
-    if (!success) {
-      showToast('操作失败')
-      return
-    }
-
-    showToast('已取消')
-    await loadData()
-  } catch (_e) {
-    showToast('操作失败')
-  } finally {
-    unsubscribingIds.delete(subId)
-  }
-}
-
-// 有上次的列表就先显示，后台再刷新；页面在后台时不用管，回来时会刷新
-let pageActive = true
-onActivated(() => { pageActive = true })
-onDeactivated(() => { pageActive = false })
-watch(() => modeStore.currentMode, () => {
-  goFirst()
-  items.value = currentStore.value.actors || []
-  if (pageActive) loadData({ silent: items.value.length > 0 })
-})
-
-watch(searchKeyword, () => {
-  goFirst()
-})
-
-onPageReturn(() => loadData({ silent: true }))
-
-onMounted(() => {
-  loadData()
-})
 </script>
 
 <style scoped>
@@ -599,7 +339,7 @@ onMounted(() => {
   padding: 10px 16px;
   background: var(--surface-2);
   position: sticky;
-  top: 0;
+  top: var(--app-sticky-top, 0px);
   z-index: 10;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-lg);

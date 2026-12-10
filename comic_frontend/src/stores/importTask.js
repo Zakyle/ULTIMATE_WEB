@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { showSuccessToast, showFailToast } from 'vant'
+import { notify } from '@/composables/uiFeedback'
 import request from '@/api/request'
 import { useTagStore } from './tag'
 import { useCacheStore } from './cache'
@@ -57,7 +57,7 @@ export const useImportTaskStore = defineStore('importTask', () => {
           lastFetchSuccess.value = false
           // 如果连续失败3次，停止轮询
           stopPolling()
-          showFailToast('后端服务异常，已停止任务轮询')
+          notify('后端服务异常，已停止任务轮询', 'error')
         }
       }
     } catch (error) {
@@ -68,7 +68,7 @@ export const useImportTaskStore = defineStore('importTask', () => {
         lastFetchSuccess.value = false
         // 如果连续失败3次，停止轮询
         stopPolling()
-        showFailToast('后端服务不可用，已停止任务轮询')
+        notify('后端服务不可用，已停止任务轮询', 'error')
       }
     }
     return []
@@ -85,7 +85,7 @@ export const useImportTaskStore = defineStore('importTask', () => {
         const platformListId = String(payload.platform_list_id || '').trim()
         const platformListName = String(payload.platform_list_name || payload.keyword || '').trim()
         if (!platform || !platformListId) {
-          showFailToast('缺少平台清单参数')
+          notify('缺少平台清单参数', 'error')
           return null
         }
 
@@ -97,13 +97,13 @@ export const useImportTaskStore = defineStore('importTask', () => {
         })
 
         if (response && response.code === 200) {
-          showSuccessToast('任务已创建')
+          notify('任务已创建', 'success')
           await fetchTasks()
           startPolling()
           return response.data
         }
 
-        showFailToast(response?.msg || '创建任务失败')
+        notify(response?.msg || '创建任务失败', 'error')
         return null
       }
 
@@ -113,19 +113,19 @@ export const useImportTaskStore = defineStore('importTask', () => {
 
       const response = await request.post('/v1/comic/import/async', payload)
       if (response && response.code === 200) {
-        showSuccessToast('任务已创建')
+        notify('任务已创建', 'success')
         // 立即刷新任务列表
         await fetchTasks()
         // 开始轮询
         startPolling()
         return response.data
       } else {
-        showFailToast(response?.msg || '创建任务失败')
+        notify(response?.msg || '创建任务失败', 'error')
         return null
       }
     } catch (error) {
       console.error('创建导入任务失败:', error)
-      showFailToast('创建任务失败')
+      notify('创建任务失败', 'error')
       return null
     }
   }
@@ -136,7 +136,7 @@ export const useImportTaskStore = defineStore('importTask', () => {
       : []
 
     if (!taskType || normalizedIds.length === 0) {
-      showFailToast('缺少任务参数')
+      notify('缺少任务参数', 'error')
       return null
     }
 
@@ -157,7 +157,7 @@ export const useImportTaskStore = defineStore('importTask', () => {
 
     const endpoint = endpointMap[String(taskType || '').trim()]
     if (!endpoint) {
-      showFailToast('不支持的任务类型')
+      notify('不支持的任务类型', 'error')
       return null
     }
 
@@ -166,16 +166,16 @@ export const useImportTaskStore = defineStore('importTask', () => {
         [endpoint.payloadKey]: normalizedIds
       })
       if (response && response.code === 200) {
-        showSuccessToast('任务已创建')
+        notify('任务已创建', 'success')
         await fetchTasks()
         startPolling()
         return response.data
       }
-      showFailToast(response?.msg || '创建任务失败')
+      notify(response?.msg || '创建任务失败', 'error')
       return null
     } catch (error) {
       console.error('创建批量任务失败:', error)
-      showFailToast('创建任务失败')
+      notify('创建任务失败', 'error')
       return null
     }
   }
@@ -185,16 +185,16 @@ export const useImportTaskStore = defineStore('importTask', () => {
     try {
       const response = await request.post(`/v1/comic/import/task/${taskId}/cancel`)
       if (response && response.code === 200) {
-        showSuccessToast('已提交取消请求')
+        notify('已提交取消请求', 'success')
         await fetchTasks()
         return true
       } else {
-        showFailToast(response?.msg || '取消失败')
+        notify(response?.msg || '取消失败', 'error')
         return false
       }
     } catch (error) {
       console.error('取消任务失败:', error)
-      showFailToast('取消失败')
+      notify('取消失败', 'error')
       return false
     }
   }
@@ -204,13 +204,13 @@ export const useImportTaskStore = defineStore('importTask', () => {
     try {
       const response = await request.post('/v1/comic/import/tasks/clear', { keep_count: keepCount })
       if (response && response.code === 200) {
-        showSuccessToast(`已清理 ${response.data.deleted_count} 个任务`)
+        notify(`已清理 ${response.data.deleted_count} 个任务`, 'success')
         await fetchTasks()
         return true
       }
     } catch (error) {
       console.error('清理任务失败:', error)
-      showFailToast('清理失败')
+      notify('清理失败', 'error')
     }
     return false
   }

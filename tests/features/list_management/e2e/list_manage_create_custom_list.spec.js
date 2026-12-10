@@ -18,30 +18,45 @@ const {
  * - 历史变更:
  *   - 2026-03-23: 初始创建，覆盖清单创建主路径。
  *   - 2026-10-18: 管理页入口改为统计卡，改为点击「清单」统计卡进入清单管理。
+ *   - 2026-12-10: 桌面版清单页改用自己的对话框，同一用例分桌面 / 手机两种界面跑。
  */
-test("list management creates custom comic list", async ({ page }) => {
-  const apiRequests = startApiRequestRecorder(page);
-  const listName = `E2E Comic List ${Date.now()}`;
-  const listDesc = "created by e2e gate";
+for (const ui of ["desktop", "mobile"]) {
+  test.describe(ui, () => {
+    // 默认 1280x720 视口是桌面界面；820 宽走手机界面（Vant）
+    if (ui === "mobile") test.use({ viewport: { width: 820, height: 1000 } });
 
-  await page.goto("/mine");
-  // 管理页入口已从菜单改为统计卡：「清单」卡跳 /lists
-  await page.getByRole("button", { name: /进入清单管理/ }).click();
-  await expect(page).toHaveURL(/\/lists$/);
+    test("list management creates custom comic list", async ({ page }) => {
+      const apiRequests = startApiRequestRecorder(page);
+      const listName = `E2E Comic List ${ui} ${Date.now()}`;
+      const listDesc = "created by e2e gate";
 
-  await page.getByRole("button", { name: "新建" }).click();
-  await page.locator(".van-field").filter({ hasText: "清单名称" }).locator("input").fill(listName);
-  await page.locator(".van-field").filter({ hasText: "清单描述" }).locator("input").fill(listDesc);
-  await page.getByRole("button", { name: "确定" }).click();
+      await page.goto("/mine");
+      // 管理页入口已从菜单改为统计卡：「清单」卡跳 /lists
+      await page.getByRole("button", { name: /进入清单管理/ }).click();
+      await expect(page).toHaveURL(/\/lists$/);
 
-  await expect(page.getByText(listName)).toBeVisible();
-  expect(
-    hasApiCall(
-      apiRequests,
-      (item) =>
-        item.method === "POST" &&
-        item.url.includes("/api/v1/list/add") &&
-        item.body.includes(listName),
-    ),
-  ).toBeTruthy();
-});
+      await page.getByRole("button", { name: "新建" }).first().click();
+      if (ui === "desktop") {
+        const dialog = page.getByRole("dialog", { name: "新建清单" });
+        await dialog.getByLabel("清单名称").fill(listName);
+        await dialog.getByLabel("清单描述").fill(listDesc);
+        await dialog.getByRole("button", { name: "创建" }).click();
+      } else {
+        await page.locator(".van-field").filter({ hasText: "清单名称" }).locator("input").fill(listName);
+        await page.locator(".van-field").filter({ hasText: "清单描述" }).locator("input").fill(listDesc);
+        await page.getByRole("button", { name: "确定" }).click();
+      }
+
+      await expect(page.getByText(listName)).toBeVisible();
+      expect(
+        hasApiCall(
+          apiRequests,
+          (item) =>
+            item.method === "POST" &&
+            item.url.includes("/api/v1/list/add") &&
+            item.body.includes(listName),
+        ),
+      ).toBeTruthy();
+    });
+  });
+}

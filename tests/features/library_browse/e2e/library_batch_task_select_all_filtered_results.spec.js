@@ -123,7 +123,7 @@ test("library batch task uses all filtered results instead of only current page"
   });
 
   await page.goto("/library");
-  await expect(page.getByText("Batch Comic 01")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Batch Comic 01")).toBeVisible();
 
   // 批量管理已平铺在工具栏上，不再藏在「…」菜单里
   await page.getByRole("button", { name: "批量管理" }).click();
@@ -215,7 +215,7 @@ test("library batch management keeps manual selections across pages", async ({ p
   });
 
   await page.goto("/library");
-  await expect(page.getByText("Paged Comic 01")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Paged Comic 01")).toBeVisible();
 
   // 批量管理已平铺在工具栏上，不再藏在「…」菜单里
   await page.getByRole("button", { name: "批量管理" }).click();
@@ -224,7 +224,7 @@ test("library batch management keeps manual selections across pages", async ({ p
   await expect(page.locator(".selection-info")).toContainText("已选 1 项");
 
   await page.getByRole("button", { name: "第 2 页" }).click();
-  await expect(page.getByText("Paged Comic 21")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Paged Comic 21")).toBeVisible();
   await page.locator(".media-card", { hasText: "Paged Comic 21" }).click();
   await expect(page.locator(".selection-info")).toContainText("已选 2 项");
 
@@ -283,14 +283,14 @@ test("library pagination window follows the current page", async ({ page }) => {
   });
 
   await page.goto("/library");
-  await expect(page.getByText("Window Comic 001")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Window Comic 001")).toBeVisible();
   await expect(page.getByRole("button", { name: "第 7 页" })).toBeVisible();
 
   for (let index = 0; index < 9; index += 1) {
     await page.getByRole("button", { name: "下一页" }).click();
   }
 
-  await expect(page.getByText("Window Comic 181")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Window Comic 181")).toBeVisible();
   await expect(page.getByRole("button", { name: "第 8 页" })).toBeVisible();
   await expect(page.getByRole("button", { name: "第 10 页" })).toBeVisible();
   await expect(page.getByRole("button", { name: "第 11 页" })).toBeVisible();

@@ -131,7 +131,8 @@ test("global search clears comic state before entering video mode", async ({ pag
   await expect(page.locator(".remote-result-card")).toHaveCount(1);
 
   await page.goto("/library");
-  await page.locator(".mode-switch").first().click();
+  // 切换漫画 / 视频：点「内容类型」里没选中的那个（桌面版在标题栏，移动版在侧栏 / 顶栏）
+  await page.getByRole("group", { name: "内容类型" }).first().locator('button[aria-pressed="false"]').click();
   await page.goto("/search");
 
   await expect(page.locator(".search-page")).toBeVisible();

@@ -8,6 +8,20 @@
     @play="onItemClick"
     @direct-read="onItemClick"
   >
+    <template v-if="desktopUi" #toolbar-end>
+      <ToolbarIconButton
+        label="同步网盘"
+        tip-align="end"
+        tip="同步网盘：从已配置的网盘插件拉取新增和变化的内容"
+        :class="{ 'is-spinning': syncing }"
+        @click="desktopSync"
+      >
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5.5 15.5h-.3a3.4 3.4 0 0 1-.4-6.8 5 5 0 0 1 9.6-1 3.9 3.9 0 0 1 .8 7.7" />
+          <path d="m8 12.4 2-2 2 2M10 10.4v6" />
+        </svg>
+      </ToolbarIconButton>
+    </template>
     <template #manage-after>
       <van-button size="small" type="primary" :disabled="selectedIds.length === 0" @click="batchImportToLocal">
         导入本地库
@@ -22,6 +36,9 @@ import { showToast } from 'vant'
 import { useRecommendationStore, useVideoRecommendationStore, useImportTaskStore } from '@/stores'
 import { librarySyncApi } from '@/api'
 import MediaBrowsePage from '@/components/library/MediaBrowsePage.vue'
+import ToolbarIconButton from '@/components/common/ToolbarIconButton.vue'
+import { desktopUi } from '@/desktop/desktopUi'
+import { toast } from '@/desktop/ui/overlays'
 import { useMediaBrowse } from '@/composables/useMediaBrowse'
 
 const comicRecStore = useRecommendationStore()
@@ -155,6 +172,30 @@ async function maybeAutoLibrarySync() {
   }
 }
 
+// 桌面版没有下拉手势，工具栏上放一个「同步网盘」按钮做同样的事
+const syncing = ref(false)
+
+async function desktopSync() {
+  if (syncing.value) return
+  syncing.value = true
+  try {
+    const result = await runLibrarySyncAll()
+    if (result.busy) {
+      toast('正在同步，请稍候')
+      return
+    }
+    await loadData(true)
+    if (result.changed > 0) toast(`已同步 ${result.changed} 条更新`, 'success')
+    else if (result.applied > 0) toast('已同步，没有变化', 'success')
+    else toast('没有可同步的网盘插件', 'warning')
+  } catch (err) {
+    console.warn('[preview][library-sync] desktop sync failed', err?.message || err)
+    toast('同步失败，请稍后再试', 'error')
+  } finally {
+    syncing.value = false
+  }
+}
+
 async function handlePullRefresh() {
   pullRefreshing.value = true
   pullRefreshText.value = ''
@@ -178,3 +219,13 @@ async function handlePullRefresh() {
   }
 }
 </script>
+
+<style>
+/* 同步中：云图标上的箭头一闪一闪 */
+.preview-page .is-spinning svg path:last-child {
+  animation: preview-sync-pulse 900ms ease-in-out infinite;
+}
+@keyframes preview-sync-pulse {
+  50% { opacity: 0.25; transform: translateY(-1.5px); }
+}
+</style>

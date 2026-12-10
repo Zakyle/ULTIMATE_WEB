@@ -4434,6 +4434,8 @@ def _write_desktop_pyinstaller_script(
         "windows_launcher",
         "--hidden-import",
         "desktop_settings",
+        "--hidden-import",
+        "desktop_titlebar",
         "--collect-all",
         "webview",
         "--collect-all",

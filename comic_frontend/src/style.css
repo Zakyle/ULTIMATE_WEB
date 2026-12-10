@@ -1160,7 +1160,7 @@ html[data-theme='dark'] .van-dialog__confirm {
 
 .desktop-page-shell > .van-nav-bar:first-child {
   position: sticky;
-  top: 0;
+  top: var(--app-sticky-top, 0px);
   z-index: 20;
   background: var(--nav-bg);
 }

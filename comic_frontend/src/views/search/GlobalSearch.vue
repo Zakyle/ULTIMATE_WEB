@@ -117,7 +117,7 @@
 
 <script setup>
 import { ref, computed, nextTick, onActivated, onBeforeUnmount, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useModeStore, useComicStore, useImportTaskStore, useVideoStore, useGlobalSearchStore } from '@/stores'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -135,6 +135,7 @@ import {
 } from '@/utils'
 
 const router = useRouter()
+const route = useRoute()
 const modeStore = useModeStore()
 const comicStore = useComicStore()
 const videoStore = useVideoStore()
@@ -480,6 +481,15 @@ onMounted(() => {
   restoreScrollTop()
 })
 
+// 桌面版标题栏的全网搜索带着 ?q= 跳过来：填进搜索框并直接搜
+watch(() => route.query.q, async (q) => {
+  const text = String(q || '').trim()
+  if (!text) return
+  keyword.value = text
+  if (platformOptions.value.length === 0) await loadPlatformOptions(isVideoMode.value ? 'video' : 'comic')
+  handleSearch()
+}, { immediate: true })
+
 onActivated(restoreScrollTop)
 onBeforeUnmount(saveScrollTop)
 </script>
@@ -502,7 +512,7 @@ onBeforeUnmount(saveScrollTop)
   backdrop-filter: blur(12px);
   padding-top: 8px;
   position: sticky;
-  top: 10px;
+  top: calc(var(--app-sticky-top, 0px) + 10px);
   z-index: 14;
   box-shadow: 0 10px 24px rgba(17, 27, 45, 0.08);
 }

@@ -133,7 +133,7 @@ test("library sort by score keeps UI order consistent with backend sorting", asy
   });
 
   await page.goto("/library");
-  await expect(page.getByText("E2E Comic Alpha")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("E2E Comic Alpha")).toBeVisible();
 
   await page.locator(".toolbar .toolbar-action-btn").first().click();
   // 桌面端是点选即生效的排序面板，移动端仍是滚轮选择器
@@ -158,7 +158,7 @@ test("library sort by score keeps UI order consistent with backend sorting", asy
     )
     .toBeTruthy();
 
-  await expect(page.getByText("E2E Comic Gamma")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("E2E Comic Gamma")).toBeVisible();
 
   const scoreElements = await page.locator(".media-card .score").allTextContents();
   const scores = scoreElements

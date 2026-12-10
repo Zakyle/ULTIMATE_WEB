@@ -1,0 +1,240 @@
+/* ==========================================================================
+   桌面版搜索框：所有地方一个样子
+   - 圆角 8、白底（深色是半透明浅底）、细边，左边 Fluent 放大镜
+   - 悬停边框加深；聚焦时边框变强调色，外面一圈淡强调色光晕
+   - 有字时右边出清空按钮
+   覆盖 van-search（本地库、预览库、订阅、标签管理等）、标题栏全网搜索、
+   全网搜索页、筛选面板里的小搜索框
+   ========================================================================== */
+
+html.ui-desktop {
+  --f-search-bg: #ffffff;
+  --f-search-bg-hover: #ffffff;
+  --f-search-bg-focus: #ffffff;
+  --f-search-stroke: rgba(0, 0, 0, 0.1);
+  --f-search-stroke-hover: rgba(0, 0, 0, 0.2);
+  --f-search-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --f-search-ring: color-mix(in srgb, var(--f-accent) 24%, transparent);
+  --f-search-icon: var(--f-text-3);
+}
+html.ui-desktop[data-theme='dark'] {
+  --f-search-bg: rgba(255, 255, 255, 0.055);
+  --f-search-bg-hover: rgba(255, 255, 255, 0.08);
+  --f-search-bg-focus: #1c1c1c;
+  --f-search-stroke: rgba(255, 255, 255, 0.08);
+  --f-search-stroke-hover: rgba(255, 255, 255, 0.16);
+  --f-search-shadow: none;
+  --f-search-ring: color-mix(in srgb, var(--f-accent) 30%, transparent);
+}
+
+/* ---------- van-search ---------- */
+html.ui-desktop .van-search {
+  padding: 0;
+  background: transparent;
+  --van-search-background: transparent;
+  --van-search-content-background: transparent;
+}
+html.ui-desktop .van-search .van-search__content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--f-search-stroke);
+  border-radius: 8px;
+  background: var(--f-search-bg);
+  box-shadow: var(--f-search-shadow);
+  overflow: visible;
+  transition:
+    border-color var(--f-fast) var(--f-ease),
+    background var(--f-fast) var(--f-ease),
+    box-shadow var(--f-fast) var(--f-ease);
+}
+html.ui-desktop .van-search .van-search__content:hover {
+  border-color: var(--f-search-stroke-hover);
+  background: var(--f-search-bg-hover);
+}
+html.ui-desktop .van-search .van-search__content:focus-within {
+  border-color: var(--f-accent);
+  background: var(--f-search-bg-focus);
+  box-shadow: 0 0 0 3px var(--f-search-ring);
+}
+html.ui-desktop .van-search .van-search__field,
+html.ui-desktop .van-search .van-cell,
+html.ui-desktop .van-search .van-field__body {
+  height: 100%;
+  padding: 0;
+  background: transparent;
+}
+html.ui-desktop .van-search .van-search__field { flex: 1; align-items: center; }
+html.ui-desktop .van-search .van-cell::after { display: none; }
+html.ui-desktop .van-search .van-field__left-icon {
+  display: flex;
+  align-items: center;
+  margin-right: 8px;
+  color: var(--f-search-icon);
+}
+html.ui-desktop .van-search .van-search__content:focus-within .van-field__left-icon { color: var(--f-text-2); }
+html.ui-desktop .van-search .van-icon-search { font-size: 14px; }
+html.ui-desktop .van-search .van-icon-search::before {
+  content: '\E721';
+  font-family: var(--f-icons);
+}
+html.ui-desktop .van-search .van-field__control {
+  height: 100%;
+  font: 400 14px/20px var(--f-font);
+  color: var(--f-text-1);
+}
+html.ui-desktop .van-search .van-field__control::placeholder { color: var(--f-text-3); }
+html.ui-desktop .van-search .van-field__control::-webkit-search-cancel-button { display: none; }
+
+/* 清空按钮：vant 自带的和本地库自己加的，都换成 Fluent 的叉 */
+html.ui-desktop .van-search .van-field__clear,
+html.ui-desktop .van-search .toolbar-search-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--f-radius-control);
+  background: transparent;
+  color: var(--f-text-2);
+  font-size: 10px;
+  cursor: default;
+}
+html.ui-desktop .van-search .van-field__clear:hover,
+html.ui-desktop .van-search .toolbar-search-clear:hover {
+  background: var(--f-subtle-hover);
+  color: var(--f-text-1);
+}
+html.ui-desktop .van-search .van-field__clear .van-icon,
+html.ui-desktop .van-search .toolbar-search-clear .van-icon { font-size: 10px; }
+html.ui-desktop .van-search .van-icon-clear::before,
+html.ui-desktop .van-search .toolbar-search-clear .van-icon-cross::before {
+  content: '\E711';
+  font-family: var(--f-icons);
+}
+html.ui-desktop .van-search .van-search__action {
+  padding: 0 0 0 8px;
+  background: transparent;
+}
+
+/* ---------- 本地库 / 预览库命令栏：搜索框不撑满，给按钮留位置 ---------- */
+html.ui-desktop .media-browse .toolbar-search {
+  flex: 0 1 420px;
+  margin-right: auto;
+}
+html.ui-desktop .media-browse .toolbar-search .van-search__content {
+  height: 36px;
+  padding-left: 12px;
+  border: 1px solid var(--f-search-stroke);
+  border-radius: 8px;
+  background: var(--f-search-bg);
+  box-shadow: var(--f-search-shadow);
+}
+html.ui-desktop .media-browse .toolbar-search .van-search__content:hover {
+  border-color: var(--f-search-stroke-hover);
+  background: var(--f-search-bg-hover);
+}
+html.ui-desktop .media-browse .toolbar-search .van-search__content:focus-within {
+  border-color: var(--f-accent);
+  background: var(--f-search-bg-focus);
+  box-shadow: 0 0 0 3px var(--f-search-ring);
+}
+html.ui-desktop .media-browse .toolbar-search .van-field__control::placeholder { color: var(--f-text-3); }
+
+/* ---------- 订阅页 ---------- */
+html.ui-desktop .header-actions .van-search { width: min(420px, 100%); }
+
+/* ---------- 全网搜索页：大搜索框居中，「搜索」是强调色按钮 ---------- */
+html.ui-desktop .search-page .search-header {
+  margin: 8px auto 0;
+  width: min(760px, 100%);
+  padding: 0;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+html.ui-desktop .search-page .back-icon { display: none; }
+html.ui-desktop .search-page .search-input-wrapper { padding: 0; }
+html.ui-desktop .search-page .van-search .van-search__content {
+  height: 48px;
+  padding: 0 6px 0 16px;
+  border-radius: 12px;
+  background: var(--f-search-bg-focus);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+}
+html.ui-desktop[data-theme='dark'] .search-page .van-search .van-search__content {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+}
+html.ui-desktop .search-page .van-search .van-search__content:focus-within {
+  box-shadow: 0 0 0 4px var(--f-search-ring);
+}
+html.ui-desktop .search-page .van-search .van-icon-search { font-size: 16px; }
+html.ui-desktop .search-page .van-search .van-field__control { font-size: 16px; }
+html.ui-desktop .search-page .van-search .van-search__action {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  padding: 0;
+  transform: translateY(-50%);
+}
+html.ui-desktop .search-page .van-search .van-search__content { padding-right: 84px; }
+html.ui-desktop .search-page .search-action-btn {
+  height: 34px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--f-accent);
+  color: var(--f-accent-text);
+  font: 600 14px/1 var(--f-font);
+  cursor: default;
+}
+html.ui-desktop .search-page .search-action-btn:hover { background: var(--f-accent-hover); }
+html.ui-desktop .search-page .search-subtitle {
+  padding: 10px 4px 0;
+  color: var(--f-text-3);
+  text-align: center;
+}
+html.ui-desktop .search-page .tag-search-entry {
+  justify-content: center;
+  padding: 10px 0 0;
+}
+
+/* ---------- 筛选面板里的小搜索框 ---------- */
+html.ui-desktop .search-input {
+  height: 32px;
+  padding: 0 10px 0 32px;
+  border: 1px solid var(--f-search-stroke);
+  border-radius: 6px;
+  background: var(--f-search-bg)
+    no-repeat 10px 50% / 14px
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888' stroke-width='1.4'%3E%3Ccircle cx='6.5' cy='6.5' r='4.8'/%3E%3Cpath d='m10.2 10.2 4.3 4.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  color: var(--f-text-1);
+  font: 400 13px/20px var(--f-font);
+  outline: none;
+  transition: border-color var(--f-fast) var(--f-ease), box-shadow var(--f-fast) var(--f-ease);
+}
+html.ui-desktop .search-input::placeholder { color: var(--f-text-3); }
+html.ui-desktop .search-input:hover { border-color: var(--f-search-stroke-hover); }
+html.ui-desktop .search-input:focus {
+  border-color: var(--f-accent);
+  background-color: var(--f-search-bg-focus);
+  box-shadow: 0 0 0 3px var(--f-search-ring);
+}
+html.ui-desktop .search-input::-webkit-search-cancel-button { display: none; }
+
+/* 框本身已经有聚焦样式，里面的输入框不要再画一圈焦点框 */
+html.ui-desktop .van-search .van-field__control:focus,
+html.ui-desktop .van-search .van-field__control:focus-visible,
+html.ui-desktop .tb-search input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+/* 本地库自己带了清空按钮（顺带重置分页），vant 自带的那个不要 */
+html.ui-desktop .media-browse .toolbar-search .van-field__clear { display: none; }
+html.ui-desktop .search-page .van-search { position: relative; }

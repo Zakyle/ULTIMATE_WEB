@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { confirmAction, notify } from '@/composables/uiFeedback'
 
 import { comicApi } from '@/api/comic'
 
@@ -183,7 +183,7 @@ export const useThirdPartyStore = defineStore('thirdParty', {
         this.loaded = true
       } catch (error) {
         this.loadError = error?.message || '加载第三方配置失败'
-        showFailToast(this.loadError)
+        notify(this.loadError, 'error')
       } finally {
         this.loading = false
       }
@@ -211,11 +211,11 @@ export const useThirdPartyStore = defineStore('thirdParty', {
         if (response.code !== 200) {
           throw new Error(response.msg || '保存失败')
         }
-        showSuccessToast(targetEnabled ? `已启用 ${row.label}` : `已停用 ${row.label}`)
+        notify(targetEnabled ? `已启用 ${row.label}` : `已停用 ${row.label}`, 'success')
         return true
       } catch (error) {
         this.adapters = { ...this.adapters, [key]: previousConfig }
-        showFailToast(error?.message || '切换启用状态失败')
+        notify(error?.message || '切换启用状态失败', 'error')
         return false
       } finally {
         this.enabledSavingMap = { ...this.enabledSavingMap, [key]: false }
@@ -226,7 +226,7 @@ export const useThirdPartyStore = defineStore('thirdParty', {
       const key = String(configKey || '').trim()
       const row = this.rowForConfigKey(key)
       if (!row) {
-        showFailToast('插件不存在')
+        notify('插件不存在', 'error')
         return false
       }
       this.configSavingMap = { ...this.configSavingMap, [key]: true }
@@ -237,10 +237,10 @@ export const useThirdPartyStore = defineStore('thirdParty', {
           throw new Error(response.msg || '保存失败')
         }
         this.adapters = { ...this.adapters, [key]: { ...(this.adapters?.[key] || {}), ...body } }
-        showSuccessToast(`${row.label} 配置已保存`)
+        notify(`${row.label} 配置已保存`, 'success')
         return true
       } catch (error) {
-        showFailToast(error?.message || '保存失败')
+        notify(error?.message || '保存失败', 'error')
         return false
       } finally {
         this.configSavingMap = { ...this.configSavingMap, [key]: false }
@@ -255,11 +255,11 @@ export const useThirdPartyStore = defineStore('thirdParty', {
         if (response.code !== 200) {
           throw new Error(response.msg || '扩展安装失败')
         }
-        showSuccessToast(response.data?.message || '扩展安装成功，重启后生效')
+        notify(response.data?.message || '扩展安装成功，重启后生效', 'success')
         await this.loadConfig(true)
         return true
       } catch (error) {
-        showFailToast(error?.message || '扩展安装失败')
+        notify(error?.message || '扩展安装失败', 'error')
         return false
       } finally {
         this.installingPackage = false
@@ -269,7 +269,7 @@ export const useThirdPartyStore = defineStore('thirdParty', {
     async installExtensionFromGithub(url) {
       const target = String(url || '').trim()
       if (!target) {
-        showFailToast('请输入 GitHub 仓库或 Gist 链接')
+        notify('请输入 GitHub 仓库或 Gist 链接', 'error')
         return false
       }
       this.installingGithub = true
@@ -278,11 +278,11 @@ export const useThirdPartyStore = defineStore('thirdParty', {
         if (response.code !== 200) {
           throw new Error(response.msg || '扩展安装失败')
         }
-        showSuccessToast(response.data?.message || '扩展安装成功，重启后生效')
+        notify(response.data?.message || '扩展安装成功，重启后生效', 'success')
         await this.loadConfig(true)
         return true
       } catch (error) {
-        showFailToast(error?.message || '扩展安装失败')
+        notify(error?.message || '扩展安装失败', 'error')
         return false
       } finally {
         this.installingGithub = false
@@ -298,11 +298,11 @@ export const useThirdPartyStore = defineStore('thirdParty', {
         if (response.code !== 200) {
           throw new Error(response.msg || '扩展更新失败')
         }
-        showSuccessToast(response.data?.message || '扩展更新成功，重启后生效')
+        notify(response.data?.message || '扩展更新成功，重启后生效', 'success')
         await this.loadConfig(true)
         return true
       } catch (error) {
-        showFailToast(error?.message || '扩展更新失败')
+        notify(error?.message || '扩展更新失败', 'error')
         return false
       } finally {
         this.extensionActionMap = { ...this.extensionActionMap, [target]: false }
@@ -312,25 +312,24 @@ export const useThirdPartyStore = defineStore('thirdParty', {
     async deleteExtension(pluginId) {
       const target = String(pluginId || '').trim()
       if (!target) return false
-      try {
-        await showConfirmDialog({
-          title: '删除扩展代码',
-          message: '只会删除扩展代码，已保存的安装链接和平台配置会保留。删除后需要重启应用才会生效。'
-        })
-      } catch {
-        return false
-      }
+      const ok = await confirmAction({
+        title: '删除扩展代码',
+        message: '只会删除扩展代码，已保存的安装链接和平台配置会保留。删除后需要重启应用才会生效。',
+        confirmButtonText: '删除',
+        danger: true
+      })
+      if (!ok) return false
       this.extensionActionMap = { ...this.extensionActionMap, [target]: true }
       try {
         const response = await comicApi.deleteThirdPartyExtension(target)
         if (response.code !== 200) {
           throw new Error(response.msg || '删除扩展失败')
         }
-        showSuccessToast(response.data?.message || '扩展代码已删除，重启后生效')
+        notify(response.data?.message || '扩展代码已删除，重启后生效', 'success')
         await this.loadConfig(true)
         return true
       } catch (error) {
-        showFailToast(error?.message || '删除扩展失败')
+        notify(error?.message || '删除扩展失败', 'error')
         return false
       } finally {
         this.extensionActionMap = { ...this.extensionActionMap, [target]: false }
@@ -359,11 +358,11 @@ export const useThirdPartyStore = defineStore('thirdParty', {
         if (response.code !== 200) {
           throw new Error(response.msg || '隐私空间授权保存失败')
         }
-        showSuccessToast('隐私空间授权已保存')
+        notify('隐私空间授权已保存', 'success')
         await this.loadConfig(true)
         return true
       } catch (error) {
-        showFailToast(error?.message || '隐私空间授权保存失败')
+        notify(error?.message || '隐私空间授权保存失败', 'error')
         return false
       } finally {
         this.savingSpaceAccess = false

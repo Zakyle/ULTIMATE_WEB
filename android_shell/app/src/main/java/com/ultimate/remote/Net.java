@@ -61,7 +61,18 @@ final class Net {
      */
     static SSLSocketFactory pinnedFactory(final String pin) {
         try {
-            TrustManager tm = new X509TrustManager() {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[]{pinnedTrust(pin)}, null);
+            return context.getSocketFactory();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** 和 pinnedFactory 同样的校验规则（原生播放器 / 查看器的 OkHttp 要单独拿到它）。 */
+    static X509TrustManager pinnedTrust(final String pin) {
+        {
+            return new X509TrustManager() {
                 @Override
                 public void checkClientTrusted(X509Certificate[] chain, String authType) {
                 }
@@ -79,11 +90,6 @@ final class Net {
                     return new X509Certificate[0];
                 }
             };
-            SSLContext context = SSLContext.getInstance("TLS");
-            context.init(null, new TrustManager[]{tm}, null);
-            return context.getSocketFactory();
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
         }
     }
 

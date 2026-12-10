@@ -9,6 +9,13 @@ import { Lazyload } from 'vant'
 // 样式整体引入，放在 style.css 之前，保持原有的覆盖顺序
 import 'vant/lib/index.css'
 import './style.css'
+// 桌面版（Fluent）令牌和强调色：只在 html.ui-desktop 下生效
+import './desktop/fluent.css'
+import './desktop/library.css'
+import './desktop/detail.css'
+import './desktop/search.css'
+import './desktop/accent'
+import { vTip } from './desktop/ui/overlays'
 import { vCoverCrop } from '@/utils/coverCrop'
 import '@/runtime/androidShell'
 import { setupIosFeel } from '@/runtime/iosFeel'
@@ -80,6 +87,7 @@ configStore.applyAppTheme()
 app.use(Lazyload)
 // 封面显示区域（详情页「调整封面显示区域」里框选的部分）
 app.directive('cover-crop', vCoverCrop)
+app.directive('tip', vTip)
 app.mount('#app')
 
 // 启动时不再自动检查版本更新（也不再访问 GitHub API），需要时在「管理」页手动检查。

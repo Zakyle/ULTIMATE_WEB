@@ -145,7 +145,7 @@ test("library filter include and exclude tags returns expected comics", async ({
   });
 
   await page.goto("/library");
-  await expect(page.getByText("E2E Comic Alpha")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("E2E Comic Alpha")).toBeVisible();
 
   const filterButton = page
     .locator(".toolbar .toolbar-action-btn")
@@ -175,8 +175,8 @@ test("library filter include and exclude tags returns expected comics", async ({
     )
     .toBeTruthy();
 
-  await expect(page.getByText("E2E Comic Alpha")).toBeVisible();
-  await expect(page.getByText("E2E Comic Gamma")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("E2E Comic Alpha")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("E2E Comic Gamma")).toBeVisible();
 
   await expect.poll(() => getMediaTitles(page), { timeout: 5000 }).toEqual(EXPECTED_FILTERED_TITLES);
 });

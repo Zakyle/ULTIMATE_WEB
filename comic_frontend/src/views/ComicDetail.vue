@@ -1,5 +1,5 @@
 <template>
-  <div class="comic-detail desktop-page-shell">
+  <div class="comic-detail desktop-page-shell f-detail" :class="{ 'has-tint': coverTint }" :style="tintStyle(coverTint)">
     <van-nav-bar title="漫画详情" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
         <template v-if="isThirdPartyMode">
@@ -183,6 +183,16 @@
                 <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
                   删除
                 </van-button>
+                <!-- 桌面版没有顶栏，顶栏「更多」里的操作放到这里 -->
+                <van-button
+                  v-if="desktopUi"
+                  size="small"
+                  plain
+                  icon="ellipsis"
+                  class="more-action"
+                  title="更多操作"
+                  @click="openMoreMenu"
+                />
               </div>
             </template>
           </div>
@@ -522,6 +532,9 @@ import { showSuccessToast, showFailToast, showConfirmDialog } from 'vant'
 import { desktopCaps, openLocalItem } from '@/runtime/desktopShell'
 import {   comicReadingStatus, READING_STATUS_LABELS, formatDateTime, formatRelativeTime } from '@/utils'
 import { copyTextToClipboard } from '@/runtime/browser'
+import { desktopUi } from '@/desktop/desktopUi'
+import { useCoverTint, tintStyle } from '@/desktop/coverTint'
+import { showActionMenu } from '@/desktop/ui/overlays'
 
 const route = useRoute()
 const router = useRouter()
@@ -1125,6 +1138,13 @@ async function handleScoreChange(value) {
 function openEdit() {
   editForm.value = buildEditForm(comic.value)
   showEditPopup.value = true
+}
+
+// 桌面版：封面主色做页面氛围色；「更多」弹下拉菜单
+const coverTint = useCoverTint(() => (desktopUi.value ? coverUrl.value : ''))
+
+function openMoreMenu(event) {
+  showActionMenu(event.currentTarget, actions.value, onActionSelect)
 }
 
 function onActionSelect(action) {
@@ -1815,7 +1835,7 @@ html[data-theme='dark'] .hero-backdrop {
 
 .detail-side {
   position: sticky;
-  top: 12px;
+  top: calc(var(--app-sticky-top, 0px) + 12px);
 }
 
 .panel {
@@ -2257,7 +2277,7 @@ html[data-theme='dark'] .hero-backdrop {
 
 .edit-popup > .van-nav-bar {
   position: sticky;
-  top: 0;
+  top: var(--app-sticky-top, 0px);
   z-index: 2;
   background: var(--van-popup-background, var(--surface-1, #fff));
 }

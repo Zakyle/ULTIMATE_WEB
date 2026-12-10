@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { listApi } from '@/api'
-import { showSuccessToast, showFailToast } from 'vant'
+import { notify } from '@/composables/uiFeedback'
 
 const FAVORITES_COMIC_LIST_ID = 'list_favorites_comic'
 const FAVORITES_VIDEO_LIST_ID = 'list_favorites_video'
@@ -57,15 +57,15 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.create(name, desc, contentType)
       if (res.code === 200) {
-        showSuccessToast('已创建')
+        notify('已创建', 'success')
         await fetchLists(contentType)
         return res.data
       } else {
-        showFailToast(res.msg || '创建失败')
+        notify(res.msg || '创建失败', 'error')
         return null
       }
     } catch (e) {
-      showFailToast('创建失败')
+      notify('创建失败', 'error')
       return null
     }
   }
@@ -74,15 +74,15 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.update(listId, name, desc)
       if (res.code === 200) {
-        showSuccessToast('已保存')
+        notify('已保存', 'success')
         await fetchLists(contentType)
         return true
       } else {
-        showFailToast(res.msg || '更新失败')
+        notify(res.msg || '更新失败', 'error')
         return false
       }
     } catch (e) {
-      showFailToast('更新失败')
+      notify('更新失败', 'error')
       return false
     }
   }
@@ -91,15 +91,15 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.delete(listId)
       if (res.code === 200) {
-        showSuccessToast('已删除')
+        notify('已删除', 'success')
         await fetchLists(contentType)
         return true
       } else {
-        showFailToast(res.msg || '删除失败')
+        notify(res.msg || '删除失败', 'error')
         return false
       }
     } catch (e) {
-      showFailToast('删除失败')
+      notify('删除失败', 'error')
       return false
     }
   }
@@ -108,14 +108,14 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.bindComics(listId, comicIds, source)
       if (res.code === 200) {
-        showSuccessToast(`成功加入${res.data.updated_count}个漫画`)
+        notify(`成功加入${res.data.updated_count}个漫画`, 'success')
         return true
       } else {
-        showFailToast(res.msg || '加入失败')
+        notify(res.msg || '加入失败', 'error')
         return false
       }
     } catch (e) {
-      showFailToast('加入失败')
+      notify('加入失败', 'error')
       return false
     }
   }
@@ -124,14 +124,14 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.removeComics(listId, comicIds, source)
       if (res.code === 200) {
-        showSuccessToast(`成功移出${res.data.updated_count}个漫画`)
+        notify(`成功移出${res.data.updated_count}个漫画`, 'success')
         return true
       } else {
-        showFailToast(res.msg || '移出失败')
+        notify(res.msg || '移出失败', 'error')
         return false
       }
     } catch (e) {
-      showFailToast('移出失败')
+      notify('移出失败', 'error')
       return false
     }
   }
@@ -141,14 +141,14 @@ export const useListStore = defineStore('list', () => {
       const res = await listApi.toggleFavorite(comicId, source)
       if (res.code === 200) {
         const action = res.data.is_favorited ? '收藏成功' : '取消收藏'
-        showSuccessToast(action)
+        notify(action, 'success')
         return res.data.is_favorited
       } else {
-        showFailToast(res.msg || '操作失败')
+        notify(res.msg || '操作失败', 'error')
         return null
       }
     } catch (e) {
-      showFailToast('操作失败')
+      notify('操作失败', 'error')
       return null
     }
   }
@@ -157,14 +157,14 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.bindVideos(listId, videoIds, source)
       if (res.code === 200) {
-        showSuccessToast(`成功加入${res.data.updated_count}个视频`)
+        notify(`成功加入${res.data.updated_count}个视频`, 'success')
         return true
       } else {
-        showFailToast(res.msg || '加入失败')
+        notify(res.msg || '加入失败', 'error')
         return false
       }
     } catch (e) {
-      showFailToast('加入失败')
+      notify('加入失败', 'error')
       return false
     }
   }
@@ -173,14 +173,14 @@ export const useListStore = defineStore('list', () => {
     try {
       const res = await listApi.removeVideos(listId, videoIds, source)
       if (res.code === 200) {
-        showSuccessToast(`成功移出${res.data.updated_count}个视频`)
+        notify(`成功移出${res.data.updated_count}个视频`, 'success')
         return true
       } else {
-        showFailToast(res.msg || '移出失败')
+        notify(res.msg || '移出失败', 'error')
         return false
       }
     } catch (e) {
-      showFailToast('移出失败')
+      notify('移出失败', 'error')
       return false
     }
   }
@@ -190,14 +190,14 @@ export const useListStore = defineStore('list', () => {
       const res = await listApi.toggleFavoriteVideo(videoId, source)
       if (res.code === 200) {
         const action = res.data.is_favorited ? '收藏成功' : '取消收藏'
-        showSuccessToast(action)
+        notify(action, 'success')
         return res.data.is_favorited
       } else {
-        showFailToast(res.msg || '操作失败')
+        notify(res.msg || '操作失败', 'error')
         return null
       }
     } catch (e) {
-      showFailToast('操作失败')
+      notify('操作失败', 'error')
       return null
     }
   }

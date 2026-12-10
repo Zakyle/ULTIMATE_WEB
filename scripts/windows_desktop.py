@@ -36,6 +36,7 @@ from typing import Dict, List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import windows_launcher as wl  # noqa: E402
 from desktop_settings import ServiceSettings  # noqa: E402
+import desktop_titlebar  # noqa: E402
 
 APP_NAME = "Ultimate"
 APP_USER_MODEL_ID = "com.ultimateweb.desktop"
@@ -1265,6 +1266,40 @@ class DesktopApp:
         except Exception as exc:
             log.debug("显示窗口失败: %s", exc)
 
+    # ---- 自绘标题栏：网页画的最小化 / 最大化 / 关闭按钮
+    custom_titlebar = False
+
+    def window_maximized(self) -> bool:
+        try:
+            return str(self.window.native.WindowState) == "Maximized"
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _push_window_state(self) -> None:
+        if self.window is None or not self.app_loaded:
+            return
+        state = json.dumps({"maximized": self.window_maximized()})
+        try:
+            self.window.evaluate_js(f"window.dispatchEvent(new CustomEvent('ultimate:window', {{ detail: {state} }}))")
+        except Exception as exc:  # noqa: BLE001
+            log.debug("同步窗口状态失败: %s", exc)
+
+    def window_command(self, command: str) -> None:
+        window = self.window
+        if window is None:
+            return
+        if command == "minimize":
+            window.minimize()
+        elif command == "toggle_maximize":
+            if self.window_maximized():
+                window.restore()
+            else:
+                window.maximize()
+        elif command == "close":
+            # 和点系统关闭按钮一样：按设置缩到托盘或退出
+            if self._on_closing():
+                window.destroy()
+
     def _on_closing(self):
         if self.exiting:
             return True
@@ -1749,6 +1784,8 @@ class DesktopApp:
         )
         self.window.events.closing += self._on_closing
         self.window.events.loaded += self._on_page_loaded
+        self.window.events.maximized += lambda *_: self._push_window_state()
+        self.window.events.restored += lambda *_: self._push_window_state()
 
         self.tray = self._build_tray()
         threading.Thread(target=self.tray.run, name="tray", daemon=True).start()
@@ -1815,7 +1852,17 @@ class DesktopApi:
             "external_player": Path(player).stem if player else "",
             "pick_folder": True,
             "magnet": True,
+            # 主窗口去掉了系统标题栏，由网页画标题栏和窗口按钮
+            "custom_titlebar": bool(self._app.custom_titlebar),
+            # Windows 设置里的强调色色板（浅3…深3），网页的「跟随系统」强调色用它
+            "accent_palette": desktop_titlebar.system_accent_palette(),
         }
+
+    def window_command(self, command):
+        self._app.window_command(str(command or ""))
+
+    def window_state(self):
+        return {"maximized": self._app.window_maximized()}
 
     # ---- 服务设置（网页「管理 → 服务设置」）
     def service_settings_state(self):
@@ -1965,6 +2012,20 @@ def install_webview_patches(app: DesktopApp) -> None:
             core.ContextMenuRequested += on_context_menu
         except Exception as exc:
             log.warning("调整 WebView2 设置失败: %s", exc)
+        _setup_custom_titlebar(sender)
+
+    def _setup_custom_titlebar(control):
+        """只给主窗口：网页里 app-region: drag 的地方当标题栏用，再去掉系统标题栏。"""
+        try:
+            form = control.FindForm()
+            if form is None or getattr(form, "pywebview_window", None) is not app.window:
+                return
+            control.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = True
+            app.custom_titlebar = desktop_titlebar.install(int(form.Handle.ToInt64()))
+            log.info("自绘标题栏 %s", "已启用" if app.custom_titlebar else "未启用（用系统标题栏）")
+        except Exception as exc:  # noqa: BLE001  旧版 WebView2 运行时没有这个设置
+            app.custom_titlebar = False
+            log.warning("自绘标题栏不可用，用系统标题栏: %s", exc)
 
     edgechromium.EdgeChrome.on_webview_ready = on_webview_ready
 

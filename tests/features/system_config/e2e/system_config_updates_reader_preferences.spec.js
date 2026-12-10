@@ -5,6 +5,9 @@ const {
   hasApiCall,
 } = require("../../../shared/e2e_helpers");
 
+// 手机版设置页（Vant）；桌面版见 system_config_desktop_settings.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 test("system config updates reader preferences including single-page mode", async ({ page }) => {
   const apiRequests = startApiRequestRecorder(page);
 

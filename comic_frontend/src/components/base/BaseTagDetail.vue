@@ -113,14 +113,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { onPageReturn, useOwnRoute } from '@/composables/useKeptPage'
-import { showSuccessToast, showFailToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
 import MediaGrid from '@/components/common/MediaGrid.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
-import { useClientPagination } from '@/composables/useClientPagination'
-import { clearBrowseState, loadBrowseState, saveBrowseState } from '@/utils'
+import { useTagDetail } from '@/composables/useTagDetail'
 
 const props = defineProps({
   contentType: {
@@ -146,164 +142,18 @@ const props = defineProps({
   }
 })
 
-const route = useOwnRoute()
-const router = useRouter()
-
-const isLoading = ref(true)
-const activeTab = ref(0)
-const tagInfo = ref({})
-const homeItems = ref([])
-const recommendationItems = ref([])
-
-const showEditPopup = ref(false)
-const editTagName = ref('')
-
-const isVideo = computed(() => props.contentType === 'video')
-
-const contentLabel = computed(() => isVideo.value ? '视频' : '漫画')
-
-const homeCount = computed(() => homeItems.value.length)
-
-const recommendationCount = computed(() => recommendationItems.value.length)
-
-const totalCount = computed(() => homeCount.value + recommendationCount.value)
-
-const allItems = computed(() => {
-  const homeWithSource = homeItems.value.map(item => ({ ...item, source: 'home' }))
-  const recWithSource = recommendationItems.value.map(item => ({ ...item, source: 'recommendation' }))
-  return [...homeWithSource, ...recWithSource]
-})
-
+// eslint-disable-next-line no-unused-vars
 const {
-  pageSize: homePageSize,
-  currentPage: homeCurrentPage,
-  totalItems: homeTotalItems,
-  pagedItems: pagedHomeItems,
-} = useClientPagination(homeItems, computed(() => `tag_detail_home_${props.contentType}_${route.params.id}`))
-
-const {
-  pageSize: recommendationPageSize,
-  currentPage: recommendationCurrentPage,
-  totalItems: recommendationTotalItems,
-  pagedItems: pagedRecommendationItems,
-} = useClientPagination(recommendationItems, computed(() => `tag_detail_recommendation_${props.contentType}_${route.params.id}`))
-
-const {
-  pageSize: allPageSize,
-  currentPage: allCurrentPage,
-  totalItems: allTotalItems,
-  pagedItems: pagedAllItems,
-} = useClientPagination(allItems, computed(() => `tag_detail_all_${props.contentType}_${route.params.id}`))
-
-function getBrowseStateKey() {
-  return `tag_detail_state_${props.contentType}_${route.params.id}`
-}
-
-function persistBrowseState() {
-  if (activeTab.value <= 0) {
-    clearBrowseState(getBrowseStateKey())
-    return
-  }
-  saveBrowseState(getBrowseStateKey(), { activeTab: activeTab.value })
-}
-
-function restoreBrowseState() {
-  const parsed = loadBrowseState(getBrowseStateKey(), null)
-  if (!parsed) {
-    return
-  }
-  if (Number(parsed.activeTab) >= 0) {
-    activeTab.value = Math.max(0, Math.floor(Number(parsed.activeTab)))
-  }
-}
-
-async function fetchTagDetail() {
-  const tagId = route.params.id
-  if (!tagId) {
-    showFailToast('标签ID不存在')
-    router.back()
-    return
-  }
-
-  isLoading.value = !tagInfo.value?.id
-  try {
-    const response = isVideo.value
-      ? await props.tagApi.getVideos(tagId)
-      : await props.tagApi.getComics(tagId)
-    
-    if (response.code === 200) {
-      tagInfo.value = response.data.tag || {}
-      if (isVideo.value) {
-        homeItems.value = response.data.home_videos || []
-        recommendationItems.value = response.data.recommendation_videos || []
-      } else {
-        homeItems.value = response.data.home_comics || []
-        recommendationItems.value = response.data.recommendation_comics || []
-      }
-    } else {
-      showFailToast(response.msg || '获取标签详情失败')
-    }
-  } catch (error) {
-    console.error('获取标签详情失败:', error)
-    showFailToast('获取标签详情失败')
-  } finally {
-    isLoading.value = false
-  }
-}
-
-function goToHomeItem(item) {
-  router.push({ name: props.homeDetailRoute, params: { id: item.id } })
-}
-
-function goToRecommendationItem(item) {
-  router.push({ name: props.recommendationDetailRoute, params: { id: item.id } })
-}
-
-function goToItem(item) {
-  const routeName = item.source === 'home' 
-    ? props.homeDetailRoute 
-    : props.recommendationDetailRoute
-  router.push({ name: routeName, params: { id: item.id } })
-}
-
-function openEditPopup() {
-  editTagName.value = tagInfo.value.name || ''
-  showEditPopup.value = true
-}
-
-async function saveEdit() {
-  if (!editTagName.value.trim()) {
-    showFailToast('请输入标签名称')
-    return
-  }
-
-  try {
-    const response = isVideo.value
-      ? await props.tagStore.editVideoTag(tagInfo.value.id, editTagName.value.trim())
-      : await props.tagStore.editTag(tagInfo.value.id, editTagName.value.trim())
-    
-    if (response.success) {
-      tagInfo.value.name = editTagName.value.trim()
-      showEditPopup.value = false
-      showSuccessToast('已保存')
-    } else {
-      showFailToast(response.message || '修改失败')
-    }
-  } catch (error) {
-    console.error('修改标签失败:', error)
-    showFailToast('修改失败')
-  }
-}
-
-onPageReturn(fetchTagDetail)
-
-onMounted(() => {
-  restoreBrowseState()
-  fetchTagDetail()
-})
-
-watch(activeTab, () => {
-  persistBrowseState()
+  route, router, isLoading, activeTab, tagInfo, homeItems,
+  recommendationItems, showEditPopup, editTagName, isVideo, contentLabel, homeCount,
+  recommendationCount, totalCount, allItems, getBrowseStateKey, persistBrowseState, restoreBrowseState,
+  fetchTagDetail, goToHomeItem, goToRecommendationItem, goToItem, openEditPopup, saveEdit,
+  homePageSize, homeCurrentPage, homeTotalItems, pagedHomeItems, recommendationPageSize, recommendationCurrentPage,
+  recommendationTotalItems, pagedRecommendationItems, allPageSize, allCurrentPage, allTotalItems, pagedAllItems
+} = useTagDetail({
+  props,
+  notify: (message, kind) => (kind === 'success' ? showSuccessToast(message) : kind === 'error' ? showFailToast(message) : showToast(message)),
+  confirm: ({ title, message }) => showConfirmDialog({ title, message }).then(() => true, () => false)
 })
 </script>
 

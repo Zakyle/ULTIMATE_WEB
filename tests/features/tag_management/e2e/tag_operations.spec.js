@@ -5,6 +5,9 @@ const {
   hasApiCall,
 } = require("../../../shared/e2e_helpers");
 
+// 这里按手机版（Vant）页面结构断言；桌面版见 tag_manage_desktop_pages.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 /**
  * 用例描述:
  * - 用例目的: 强看护标签创建主链路，确保前端操作会触发正确后端请求。

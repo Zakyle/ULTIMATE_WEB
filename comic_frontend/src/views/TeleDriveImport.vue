@@ -26,6 +26,11 @@
           <span>{{ statusLabel }}</span>
         </div>
         <span class="status-detail">{{ statusHint }}</span>
+        <!-- 桌面版隐藏了顶部导航栏，刷新按钮放到这里 -->
+        <button type="button" class="status-refresh" :disabled="loadingStatus" @click="refreshAll">
+          <van-icon name="replay" />
+          <span>{{ loadingStatus ? '刷新中…' : '刷新' }}</span>
+        </button>
       </div>
     </section>
 
@@ -1142,5 +1147,34 @@ function formatBytes(value) {
   .media-list {
     max-height: 460px;
   }
+}
+</style>
+
+<style>
+/* 桌面版：窗口标题栏已有返回，不再显示页面自己的导航栏 */
+html.ui-desktop .teledrive-page > .van-nav-bar { display: none; }
+.teledrive-page .status-refresh { display: none; }
+html.ui-desktop .teledrive-page .status-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+  color: var(--f-text-1);
+  font: 400 13px/18px var(--f-font);
+  cursor: default;
+}
+html.ui-desktop .teledrive-page .status-refresh:hover { background: var(--f-control-hover); }
+html.ui-desktop .teledrive-page .status-refresh:disabled { opacity: .6; }
+/* 连接错误全文在下方提示条里，这里只留两行 */
+html.ui-desktop .teledrive-page .status-detail {
+  display: -webkit-box;
+  max-width: 360px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 </style>

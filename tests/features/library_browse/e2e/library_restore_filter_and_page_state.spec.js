@@ -155,7 +155,7 @@ test("library back restores filter and pagination state", async ({ page }) => {
   });
 
   await page.goto("/library");
-  await expect(page.getByText("Restore Comic 01")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Restore Comic 01")).toBeVisible();
 
   const filterButton = page
     .locator(".toolbar .toolbar-action-btn")
@@ -175,17 +175,17 @@ test("library back restores filter and pagination state", async ({ page }) => {
 
   await page.getByRole("button", { name: "第 2 页" }).click();
   await expect(page.locator(".app-pagination .pager-btn.active")).toHaveText("2");
-  await expect(page.getByText("Restore Comic 21")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Restore Comic 21")).toBeVisible();
 
   await page.locator(".media-card", { hasText: "Restore Comic 21" }).first().click({ force: true });
   await page.waitForURL(/\/comic\//);
-  await expect(page.locator(".van-nav-bar__title").getByText("漫画详情")).toBeVisible();
+  await expect(page.locator(".comic-detail .title")).toBeVisible();
 
   await page.goBack();
 
   await expect(page.locator(".active-filters")).toContainText("包含: Action");
   await expect(page.locator(".app-pagination")).toBeVisible({ timeout: 10000 });
   await expect(page.locator(".app-pagination .pager-btn.active")).toHaveText("2");
-  await expect(page.getByText("Restore Comic 21")).toBeVisible();
-  await expect(page.getByText("Restore Comic 01")).not.toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Restore Comic 21")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Restore Comic 01")).not.toBeVisible();
 });

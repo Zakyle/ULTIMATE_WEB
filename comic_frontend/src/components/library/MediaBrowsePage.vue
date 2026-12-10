@@ -1,5 +1,20 @@
 <template>
-  <div ref="rootEl" class="media-browse" :class="{ 'is-manage-mode': isManageMode }">
+  <div ref="rootEl" class="media-browse" :class="{ 'is-manage-mode': isManageMode, 'has-home': showHome }" @pointerdown="marquee.onPointerDown">
+    <!-- 桌面版本地库首屏：大图 + 继续看 + 最近添加 -->
+    <LibraryHome
+      v-if="showHome"
+      :is-video="isVideoMode"
+      :kind="showKinds ? shownKind || '' : ''"
+      @open="onItemClick"
+      @play="emit('play', $event)"
+      @read="emit('direct-read', $event)"
+      @context-menu="onCardContextMenu"
+    />
+    <div v-if="showHome" class="browse-section-head">
+      <h2>{{ isVideoMode ? '全部视频' : '全部漫画' }}</h2>
+      <span>{{ totalItems.toLocaleString() }} 部</span>
+    </div>
+
     <!-- Filter & Sort Bar -->
     <div class="toolbar">
       <van-search
@@ -94,6 +109,7 @@
               <path d="M11.4 5.6h6M11.4 14.4h6" />
             </svg>
           </ToolbarIconButton>
+          <slot name="toolbar-end" />
           <ToolbarIconButton
             label="刷新列表"
             tip-align="end"
@@ -195,6 +211,7 @@
         @toggle-favorite="toggleFavorite"
         @select="toggleSelection"
         @direct-read="emit('direct-read', $event)"
+        @context-menu="onCardContextMenu"
         person-filter
         @filter="onCardFilter"
         :class="{ 'video-mode': isVideoMode }"
@@ -339,7 +356,10 @@ import ToolbarIconButton from '@/components/common/ToolbarIconButton.vue'
 import ContentOrderEditor from '@/components/common/ContentOrderEditor.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MediaGridSkeleton from '@/components/common/MediaGridSkeleton.vue'
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { desktopUi } from '@/desktop/desktopUi'
+import LibraryHome from '@/desktop/LibraryHome.vue'
+import { useLibraryDesktop } from '@/desktop/useLibraryDesktop'
 import { showToast } from 'vant'
 import { isIosApp } from '@/runtime/iosShell'
 import { encodeSortSelection } from '@/utils'
@@ -444,6 +464,31 @@ const {
 const rootEl = ref(null)
 const contentEl = ref(null)
 
+// 桌面版本地库的首屏：第一页、没搜没筛、不在批量管理、不在某个文件夹里
+const showHome = computed(() => (
+  desktopUi.value
+  && props.label === '本地库'
+  && currentPage.value === 1
+  && !String(searchKeyword.value || '').trim()
+  && activeFilters.value.length === 0
+  && !isManageMode.value
+  && !shownFolder.value
+  && (!isVideoMode.value || shownKind.value !== 'general' || flatFolders.value)
+  && displayItems.value.length > 0
+))
+
+// ---------- 桌面版：右键菜单、框选、快捷键
+const { marquee, onCardContextMenu, bindKeys, unbindKeys } = useLibraryDesktop({
+  browse: props.browse,
+  rootEl,
+  isLocal: props.label === '本地库',
+  emit
+})
+onMounted(bindKeys)
+onActivated(bindKeys)
+onDeactivated(unbindKeys)
+onBeforeUnmount(unbindKeys)
+
 const refreshing = ref(false)
 
 async function refresh() {
@@ -507,8 +552,33 @@ watch(mediaViewMode, async () => {
   --manage-bar-reserved-space: 112px;
 }
 
+/* 首屏的大图和横排要伸到内容区两边的留白里，换分类时的左右滑动改在网格这一层裁掉 */
+.media-browse.has-home {
+  overflow-x: visible;
+}
+.media-browse.has-home .content-area {
+  overflow-x: clip;
+}
+
 .media-browse.is-manage-mode .content-pagination {
   margin-bottom: 92px;
+}
+
+/* 桌面版首屏下面「全部 xx」的小标题 */
+.browse-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 30px 0 10px;
+}
+.browse-section-head h2 {
+  margin: 0;
+  color: var(--f-text-1);
+  font: 600 18px/24px var(--f-font-display);
+}
+.browse-section-head span {
+  color: var(--f-text-3);
+  font: 400 13px/18px var(--f-font);
 }
 
 /* ---------- 影片 / 普通视频 ---------- */
@@ -639,7 +709,7 @@ watch(mediaViewMode, async () => {
   padding: 10px;
   margin-bottom: 12px;
   position: sticky;
-  top: 10px;
+  top: calc(var(--app-sticky-top, 0px) + 10px);
   z-index: 12;
 }
 

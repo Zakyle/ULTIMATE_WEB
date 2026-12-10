@@ -120,7 +120,8 @@ test("library browse switches to video mode and opens video detail", async ({ pa
   });
 
   await page.goto("/library");
-  await page.locator(".mode-switch").first().click();
+  // 切换漫画 / 视频：点「内容类型」里没选中的那个（桌面版在标题栏，移动版在侧栏 / 顶栏）
+  await page.getByRole("group", { name: "内容类型" }).first().locator('button[aria-pressed="false"]').click();
   const searchInput = page.locator('.toolbar-search input').first();
   await expect(searchInput).toHaveAttribute("placeholder", "实时搜索视频…");
   await searchInput.clear();

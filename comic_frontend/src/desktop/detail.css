@@ -1,0 +1,317 @@
+/* ==========================================================================
+   详情页桌面版（漫画 ComicDetail、视频 VideoDetail，根元素带 .f-detail）
+   - 顶部铺满内容区宽度，背景是封面虚化 + 封面主色（coverTint.js 写入 --tint-h / --tint-s）
+   - 主按钮和选中线用封面主色；取不到颜色时退回强调色
+   - 下面的分区去掉卡片底板，只有侧栏保留卡片
+   只覆盖外观，结构和逻辑不变
+   ========================================================================== */
+
+html.ui-desktop .f-detail {
+  --tint-glow: color-mix(in srgb, var(--f-accent) 22%, transparent);
+  --tint-btn: var(--f-accent);
+  --tint-btn-hover: var(--f-accent-hover);
+  --tint-btn-fg: var(--f-accent-text);
+  --tint-line: var(--f-accent);
+  padding-bottom: 48px;
+}
+html.ui-desktop .f-detail.has-tint {
+  --tint-glow: hsl(var(--tint-h) var(--tint-s) 55% / 0.32);
+  --tint-btn: hsl(var(--tint-h) var(--tint-s) 36%);
+  --tint-btn-hover: hsl(var(--tint-h) var(--tint-s) 31%);
+  --tint-btn-fg: #fff;
+  --tint-line: hsl(var(--tint-h) var(--tint-s) 40%);
+}
+html.ui-desktop[data-theme='dark'] .f-detail.has-tint {
+  --tint-glow: hsl(var(--tint-h) var(--tint-s) 45% / 0.42);
+  --tint-btn: hsl(var(--tint-h) var(--tint-s) 76%);
+  --tint-btn-hover: hsl(var(--tint-h) var(--tint-s) 82%);
+  --tint-btn-fg: #000;
+  --tint-line: hsl(var(--tint-h) var(--tint-s) 72%);
+}
+
+/* 不要外面那层卡片：顶部要铺到内容区两边 */
+html.ui-desktop .f-detail.desktop-page-shell {
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* 标题栏已经有返回；顶栏上的收藏、更多挪到了操作栏里 */
+html.ui-desktop .f-detail > .van-nav-bar { display: none; }
+
+/* ---------- 操作栏（两页共用） ---------- */
+html.ui-desktop .f-detail .detail-action-strip { gap: 8px; }
+html.ui-desktop .f-detail .detail-action-strip .van-button {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--f-radius-control);
+  font-size: 14px;
+}
+html.ui-desktop .f-detail .detail-action-strip .van-button--plain:not(.van-button--danger) {
+  border-color: var(--f-control-stroke);
+  border-bottom-color: var(--f-control-stroke-bottom);
+  background: var(--f-control);
+  color: var(--f-text-1);
+}
+html.ui-desktop .f-detail .detail-action-strip .favorite-action.is-active {
+  color: #e69500;
+}
+html.ui-desktop[data-theme='dark'] .f-detail .detail-action-strip .favorite-action.is-active {
+  color: #ffc83d;
+}
+html.ui-desktop .f-detail .detail-action-strip .van-button--plain.van-button--danger {
+  border-color: var(--f-control-stroke);
+  background: var(--f-control);
+  color: var(--f-danger);
+}
+html.ui-desktop .f-detail .detail-action-strip .more-action {
+  width: 40px;
+  padding: 0;
+}
+
+/* ==========================================================================
+   漫画详情
+   ========================================================================== */
+html.ui-desktop .comic-detail.f-detail .hero {
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 40px;
+  min-height: 400px;
+  margin: calc(-1 * var(--layout-pad, 24px)) calc(-1 * var(--layout-pad, 24px)) 0;
+  padding: 48px calc(var(--layout-pad, 24px) + 16px) 44px;
+  border-radius: 0;
+}
+html.ui-desktop .comic-detail.f-detail .hero-backdrop {
+  /* 底边对齐，渐变正好在头部下沿融进页面 */
+  inset: -80px -80px 0;
+  transform: none;
+  opacity: 0.5;
+  filter: blur(64px) saturate(1.5);
+}
+html.ui-desktop[data-theme='dark'] .comic-detail.f-detail .hero-backdrop { opacity: 0.42; }
+/* 渐隐不放在虚化层里：模糊会把封面颜色抹到底边，留下一道硬边 */
+html.ui-desktop .comic-detail.f-detail .hero-backdrop::after { display: none; }
+/* 虚化封面上面一层：左上角晕开封面主色，下半部分渐隐成页面底色 */
+html.ui-desktop .comic-detail.f-detail .hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, transparent 35%, var(--f-layer-solid) 100%),
+    radial-gradient(90% 110% at 12% 0%, var(--tint-glow), transparent 70%);
+  pointer-events: none;
+}
+html.ui-desktop .comic-detail.f-detail .hero-cover { width: 240px; }
+html.ui-desktop .comic-detail.f-detail .cover {
+  border-radius: 8px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.38), 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+html.ui-desktop .comic-detail.f-detail .hero-body { justify-content: center; }
+html.ui-desktop .comic-detail.f-detail .title {
+  font: 600 36px/44px var(--f-font-display);
+  letter-spacing: 0;
+}
+html.ui-desktop .comic-detail.f-detail .title-sub { color: var(--f-text-2); }
+
+/* 数字：不要小方块，一排用竖线隔开 */
+html.ui-desktop .comic-detail.f-detail .stat-row { gap: 0; margin-top: 20px; }
+html.ui-desktop .comic-detail.f-detail .stat {
+  min-width: 0;
+  padding: 0 20px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  backdrop-filter: none;
+}
+html.ui-desktop .comic-detail.f-detail .stat + .stat {
+  padding-left: 20px;
+  border-left: 1px solid var(--f-divider);
+}
+html.ui-desktop .comic-detail.f-detail .stat-value { font: 600 18px/24px var(--f-font-display); }
+html.ui-desktop .comic-detail.f-detail .stat-label { color: var(--f-text-3); font-size: 12px; }
+
+html.ui-desktop .comic-detail.f-detail .hero-progress { max-width: 420px; margin-top: 20px; }
+html.ui-desktop .comic-detail.f-detail .hero-progress__track { height: 4px; background: var(--f-control-stroke-bottom); }
+html.ui-desktop .comic-detail.f-detail .hero-progress__bar { background: var(--tint-line); }
+
+/* 唯一的主按钮：封面主色 */
+html.ui-desktop .f-detail .read-button.van-button--primary {
+  min-width: 0;
+  height: 40px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: var(--f-radius-control);
+  background: var(--tint-btn);
+  color: var(--tint-btn-fg);
+  font: 600 14px/1 var(--f-font);
+  box-shadow: none;
+}
+html.ui-desktop .f-detail .read-button.van-button--primary:not(.van-button--disabled):hover { background: var(--tint-btn-hover); }
+html.ui-desktop .f-detail .read-button.van-button--primary:not(.van-button--disabled):active {
+  background: var(--tint-btn);
+  color: var(--tint-btn-fg);
+  opacity: 0.85;
+}
+html.ui-desktop .comic-detail.f-detail .hero-actions { gap: 8px; margin-top: 24px; }
+html.ui-desktop .comic-detail.f-detail .secondary-button { height: 40px; }
+
+/* 下面两栏：正文没有底板，侧栏是卡片 */
+html.ui-desktop .comic-detail.f-detail .detail-body {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 40px;
+  margin-top: 4px;
+  padding: 0 16px;
+}
+html.ui-desktop .comic-detail.f-detail .detail-main { gap: 32px; }
+html.ui-desktop .comic-detail.f-detail .detail-main .panel {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+html.ui-desktop .comic-detail.f-detail .detail-side .panel {
+  padding: 16px;
+  border: 1px solid var(--f-card-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-card);
+}
+html.ui-desktop .comic-detail.f-detail .detail-main .section-title {
+  font: 600 18px/24px var(--f-font-display);
+}
+html.ui-desktop .comic-detail.f-detail .detail-side .section-title {
+  font: 600 14px/20px var(--f-font);
+}
+html.ui-desktop .comic-detail.f-detail .desc {
+  max-width: 820px;
+  color: var(--f-text-2);
+  line-height: 24px;
+}
+
+/* 标签：圆角药丸 */
+html.ui-desktop .comic-detail.f-detail .tags-container .tag {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: 14px;
+  background: var(--f-control);
+  color: var(--f-text-1);
+  font-size: 13px;
+}
+html.ui-desktop .comic-detail.f-detail .tags-container .tag::before { display: none; }
+html.ui-desktop .comic-detail.f-detail .tags-container .tag:hover { background: var(--f-control-hover); }
+
+/* 章节：当前章用封面主色标出来 */
+html.ui-desktop .comic-detail.f-detail .chapter-card {
+  border-color: var(--f-card-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-card);
+}
+html.ui-desktop .comic-detail.f-detail .chapter-card:hover {
+  transform: none;
+  background: var(--f-card-hover);
+  border-color: var(--f-control-stroke-bottom);
+}
+html.ui-desktop .comic-detail.f-detail .chapter-card.is-current {
+  border-color: var(--tint-line);
+  background: var(--f-card);
+  box-shadow: inset 0 0 0 1px var(--tint-line);
+}
+html.ui-desktop .comic-detail.f-detail .chapter-order {
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+  color: var(--f-text-2);
+}
+html.ui-desktop .comic-detail.f-detail .chapter-card.is-current .chapter-order {
+  background: var(--tint-btn);
+  color: var(--tint-btn-fg);
+}
+html.ui-desktop .comic-detail.f-detail .preview-grid .preview-item {
+  border-radius: 6px;
+}
+
+/* ==========================================================================
+   视频详情：播放器 / 封面在上，铺满宽度的影院背景；下面信息去掉卡片底板
+   ========================================================================== */
+html.ui-desktop .video-detail.f-detail .detail-content {
+  max-width: none;
+  padding: 0 0 28px;
+}
+/* 播放器不超过一屏，标题一进来就看得到 */
+html.ui-desktop .video-detail.f-detail .video-preview,
+html.ui-desktop .video-detail.f-detail .video-player-section {
+  max-width: min(100%, calc((100vh - 230px) * 16 / 9));
+  margin-inline: auto;
+}
+html.ui-desktop .video-detail.f-detail .video-stage {
+  margin: calc(-1 * var(--layout-pad, 24px)) calc(-1 * var(--layout-pad, 24px)) 0;
+  padding: 28px calc(var(--layout-pad, 24px) + 16px) 28px;
+  overflow: hidden;
+}
+html.ui-desktop .video-detail.f-detail .video-stage .hero-backdrop {
+  inset: 0;
+  opacity: 1;
+}
+html.ui-desktop .video-detail.f-detail .video-stage .hero-backdrop::before {
+  inset: -80px;
+  background-image: var(--hero-cover);
+  filter: blur(72px) saturate(1.5);
+  opacity: 0.5;
+}
+html.ui-desktop[data-theme='dark'] .video-detail.f-detail .video-stage .hero-backdrop::before { opacity: 0.42; }
+html.ui-desktop .video-detail.f-detail .video-stage .hero-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(80% 100% at 15% 0%, var(--tint-glow), transparent 70%),
+    linear-gradient(180deg, transparent 40%, var(--f-layer-solid) 100%);
+}
+html.ui-desktop .video-detail.f-detail .video-preview,
+html.ui-desktop .video-detail.f-detail .video-player-section {
+  border-radius: var(--f-radius-overlay);
+  box-shadow: 0 28px 70px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+html.ui-desktop .video-detail.f-detail .video-info {
+  margin-top: 8px;
+  padding: 8px 16px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+html.ui-desktop .video-detail.f-detail .video-title {
+  font: 600 30px/38px var(--f-font-display);
+  letter-spacing: 0;
+}
+html.ui-desktop .video-detail.f-detail .info-edit-btn { top: 8px; right: 16px; }
+html.ui-desktop .video-detail.f-detail .detail-action-strip { margin: 18px 0 8px; }
+html.ui-desktop .video-detail.f-detail .info-grid { margin-top: 16px; }
+html.ui-desktop .video-detail.f-detail .tag-list .tag-item {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: 14px;
+  background: var(--f-control);
+  color: var(--f-text-1);
+  font-size: 13px;
+}
+html.ui-desktop .video-detail.f-detail .tag-list .tag-item::before { display: none; }
+html.ui-desktop .video-detail.f-detail .tag-list .tag-item:hover { background: var(--f-control-hover); }
+
+/* 选集 / 分P：当前一集用封面主色 */
+html.ui-desktop .video-detail.f-detail .episode-section {
+  margin: 16px 16px 0;
+}
+html.ui-desktop .video-detail.f-detail .episode-card {
+  border-radius: var(--f-radius-control);
+}
+html.ui-desktop .video-detail.f-detail .episode-card.is-active {
+  border-color: var(--tint-line);
+  box-shadow: inset 0 0 0 1px var(--tint-line);
+}
+html.ui-desktop .video-detail.f-detail .episode-card.is-active .episode-index {
+  color: var(--tint-line);
+}

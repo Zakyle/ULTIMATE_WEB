@@ -1,0 +1,313 @@
+/* ==========================================================================
+   本地库 / 预览库（MediaBrowsePage）桌面版外观：Fluent 命令栏、文本框、选择栏、批量操作栏
+   只覆盖外观，结构和逻辑仍是同一个组件
+   ========================================================================== */
+
+/* ---------- 命令栏 ---------- */
+html.ui-desktop .media-browse .toolbar {
+  gap: 8px;
+  min-height: 48px;
+  margin-bottom: 12px;
+  padding: 6px 6px 6px 8px;
+  border: 1px solid var(--f-card-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-flyout);
+  backdrop-filter: blur(30px) saturate(125%);
+  box-shadow: var(--f-shadow-card);
+  top: calc(var(--app-sticky-top, 0px) + 8px);
+}
+
+/* 搜索框的样子在 search.css，所有搜索框共用 */
+
+/* 图标按钮：32×32 透明按钮，悬停出底色；选中的用强调色 */
+html.ui-desktop .media-browse .toolbar .tib {
+  width: 36px;
+  height: 32px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--f-radius-control);
+  background: transparent;
+  color: var(--f-text-1);
+  cursor: default;
+  transition: background var(--f-fast) var(--f-ease);
+}
+html.ui-desktop .media-browse .toolbar .tib:hover { background: var(--f-subtle-hover); }
+html.ui-desktop .media-browse .toolbar .tib:active { background: var(--f-subtle-pressed); color: var(--f-text-2); }
+html.ui-desktop .media-browse .toolbar .tib.is-active {
+  background: var(--f-subtle-hover);
+  color: var(--f-accent-fg);
+}
+html.ui-desktop .media-browse .toolbar .tib svg { width: 16px; height: 16px; }
+html.ui-desktop .media-browse .toolbar .tib .van-icon { font-size: 16px; }
+html.ui-desktop .media-browse .toolbar .tib__badge {
+  top: 2px;
+  right: 2px;
+  background: var(--f-accent);
+  color: var(--f-accent-text);
+}
+html.ui-desktop .media-browse .actions-group + .actions-group {
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left-color: var(--f-divider);
+}
+/* 显示模式那组的滑块 */
+html.ui-desktop .media-browse .actions-group--views {
+  --slide-radius: var(--f-radius-control);
+  --slide-bg: var(--f-subtle-hover);
+  --slide-shadow: none;
+}
+
+/* 悬停提示：Fluent 的样式，停半秒才出来 */
+html.ui-desktop .tib::after {
+  padding: 5px 8px 7px;
+  border: 1px solid var(--f-flyout-stroke);
+  border-radius: var(--f-radius-control);
+  background: var(--f-flyout-solid);
+  color: var(--f-text-1);
+  font: 400 12px/16px var(--f-font-small);
+  box-shadow: var(--f-shadow-tip);
+  transition: opacity var(--f-fast) var(--f-ease) 0s, transform 0s;
+}
+html.ui-desktop .tib:hover::after {
+  transition-delay: 500ms;
+}
+
+/* ---------- 影片 / 普通视频：选择栏（文字 + 底下一条强调色短线） ---------- */
+html.ui-desktop .media-browse .kind-tabs {
+  gap: 2px;
+  padding: 0;
+  background: transparent;
+  --slide-bg: transparent;
+  --slide-shadow: none;
+}
+html.ui-desktop .media-browse .kind-tab {
+  position: relative;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--f-radius-control);
+  color: var(--f-text-2);
+  font: 400 14px/20px var(--f-font);
+  cursor: default;
+}
+html.ui-desktop .media-browse .kind-tab:hover { background: var(--f-subtle-hover); color: var(--f-text-1); }
+html.ui-desktop .media-browse .kind-tab.is-active {
+  color: var(--f-text-1);
+  font-weight: 600;
+}
+html.ui-desktop .media-browse .kind-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--f-accent);
+  transform: translateX(-50%);
+}
+html.ui-desktop .media-browse .kind-tab__count { color: var(--f-text-3); font-weight: 400; }
+
+/* ---------- 批量操作栏：浮在底部的命令栏 ---------- */
+html.ui-desktop .media-browse .manage-bar {
+  border: 1px solid var(--f-card-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-flyout);
+  backdrop-filter: blur(30px) saturate(125%);
+  box-shadow: var(--f-shadow-flyout);
+}
+html.ui-desktop .media-browse .manage-bar .selection-info {
+  color: var(--f-text-1);
+  font: 600 14px/20px var(--f-font);
+}
+
+/* Vant 按钮在桌面版统一成 Fluent 按钮的样子（批量栏、弹窗里都有） */
+html.ui-desktop .van-button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--f-control-stroke);
+  border-bottom-color: var(--f-control-stroke-bottom);
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+  color: var(--f-text-1);
+  font: 400 14px/20px var(--f-font);
+  cursor: default;
+}
+html.ui-desktop .van-button--small { height: 28px; padding: 0 10px; font-size: 13px; }
+html.ui-desktop .van-button::before { display: none; }
+html.ui-desktop .van-button:not(.van-button--disabled):hover { background: var(--f-control-hover); }
+html.ui-desktop .van-button:not(.van-button--disabled):active { background: var(--f-control-pressed); color: var(--f-text-2); }
+html.ui-desktop .van-button--primary:not(.van-button--plain) {
+  border-color: rgba(255, 255, 255, 0.08);
+  border-bottom-color: rgba(0, 0, 0, 0.4);
+  background: var(--f-accent);
+  color: var(--f-accent-text);
+}
+html.ui-desktop .van-button--primary:not(.van-button--plain):not(.van-button--disabled):hover { background: var(--f-accent-hover); }
+html.ui-desktop .van-button--primary:not(.van-button--plain):not(.van-button--disabled):active {
+  background: var(--f-accent-pressed);
+  color: var(--f-accent-text);
+}
+html.ui-desktop .van-button--danger:not(.van-button--plain) {
+  border-color: transparent;
+  background: var(--f-danger);
+  color: #fff;
+}
+html.ui-desktop[data-theme='dark'] .van-button--danger:not(.van-button--plain) { color: #000; }
+html.ui-desktop .van-button--danger:not(.van-button--plain):not(.van-button--disabled):hover {
+  background: var(--f-danger);
+  filter: brightness(1.08);
+}
+html.ui-desktop .van-button--plain.van-button--primary { color: var(--f-accent-fg); }
+html.ui-desktop .van-button--disabled { opacity: 1; background: var(--f-control-disabled); color: var(--f-text-disabled); }
+html.ui-desktop .van-button--primary.van-button--disabled:not(.van-button--plain) {
+  border-color: transparent;
+  background: var(--f-text-disabled);
+  color: var(--f-mica);
+}
+
+/* ==========================================================================
+   卡片（影院式）：没有卡片底板，封面本身就是卡片；封面下只有标题 + 一行说明
+   作者、收藏、播放放进悬停层。高度和 MediaGrid 的 getInfoHeight 对应
+   ========================================================================== */
+html.ui-desktop .media-card:not(.list-mode-card) {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+html.ui-desktop .media-card:not(.list-mode-card):hover {
+  transform: none;
+  box-shadow: none;
+}
+html.ui-desktop .media-card:not(.list-mode-card) .media-cover {
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--f-card-stroke);
+  transition:
+    transform var(--f-normal) var(--f-ease),
+    box-shadow var(--f-normal) var(--f-ease);
+}
+html.ui-desktop .media-card:not(.list-mode-card):hover .media-cover {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--f-control-stroke-bottom);
+}
+html.ui-desktop[data-theme='dark'] .media-card:not(.list-mode-card):hover .media-cover {
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+html.ui-desktop .media-card:hover .cover-image { transform: none; }
+html.ui-desktop .media-card:hover .media-title { color: var(--f-text-1); }
+
+/* 封面上的按钮列只留「已收藏」的星当标记，其余进悬停层 */
+html.ui-desktop .media-card .cover-tools .cover-tool:not(.active) { display: none; }
+html.ui-desktop .media-card .cover-tools .cover-tool.active {
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+}
+html.ui-desktop .media-card:hover .cover-tools { opacity: 0; }
+
+/* 信息区：标题一行 + 说明一行 */
+html.ui-desktop .media-grid.grid-desktop .media-card .media-info {
+  height: 50px;
+  padding: 8px 2px 0;
+}
+html.ui-desktop .media-grid.grid-desktop .media-card .media-info .media-title {
+  height: 20px;
+  font: 500 14px/20px var(--f-font);
+  letter-spacing: 0;
+  -webkit-line-clamp: 1;
+}
+html.ui-desktop .media-grid.grid-desktop .media-card .media-who { display: none; }
+html.ui-desktop .media-grid.grid-desktop .media-card .media-info .media-subline {
+  height: 18px;
+  margin-top: 4px;
+  color: var(--f-text-3);
+  font: 400 12px/18px var(--f-font);
+}
+html.ui-desktop .media-grid.grid-desktop.mode-small .media-card .media-info { height: 44px; }
+html.ui-desktop .media-grid.grid-desktop.mode-small .media-card .media-info .media-title {
+  height: 18px;
+  font-size: 13px;
+  line-height: 18px;
+}
+html.ui-desktop .media-grid.grid-desktop.mode-small .media-card .media-info .media-subline {
+  height: 16px;
+  margin-top: 2px;
+  line-height: 16px;
+}
+
+/* 选中：描边画在封面上 */
+html.ui-desktop .media-card.is-selected:not(.list-mode-card) { outline: 0; }
+html.ui-desktop .media-card.is-selected:not(.list-mode-card) .media-cover {
+  box-shadow: 0 0 0 2px var(--f-accent), 0 0 0 4px color-mix(in srgb, var(--f-accent) 30%, transparent);
+}
+
+/* 悬停层：底部渐暗，作者一行 + 白色主按钮 + 收藏 */
+html.ui-desktop .cover-hover {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.4) 42%, transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--f-fast) var(--f-ease);
+}
+html.ui-desktop .media-card:hover .cover-hover { opacity: 1; }
+html.ui-desktop .media-card:hover .cover-hover > * { pointer-events: auto; }
+html.ui-desktop .cover-hover__who {
+  display: -webkit-box;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.86);
+  font: 400 12px/16px var(--f-font);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+html.ui-desktop .cover-hover__go { display: flex; gap: 6px; }
+html.ui-desktop .cover-hover__main,
+html.ui-desktop .cover-hover__fav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--f-radius-control);
+  font: 600 13px/1 var(--f-font);
+  cursor: default;
+  transition: background var(--f-fast) var(--f-ease);
+}
+html.ui-desktop .cover-hover__main {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  background: #fff;
+  color: #000;
+  white-space: nowrap;
+}
+html.ui-desktop .cover-hover__main .f-glyph { font-size: 12px; }
+html.ui-desktop .cover-hover__main:hover { background: rgba(255, 255, 255, 0.85); }
+html.ui-desktop .cover-hover__fav {
+  flex: none;
+  width: 30px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 14px;
+  backdrop-filter: blur(8px);
+}
+html.ui-desktop .cover-hover__fav:hover { background: rgba(255, 255, 255, 0.28); }
+html.ui-desktop .cover-hover__fav.active { color: #ffc83d; }
+html.ui-desktop .mode-small .cover-hover { padding: 8px; gap: 6px; }
+html.ui-desktop .mode-small .cover-hover__who { display: none; }
+html.ui-desktop .mode-small .cover-hover__main,
+html.ui-desktop .mode-small .cover-hover__fav { height: 26px; font-size: 12px; }
+html.ui-desktop .mode-small .cover-hover__fav { width: 26px; }
+
+/* 「未读」是默认状态，不再在每张封面上标一遍；已读 / 在读和进度条照旧 */
+html.ui-desktop .media-card .read-status.is-unread { display: none; }

@@ -13,9 +13,11 @@ android {
         applicationId 'com.ultimate.remote'
         minSdk 26
         targetSdk 36
+        // 平板基本都是 64 位；带上 32 位是给老平板留的，播放内核的原生库按架构分开打包
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         buildConfigField 'String', 'BUILD_STAMP', "\"${new Date().format('MMdd-HHmm')}\""
-        versionCode Integer.parseInt((project.findProperty('ulwVersionCode') ?: '68').toString())
-        versionName (project.findProperty('ulwVersionName') ?: '0.67.0').toString()
+        versionCode Integer.parseInt((project.findProperty('ulwVersionCode') ?: '73').toString())
+        versionName (project.findProperty('ulwVersionName') ?: '0.72.0').toString()
     }
 
     signingConfigs {
@@ -52,4 +54,20 @@ dependencies {
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     // 扫码库检查相机权限要用，但它自己没声明这个依赖，缺了一点扫码就闪退
     implementation 'androidx.core:core:1.6.0'
+
+    // 原生播放器：默认用安卓系统的 Media3（硬解、省电）；系统解不了的（AC3/DTS 音轨、少见格式）
+    // 自动换 mpv，它自带完整的 FFmpeg。nextlib 也带一份 FFmpeg，和 mpv 的同名不同版本，不能一起打包。
+    // libmpv 1.0.0（mpv 0.41 + libplacebo 7.360，gpu-next 能用）：Java 21 编的，工具链要 JDK 21；1.1.0 还要 compileSdk 37
+    def media3 = '1.11.1'
+    implementation "androidx.media3:media3-exoplayer:$media3"
+    implementation "androidx.media3:media3-exoplayer-hls:$media3"
+    implementation "androidx.media3:media3-ui:$media3"
+    // 电脑用自签名证书：视频和漫画页都走 OkHttp，好按指纹校验
+    implementation "androidx.media3:media3-datasource-okhttp:$media3"
+    implementation 'dev.jdtech.mpv:libmpv:1.0.0'
+
+    // 原生漫画查看器：大图分块解码（放大不糊）、翻页、条漫列表
+    implementation 'com.davemorrissey.labs:subsampling-scale-image-view-androidx:3.10.0'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'androidx.viewpager2:viewpager2:1.1.0'
 }

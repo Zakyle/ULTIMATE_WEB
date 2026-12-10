@@ -6,6 +6,9 @@ const {
   confirmDialog,
 } = require("../../../shared/e2e_helpers");
 
+// 这里按手机版（Vant）页面结构断言；桌面版见 trash_desktop_page.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 const TRASH_COMIC_TITLE = "E2E Comic Epsilon";
 
 test.beforeEach(async ({ page }) => {

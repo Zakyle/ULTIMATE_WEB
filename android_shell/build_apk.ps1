@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 $shell = $PSScriptRoot
 $repo = Split-Path $shell -Parent
 
-$env:JAVA_HOME = Join-Path $Toolchain 'jdk17'
+$env:JAVA_HOME = Join-Path $Toolchain 'jdk21'
 $env:ANDROID_HOME = Join-Path $Toolchain 'sdk'
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $env:GRADLE_USER_HOME = Join-Path $Toolchain 'gradle-home'

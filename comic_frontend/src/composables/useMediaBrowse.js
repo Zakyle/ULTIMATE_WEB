@@ -1,6 +1,7 @@
 import { ref, computed, watch, onActivated, onDeactivated, onMounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { showToast, showConfirmDialog } from 'vant'
+import { showToast } from 'vant'
+import { askConfirm } from '@/utils/askConfirm'
 import { useModeStore, useTagStore, useListStore, useConfigStore } from '@/stores'
 import { uiStateApi } from '@/api'
 import { stepsBackTo } from '@/runtime/pageHistory'
@@ -805,14 +806,13 @@ export function useMediaBrowse(config) {
 
   async function batchMoveToTrash() {
     if (selectedIds.value.length === 0) return
-    try {
-      await showConfirmDialog({
-        title: '移入回收站',
-        message: `确定将 ${selectedIds.value.length} 项内容移入回收站吗？`
-      })
-    } catch {
-      return
-    }
+    const ok = await askConfirm({
+      title: '移入回收站',
+      message: `确定将 ${selectedIds.value.length} 项内容移入回收站吗？`,
+      confirmText: '移入回收站',
+      danger: true
+    })
+    if (!ok) return
     try {
       const result = await currentStore.value.batchMoveToTrash(selectedIds.value)
       if (result !== true && result?.code !== 200) {

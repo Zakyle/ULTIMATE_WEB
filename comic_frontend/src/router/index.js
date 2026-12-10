@@ -3,12 +3,14 @@ import { trackPageHistory } from '@/runtime/pageHistory'
 import { isFolderMove, pageReady } from '@/runtime/pageReady'
 import { setupIosPages } from '@/runtime/iosPages'
 import { nativeTabs, setupIosNative } from '@/runtime/iosNative'
+import { setupAndroidNative } from '@/runtime/androidNative'
 import { createRouter, createWebHistory } from 'vue-router'
 import { showFailToast } from 'vant'
 import { setDocumentTitle } from '@/runtime/browser'
-import MainLayout from '@/layouts/MainLayout.vue'
+import AppLayout from '@/layouts/AppLayout.vue'
 import { useModeStore } from '@/stores/mode'
 import { useAuthStore } from '@/stores/auth'
+import { desktopView } from '@/desktop/desktopView'
 
 // iOS App 里预览库、随机流、订阅是原生的，网页这几页换成空页面，不再取数据
 const nativeTab = (loader) => (nativeTabs ? () => import('@/views/NativeBlank.vue') : loader)
@@ -29,7 +31,7 @@ const routes = [
   },
   {
     path: '/',
-    component: MainLayout,
+    component: AppLayout,
     redirect: '/library',
     children: [
       {
@@ -47,7 +49,9 @@ const routes = [
       {
         path: 'random-feed',
         name: 'RandomFeed',
-        component: nativeTab(() => import('@/views/RandomFeed.vue')),
+        component: nativeTabs
+          ? () => import('@/views/NativeBlank.vue')
+          : desktopView('RandomFeed', () => import('@/views/RandomFeed.vue'), () => import('@/desktop/pages/RandomFeedDesktop.vue')),
         meta: { title: '随机流' }
       },
       {
@@ -59,92 +63,94 @@ const routes = [
       {
         path: 'subscribe',
         name: 'Subscribe',
-        component: nativeTab(() => import('@/views/subscribe/SubscriptionList.vue')),
+        component: nativeTabs
+          ? () => import('@/views/NativeBlank.vue')
+          : desktopView('SubscriptionList', () => import('@/views/subscribe/SubscriptionList.vue'), () => import('@/desktop/pages/SubscriptionListDesktop.vue')),
         meta: { title: '订阅' }
       },
       {
         path: 'mine',
         name: 'Mine',
-        component: () => import('@/views/Mine.vue'),
+        component: desktopView('Mine', () => import('@/views/Mine.vue'), () => import('@/desktop/pages/MineDesktop.vue')),
         meta: { title: '管理' }
       },
       // 管理二级页面 —— 保持在主布局内，保持侧边栏 / tabbar
       {
         path: 'tags',
         name: 'TagManage',
-        component: () => import('@/views/TagManage.vue'),
+        component: desktopView('TagManage', () => import('@/views/TagManage.vue'), () => import('@/desktop/pages/TagManageDesktop.vue')),
         meta: { title: '标签管理' }
       },
       {
         path: 'video-tags',
         name: 'VideoTagManage',
-        component: () => import('@/views/VideoTagManage.vue'),
+        component: desktopView('VideoTagManage', () => import('@/views/VideoTagManage.vue'), () => import('@/desktop/pages/TagManageDesktop.vue')),
         meta: { title: '视频标签管理' }
       },
       {
         path: 'tag/:id',
         name: 'TagDetail',
-        component: () => import('@/views/TagDetail.vue'),
+        component: desktopView('TagDetail', () => import('@/views/TagDetail.vue'), () => import('@/desktop/pages/TagDetailDesktop.vue')),
         meta: { title: '标签详情' }
       },
       {
         path: 'video-tag/:id',
         name: 'VideoTagDetail',
-        component: () => import('@/views/VideoTagDetail.vue'),
+        component: desktopView('VideoTagDetail', () => import('@/views/VideoTagDetail.vue'), () => import('@/desktop/pages/TagDetailDesktop.vue')),
         meta: { title: '视频标签详情' }
       },
       {
         path: 'lists',
         name: 'ListManage',
-        component: () => import('@/views/ListManage.vue'),
+        component: desktopView('ListManage', () => import('@/views/ListManage.vue'), () => import('@/desktop/pages/ListManageDesktop.vue')),
         meta: { title: '清单管理' }
       },
       {
         path: 'history',
         name: 'ReadingHistory',
-        component: () => import('@/views/ReadingHistory.vue'),
+        component: desktopView('ReadingHistory', () => import('@/views/ReadingHistory.vue'), () => import('@/desktop/pages/ReadingHistoryDesktop.vue')),
         meta: { title: '浏览历史' }
       },
       {
         path: 'list/:id',
         name: 'ListDetail',
-        component: () => import('@/views/ListDetail.vue'),
+        component: desktopView('ListDetail', () => import('@/views/ListDetail.vue'), () => import('@/desktop/pages/ListDetailDesktop.vue')),
         meta: { title: '清单详情' }
       },
       {
         path: 'config',
         name: 'SystemConfig',
-        component: () => import('@/views/SystemConfig.vue'),
+        component: desktopView('SystemConfig', () => import('@/views/SystemConfig.vue'), () => import('@/desktop/pages/SystemConfigDesktop.vue')),
         meta: { title: '系统设置' }
       },
       {
         path: 'config/third-party',
         name: 'ThirdPartyConfig',
-        component: () => import('@/views/ThirdPartyConfig.vue'),
+        component: desktopView('ThirdPartyConfig', () => import('@/views/ThirdPartyConfig.vue'), () => import('@/desktop/pages/ThirdPartyConfigDesktop.vue')),
         meta: { title: '第三方平台配置', requiresNormalSpace: true }
       },
       {
         path: 'config/third-party/:pluginKey',
         name: 'ThirdPartyPluginConfig',
-        component: () => import('@/views/ThirdPartyPluginConfig.vue'),
+        component: desktopView('ThirdPartyPluginConfig', () => import('@/views/ThirdPartyPluginConfig.vue'), () => import('@/desktop/pages/ThirdPartyPluginConfigDesktop.vue')),
         meta: { title: '插件配置', requiresNormalSpace: true }
       },
       {
         path: 'trash',
         name: 'Trash',
-        component: () => import('@/views/Trash.vue'),
+        component: desktopView('Trash', () => import('@/views/Trash.vue'), () => import('@/desktop/pages/TrashDesktop.vue')),
         meta: { title: '回收站' }
       },
       {
         path: 'import-tasks',
         name: 'ImportTasks',
-        component: () => import('@/views/ImportTasks.vue'),
+        component: desktopView('ImportTasks', () => import('@/views/ImportTasks.vue'), () => import('@/desktop/pages/ImportTasksDesktop.vue')),
         meta: { title: '任务中心' }
       },
       {
         path: 'import',
         name: 'ImportCenter',
-        component: () => import('@/views/ImportCenter.vue'),
+        component: desktopView('ImportCenter', () => import('@/views/ImportCenter.vue'), () => import('@/desktop/pages/ImportCenterDesktop.vue')),
         meta: { title: '导入' }
       },
       {
@@ -182,13 +188,13 @@ const routes = [
       {
         path: 'storage',
         name: 'StorageManage',
-        component: () => import('@/views/StorageManage.vue'),
+        component: desktopView('StorageManage', () => import('@/views/StorageManage.vue'), () => import('@/desktop/pages/StorageManageDesktop.vue')),
         meta: { title: '存储管理' }
       },
       {
         path: 'organize',
         name: 'OrganizePage',
-        component: () => import('@/views/OrganizePage.vue'),
+        component: desktopView('OrganizePage', () => import('@/views/OrganizePage.vue'), () => import('@/desktop/pages/OrganizePageDesktop.vue')),
         meta: { title: '数据库整理' }
       },
       {
@@ -237,7 +243,7 @@ const routes = [
       {
         path: 'creator/:name',
         name: 'CreatorDetail',
-        component: () => import('@/views/subscribe/CreatorDetail.vue'),
+        component: desktopView('CreatorDetail', () => import('@/views/subscribe/CreatorDetail.vue'), () => import('@/desktop/pages/CreatorDetailDesktop.vue')),
         meta: { title: '创作者详情' }
       },
       {
@@ -359,6 +365,7 @@ router.beforeResolve((to, from) => {
 
 setupIosPages(router)
 setupIosNative(router)
+setupAndroidNative(router)
 
 // 标题在导航真正完成后再更新，避免导航失败时标题与页面不一致
 router.afterEach((to, from, failure) => {

@@ -1,5 +1,8 @@
 const { test, expect } = require("../../../shared/e2e_helpers");
 
+// 这里按手机版（Vant）页面结构断言；桌面版见 tag_manage_desktop_pages.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 test("tag manage restores the previously active tab after back navigation", async ({ page }) => {
   // 标签管理页页签现在跟随全局模式：视频模式下仅显示「视频标签」页签
   await page.addInitScript(() => {

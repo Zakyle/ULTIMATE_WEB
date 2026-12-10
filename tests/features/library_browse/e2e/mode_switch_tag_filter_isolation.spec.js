@@ -182,7 +182,7 @@ async function assertModeSwitchClearsTagFilters(page, options) {
 
   await page.goto(path);
   await expect(page.locator('.toolbar-search input').first()).toHaveAttribute("placeholder", comicSearchText);
-  await expect(page.getByText("Comic Action A")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Comic Action A")).toBeVisible();
 
   const filterButton = page
     .locator(".toolbar .toolbar-action-btn")
@@ -194,12 +194,13 @@ async function assertModeSwitchClearsTagFilters(page, options) {
   await page.locator(".filter-panel .van-nav-bar .van-button").first().click();
 
   await expect(page.locator(".active-filters")).toContainText("包含: Action");
-  await expect(page.getByText("Comic Other")).not.toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Comic Other")).not.toBeVisible();
 
-  await page.locator(".mode-switch").first().click();
+  // 切换漫画 / 视频：点「内容类型」里没选中的那个（桌面版在标题栏，移动版在侧栏 / 顶栏）
+  await page.getByRole("group", { name: "内容类型" }).first().locator('button[aria-pressed="false"]').click();
   await expect(page.locator('.toolbar-search input').first()).toHaveAttribute("placeholder", videoSearchText);
   await expect(page.locator(".active-filters")).toHaveCount(0);
-  await expect(page.getByText("Video Mode One")).toBeVisible();
+  await expect(page.locator(".media-grid").getByText("Video Mode One")).toBeVisible();
 }
 
 test("library mode switch does not leak comic tag filters into video mode", async ({ page }) => {

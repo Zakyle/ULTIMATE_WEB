@@ -1,5 +1,9 @@
 <template>
-  <div class="video-detail desktop-page-shell" :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile }">
+  <div
+    class="video-detail desktop-page-shell f-detail"
+    :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile, 'has-tint': coverTint }"
+    :style="tintStyle(coverTint)"
+  >
     <van-nav-bar
       title="视频详情"
       left-text="返回"
@@ -268,6 +272,16 @@
           <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
             删除
           </van-button>
+          <!-- 桌面版没有顶栏，顶栏「更多」里的操作放到这里 -->
+          <van-button
+            v-if="desktopUi"
+            size="small"
+            plain
+            icon="ellipsis"
+            class="more-action"
+            title="更多操作"
+            @click="openMoreMenu"
+          />
         </div>
 
         <dl class="info-grid">
@@ -715,6 +729,9 @@ import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 import { isLocalPreviewAssetPath } from '@/utils/videoStream'
 import { desktopCaps, openLocalItem, chooseExternalPlayer, resetExternalPlayer } from '@/runtime/desktopShell'
+import { desktopUi } from '@/desktop/desktopUi'
+import { useCoverTint, tintStyle } from '@/desktop/coverTint'
+import { showActionMenu } from '@/desktop/ui/overlays'
 
 const route = useRoute()
 const router = useRouter()
@@ -1571,6 +1588,13 @@ async function saveCoverCrop(crop) {
   } finally {
     coverCropSaving.value = false
   }
+}
+
+// 桌面版：封面主色做页面氛围色；「更多」弹下拉菜单
+const coverTint = useCoverTint(() => (desktopUi.value ? preferredCoverUrl.value : ''))
+
+function openMoreMenu(event) {
+  showActionMenu(event.currentTarget, actions.value, handleAction)
 }
 
 async function handleAction(action) {

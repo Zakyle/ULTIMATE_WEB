@@ -61,8 +61,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 连接电脑上 Ultimate 的外壳：一个 WebView 打开电脑的网页，另一个（本地页面）负责找电脑、扫码、出错提示。
  * 系统栏颜色跟随网页主题；网页全屏（视频 / 阅读器）时隐藏系统栏，手机上横版视频自动转横屏。
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements NativeHost {
     private static final int REQ_FILE = 11;
+    private static final int REQ_NATIVE_FILE = 12;
+    private NativeHost.FileCallback nativeFileCallback;
     private static final int REQ_CAMERA = 12;
     private static final String CONNECT_PAGE = "file:///android_asset/connect.html";
 
@@ -73,6 +75,9 @@ public class MainActivity extends Activity {
     private ServerStore store;
     private FrameLayout root;            // 按系统栏 / 刘海 / 键盘留出内边距
     private FrameLayout fullscreenHost;  // 网页全屏时铺满整个屏幕
+    private FrameLayout nativeLayer;     // 原生播放器 / 漫画查看器
+    private PlayerOverlay player;
+    private ReaderOverlay reader;
     private WebView web;
     private WebView connectView;
 
@@ -117,6 +122,8 @@ public class MainActivity extends Activity {
         fullscreenHost.setBackgroundColor(Color.BLACK);
         fullscreenHost.setVisibility(View.GONE);
         content.addView(fullscreenHost, match());
+        nativeLayer = new FrameLayout(this);
+        content.addView(nativeLayer, match());
         setContentView(content);
 
         content.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -147,7 +154,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // 退到后台（或关掉了小窗）：原生播放器暂停
+        if (player != null) player.onHostPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (player != null) player.close(false);
+        if (reader != null) reader.close();
         discoverRun.incrementAndGet();
         io.shutdownNow();
         if (web != null) web.destroy();
@@ -665,17 +681,139 @@ public class MainActivity extends Activity {
         public void enterPip() {
             ui.post(MainActivity.this::enterPip);
         }
+
+        /** 外壳带的原生能力：player = 原生播放器，reader = 原生漫画查看器 */
+        @JavascriptInterface
+        public String features() {
+            return "player,reader";
+        }
+
+        /** 网页发给原生播放器 / 查看器的消息 {type, ...} */
+        @JavascriptInterface
+        public void post(String json) {
+            final JSONObject data;
+            try {
+                data = new JSONObject(json);
+            } catch (Exception e) {
+                return;
+            }
+            ui.post(() -> handleNative(data));
+        }
+    }
+
+    // ------------------------------------------------------------------ 原生播放器 / 查看器
+
+    private void handleNative(JSONObject data) {
+        String type = data.optString("type");
+        if (type.startsWith("player.")) {
+            if (player == null) {
+                if (!"player.open".equals(type)) return;
+                if (reader != null) reader.close();
+                player = new PlayerOverlay(this);
+                showOverlay(player);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            player.handle(type, data);
+        } else if ("native.reader".equals(type)) {
+            String id = data.optString("id");
+            if (id.isEmpty() || reader != null || player != null) return;
+            reader = new ReaderOverlay(this, id, data.optInt("page", 0), data.optBoolean("preview"));
+            showOverlay(reader);
+            if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void showOverlay(View overlay) {
+        exitFullscreen();
+        nativeLayer.addView(overlay, match());
+        overlay.requestFocus();
+        setImmersive(true);
+    }
+
+    @Override
+    public Activity activity() {
+        return this;
+    }
+
+    @Override
+    public String origin() {
+        return server;
+    }
+
+    @Override
+    public String pin() {
+        return server == null ? null : store.pin(server);
+    }
+
+    @Override
+    public void emit(String type, JSONObject data) {
+        String js = "window.__ulwApp&&window.__ulwApp.emit(" + JSONObject.quote(type) + ","
+                + (data == null ? "{}" : data.toString()) + ")";
+        ui.post(() -> {
+            if (web != null) web.evaluateJavascript(js, null);
+        });
+    }
+
+    @Override
+    public void closeOverlay(Object overlay) {
+        if (overlay instanceof View) nativeLayer.removeView((View) overlay);
+        if (overlay == player) {
+            player = null;
+            // 播放器里调过的亮度交回系统
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+            getWindow().setAttributes(lp);
+        }
+        if (overlay == reader) reader = null;
+        if (player == null && reader == null) {
+            setImmersive(false);
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            if (!keepAwake) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (web != null) web.requestFocus();
+        }
+    }
+
+    @Override
+    public void setImmersive(boolean on) {
+        setSystemBarsHidden(on);
+    }
+
+    @Override
+    public void requestOrientation(int orientation) {
+        setRequestedOrientation(orientation);
     }
 
     private boolean orientationByPage;
     private int videoWidth = 16;
     private int videoHeight = 9;
 
-    private void enterPip() {
+    @Override
+    public boolean pipSupported() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    @Override
+    public void pickFile(NativeHost.FileCallback callback) {
+        nativeFileCallback = callback;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_NATIVE_FILE);
+        } catch (Exception e) {
+            nativeFileCallback = null;
+            callback.done(null);
+        }
+    }
+
+    @Override
+    public void enterPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
         // 系统要求宽高比在 1:2.39 ~ 2.39:1 之间
-        float ratio = Math.max(1 / 2.39f, Math.min(2.39f, videoWidth / (float) videoHeight));
+        float source = player != null ? player.videoRatio() : videoWidth / (float) videoHeight;
+        float ratio = Math.max(1 / 2.39f, Math.min(2.39f, source));
         android.util.Rational rational = new android.util.Rational(Math.round(ratio * 1000), 1000);
         try {
             enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder().setAspectRatio(rational).build());
@@ -688,12 +826,13 @@ public class MainActivity extends Activity {
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         // 全屏播放中按 Home：自动转小窗接着放
-        if (customView != null && keepAwake) enterPip();
+        if ((customView != null && keepAwake) || (player != null && player.isPlaying())) enterPip();
     }
 
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
+        if (player != null) player.setPictureInPicture(inPip);
         if (web != null) {
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('ulw-pip',{detail:" + inPip + "}))", null);
         }
@@ -993,6 +1132,14 @@ public class MainActivity extends Activity {
     }
 
     private void handleBack() {
+        if (player != null) {
+            player.onBack();
+            return;
+        }
+        if (reader != null) {
+            reader.onBack();
+            return;
+        }
         if (customView != null) {
             exitFullscreen();
             return;
@@ -1019,7 +1166,8 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if (volumeKeys && connectView.getVisibility() != View.VISIBLE
+        if (reader != null && reader.onKey(event)) return true;
+        if (player == null && reader == null && volumeKeys && connectView.getVisibility() != View.VISIBLE
                 && (key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_UP)) {
             // 按住不放只翻一页；抬起事件也要吃掉，否则会弹出系统音量条
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
@@ -1045,6 +1193,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_NATIVE_FILE) {
+            NativeHost.FileCallback callback = nativeFileCallback;
+            nativeFileCallback = null;
+            if (callback != null) callback.done(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
         if (requestCode == REQ_FILE) {
             if (fileCallback != null) {
                 Uri[] result = null;
@@ -1086,7 +1240,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void toast(String text) {
+    @Override
+    public void toast(String text) {
         ui.post(() -> Toast.makeText(this, text, Toast.LENGTH_SHORT).show());
     }
 }

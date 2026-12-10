@@ -499,6 +499,16 @@ def test_local_video_open_ended_range_returns_bounded_stream_chunk(integration_r
     assert range_response.headers["Content-Range"] == f"bytes 0-{first_chunk_size - 1}/{file_size}"
     assert int(range_response.headers["Content-Length"]) == first_chunk_size
 
+    # 安卓原生播放器（Media3 / mpv）不会续读短了的 206：带标记时开放 Range 给到文件末尾
+    native_response = requests.get(
+        f"{base_url}/api/v1/video/local-stream/{created_id}",
+        headers={"Range": "bytes=1000-", "X-Ultimate-Native": "1"},
+        timeout=10,
+    )
+    assert native_response.status_code == 206
+    assert len(native_response.content) == file_size - 1000
+    assert native_response.headers["Content-Range"] == f"bytes 1000-{file_size - 1}/{file_size}"
+
 
 @pytest.mark.integration
 def test_video_detail_ignores_preview_hls_segments_for_softlink_local_source(integration_runtime, tmp_path):

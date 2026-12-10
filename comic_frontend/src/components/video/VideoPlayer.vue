@@ -275,7 +275,8 @@ import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePre
 import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import { desktopReady, openDesktopMiniPlayer, openLocalItem, openNvidiaApp, openWindowsDisplaySettings } from '@/runtime/desktopShell'
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
-import { iosPost, isIosApp, onIosEvent } from '@/runtime/iosShell'
+// 原生播放器：iOS App 或安卓外壳（两边同一套消息）
+import { hasNativePlayer, nativePost, onHostEvent } from '@/runtime/nativeHost'
 import PlayerIcon from './player/PlayerIcon.vue'
 import PlayerPanel from './player/PlayerPanel.vue'
 import { HDR_LEVELS, hdrAvailable, hdrUnavailableReason } from './player/hdrVideo'
@@ -555,7 +556,7 @@ function formatTime(value) {
 }
 
 function flash(text) {
-  if (nativeOn) iosPost('player.flash', { text })
+  if (nativeOn) nativePost('player.flash', { text })
   feedback.value = text
   feedbackKey.value += 1
   clearTimeout(feedbackTimer)
@@ -1808,7 +1809,7 @@ let subFonts = null
 
 /** 找齐字体再显示特效；找的时候先显示普通文字。 */
 async function loadSubAss(text, token) {
-  if (!isIosApp) return
+  if (!hasNativePlayer) return
   const wanted = assFonts(text)
   const local = localStreamInfo(previewSrc.value)
   const body = JSON.stringify({ ...wanted, video_id: local?.id || '', episode: local?.episode || 0 })
@@ -2048,7 +2049,7 @@ function setSleep(value) {
         sleepMode.value = 'off'
         sleepRemaining.value = ''
         videoRef.value?.pause()
-        if (nativeOn) iosPost('player.pause')
+        if (nativeOn) nativePost('player.pause')
         flash('定时关闭：已暂停')
       }
     }
@@ -2070,15 +2071,15 @@ function handleFinished() {
     el?.pause()
     sleepMode.value = 'off'
     if (nativeOn) {
-      iosPost('player.pause')
-      iosPost('player.update', { sleep: 'off' })
+      nativePost('player.pause')
+      nativePost('player.update', { sleep: 'off' })
     }
     flash('定时关闭：已暂停')
     return
   }
   if (playMode.value === 'loop' && nativeOn) {
-    iosPost('player.seek', { time: 0 })
-    iosPost('player.play')
+    nativePost('player.seek', { time: 0 })
+    nativePost('player.play')
     return
   }
   if (playMode.value === 'loop') {
@@ -2091,7 +2092,7 @@ function handleFinished() {
     emit('next')
     return
   }
-  if (nativeOn) iosPost('player.pause')
+  if (nativeOn) nativePost('player.pause')
   else if (!el?.ended) el?.pause()
 }
 
@@ -2204,7 +2205,7 @@ function onPlay() {
 function onVideoError(event) {
   const el = videoRef.value
   // 有原生播放器在，网页放不了不要紧
-  if (isIosApp && el && !nativeFailed.has(String(el.src || el.currentSrc || ''))) {
+  if (hasNativePlayer && el && !nativeFailed.has(String(el.src || el.currentSrc || ''))) {
     loading.value = false
     return
   }
@@ -2214,7 +2215,7 @@ function onVideoError(event) {
 function openNative() {
   const el = videoRef.value
   const url = String(el?.src || el?.currentSrc || '')
-  if (!isIosApp || !/^https?:/.test(url) || nativeFailed.has(url)) return false
+  if (!hasNativePlayer || !/^https?:/.test(url) || nativeFailed.has(url)) return false
   const key = props.storageKey || url
   let start = nativeKey === key ? (el.readyState ? el.currentTime : nativeTime) : readProgress()
   if (nativeKey !== key && skip.value.enabled && start < skip.value.intro) start = skip.value.intro
@@ -2229,7 +2230,7 @@ function openNative() {
   // 系统播放器放不了的格式（mkv / avi 等），App 会改用这个地址：电脑实时换封装
   const local = localStreamInfo(url)
   const fallback = local ? `${local.base}/local-hls/${local.rawId}/index.m3u8${local.query}` : ''
-  iosPost('player.open', { ...nativeInfo(), url, fallback, videoKey: effectiveSeriesKey.value || key, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
+  nativePost('player.open', { ...nativeInfo(), url, fallback, videoKey: effectiveSeriesKey.value || key, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
   pushNativeSubs()
   return true
 }
@@ -2253,6 +2254,8 @@ function nativeInfo() {
     showInfo: showInfo.value,
     gestures: gesturesOn.value,
     subPrefs: subPrefs.value,
+    // 主题色（设置里选的强调色），原生界面跟着用
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--brand-rgb').trim(),
     ...nativeMediaInfo(),
     // 以前生成过整张预览图的用整张的，没有的一张一张取
     ...(storyboard.value
@@ -2281,11 +2284,11 @@ function nativeMediaInfo() {
 }
 
 function pushNativeInfo() {
-  if (nativeOn) iosPost('player.update', nativeInfo())
+  if (nativeOn) nativePost('player.update', nativeInfo())
 }
 
 function pushNativeSubs() {
-  if (!isIosApp) return
+  if (!hasNativePlayer) return
   clearTimeout(nativeSubTimer)
   nativeSubTimer = setTimeout(() => {
     if (!nativeOn) return
@@ -2293,9 +2296,9 @@ function pushNativeSubs() {
     // 特效字幕可能有好几 MB，只发一次
     if (ass && ass.key !== nativeAssKey) {
       nativeAssKey = ass.key
-      iosPost('player.ass', ass)
+      nativePost('player.ass', ass)
     }
-    iosPost('player.subtitles', {
+    nativePost('player.subtitles', {
       list: subSources.value.filter((s) => s.kind !== 'track').map((s) => ({ id: s.id, label: s.label, detail: s.detail || '', disabled: Boolean(s.disabled) })),
       active: activeSub.value,
       loading: subLoading.value,
@@ -2308,7 +2311,7 @@ function pushNativeSubs() {
 }
 
 function closeNative() {
-  if (nativeOn) iosPost('player.close')
+  if (nativeOn) nativePost('player.close')
 }
 
 function onNativeEvent(type, data) {
@@ -2781,7 +2784,7 @@ provide('vpPanel', reactive({
 // ---------- 生命周期
 
 let resizeObserver = null
-const stopNativeEvents = onIosEvent(onNativeEvent)
+const stopNativeEvents = onHostEvent(onNativeEvent)
 
 onMounted(() => {
   applyPrefs()

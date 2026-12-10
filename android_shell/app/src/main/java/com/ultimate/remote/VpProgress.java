@@ -1,0 +1,309 @@
+package com.ultimate.remote;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.LruCache;
+import android.view.MotionEvent;
+import android.view.View;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import okhttp3.Request;
+import okhttp3.Response;
+
+/**
+ * 进度条（.vp-progress）：4dp 轨道（拖动时 6dp），已缓冲 / 已播放，片头片尾黄色标记，白色圆点带主题色光圈。
+ * 拖动时上方显示缩略图和时间（.vp-preview）：电脑生成过雪碧图的用雪碧图，否则按需取单张截图。
+ */
+final class VpProgress extends View {
+    interface Listener {
+        void onScrubStart();
+
+        void onScrub(double time);
+
+        void onScrubEnd(double time);
+    }
+
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Listener listener;
+    private final String pin;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService pool = Executors.newFixedThreadPool(2);
+    private final LruCache<String, Bitmap> images = new LruCache<String, Bitmap>(48 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return value.getAllocationByteCount();
+        }
+    };
+    private final Set<String> loading = new HashSet<>();
+
+    private double duration;
+    private double played;
+    private double buffered;
+    private double introMark;
+    private double outroMark;
+    private boolean dragging;
+    private double previewTime = -1;
+    private boolean previewEnabled = true;
+    private float videoRatio = 16 / 9f;
+
+    // 缩略图
+    private JSONObject storyboard;
+    private String thumbBase = "";
+    private String thumbQuery = "";
+
+    VpProgress(Context c, String pin, Listener listener) {
+        super(c);
+        this.pin = pin;
+        this.listener = listener;
+        text.setColor(Vp.WHITE);
+        text.setTextAlign(Paint.Align.CENTER);
+        setClipToOutline(false);
+    }
+
+    void setTimes(double duration, double played, double buffered) {
+        this.duration = duration;
+        this.played = played;
+        this.buffered = buffered;
+        invalidate();
+    }
+
+    void setMarks(double intro, double outro) {
+        introMark = intro;
+        outroMark = outro;
+        invalidate();
+    }
+
+    void setThumbs(JSONObject info, boolean enabled, float ratio) {
+        storyboard = info.optJSONObject("storyboard");
+        thumbBase = info.optString("thumbBase");
+        thumbQuery = info.optString("thumbQuery");
+        previewEnabled = enabled;
+        if (ratio > 0) videoRatio = ratio;
+        invalidate();
+    }
+
+    /** 手势横滑拖进度时，在进度条上显示目标位置的缩略图；-1 关掉 */
+    void showPreview(double time) {
+        previewTime = time;
+        invalidate();
+    }
+
+    boolean dragging() {
+        return dragging;
+    }
+
+    private float left() {
+        return Vp.dp(getContext(), 8);
+    }
+
+    private float right() {
+        return getWidth() - Vp.dp(getContext(), 8);
+    }
+
+    private float xAt(double time) {
+        double ratio = duration > 0 ? Math.max(0, Math.min(1, time / duration)) : 0;
+        return (float) (left() + (right() - left()) * ratio);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        Context c = getContext();
+        // 进度条本身画在最下面 22dp 里，上面留给缩略图
+        float cy = getHeight() - Vp.dp(c, 11);
+        float half = Vp.dp(c, dragging ? 3 : 2);
+        RectF rail = new RectF(left(), cy - half, right(), cy + half);
+        paint.setColor(0x40FFFFFF);
+        canvas.drawRoundRect(rail, half, half, paint);
+        paint.setColor(0x61FFFFFF);
+        canvas.drawRoundRect(new RectF(left(), rail.top, xAt(buffered), rail.bottom), half, half, paint);
+        paint.setColor(Vp.accent);
+        double shown = dragging && previewTime >= 0 ? previewTime : played;
+        canvas.drawRoundRect(new RectF(left(), rail.top, xAt(shown), rail.bottom), half, half, paint);
+        paint.setColor(0xFFFBBF24);
+        float markW = Vp.dp(c, 1.5f);
+        if (introMark > 0 && duration > 0) {
+            float x = xAt(introMark);
+            canvas.drawRoundRect(new RectF(x - markW, rail.top - Vp.dp(c, 1), x + markW, rail.bottom + Vp.dp(c, 1)), markW, markW, paint);
+        }
+        if (outroMark > 0 && duration > 0) {
+            float x = xAt(duration - outroMark);
+            canvas.drawRoundRect(new RectF(x - markW, rail.top - Vp.dp(c, 1), x + markW, rail.bottom + Vp.dp(c, 1)), markW, markW, paint);
+        }
+        // 圆点：触屏平时 0.8 倍，拖动时 1 倍
+        float scale = dragging ? 1f : 0.8f;
+        float x = xAt(shown);
+        paint.setColor(Vp.alpha(Vp.accent, 0.35f));
+        canvas.drawCircle(x, cy, Vp.dp(c, 11) * scale, paint);
+        paint.setColor(Vp.WHITE);
+        canvas.drawCircle(x, cy, Vp.dp(c, 7) * scale, paint);
+
+        if (previewTime >= 0 && duration > 0) drawPreview(canvas, previewTime, cy);
+    }
+
+    private void drawPreview(Canvas canvas, double time, float railY) {
+        Context c = getContext();
+        View root = getRootView();
+        int rootW = root.getWidth() > 0 ? root.getWidth() : getWidth();
+        int rootH = root.getHeight() > 0 ? root.getHeight() : getHeight();
+        float density = c.getResources().getDisplayMetrics().density;
+        float rootWdp = rootW / density;
+        float rootHdp = rootH / density;
+        float ratio = storyboard != null && storyboard.optDouble("tile_height") > 0
+                ? (float) (storyboard.optDouble("tile_width") / storyboard.optDouble("tile_height")) : videoRatio;
+        float maxW = Math.max(84, Math.min(300, rootWdp * 0.14f + 46));
+        float wDp = Math.min(maxW, rootHdp * 0.3f * ratio);
+        float w = wDp * density;
+        float h = w / ratio;
+        float cx = Math.max(left() + w / 2, Math.min(right() - w / 2, xAt(time)));
+        float bottom = railY - Vp.dp(c, 17);
+        RectF box = new RectF(cx - w / 2, bottom - h, cx + w / 2, bottom);
+        float radius = Vp.dp(c, Vp.RADIUS_SM);
+        Bitmap bitmap = null;
+        Rect src = null;
+        if (previewEnabled) {
+            if (storyboard != null) {
+                Object[] tile = storyboardTile(time);
+                if (tile != null) {
+                    bitmap = (Bitmap) tile[0];
+                    src = (Rect) tile[1];
+                }
+            } else if (!thumbBase.isEmpty()) {
+                bitmap = frame(time);
+            }
+        }
+        boolean hasImage = bitmap != null;
+        if (hasImage) {
+            paint.setColor(0x73000000);
+            canvas.drawRoundRect(new RectF(box.left, box.top + Vp.dp(c, 4), box.right, box.bottom + Vp.dp(c, 6)), radius, radius, paint);
+            canvas.save();
+            android.graphics.Path clip = new android.graphics.Path();
+            clip.addRoundRect(box, radius, radius, android.graphics.Path.Direction.CW);
+            canvas.clipPath(clip);
+            canvas.drawBitmap(bitmap, src, box, null);
+            canvas.restore();
+        }
+        // 时间（.vp-preview-time，没有图时就是 .vp-progress-tip）
+        float font = Vp.dp(c, Math.max(11, Math.min(16, Math.round(wDp / 20f))));
+        text.setTextSize(font);
+        String label = Ui.time(time);
+        float tw = text.measureText(label) + Vp.dp(c, 14);
+        float th = font * 1.3f + Vp.dp(c, 2);
+        float ty = hasImage ? box.bottom - Vp.dp(c, 5) - th : railY - Vp.dp(c, 24) - th;
+        RectF pill = new RectF(cx - tw / 2, ty, cx + tw / 2, ty + th);
+        paint.setColor(hasImage ? 0x8C000000 : 0xC7000000);
+        canvas.drawRoundRect(pill, hasImage ? th / 2 : Vp.dp(c, Vp.RADIUS_XS), hasImage ? th / 2 : Vp.dp(c, Vp.RADIUS_XS), paint);
+        canvas.drawText(label, cx, pill.centerY() - (text.descent() + text.ascent()) / 2, text);
+    }
+
+    private Object[] storyboardTile(double time) {
+        JSONArray urls = storyboard.optJSONArray("urls");
+        int columns = storyboard.optInt("columns");
+        int rows = storyboard.optInt("rows");
+        double interval = storyboard.optDouble("interval", 0);
+        int count = storyboard.optInt("count");
+        if (urls == null || urls.length() == 0 || columns <= 0 || rows <= 0 || interval <= 0 || count <= 0) return null;
+        int per = columns * rows;
+        int index = (int) Math.min(count - 1, Math.floor(Math.max(0, time) / interval));
+        int sheet = Math.min(urls.length() - 1, index / per);
+        Bitmap bitmap = image(urls.optString(sheet));
+        if (bitmap == null) return null;
+        int cell = index - sheet * per;
+        int tw = bitmap.getWidth() / columns;
+        int th = bitmap.getHeight() / rows;
+        int col = cell % columns;
+        int row = cell / columns;
+        return new Object[]{bitmap, new Rect(col * tw, row * th, col * tw + tw, row * th + th)};
+    }
+
+    /** 单张截图按 2 秒取整，拖动时不至于每一下都去请求 */
+    private Bitmap frame(double time) {
+        long ms = Math.round(Math.floor(time / 2) * 2000);
+        Bitmap exact = image(thumbBase + "/" + ms + ".jpg?exact=0" + thumbQuery);
+        if (exact != null) return exact;
+        // 还没取到：先用旁边已经有的
+        for (int d = 1; d <= 5; d++) {
+            Bitmap near = images.get(thumbBase + "/" + Math.max(0, ms - d * 2000) + ".jpg?exact=0" + thumbQuery);
+            if (near != null) return near;
+        }
+        return null;
+    }
+
+    private Bitmap image(String url) {
+        if (url == null || url.isEmpty()) return null;
+        Bitmap hit = images.get(url);
+        if (hit != null || loading.contains(url)) return hit;
+        loading.add(url);
+        pool.execute(() -> {
+            Bitmap result = null;
+            try (Response response = Http.client(pin).newCall(new Request.Builder().url(url).build()).execute()) {
+                if (response.isSuccessful() && response.body() != null) {
+                    result = BitmapFactory.decodeStream(response.body().byteStream());
+                }
+            } catch (Exception ignored) {
+            }
+            Bitmap done = result;
+            ui.post(() -> {
+                loading.remove(url);
+                if (done != null) {
+                    images.put(url, done);
+                    invalidate();
+                }
+            });
+        });
+        return null;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (duration <= 0) return true;
+        float ratio = (e.getX() - left()) / Math.max(1, right() - left());
+        double time = Math.max(0, Math.min(1, ratio)) * duration;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                // 只有贴着进度条（最下面 22dp）按下才算拖动
+                if (e.getY() < getHeight() - Vp.dp(getContext(), 34)) return false;
+                getParent().requestDisallowInterceptTouchEvent(true);
+                dragging = true;
+                previewTime = time;
+                listener.onScrubStart();
+                listener.onScrub(time);
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                previewTime = time;
+                listener.onScrub(time);
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                dragging = false;
+                previewTime = -1;
+                played = time;
+                listener.onScrubEnd(time);
+                invalidate();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    void release() {
+        pool.shutdownNow();
+        images.evictAll();
+    }
+}

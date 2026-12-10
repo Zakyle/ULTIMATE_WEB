@@ -75,8 +75,8 @@ test("comic detail page toggles favorite via API", async ({ page }) => {
   await page.goto(`/comic/${TRASH_TEST_COMIC_ID}`);
   await expect(page.locator(".title")).toContainText(TRASH_TEST_COMIC_TITLE);
 
-  // van-icon 渲染为 <i> 元素，不是 <button>
-  const favoriteButton = page.locator('[title="收藏"], [title="取消收藏"]');
+  // 操作栏里的收藏按钮（桌面版没有顶栏，顶栏的收藏图标不显示）
+  const favoriteButton = page.locator(".detail-action-strip .favorite-action");
   await favoriteButton.click();
 
   await expect

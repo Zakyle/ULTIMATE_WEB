@@ -3,6 +3,9 @@ const {
   expect,
 } = require("../../../shared/e2e_helpers");
 
+// 这里按手机版（Vant）页面结构断言；桌面版见 trash_desktop_page.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 function ok(data, msg = "成功") {
   return {
     status: 200,

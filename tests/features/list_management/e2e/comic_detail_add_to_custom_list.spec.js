@@ -31,6 +31,9 @@ async function createListFromManagePage(page, listName) {
  *   - 2026-03-23: 初始创建，覆盖漫画与清单绑定主链路。
  *   - 2026-03-26: 增加前置检查，确保测试数据可用。
  */
+// 走的是手机版回收站和清单页（Vant）；桌面版清单页见 list_manage_create_custom_list.spec.js
+test.use({ viewport: { width: 820, height: 1000 } });
+
 test("comic detail adds comic into custom list", async ({ page }) => {
   const apiRequests = startApiRequestRecorder(page);
   const listName = `E2E Bind List ${Date.now()}`;

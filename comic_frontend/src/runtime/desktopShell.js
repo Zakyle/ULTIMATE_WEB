@@ -183,3 +183,22 @@ if (typeof window !== 'undefined') {
   })
   if (desktopReady.value) loadDesktopCapabilities()
 }
+
+// ---------- 自绘标题栏：窗口按钮和最大化状态
+
+/** command: minimize / toggle_maximize / close */
+export function desktopWindowCommand(command) {
+  return call('window_command', command)
+}
+
+export function loadDesktopWindowState() {
+  return call('window_state') || Promise.resolve(null)
+}
+
+/** 外壳在最大化 / 还原时派发 ultimate:window 事件；返回取消监听的函数 */
+export function onDesktopWindowState(handler) {
+  if (typeof window === 'undefined') return () => {}
+  const listener = (event) => handler(event.detail || {})
+  window.addEventListener('ultimate:window', listener)
+  return () => window.removeEventListener('ultimate:window', listener)
+}
