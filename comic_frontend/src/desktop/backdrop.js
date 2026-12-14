@@ -22,12 +22,6 @@ watch(() => desktopCaps.value?.backdrop_kind, (kind) => {
   if (BACKDROP_OPTIONS.some((item) => item.value === kind)) backdropKind.value = kind
 }, { immediate: true })
 
-/** 换了材质后要重启才完全生效：媒体键接管（只在「不透明」时开）是启动参数，和透明背景冲突 */
-export const backdropNeedsRestart = ref(false)
-watch(() => desktopCaps.value?.backdrop_restart, (value) => {
-  if (typeof value === 'boolean') backdropNeedsRestart.value = value
-}, { immediate: true })
-
 function readTransparency() {
   try {
     const value = Number(window.localStorage.getItem(TRANSPARENCY_KEY))
@@ -44,8 +38,7 @@ export const backdropTransparency = ref(typeof window === 'undefined' ? DEFAULT_
 export async function setBackdropKind(kind) {
   if (!BACKDROP_OPTIONS.some((item) => item.value === kind)) return
   backdropKind.value = kind
-  const result = await desktopSetBackdrop(kind)
-  if (result && typeof result.restart === 'boolean') backdropNeedsRestart.value = result.restart
+  await desktopSetBackdrop(kind)
 }
 
 export function setBackdropTransparency(value) {
