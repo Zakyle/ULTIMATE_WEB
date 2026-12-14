@@ -236,3 +236,24 @@ html.f-marquee-active,
 html.f-marquee-active * {
   user-select: none !important;
 }
+
+/* ============================== 窗口材质 ==============================
+   桌面窗口用了 Windows 11 的亚克力材质（html.has-backdrop，桌面端告诉网页后才加）：
+   网页最底下不再铺实色，标题栏、导航、内容底色换成半透明，透出带模糊的桌面。
+   卡片、弹窗、菜单保持原来的不透明度，文字可读性不变 */
+html.ui-desktop.has-backdrop,
+html.ui-desktop.has-backdrop body {
+  background: transparent;
+}
+html.ui-desktop.has-backdrop body::after { display: none; }
+html.ui-desktop.has-backdrop {
+  --f-mica: transparent;
+  --f-layer-solid: rgba(249, 249, 249, 0.74);
+}
+html.ui-desktop.has-backdrop[data-theme='dark'] {
+  --f-layer-solid: rgba(20, 20, 20, 0.66);
+}
+html.ui-desktop.has-backdrop[data-theme='sepia'] {
+  --f-layer-solid: rgba(244, 237, 223, 0.8);
+}
+html.ui-desktop.has-backdrop .f-dialog__footer { background: var(--f-card-solid); }

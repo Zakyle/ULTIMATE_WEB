@@ -1268,6 +1268,7 @@ class DesktopApp:
 
     # ---- 自绘标题栏：网页画的最小化 / 最大化 / 关闭按钮
     custom_titlebar = False
+    backdrop = False  # 窗口背景是否用了系统材质（网页背景可以半透明）
 
     def window_maximized(self) -> bool:
         try:
@@ -1854,6 +1855,8 @@ class DesktopApi:
             "magnet": True,
             # 主窗口去掉了系统标题栏，由网页画标题栏和窗口按钮
             "custom_titlebar": bool(self._app.custom_titlebar),
+            # 窗口背景是系统的亚克力材质：网页把底色换成半透明
+            "backdrop": bool(self._app.backdrop),
             # Windows 设置里的强调色色板（浅3…深3），网页的「跟随系统」强调色用它
             "accent_palette": desktop_titlebar.system_accent_palette(),
         }
@@ -2017,15 +2020,37 @@ def install_webview_patches(app: DesktopApp) -> None:
     def _setup_custom_titlebar(control):
         """只给主窗口：网页里 app-region: drag 的地方当标题栏用，再去掉系统标题栏。"""
         try:
+            # FindForm() 拿到的是 .NET 的 Form，没有 pywebview 挂上去的属性，按窗口句柄认主窗口
             form = control.FindForm()
-            if form is None or getattr(form, "pywebview_window", None) is not app.window:
+            main_form = getattr(app.window, "native", None) if app.window is not None else None
+            if form is None or main_form is None:
+                return
+            hwnd = int(form.Handle.ToInt64())
+            if hwnd != int(main_form.Handle.ToInt64()):
                 return
             control.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = True
-            app.custom_titlebar = desktop_titlebar.install(int(form.Handle.ToInt64()))
+            app.custom_titlebar = desktop_titlebar.install(hwnd)
             log.info("自绘标题栏 %s", "已启用" if app.custom_titlebar else "未启用（用系统标题栏）")
+            if app.custom_titlebar:
+                _setup_backdrop(control, form, hwnd)
         except Exception as exc:  # noqa: BLE001  旧版 WebView2 运行时没有这个设置
             app.custom_titlebar = False
             log.warning("自绘标题栏不可用，用系统标题栏: %s", exc)
+
+    def _setup_backdrop(control, form, hwnd):
+        """窗口背景用 Windows 11 的亚克力材质：网页背景透明的地方透出桌面（模糊 + 主题色调）。"""
+        try:
+            from System.Drawing import Color
+
+            if not desktop_titlebar.apply_backdrop(hwnd):
+                return
+            form.BackColor = Color.Black  # 扩展进客户区的边框里，黑色像素由系统材质填充
+            control.DefaultBackgroundColor = Color.Transparent
+            app.backdrop = True
+            log.info("窗口材质：亚克力")
+        except Exception as exc:  # noqa: BLE001
+            app.backdrop = False
+            log.warning("窗口材质不可用: %s", exc)
 
     edgechromium.EdgeChrome.on_webview_ready = on_webview_ready
 

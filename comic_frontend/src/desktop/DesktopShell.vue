@@ -344,6 +344,12 @@ watch(() => modeStore.currentMode, () => {
   mainRef.value?.animate?.([{ opacity: 0.5 }, { opacity: 1 }], { duration: 167, easing: 'ease-out' })
 }, { flush: 'post' })
 
+// 窗口背景是系统亚克力材质时，网页底色换成半透明（样式在 fluent.css 的「窗口材质」）
+const backdrop = computed(() => desktopReady.value && Boolean(desktopCaps.value?.backdrop))
+watch(backdrop, (on) => {
+  document.documentElement.classList.toggle('has-backdrop', on)
+}, { immediate: true })
+
 watch(customTitlebar, async (on) => {
   if (!on) return
   const state = await loadDesktopWindowState()

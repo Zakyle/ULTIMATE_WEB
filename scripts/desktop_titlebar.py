@@ -109,6 +109,28 @@ def install(hwnd: int) -> bool:
     return True
 
 
+class MARGINS(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_int), ("right", ctypes.c_int), ("top", ctypes.c_int), ("bottom", ctypes.c_int)]
+
+
+DWMWA_SYSTEMBACKDROP_TYPE = 38
+DWMSBT_TRANSIENTWINDOW = 3  # 亚克力
+
+
+def apply_backdrop(hwnd: int) -> bool:
+    """窗口背景换成亚克力材质（Windows 11 22H2 起）。返回是否成功；旧系统上什么都不做。"""
+    try:
+        dwm = ctypes.windll.dwmapi
+        margins = MARGINS(-1, -1, -1, -1)
+        if dwm.DwmExtendFrameIntoClientArea(ctypes.c_void_p(hwnd), ctypes.byref(margins)) != 0:
+            return False
+        value = ctypes.c_int(DWMSBT_TRANSIENTWINDOW)
+        return dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(value), 4) == 0
+    except (AttributeError, OSError) as exc:
+        log.info("窗口材质不可用: %s", exc)
+        return False
+
+
 def is_installed(hwnd: int) -> bool:
     return bool(hwnd) and hwnd in _installed
 

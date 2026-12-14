@@ -50,7 +50,7 @@
     </section>
 
     <footer class="mg-about">
-      <span class="mg-about__logo">U</span>
+      <img class="mg-about__logo" :src="appIconUrl" alt="" draggable="false">
       <div>
         <p class="mg-about__name">Ultimate <span>{{ appVersionLabel }}</span></p>
         <p class="mg-about__note">个人漫画、视频内容管理小工具。为避免隐私泄露，不要部署在公网。</p>
@@ -61,6 +61,8 @@
 </template>
 
 <script setup>
+// 原来的彩色应用图标（public/app-icon-192.png）
+const appIconUrl = `${import.meta.env.BASE_URL || '/'}app-icon-192.png`
 // 桌面版「管理」：库统计 + 各管理和设置入口。数据和操作在 useMinePage，和手机版共用。
 import { useMinePage } from '@/composables/useMinePage'
 import FSettingsCard from '@/desktop/ui/FSettingsCard.vue'
@@ -170,14 +172,10 @@ const formatCount = (value) => (typeof value === 'number' ? value.toLocaleString
 }
 .mg-about__logo {
   flex: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: var(--f-accent);
-  color: var(--f-accent-text);
-  font: 700 20px/1 var(--f-font-display);
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  box-shadow: 0 4px 12px rgb(214 51 108 / 0.25), 0 1px 3px rgb(0 0 0 / 0.12);
 }
 .mg-about__name {
   margin: 0;
