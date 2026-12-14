@@ -8,6 +8,7 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  *   2. 预览视频详情：带 f-detail 外观，不显示手机顶栏。
  *   3. 本地导入：还没有导入会话时不显示一排「-」；主按钮不横跨整行。
  *   4. TeleDrive：用桌面版页面标题，旧的标题块不出现。
+ *   5. 独立的本地视频导入地址转到「导入」页，并切到视频。
  * - 历史变更:
  *   - 2026-12-14: 新增。
  */
@@ -100,4 +101,11 @@ test("teledrive page uses the desktop page header", async ({ page }) => {
   await expect(root.locator(".f-page-head__title")).toHaveText("TeleDrive");
   await expect(root.locator(".topline")).toHaveCount(0);
   await expect(root.getByRole("button", { name: /刷新/ }).first()).toBeVisible();
+});
+
+test("standalone video import route opens the import page in video mode", async ({ page }) => {
+  await page.goto("/video-local-import");
+  await expect(page).toHaveURL(/\/import\?tab=local$/);
+  await expect(page.locator(".video-local-import-page")).toBeVisible();
+  await expect(page.locator(".van-nav-bar:visible")).toHaveCount(0);
 });

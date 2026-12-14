@@ -31,7 +31,7 @@
           <i class="f-glyph">&#xE700;</i>
         </button>
         <div class="tb-app">
-          <span class="tb-logo" aria-hidden="true">U</span>
+          <img class="tb-logo" :src="appIconUrl" alt="" aria-hidden="true" draggable="false">
           <span class="tb-title">Ultimate</span>
         </div>
       </div>
@@ -42,7 +42,7 @@
           <input
             ref="searchRef"
             v-model="searchText"
-            type="text"
+            type="search"
             role="searchbox"
             placeholder="全网搜索"
             aria-label="全网搜索"
@@ -168,7 +168,6 @@
 
     <!-- 内容层：Mica 底上的一块圆角面板 -->
     <div class="f-layer" aria-hidden="true" />
-    <div class="f-layer-corner" aria-hidden="true" />
     <main ref="mainRef" class="f-content main-content" :class="{ 'is-feed': isRandomFeedRoute, 'is-reader': isReaderRoute }">
       <router-view v-slot="{ Component, route: viewRoute }">
         <transition name="f-page" @leave="(_el, done) => done()">
@@ -183,7 +182,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useJavdbCookieWatch } from '@/composables/useJavdbCookieWatch'
 import { useAppNav } from '@/composables/useAppNav'
 import FOverlayHost from './ui/FOverlayHost.vue'
@@ -204,6 +203,8 @@ const MODES = [
 useJavdbCookieWatch()
 
 const searchRef = ref(null)
+// 标题栏用原来的彩色应用图标（public/app-icon-192.png）
+const appIconUrl = `${import.meta.env.BASE_URL || '/'}app-icon-192.png`
 const searchText = ref('')
 const searchFocused = ref(false)
 
@@ -277,6 +278,20 @@ watch(() => route.fullPath, () => {
   canGoBack.value = Boolean(window.history.state?.back)
 }, { immediate: true })
 
+// 全网搜索页没有自己的搜索框：标题栏显示当前关键词，空着进来就把光标放进标题栏
+watch(() => [route.name, route.query.q], async ([name, q], previous) => {
+  if (name !== 'GlobalSearch') {
+    // 离开搜索页时清掉标题栏里留着的关键词
+    if (previous?.[0] === 'GlobalSearch') searchText.value = ''
+    return
+  }
+  searchText.value = String(q || '')
+  if (!q) {
+    await nextTick()
+    searchRef.value?.focus()
+  }
+}, { immediate: true })
+
 function goBack() {
   if (canGoBack.value) router.back()
 }
@@ -292,7 +307,12 @@ function onMouseBack(event) {
 // ---------- 全网搜索
 function submitSearch() {
   const text = String(searchText.value || '').trim()
-  router.push({ name: 'GlobalSearch', query: text ? { q: text } : {} })
+  const query = text ? { q: text } : {}
+  // 在搜索页对同一个关键词再按回车：带个计数让搜索页重新搜一次
+  if (text && route.name === 'GlobalSearch' && String(route.query.q || '') === text) {
+    query.again = String(Number(route.query.again || 0) + 1)
+  }
+  router.push({ name: 'GlobalSearch', query })
   searchRef.value?.blur()
 }
 
@@ -362,6 +382,27 @@ onUnmounted(() => {
   --pane: 0px;
 }
 
+/* ============================== 外框底色 ==============================
+   标题栏、导航窗格、内容区是同一块底色（不再是系统设置那种灰框 + 白色内嵌面板），
+   标题栏下面一条细线分开 */
+.f-shell {
+  --f-shell-bg: var(--f-layer-solid);
+  --f-shell-line: var(--f-divider);
+  --f-shell-field: rgba(0, 0, 0, 0.05);
+  --f-shell-field-hover: rgba(0, 0, 0, 0.07);
+  --f-shell-raised: #ffffff;
+}
+:root[data-theme='dark'] .f-shell {
+  --f-shell-field: rgba(255, 255, 255, 0.07);
+  --f-shell-field-hover: rgba(255, 255, 255, 0.1);
+  --f-shell-raised: rgba(255, 255, 255, 0.14);
+}
+:root[data-theme='sepia'] .f-shell {
+  --f-shell-field: rgba(80, 50, 20, 0.07);
+  --f-shell-field-hover: rgba(80, 50, 20, 0.1);
+  --f-shell-raised: #fbf6ec;
+}
+
 /* ============================== 标题栏 ============================== */
 .f-titlebar {
   position: fixed;
@@ -371,7 +412,8 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr) minmax(240px, 520px) minmax(0, 1fr);
   align-items: center;
   height: var(--f-titlebar-h);
-  background: var(--f-mica);
+  border-bottom: 1px solid var(--f-shell-line);
+  background: var(--f-shell-bg);
   app-region: drag;
   user-select: none;
 }
@@ -415,17 +457,16 @@ onUnmounted(() => {
   min-width: 0;
 }
 .tb-logo {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  background: var(--f-accent);
-  color: var(--f-accent-text);
-  font: 700 11px/1 var(--f-font-display);
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+  pointer-events: none;
 }
 .tb-title {
-  font: 400 12px/16px var(--f-font-small);
+  font: 600 14px/20px var(--f-font-display);
+  letter-spacing: 0.2px;
   color: var(--f-text-1);
   white-space: nowrap;
 }
@@ -440,20 +481,20 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 32px;
-  padding-left: 10px;
-  border: 1px solid var(--f-search-stroke);
-  border-radius: 8px;
-  background: var(--f-search-bg);
-  box-shadow: var(--f-search-shadow);
+  height: 34px;
+  padding-left: 14px;
+  border: 1px solid transparent;
+  border-radius: 17px;
+  background: var(--f-shell-field);
+  box-shadow: none;
   transition:
     border-color var(--f-fast) var(--f-ease),
     background var(--f-fast) var(--f-ease),
     box-shadow var(--f-fast) var(--f-ease);
 }
 .tb-search:hover {
-  border-color: var(--f-search-stroke-hover);
-  background: var(--f-search-bg-hover);
+  border-color: var(--f-shell-line);
+  background: var(--f-shell-field-hover);
 }
 .tb-search.focused {
   border-color: var(--f-accent);
@@ -480,7 +521,7 @@ onUnmounted(() => {
 .tb-search input::placeholder { color: var(--f-text-3); }
 .tb-search input::-webkit-search-cancel-button { display: none; }
 .tb-kbd {
-  margin-right: 4px;
+  margin-right: 10px;
   padding: 1px 5px;
   border: 1px solid var(--f-control-stroke);
   border-radius: 3px;
@@ -490,11 +531,11 @@ onUnmounted(() => {
 .tb-search-go {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 24px;
-  margin-right: 3px;
+  width: 28px;
+  height: 28px;
+  margin-right: 2px;
   border: 0;
-  border-radius: var(--f-radius-control);
+  border-radius: 14px;
   background: transparent;
   color: var(--f-text-2);
   cursor: default;
@@ -515,19 +556,19 @@ onUnmounted(() => {
 /* 漫画 / 视频：分段按钮 */
 .tb-mode {
   display: flex;
-  padding: 2px;
-  border: 1px solid var(--f-control-stroke);
-  border-radius: var(--f-radius-control);
-  background: var(--f-subtle-hover);
+  padding: 3px;
+  border: 0;
+  border-radius: 17px;
+  background: var(--f-shell-field);
 }
 .tb-mode-btn {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 14px;
   background: transparent;
   color: var(--f-text-2);
   font: 400 12px/16px var(--f-font-small);
@@ -537,9 +578,10 @@ onUnmounted(() => {
 .tb-mode-btn .f-glyph { font-size: 12px; }
 .tb-mode-btn:hover:not(.active) { color: var(--f-text-1); background: var(--f-subtle-hover); }
 .tb-mode-btn.active {
-  background: var(--f-control);
-  color: var(--f-text-1);
-  box-shadow: 0 0 0 1px var(--f-control-stroke), var(--f-shadow-card);
+  background: var(--f-shell-raised);
+  color: var(--f-accent-fg, var(--f-text-1));
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
 
 /* 窗口按钮：46 宽，铺满标题栏高度 */
@@ -574,8 +616,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   width: var(--pane);
-  padding: 4px 4px 8px;
-  background: var(--f-mica);
+  padding: 8px 8px 10px;
+  background: var(--f-shell-bg);
   overflow: hidden;
   transition: width var(--f-normal) var(--f-ease);
 }
@@ -613,8 +655,13 @@ onUnmounted(() => {
 }
 .nav-item:hover { background: var(--f-subtle-hover); }
 .nav-item:active { background: var(--f-subtle-pressed); color: var(--f-text-2); }
-.nav-item.active { background: var(--f-subtle-hover); }
-.nav-item.active:hover { background: var(--f-subtle-pressed); }
+.nav-item.active {
+  background: color-mix(in srgb, var(--f-accent) 12%, transparent);
+  color: var(--f-accent-fg, var(--f-text-1));
+  font-weight: 600;
+}
+.nav-item.active:hover { background: color-mix(in srgb, var(--f-accent) 18%, transparent); }
+.nav-item.active .nav-glyph { color: var(--f-accent-fg, var(--f-accent)); }
 /* 选中项左侧的强调色短条 */
 .nav-item::before {
   content: '';
@@ -650,10 +697,7 @@ onUnmounted(() => {
   bottom: 0;
   left: var(--pane);
   z-index: 0;
-  border-top: 1px solid var(--f-layer-stroke);
-  border-left: 1px solid var(--f-layer-stroke);
-  border-top-left-radius: var(--f-radius-overlay);
-  background: var(--f-layer);
+  background: var(--f-shell-bg);
   pointer-events: none;
   transition: left var(--f-normal) var(--f-ease);
 }
@@ -661,19 +705,6 @@ onUnmounted(() => {
   border-left: 0;
   border-top-left-radius: 0;
 }
-/* 内容滚到左上角时盖住圆角外面那一小块，圆角看起来始终是干净的 */
-.f-layer-corner {
-  position: fixed;
-  top: var(--f-titlebar-h);
-  left: var(--pane);
-  z-index: 240;
-  width: 8px;
-  height: 8px;
-  background: radial-gradient(circle at 100% 100%, transparent 7px, var(--f-layer-stroke) 7.5px, var(--f-mica) 8.5px);
-  pointer-events: none;
-  transition: left var(--f-normal) var(--f-ease);
-}
-.is-immersive .f-layer-corner { display: none; }
 
 .f-content {
   --layout-pad: clamp(16px, 2vw, 32px);

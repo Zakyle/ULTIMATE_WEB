@@ -9,6 +9,8 @@ const WINDOWS_DEFAULT = '#0078d4'
 
 export const ACCENT_PRESETS = [
   { value: 'system', label: '跟随系统' },
+  // 和应用图标一样的玫红
+  { value: '#d6336c', label: '品牌' },
   { value: '#0078d4', label: '蓝' },
   { value: '#5b57e6', label: '靛蓝' },
   { value: '#8764b8', label: '紫' },
@@ -30,8 +32,17 @@ function readStored() {
 
 export const accentChoice = ref(typeof window === 'undefined' ? 'system' : readStored())
 
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+/** 预设之外自己挑的颜色（#rrggbb） */
+export function isCustomAccent(value) {
+  return HEX_COLOR.test(String(value || '')) && !ACCENT_PRESETS.some((item) => item.value.toLowerCase() === String(value).toLowerCase())
+}
+
 export function setAccentChoice(value) {
-  accentChoice.value = ACCENT_PRESETS.some((item) => item.value === value) ? value : 'system'
+  const text = String(value || '')
+  const preset = ACCENT_PRESETS.find((item) => item.value.toLowerCase() === text.toLowerCase())
+  accentChoice.value = preset ? preset.value : HEX_COLOR.test(text) ? text.toLowerCase() : 'system'
   try {
     window.localStorage.setItem(STORAGE_KEY, accentChoice.value)
   } catch (_) {

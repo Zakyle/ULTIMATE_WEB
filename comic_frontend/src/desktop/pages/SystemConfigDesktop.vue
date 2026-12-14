@@ -1,7 +1,13 @@
 <template>
   <div class="set-page">
     <header class="set-head">
-      <h1 class="set-head__title">设置</h1>
+      <div class="set-hero">
+        <img class="set-hero__icon" :src="appIconUrl" alt="" draggable="false">
+        <div class="set-hero__copy">
+          <h1 class="set-head__title">设置</h1>
+          <p class="set-hero__meta">Ultimate {{ appVersion }} · {{ themeLabel }} · {{ accentLabel }}</p>
+        </div>
+      </div>
       <nav class="set-tabs" role="tablist" aria-label="设置分类">
         <button
           v-for="item in TABS"
@@ -19,17 +25,50 @@
     <!-- ========== 通用 ========== -->
     <div v-if="activeTab === 'general'" class="set-panel" role="tabpanel">
       <section class="f-settings-group">
-        <h2 class="f-settings-group__title">个性化</h2>
-        <FSettingsCard glyph="&#xE790;" title="界面主题" description="应用整体外观，可以跟随系统深浅色；只保存在这台设备">
-          <FComboBox :model-value="configStore.appTheme" :options="dropdownColumnMap.appTheme" aria-label="界面主题" @change="selectOption('appTheme', $event)" />
+        <h2 class="f-settings-group__title">外观</h2>
+        <FSettingsCard glyph="&#xE790;" title="界面主题" description="应用整体的深浅色；只保存在这台设备" default-expanded>
+          <span class="set-now">{{ themeLabel }}</span>
+          <template #body>
+            <div class="set-themes" role="radiogroup" aria-label="界面主题">
+              <button
+                v-for="item in THEME_CARDS"
+                :key="item.value"
+                type="button"
+                role="radio"
+                class="set-theme"
+                :class="{ 'is-active': configStore.appTheme === item.value }"
+                :aria-checked="configStore.appTheme === item.value"
+                @click="selectOption('appTheme', item.value)"
+              >
+                <span class="set-theme__frame" aria-hidden="true">
+                  <span
+                    v-for="mode in item.previews"
+                    :key="mode"
+                    class="set-theme__preview"
+                    :class="[`tp-${mode}`, { 'is-half': item.previews.length > 1 }]"
+                  >
+                    <span class="tp-bar"><i class="tp-logo" /><i class="tp-search" /></span>
+                    <span class="tp-body">
+                      <span class="tp-nav"><i class="is-on" /><i /><i /><i /></span>
+                      <span class="tp-main"><i /><i /><i /><i /><i /><i /></span>
+                    </span>
+                  </span>
+                </span>
+                <span class="set-theme__label">
+                  <i class="set-radio" aria-hidden="true" />
+                  {{ item.label }}
+                </span>
+              </button>
+            </div>
+          </template>
         </FSettingsCard>
-        <FSettingsCard glyph="&#xE771;" title="强调色" description="按钮、选中项和进度条的颜色。默认跟随 Windows 设置里的强调色" default-expanded>
-          <span class="set-accent-now">
-            <i class="set-swatch is-small" :style="{ background: accentColor }" />
+        <FSettingsCard glyph="&#xE771;" title="主题颜色" description="按钮、选中项、进度条和导航高亮的颜色。可以跟随 Windows 强调色，也可以自己挑" default-expanded>
+          <span class="set-now">
+            <i class="set-dot" :style="{ background: accentColor }" />
             {{ accentLabel }}
           </span>
           <template #body>
-            <div class="set-swatches" role="radiogroup" aria-label="强调色">
+            <div class="set-swatches" role="radiogroup" aria-label="主题颜色">
               <button
                 v-for="preset in ACCENT_PRESETS"
                 :key="preset.value"
@@ -40,11 +79,33 @@
                 :class="{ 'is-active': accentChoice === preset.value, 'is-system': preset.value === 'system' }"
                 :aria-checked="accentChoice === preset.value"
                 :aria-label="preset.label"
-                :style="preset.value === 'system' ? null : { background: preset.value }"
+                :style="preset.value === 'system' ? null : { '--swatch': preset.value }"
                 @click="setAccentChoice(preset.value)"
               >
                 <i v-if="accentChoice === preset.value" class="f-glyph" aria-hidden="true">&#xE73E;</i>
               </button>
+              <span class="set-swatches__sep" aria-hidden="true" />
+              <label
+                v-tip="'自定义颜色'"
+                class="set-swatch is-custom"
+                :class="{ 'is-active': customAccent }"
+                :style="customAccent ? { '--swatch': accentChoice } : null"
+              >
+                <i class="f-glyph" aria-hidden="true">{{ customAccent ? '\uE73E' : '\uE790' }}</i>
+                <input
+                  type="color"
+                  class="set-swatch__input"
+                  aria-label="自定义颜色"
+                  :value="customAccent ? accentChoice : '#d6336c'"
+                  @input="setAccentChoice($event.target.value)"
+                >
+              </label>
+            </div>
+            <div class="set-accent-sample" aria-hidden="true">
+              <span class="sample-btn">主要按钮</span>
+              <span class="sample-pill">已选中</span>
+              <span class="sample-bar"><i /></span>
+              <span class="sample-link">链接文字</span>
             </div>
           </template>
         </FSettingsCard>
@@ -281,7 +342,7 @@
 // 桌面版系统设置：Windows 11 设置页的样式。数据和操作在 useSystemConfig，和手机版共用。
 import { computed } from 'vue'
 import { useSystemConfig } from '@/composables/useSystemConfig'
-import { ACCENT_PRESETS, accentChoice, setAccentChoice } from '@/desktop/accent'
+import { ACCENT_PRESETS, accentChoice, isCustomAccent, setAccentChoice } from '@/desktop/accent'
 import FButton from '@/desktop/ui/FButton.vue'
 import FComboBox from '@/desktop/ui/FComboBox.vue'
 import FPrefList from '@/desktop/ui/FPrefList.vue'
@@ -335,9 +396,26 @@ const visionProviderOptions = computed(() => [
   }))
 ])
 
-// 强调色：当前选中的预设；跟随系统时显示实际生效的颜色
-const accentLabel = computed(() => ACCENT_PRESETS.find((item) => item.value === accentChoice.value)?.label || '跟随系统')
+// 主题颜色：当前选中的预设或自定义颜色；跟随系统时显示实际生效的颜色
+const customAccent = computed(() => isCustomAccent(accentChoice.value))
+const accentLabel = computed(() => (
+  customAccent.value
+    ? `自定义 ${accentChoice.value.toUpperCase()}`
+    : ACCENT_PRESETS.find((item) => item.value === accentChoice.value)?.label || '跟随系统'
+))
 const accentColor = computed(() => (accentChoice.value === 'system' ? 'var(--f-accent)' : accentChoice.value))
+
+// 界面主题：四张预览卡片，「跟随系统」左浅右深
+const THEME_CARDS = [
+  { value: 'system', label: '跟随系统', previews: ['light', 'dark'] },
+  { value: 'light', label: '浅色', previews: ['light'] },
+  { value: 'dark', label: '深色', previews: ['dark'] },
+  { value: 'sepia', label: '护眼色', previews: ['sepia'] }
+]
+const themeLabel = computed(() => THEME_CARDS.find((item) => item.value === configStore.appTheme)?.label || '跟随系统')
+
+const appIconUrl = `${import.meta.env.BASE_URL || '/'}app-icon-192.png`
+const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
 </script>
 
 <style scoped>
@@ -387,43 +465,215 @@ const accentColor = computed(() => (accentChoice.value === 'system' ? 'var(--f-a
   font: 400 13px/18px var(--f-font);
 }
 
-/* 强调色 */
-.set-accent-now {
+/* 页头 */
+.set-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.set-hero__icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgb(214 51 108 / 0.28), 0 1px 3px rgb(0 0 0 / 0.12);
+}
+.set-hero .set-head__title { margin: 0; }
+.set-hero__meta {
+  margin: 2px 0 0;
+  color: var(--f-text-2);
+  font: 400 13px/18px var(--f-font);
+}
+
+.set-now {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   color: var(--f-text-2);
   font: 400 14px/20px var(--f-font);
 }
+.set-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+}
+
+/* 主题预览卡片 */
+.set-themes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 168px));
+  gap: 16px;
+}
+.set-theme {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--f-text-1);
+  text-align: left;
+  cursor: default;
+}
+.set-theme__frame {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--f-card-stroke), 0 2px 6px rgb(0 0 0 / 0.08);
+  transition: box-shadow var(--f-fast) var(--f-ease), transform var(--f-fast) var(--f-ease);
+}
+.set-theme:hover .set-theme__frame { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--f-card-stroke), 0 8px 18px rgb(0 0 0 / 0.12); }
+.set-theme.is-active .set-theme__frame { box-shadow: 0 0 0 2px var(--f-accent), 0 6px 16px color-mix(in srgb, var(--f-accent) 28%, transparent); }
+.set-theme__preview {
+  --tp-bg: #f6f6f6;
+  --tp-card: #ffffff;
+  --tp-line: rgba(0, 0, 0, 0.08);
+  --tp-ink: rgba(0, 0, 0, 0.14);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--tp-bg);
+}
+.set-theme__preview.tp-dark {
+  --tp-bg: #161616;
+  --tp-card: #2a2a2a;
+  --tp-line: rgba(255, 255, 255, 0.08);
+  --tp-ink: rgba(255, 255, 255, 0.2);
+}
+.set-theme__preview.tp-sepia {
+  --tp-bg: #f1e9d8;
+  --tp-card: #fbf6ec;
+  --tp-line: rgba(80, 50, 20, 0.1);
+  --tp-ink: rgba(80, 50, 20, 0.18);
+}
+.set-theme__preview.is-half + .set-theme__preview.is-half { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
+.tp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 16%;
+  padding: 0 7%;
+  border-bottom: 1px solid var(--tp-line);
+}
+.tp-logo { width: 9px; height: 9px; border-radius: 3px; background: linear-gradient(135deg, #ff8a5b, #e5407a 55%, #7b4fd6); }
+.tp-search { width: 38%; height: 7px; margin-left: 18%; border-radius: 4px; background: var(--tp-ink); opacity: 0.6; }
+.tp-body { display: flex; flex: 1; }
+.tp-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 26%;
+  padding: 8px 6px;
+}
+.tp-nav i { height: 5px; border-radius: 3px; background: var(--tp-ink); }
+.tp-nav i.is-on { background: color-mix(in srgb, var(--f-accent) 70%, transparent); }
+.tp-main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px 9px 8px 2px;
+}
+.tp-main i { border-radius: 4px; background: var(--tp-card); box-shadow: 0 0 0 1px var(--tp-line); }
+.set-theme__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 14px/20px var(--f-font);
+}
+.set-radio {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--f-control-strong-stroke, var(--f-text-3));
+  border-radius: 50%;
+  transition: border var(--f-fast) var(--f-ease);
+}
+.set-theme.is-active .set-radio { border: 5px solid var(--f-accent); }
+.set-theme.is-active .set-theme__label { font-weight: 600; }
+
+/* 主题颜色 */
 .set-swatches {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
+}
+.set-swatches__sep {
+  width: 1px;
+  height: 24px;
+  margin: 0 4px;
+  background: var(--f-divider);
 }
 .set-swatch {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 0;
-  border-radius: var(--f-radius-control);
+  border-radius: 50%;
+  background: var(--swatch, transparent);
   color: #fff;
-  font-size: 14px;
+  font-size: 13px;
   cursor: default;
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
-  transition: transform var(--f-fast) var(--f-ease);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+  transition: transform var(--f-fast) var(--f-ease), box-shadow var(--f-fast) var(--f-ease);
 }
-.set-swatch:hover { transform: scale(1.06); }
-.set-swatch.is-active { box-shadow: 0 0 0 2px var(--f-layer-solid), 0 0 0 4px var(--f-text-1); }
+.set-swatch:hover { transform: scale(1.1); }
+.set-swatch.is-active { box-shadow: 0 0 0 2px var(--f-card), 0 0 0 4px var(--swatch, var(--f-accent)); }
 .set-swatch.is-system {
   background: conic-gradient(from 45deg, #0078d4, #8764b8, #e3008c, #ca5010, #107c10, #038387, #0078d4);
 }
-.set-swatch.is-small {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
+.set-swatch.is-custom:not(.is-active) {
+  background: var(--f-control);
+  color: var(--f-text-2);
+  box-shadow: inset 0 0 0 1px var(--f-control-stroke);
 }
+.set-swatch__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: default;
+}
+.set-accent-sample {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--f-subtle-hover);
+  font: 400 13px/18px var(--f-font);
+}
+.sample-btn {
+  padding: 5px 14px;
+  border-radius: var(--f-radius-control);
+  background: var(--f-accent);
+  color: var(--f-accent-text);
+}
+.sample-pill {
+  padding: 4px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--f-accent) 14%, transparent);
+  color: var(--f-accent-fg, var(--f-accent));
+  font-weight: 600;
+}
+.sample-bar {
+  width: 140px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--f-control-stroke);
+  overflow: hidden;
+}
+.sample-bar i { display: block; width: 62%; height: 100%; background: var(--f-accent); }
+.sample-link { color: var(--f-accent-fg, var(--f-accent)); text-decoration: underline; }
 
 /* 展开区里的表单 */
 .set-form {

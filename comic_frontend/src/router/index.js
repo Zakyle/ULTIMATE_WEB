@@ -13,6 +13,13 @@ import { useAuthStore } from '@/stores/auth'
 import { desktopView } from '@/desktop/desktopView'
 import { desktopUi } from '@/desktop/desktopUi'
 
+function desktopLocalImportRedirect(to, mode) {
+  if (!desktopUi.value) return true
+  const modeStore = useModeStore()
+  if (modeStore.currentMode !== mode) modeStore.setMode(mode)
+  return { name: 'ImportCenter', query: { ...to.query, tab: 'local' }, replace: true }
+}
+
 // iOS App 里预览库、随机流、订阅是原生的，网页这几页换成空页面，不再取数据
 const nativeTab = (loader) => (nativeTabs ? () => import('@/views/NativeBlank.vue') : loader)
 
@@ -172,12 +179,15 @@ const routes = [
         path: 'comic-local-import',
         name: 'ComicLocalImport',
         component: () => import('@/views/ComicLocalImport.vue'),
+        // 桌面版本地导入在「导入」页的选项卡里，独立页面（手机版布局）不再单独打开
+        beforeEnter: (to) => desktopLocalImportRedirect(to, 'comic'),
         meta: { title: '本地漫画导入' }
       },
       {
         path: 'video-local-import',
         name: 'VideoLocalImport',
         component: () => import('@/views/VideoLocalImport.vue'),
+        beforeEnter: (to) => desktopLocalImportRedirect(to, 'video'),
         meta: { title: '本地视频导入' }
       },
       {

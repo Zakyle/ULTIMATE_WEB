@@ -44,7 +44,9 @@ test("desktop global search imports selected results from the command bar", asyn
   });
 
   await page.goto("/search");
-  const searchInput = page.locator(".search-page input[type='search']").first();
+  // 桌面版用标题栏的全网搜索框，页面里没有自己的搜索框
+  await expect(page.locator(".search-page .van-search")).toHaveCount(0);
+  const searchInput = page.getByRole("searchbox", { name: "全网搜索" });
   await searchInput.fill("remote");
   await searchInput.press("Enter");
   await expect(page.locator(".remote-result-card")).toHaveCount(2);

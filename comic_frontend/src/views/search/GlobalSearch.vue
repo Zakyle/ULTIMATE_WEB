@@ -1,6 +1,11 @@
 <template>
   <div class="search-page">
-    <div class="search-header">
+    <!-- 桌面版：顶部标题栏已经有全网搜索框，这里只放页面标题 -->
+    <FPageHeader v-if="desktopUi" class="search-page-head" title="全网搜索" :subtitle="desktopSubtitle">
+      <FButton v-if="isVideoMode" glyph="&#xE71C;" @click="goToTagSearch">标签搜索</FButton>
+    </FPageHeader>
+
+    <div v-else class="search-header">
       <div class="search-input-wrapper">
         <van-icon v-if="!desktopUi" name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
         <van-search
@@ -20,8 +25,7 @@
       <div class="search-subtitle">仅搜索全网内容，输入关键词后点击搜索或按回车触发。</div>
 
       <div v-if="isVideoMode" class="tag-search-entry">
-        <FButton v-if="desktopUi" glyph="&#xE71C;" @click="goToTagSearch">标签搜索</FButton>
-        <van-button v-else size="small" plain type="primary" icon="filter-o" @click="goToTagSearch">
+        <van-button size="small" plain type="primary" icon="filter-o" @click="goToTagSearch">
           标签搜索
         </van-button>
       </div>
@@ -127,13 +131,21 @@
   </div>
 </template>
 
+<script>
+// 搜索页按访问记录缓存，同一时刻可能有两份实例都在监听同一条 ?q=（旧的那份藏在缓存里）。
+// 记下处理过的「关键词 + 访问记录」，只让第一份去搜；结果在共享的 store 里，哪份搜都一样
+let handledSearchIntent = ''
+</script>
+
 <script setup>
 import { ref, computed, nextTick, onActivated, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
+import { getHistoryEntryId } from '@/runtime/pageHistory'
 import { useModeStore, useComicStore, useImportTaskStore, useVideoStore, useGlobalSearchStore } from '@/stores'
 import EmptyState from '@/components/common/EmptyState.vue'
 import FButton from '@/desktop/ui/FButton.vue'
+import FPageHeader from '@/desktop/ui/FPageHeader.vue'
 import FCommandBar from '@/desktop/ui/FCommandBar.vue'
 import FSpinner from '@/desktop/ui/FSpinner.vue'
 import { desktopUi } from '@/desktop/desktopUi'
@@ -185,13 +197,20 @@ const searchPlaceholder = computed(() =>
   isVideoMode.value ? '搜索全网视频…' : '搜索全网漫画…'
 )
 
+const desktopSubtitle = computed(() => {
+  const text = String(keyword.value || '').trim()
+  const scope = isVideoMode.value ? '视频' : '漫画'
+  if (searchExecuted.value && text) return `「${text}」的全网${scope}搜索结果`
+  return `在顶部搜索框输入关键词，按回车搜索全网${scope}`
+})
+
 const emptyTitle = computed(() => {
   return searchExecuted.value ? '未找到结果' : '开始全网搜索'
 })
 
 const emptyDescription = computed(() => {
   if (!searchExecuted.value) {
-    return '输入关键词后点击搜索或按回车'
+    return desktopUi.value ? '在顶部的搜索框里输入关键词，按回车开始' : '输入关键词后点击搜索或按回车'
   }
   if (!String(keyword.value || '').trim()) {
     return '请输入关键词开始搜索'
@@ -513,9 +532,12 @@ onMounted(() => {
 })
 
 // 桌面版标题栏的全网搜索带着 ?q= 跳过来：填进搜索框并直接搜
-watch(() => route.query.q, async (q) => {
+watch(() => [route.query.q, route.query.again], async ([q, again]) => {
   const text = String(q || '').trim()
   if (!text) return
+  const intent = `${text}#${again || 0}#${getHistoryEntryId()}`
+  if (intent === handledSearchIntent) return
+  handledSearchIntent = intent
   keyword.value = text
   if (platformOptions.value.length === 0) await loadPlatformOptions(isVideoMode.value ? 'video' : 'comic')
   handleSearch()

@@ -315,3 +315,96 @@ html.ui-desktop .video-detail.f-detail .episode-card.is-active {
 html.ui-desktop .video-detail.f-detail .episode-card.is-active .episode-index {
   color: var(--tint-line);
 }
+
+/* ---------- 视频信息：左边标题、数字、操作，右边详细信息卡片（和漫画详情一致） ---------- */
+html.ui-desktop .video-detail.f-detail .video-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
+  grid-template-rows: auto auto auto 1fr;
+  column-gap: 40px;
+  align-items: start;
+}
+html.ui-desktop .video-detail.f-detail .video-info > * { grid-column: 1; }
+html.ui-desktop .video-detail.f-detail .video-info > .info-grid {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+  margin-top: 0;
+  padding: 16px 18px 4px;
+  border: 1px solid var(--f-card-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-card);
+}
+html.ui-desktop .video-detail.f-detail .video-info > .info-grid .label {
+  color: var(--f-text-3);
+  font-size: 13px;
+}
+
+/* 数字：不要小方块，一排用竖线隔开 */
+html.ui-desktop .video-detail.f-detail .stat-row { gap: 0; margin-top: 18px; }
+html.ui-desktop .video-detail.f-detail .stat-row .stat {
+  min-width: 0;
+  padding: 0 20px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+html.ui-desktop .video-detail.f-detail .stat-row .stat + .stat {
+  padding-left: 20px;
+  border-left: 1px solid var(--f-divider);
+}
+html.ui-desktop .video-detail.f-detail .stat-row .stat-value { font: 600 18px/24px var(--f-font-display); }
+html.ui-desktop .video-detail.f-detail .stat-row .stat-label { color: var(--f-text-3); font-size: 12px; }
+
+/* ---------- 下面的分区：磁力、预览视频、预览图。去掉卡片底板，标题统一 ---------- */
+html.ui-desktop .video-detail.f-detail :is(.preview-video-section, .thumbnails-section, .magnets-section) {
+  margin: 28px 16px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+html.ui-desktop .video-detail.f-detail .preview-video-section { position: relative; }
+html.ui-desktop .video-detail.f-detail .preview-video-section .van-cell-group { position: static; background: none; }
+html.ui-desktop .video-detail.f-detail .preview-video-section .van-cell-group::after { display: none; }
+html.ui-desktop .video-detail.f-detail .preview-video-section .van-cell-group__title {
+  padding: 0 0 12px;
+  color: var(--f-text-1);
+  font: 600 18px/32px var(--f-font-display);
+}
+/* 「更新预览视频」放到标题行右边 */
+html.ui-desktop .video-detail.f-detail .preview-video-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0;
+}
+html.ui-desktop .video-detail.f-detail .preview-video-actions .van-button,
+html.ui-desktop .video-detail.f-detail .thumbnail-section-heading .van-button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--f-control-stroke);
+  border-bottom-color: var(--f-control-stroke-bottom);
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+  color: var(--f-text-1);
+  font-size: 13px;
+}
+html.ui-desktop .video-detail.f-detail .preview-video-actions .van-button:hover,
+html.ui-desktop .video-detail.f-detail .thumbnail-section-heading .van-button:hover { background: var(--f-control-hover); }
+html.ui-desktop .video-detail.f-detail .preview-video-player-container { padding: 0; }
+html.ui-desktop .video-detail.f-detail .preview-video-empty {
+  min-height: 72px;
+  border: 1px dashed var(--f-control-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-card);
+  color: var(--f-text-3);
+}
+html.ui-desktop .video-detail.f-detail .thumbnail-section-heading {
+  min-height: 32px;
+  margin-bottom: 12px;
+  padding: 0;
+  border: 0;
+  color: var(--f-text-1);
+  font: 600 18px/32px var(--f-font-display);
+}

@@ -110,8 +110,10 @@ async function clearSessionById(request, sessionId) {
 async function parseSoftRefPath(page, sourcePath, { archivePassword = "" } = {}) {
   const apiRequests = startApiRequestRecorder(page);
 
+  // 桌面版没有独立的本地导入页，打开会转到「导入」页的本地导入选项卡（同一个组件）
   await page.goto("/comic-local-import");
-  await expect(page).toHaveURL(/\/comic-local-import$/);
+  await expect(page).toHaveURL(/\/import\?tab=local$/);
+  await expect(page.locator(".comic-local-import-page")).toBeVisible();
 
   await ensureSwitchState(page, true);
 
