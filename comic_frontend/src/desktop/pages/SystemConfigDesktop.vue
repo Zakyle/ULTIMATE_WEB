@@ -109,6 +109,53 @@
             </div>
           </template>
         </FSettingsCard>
+        <!-- 桌面端能力是页面渲染后才报上来的：用 key 让卡片在可用时重建，默认展开才会生效 -->
+        <FSettingsCard
+          :key="backdropAvailable ? 'material-on' : 'material-off'"
+          glyph="&#xE81E;"
+          title="窗口材质"
+          :description="backdropAvailable ? '窗口背景透出桌面的方式和程度；卡片和文字不受影响' : '只在 Windows 11 的 Ultimate 桌面窗口里可用'"
+          :default-expanded="backdropAvailable"
+        >
+          <span class="set-now">{{ backdropAvailable ? backdropLabel : '不可用' }}</span>
+          <template v-if="backdropAvailable" #body>
+            <div class="set-material" role="radiogroup" aria-label="窗口材质">
+              <button
+                v-for="item in BACKDROP_OPTIONS"
+                :key="item.value"
+                type="button"
+                role="radio"
+                class="set-material__item"
+                :class="[`is-${item.value}`, { 'is-active': backdropKind === item.value }]"
+                :aria-checked="backdropKind === item.value"
+                @click="setBackdropKind(item.value)"
+              >
+                <span class="set-material__swatch" aria-hidden="true" />
+                <span class="set-material__copy">
+                  <span class="set-material__title">{{ item.label }}</span>
+                  <span class="set-material__desc">{{ item.description }}</span>
+                </span>
+              </button>
+            </div>
+            <label class="set-slider" :class="{ 'is-disabled': backdropKind === 'none' }">
+              <span class="set-slider__label">透明程度</span>
+              <span class="set-slider__hint">更实</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                aria-label="透明程度"
+                :disabled="backdropKind === 'none'"
+                :value="backdropTransparency"
+                :style="{ '--fill': `${backdropTransparency}%` }"
+                @input="setBackdropTransparency($event.target.value)"
+              >
+              <span class="set-slider__hint">更透</span>
+              <span class="set-slider__value">{{ backdropTransparency }}%</span>
+            </label>
+          </template>
+        </FSettingsCard>
       </section>
 
       <section class="f-settings-group">
@@ -343,6 +390,9 @@
 import { computed } from 'vue'
 import { useSystemConfig } from '@/composables/useSystemConfig'
 import { ACCENT_PRESETS, accentChoice, isCustomAccent, setAccentChoice } from '@/desktop/accent'
+import {
+  BACKDROP_OPTIONS, backdropAvailable, backdropKind, backdropTransparency, setBackdropKind, setBackdropTransparency
+} from '@/desktop/backdrop'
 import FButton from '@/desktop/ui/FButton.vue'
 import FComboBox from '@/desktop/ui/FComboBox.vue'
 import FPrefList from '@/desktop/ui/FPrefList.vue'
@@ -415,6 +465,7 @@ const THEME_CARDS = [
 const themeLabel = computed(() => THEME_CARDS.find((item) => item.value === configStore.appTheme)?.label || '跟随系统')
 
 const appIconUrl = `${import.meta.env.BASE_URL || '/'}app-icon-192.png`
+const backdropLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === backdropKind.value)?.label || '亚克力')
 const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
 </script>
 
@@ -674,6 +725,87 @@ const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
 }
 .sample-bar i { display: block; width: 62%; height: 100%; background: var(--f-accent); }
 .sample-link { color: var(--f-accent-fg, var(--f-accent)); text-decoration: underline; }
+
+/* 窗口材质 */
+.set-material {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 220px));
+  gap: 12px;
+}
+.set-material__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: 8px;
+  background: var(--f-control);
+  color: var(--f-text-1);
+  text-align: left;
+  cursor: default;
+  transition: border-color var(--f-fast) var(--f-ease), background var(--f-fast) var(--f-ease);
+}
+.set-material__item:hover { background: var(--f-control-hover); }
+.set-material__item.is-active {
+  border-color: var(--f-accent);
+  box-shadow: inset 0 0 0 1px var(--f-accent);
+}
+.set-material__swatch {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+}
+.is-acrylic .set-material__swatch {
+  background:
+    linear-gradient(135deg, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.2)),
+    radial-gradient(circle at 25% 30%, #ff9a76 0 18%, transparent 40%),
+    radial-gradient(circle at 75% 70%, #7b8cff 0 20%, transparent 45%),
+    #d9d4e8;
+  filter: saturate(1.2);
+}
+.is-mica .set-material__swatch {
+  background: linear-gradient(135deg, #e9e4ef, #dfe7ef);
+}
+.is-none .set-material__swatch {
+  background: var(--f-card-solid);
+}
+.set-material__copy { display: flex; flex-direction: column; min-width: 0; }
+.set-material__title { font: 600 14px/20px var(--f-font); }
+.set-material__desc { color: var(--f-text-2); font: 400 12px/16px var(--f-font); }
+
+.set-slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 680px;
+  margin-top: 18px;
+  font: 400 13px/18px var(--f-font);
+}
+.set-slider.is-disabled { opacity: 0.45; }
+.set-slider__label { min-width: 64px; color: var(--f-text-1); }
+.set-slider__hint { color: var(--f-text-3); font-size: 12px; }
+.set-slider__value { min-width: 40px; color: var(--f-text-2); text-align: right; font-variant-numeric: tabular-nums; }
+.set-slider input[type='range'] {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--f-accent) var(--fill, 50%), var(--f-control-strong-stroke, rgba(0, 0, 0, 0.45)) var(--fill, 50%));
+  appearance: none;
+  cursor: default;
+}
+.set-slider input[type='range']::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  border: 5px solid var(--f-card-solid);
+  border-radius: 50%;
+  background: var(--f-accent);
+  box-shadow: 0 0 0 1px var(--f-control-stroke), 0 1px 3px rgb(0 0 0 / 0.2);
+  appearance: none;
+  transition: border-width var(--f-fast) var(--f-ease);
+}
+.set-slider input[type='range']:hover::-webkit-slider-thumb { border-width: 4px; }
 
 /* 展开区里的表单 */
 .set-form {

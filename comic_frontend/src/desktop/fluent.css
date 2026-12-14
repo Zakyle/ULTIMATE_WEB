@@ -181,22 +181,36 @@ html.ui-desktop ::selection {
   color: var(--f-accent-text);
 }
 
-/* Fluent 风格的细滚动条 */
-html.ui-desktop ::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
+/* 细滚动条：没有轨道，只有一根圆角细条，悬停时变粗变深 */
+html.ui-desktop ::-webkit-scrollbar,
+html.ui-desktop::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
-html.ui-desktop ::-webkit-scrollbar-thumb {
-  border: 4px solid transparent;
-  border-radius: 6px;
-  background: var(--f-control-strong) padding-box;
+html.ui-desktop ::-webkit-scrollbar-thumb,
+html.ui-desktop::-webkit-scrollbar-thumb {
+  min-height: 40px;
+  border: 3px solid transparent;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--f-text-1) 28%, transparent) padding-box;
 }
-html.ui-desktop ::-webkit-scrollbar-thumb:hover {
-  border-width: 3px;
+html.ui-desktop ::-webkit-scrollbar-thumb:hover,
+html.ui-desktop::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background-color: color-mix(in srgb, var(--f-text-1) 46%, transparent);
 }
 html.ui-desktop ::-webkit-scrollbar-track,
-html.ui-desktop ::-webkit-scrollbar-corner {
+html.ui-desktop ::-webkit-scrollbar-corner,
+html.ui-desktop::-webkit-scrollbar-corner {
   background: transparent;
+}
+html.ui-desktop ::-webkit-scrollbar-button,
+html.ui-desktop::-webkit-scrollbar-button { display: none; }
+/* 整页的滚动条贴着窗口右边、从标题栏一直到底：轨道用和外框一样的底色，不单独成一条灰带；
+   上端让出标题栏的高度 */
+html.ui-desktop::-webkit-scrollbar-track {
+  margin-top: var(--f-titlebar-h);
+  background: var(--f-layer-solid);
 }
 
 /* 键盘焦点：Fluent 的双层焦点框 */
@@ -246,14 +260,16 @@ html.ui-desktop.has-backdrop body {
   background: transparent;
 }
 html.ui-desktop.has-backdrop body::after { display: none; }
+/* --f-backdrop-t：设置里的「透明程度」0–100（backdrop.js 写到 <html> 上）。
+   深色本身就暗，同样的透明程度下底色要更淡才看得出材质 */
 html.ui-desktop.has-backdrop {
   --f-mica: transparent;
-  --f-layer-solid: rgba(249, 249, 249, 0.74);
+  --f-layer-solid: color-mix(in srgb, #f9f9f9 calc(94% - var(--f-backdrop-t, 50) * 0.7%), transparent);
 }
 html.ui-desktop.has-backdrop[data-theme='dark'] {
-  --f-layer-solid: rgba(20, 20, 20, 0.66);
+  --f-layer-solid: color-mix(in srgb, #141414 calc(82% - var(--f-backdrop-t, 50) * 0.74%), transparent);
 }
 html.ui-desktop.has-backdrop[data-theme='sepia'] {
-  --f-layer-solid: rgba(244, 237, 223, 0.8);
+  --f-layer-solid: color-mix(in srgb, #f4eddf calc(96% - var(--f-backdrop-t, 50) * 0.66%), transparent);
 }
 html.ui-desktop.has-backdrop .f-dialog__footer { background: var(--f-card-solid); }

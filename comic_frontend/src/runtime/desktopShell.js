@@ -191,6 +191,11 @@ export function desktopWindowCommand(command) {
   return call('window_command', command)
 }
 
+/** 窗口材质：acrylic / mica / none（只在 Windows 11 的桌面窗口里有效） */
+export function desktopSetBackdrop(kind) {
+  return call('set_backdrop', kind) || Promise.resolve(null)
+}
+
 export function loadDesktopWindowState() {
   return call('window_state') || Promise.resolve(null)
 }

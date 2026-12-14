@@ -1857,6 +1857,7 @@ class DesktopApi:
             "custom_titlebar": bool(self._app.custom_titlebar),
             # 窗口背景是系统的亚克力材质：网页把底色换成半透明
             "backdrop": bool(self._app.backdrop),
+            "backdrop_kind": str(self._app.settings.get("backdrop", "acrylic")),
             # Windows 设置里的强调色色板（浅3…深3），网页的「跟随系统」强调色用它
             "accent_palette": desktop_titlebar.system_accent_palette(),
         }
@@ -1866,6 +1867,18 @@ class DesktopApi:
 
     def window_state(self):
         return {"maximized": self._app.window_maximized()}
+
+    def set_backdrop(self, kind):
+        """网页设置里换窗口材质：acrylic / mica / none。记到桌面设置里，下次启动沿用。"""
+        kind = str(kind or "")
+        if kind not in desktop_titlebar.BACKDROP_TYPES:
+            return {"ok": False}
+        self._app.settings.set("backdrop", kind)
+        window = self._app.window
+        if not self._app.backdrop or window is None:
+            return {"ok": False}
+        hwnd = window.native.Handle.ToInt32()
+        return {"ok": bool(desktop_titlebar.apply_backdrop(hwnd, kind))}
 
     # ---- 服务设置（网页「管理 → 服务设置」）
     def service_settings_state(self):
@@ -2042,12 +2055,12 @@ def install_webview_patches(app: DesktopApp) -> None:
         try:
             from System.Drawing import Color
 
-            if not desktop_titlebar.apply_backdrop(hwnd):
+            if not desktop_titlebar.apply_backdrop(hwnd, app.settings.get("backdrop", "acrylic")):
                 return
             form.BackColor = Color.Black  # 扩展进客户区的边框里，黑色像素由系统材质填充
             control.DefaultBackgroundColor = Color.Transparent
             app.backdrop = True
-            log.info("窗口材质：亚克力")
+            log.info("窗口材质：%s", app.settings.get("backdrop", "acrylic"))
         except Exception as exc:  # noqa: BLE001
             app.backdrop = False
             log.warning("窗口材质不可用: %s", exc)

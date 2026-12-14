@@ -208,16 +208,18 @@ html.ui-desktop .media-card .cover-tools .cover-tool.active {
 }
 html.ui-desktop .media-card:hover .cover-tools { opacity: 0; }
 
-/* 信息区：标题一行 + 说明一行 */
+/* 信息区：标题最多两行 + 说明一行 */
 html.ui-desktop .media-grid.grid-desktop .media-card .media-info {
-  height: 50px;
+  height: auto;
+  min-height: 50px;
   padding: 8px 2px 0;
 }
 html.ui-desktop .media-grid.grid-desktop .media-card .media-info .media-title {
-  height: 20px;
+  height: auto;
+  max-height: 40px;
   font: 500 14px/20px var(--f-font);
   letter-spacing: 0;
-  -webkit-line-clamp: 1;
+  -webkit-line-clamp: 2;
 }
 html.ui-desktop .media-grid.grid-desktop .media-card .media-who { display: none; }
 html.ui-desktop .media-grid.grid-desktop .media-card .media-info .media-subline {

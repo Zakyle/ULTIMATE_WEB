@@ -114,17 +114,33 @@ class MARGINS(ctypes.Structure):
 
 
 DWMWA_SYSTEMBACKDROP_TYPE = 38
-DWMSBT_TRANSIENTWINDOW = 3  # 亚克力
+# 系统材质：none 不透明；mica 云母（只取壁纸色调，不模糊其它窗口）；acrylic 亚克力（模糊身后的一切）
+BACKDROP_TYPES = {"none": 1, "mica": 2, "acrylic": 3, "mica_alt": 4}
+WS_SYSMENU = 0x00080000
 
 
-def apply_backdrop(hwnd: int) -> bool:
-    """窗口背景换成亚克力材质（Windows 11 22H2 起）。返回是否成功；旧系统上什么都不做。"""
+def apply_backdrop(hwnd: int, kind: str = "acrylic") -> bool:
+    """窗口背景换成系统材质（Windows 11 22H2 起）。返回是否成功；旧系统上什么都不做。
+
+    边框扩展进整个客户区后，网页透明的地方由系统材质填充。系统自己的最小化 / 最大化 / 关闭按钮
+    也画在这块区域里，网页一透明就露出来和网页画的按钮叠在一起，所以去掉 WS_SYSMENU 让系统不画它们
+    （任务栏点击最小化、Win+方向键贴靠、Alt+F4 都不受影响）。"""
+    value_type = BACKDROP_TYPES.get(str(kind or ""), BACKDROP_TYPES["acrylic"])
     try:
+        user32, _comctl32 = _api()
         dwm = ctypes.windll.dwmapi
         margins = MARGINS(-1, -1, -1, -1)
         if dwm.DwmExtendFrameIntoClientArea(ctypes.c_void_p(hwnd), ctypes.byref(margins)) != 0:
             return False
-        value = ctypes.c_int(DWMSBT_TRANSIENTWINDOW)
+        user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        style = user32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+        if style & WS_SYSMENU:
+            user32.SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~WS_SYSMENU)
+            user32.SetWindowPos(
+                hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            )
+        value = ctypes.c_int(value_type)
         return dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(value), 4) == 0
     except (AttributeError, OSError) as exc:
         log.info("窗口材质不可用: %s", exc)

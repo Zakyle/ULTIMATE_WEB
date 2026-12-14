@@ -4,22 +4,13 @@
     :class="{
       'pane-compact': paneCompact,
       'is-immersive': immersive,
-      'has-caption': customTitlebar
+      'has-caption': customTitlebar,
+      'is-scrolled': scrolled
     }"
   >
     <!-- 标题栏：空白处可拖动窗口、双击最大化（app-region: drag，桌面窗口里由系统处理） -->
     <header class="f-titlebar">
       <div class="tb-left">
-        <button
-          type="button"
-          class="tb-btn"
-          :disabled="!canGoBack"
-          title="返回（Alt ←）"
-          aria-label="返回"
-          @click="goBack"
-        >
-          <i class="f-glyph">&#xE72B;</i>
-        </button>
         <button
           type="button"
           class="tb-btn"
@@ -103,6 +94,18 @@
 
     <!-- 导航窗格 -->
     <nav class="f-pane" aria-label="主导航">
+      <!-- 返回放在导航最上面（标题栏只留收起 / 展开导航）；Alt ← 和鼠标侧键照常可用 -->
+      <button
+        type="button"
+        class="nav-item nav-back"
+        :disabled="!canGoBack"
+        :title="paneCompact ? '返回（Alt ←）' : 'Alt ←'"
+        aria-label="返回"
+        @click="goBack"
+      >
+        <i class="f-glyph nav-glyph">&#xE72B;</i>
+        <span class="nav-label">返回</span>
+      </button>
       <div class="pane-list">
         <router-link
           v-for="item in topItems"
@@ -268,6 +271,12 @@ function togglePane() {
   }
 }
 
+// 页面滚动后标题栏换成更实的底色（窗口材质下标题栏半透明，内容滚到它下面会透出来）
+const scrolled = ref(false)
+function onScroll() {
+  scrolled.value = window.scrollY > 4
+}
+
 function onResize() {
   narrow.value = window.innerWidth < 1100
 }
@@ -344,12 +353,6 @@ watch(() => modeStore.currentMode, () => {
   mainRef.value?.animate?.([{ opacity: 0.5 }, { opacity: 1 }], { duration: 167, easing: 'ease-out' })
 }, { flush: 'post' })
 
-// 窗口背景是系统亚克力材质时，网页底色换成半透明（样式在 fluent.css 的「窗口材质」）
-const backdrop = computed(() => desktopReady.value && Boolean(desktopCaps.value?.backdrop))
-watch(backdrop, (on) => {
-  document.documentElement.classList.toggle('has-backdrop', on)
-}, { immediate: true })
-
 watch(customTitlebar, async (on) => {
   if (!on) return
   const state = await loadDesktopWindowState()
@@ -358,6 +361,8 @@ watch(customTitlebar, async (on) => {
 
 onMounted(() => {
   window.addEventListener('resize', onResize, { passive: true })
+  window.addEventListener('scroll', onScroll, { passive: true })
+  onScroll()
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('mouseup', onMouseBack)
   stopWindowState = onDesktopWindowState((state) => { maximized.value = Boolean(state.maximized) })
@@ -365,6 +370,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
+  window.removeEventListener('scroll', onScroll)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('mouseup', onMouseBack)
   stopWindowState()
@@ -397,16 +403,19 @@ onUnmounted(() => {
   --f-shell-field: rgba(0, 0, 0, 0.05);
   --f-shell-field-hover: rgba(0, 0, 0, 0.07);
   --f-shell-raised: #ffffff;
+  --f-shell-solid: #f9f9f9;
 }
 :root[data-theme='dark'] .f-shell {
   --f-shell-field: rgba(255, 255, 255, 0.07);
   --f-shell-field-hover: rgba(255, 255, 255, 0.1);
   --f-shell-raised: rgba(255, 255, 255, 0.14);
+  --f-shell-solid: #141414;
 }
 :root[data-theme='sepia'] .f-shell {
   --f-shell-field: rgba(80, 50, 20, 0.07);
   --f-shell-field-hover: rgba(80, 50, 20, 0.1);
   --f-shell-raised: #fbf6ec;
+  --f-shell-solid: #f4eddf;
 }
 
 /* ============================== 标题栏 ============================== */
@@ -422,6 +431,12 @@ onUnmounted(() => {
   background: var(--f-shell-bg);
   app-region: drag;
   user-select: none;
+}
+/* 窗口材质下标题栏是半透明的：页面在顶部时和下面连成一片；一滚动，内容会滚到标题栏下面，
+   标题栏就换成接近不透明的底色（WebView2 在透明背景下不支持 backdrop-filter 模糊，只能靠底色挡住） */
+.f-titlebar { transition: background var(--f-normal) var(--f-ease); }
+:root.has-backdrop .f-shell.is-scrolled .f-titlebar {
+  background: color-mix(in srgb, var(--f-shell-solid) 94%, transparent);
 }
 .f-titlebar button,
 .f-titlebar input,
@@ -682,6 +697,16 @@ onUnmounted(() => {
   transition: transform var(--f-normal) var(--f-ease);
 }
 .nav-item.active::before { transform: translateY(-50%) scaleY(1); }
+.nav-back {
+  flex: none;
+  margin-bottom: 4px;
+  color: var(--f-text-2);
+}
+.nav-back:disabled {
+  color: var(--f-text-disabled);
+  background: transparent;
+}
+.nav-back::before { display: none; }
 .nav-glyph {
   flex: none;
   width: 20px;

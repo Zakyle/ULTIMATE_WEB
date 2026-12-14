@@ -842,12 +842,13 @@ html[data-theme='dark'] .lib-card:hover .lib-card__art {
   font: 600 11px/18px var(--f-font);
 }
 .lib-card__title {
+  display: -webkit-box;
   margin-top: 8px;
   overflow: hidden;
   color: var(--f-text-1);
   font: 500 14px/20px var(--f-font);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .lib-card__sub {
   overflow: hidden;
