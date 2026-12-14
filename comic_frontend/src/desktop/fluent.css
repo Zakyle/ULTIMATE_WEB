@@ -261,13 +261,13 @@ html.ui-desktop.has-backdrop body {
 }
 html.ui-desktop.has-backdrop body::after { display: none; }
 /* --f-backdrop-t：设置里的「透明程度」0–100（backdrop.js 写到 <html> 上）。
-   深色本身就暗，同样的透明程度下底色要更淡才看得出材质 */
+   系统材质始终是浅色（桌面端固定），深色主题靠这里叠一层半透明深色：要比浅色主题更实才保证文字可读 */
 html.ui-desktop.has-backdrop {
   --f-mica: transparent;
   --f-layer-solid: color-mix(in srgb, #f9f9f9 calc(94% - var(--f-backdrop-t, 50) * 0.7%), transparent);
 }
 html.ui-desktop.has-backdrop[data-theme='dark'] {
-  --f-layer-solid: color-mix(in srgb, #141414 calc(82% - var(--f-backdrop-t, 50) * 0.74%), transparent);
+  --f-layer-solid: color-mix(in srgb, #141414 calc(94% - var(--f-backdrop-t, 50) * 0.5%), transparent);
 }
 html.ui-desktop.has-backdrop[data-theme='sepia'] {
   --f-layer-solid: color-mix(in srgb, #f4eddf calc(96% - var(--f-backdrop-t, 50) * 0.66%), transparent);

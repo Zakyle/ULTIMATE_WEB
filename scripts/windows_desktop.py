@@ -1738,11 +1738,20 @@ class DesktopApp:
                     pass
         self.window = None
 
+    def dwm_dark(self) -> bool:
+        """窗口本身（边框、系统材质）用不用深色。
+
+        开着系统材质时一律用浅色：Windows 的深色亚克力 / 云母会把桌面压成近乎纯黑，网页再怎么调透明都看不出来。
+        深色主题由网页在浅色材质上叠一层半透明的深色底完成，透出的壁纸颜色还在（和 WWPlayer 一样的做法）。"""
+        if self.backdrop and self.settings.get("backdrop", "acrylic") != "none":
+            return False
+        return bool(self.preferred_dark)
+
     def set_theme(self, theme: str) -> None:
         self.preferred_dark = str(theme or "").lower() == "dark"
         if self.window is not None:
             try:
-                apply_titlebar_theme(self.window.native.Handle.ToInt32(), self.preferred_dark)
+                apply_titlebar_theme(self.window.native.Handle.ToInt32(), self.dwm_dark())
             except Exception:
                 pass
 
@@ -1878,7 +1887,10 @@ class DesktopApi:
         if not self._app.backdrop or window is None:
             return {"ok": False}
         hwnd = window.native.Handle.ToInt32()
-        return {"ok": bool(desktop_titlebar.apply_backdrop(hwnd, kind))}
+        ok = bool(desktop_titlebar.apply_backdrop(hwnd, kind))
+        # 「不透明」时窗口边框跟随网页主题；有材质时固定浅色材质
+        apply_titlebar_theme(hwnd, self._app.dwm_dark())
+        return {"ok": ok}
 
     # ---- 服务设置（网页「管理 → 服务设置」）
     def service_settings_state(self):
@@ -2060,6 +2072,7 @@ def install_webview_patches(app: DesktopApp) -> None:
             form.BackColor = Color.Black  # 扩展进客户区的边框里，黑色像素由系统材质填充
             control.DefaultBackgroundColor = Color.Transparent
             app.backdrop = True
+            apply_titlebar_theme(hwnd, app.dwm_dark())
             log.info("窗口材质：%s", app.settings.get("backdrop", "acrylic"))
         except Exception as exc:  # noqa: BLE001
             app.backdrop = False
@@ -2071,9 +2084,9 @@ def install_webview_patches(app: DesktopApp) -> None:
     original_theme = form_class.update_title_bar_theme
 
     def update_title_bar_theme(self):
-        if app.preferred_dark is None:
+        if app.preferred_dark is None and not app.backdrop:
             return original_theme(self)
-        apply_titlebar_theme(self.Handle.ToInt32(), app.preferred_dark)
+        apply_titlebar_theme(self.Handle.ToInt32(), app.dwm_dark())
 
     try:
         form_class.update_title_bar_theme = update_title_bar_theme
