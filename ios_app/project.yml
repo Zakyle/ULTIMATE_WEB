@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.76.0"
-    CURRENT_PROJECT_VERSION: "77"
+    MARKETING_VERSION: "0.77.0"
+    CURRENT_PROJECT_VERSION: "78"
     TARGETED_DEVICE_FAMILY: "1,2"
 packages:
   # 手机上直接播放 mkv / avi 等（FFmpeg）

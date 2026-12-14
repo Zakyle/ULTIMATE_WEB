@@ -1,5 +1,9 @@
 <template>
-  <div class="video-detail desktop-page-shell" :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile }">
+  <div
+    class="video-detail desktop-page-shell f-detail"
+    :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile, 'has-tint': coverTint }"
+    :style="tintStyle(coverTint)"
+  >
     <van-nav-bar
       title="预览视频详情"
       left-text="返回"
@@ -524,7 +528,8 @@ import SegmentTabs from '@/components/common/SegmentTabs.vue'
 import { useSegmentedList } from '@/composables/useSegmentedList'
 import { useDevice } from '@/composables/useDevice'
 import MagnetList from '@/components/video/MagnetList.vue'
-import {   getCoverUrl } from '@/utils'
+import { getCoverUrl } from '@/utils'
+import { useCoverTint, tintStyle } from '@/desktop/coverTint'
 import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 
@@ -689,6 +694,7 @@ const {
 })
 
 const preferredCoverUrl = computed(() => getCoverUrl(preferredCoverPath.value))
+const coverTint = useCoverTint(() => (desktopUi.value ? preferredCoverUrl.value : ''))
 function schedulePreviewAssetRefresh() {
   clearAssetRefreshTimer()
 

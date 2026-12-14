@@ -15,7 +15,26 @@
       </template>
     </van-nav-bar>
 
-    <section class="topline">
+    <!-- 桌面版：Fluent 页面标题，状态和刷新放在右侧 -->
+    <FPageHeader
+      v-if="desktopUi"
+      title="TeleDrive"
+      subtitle="把 Telegram 频道里的图片、视频交给 TeleDrive 存储，再按固定目录同步到 Ultimate 预览库"
+    >
+      <span
+        class="status-pill"
+        :class="{ healthy: isHealthy, danger: status && !isHealthy }"
+        :title="statusHint"
+      >
+        <van-icon :name="isHealthy ? 'passed' : 'warning-o'" />
+        <span>{{ statusLabel }}</span>
+      </span>
+      <FButton glyph="&#xE72C;" :disabled="loadingStatus" @click="refreshAll">
+        {{ loadingStatus ? '刷新中…' : '刷新' }}
+      </FButton>
+    </FPageHeader>
+
+    <section v-else class="topline">
       <div class="title-block">
         <h2>Telegram 媒体桥</h2>
         <p>把频道里的图片、视频交给 TeleDrive 存储，再按固定目录同步到 Ultimate 预览库。</p>
@@ -266,6 +285,9 @@
 </template>
 
 <script setup>
+import { desktopUi } from '@/desktop/desktopUi'
+import FPageHeader from '@/desktop/ui/FPageHeader.vue'
+import FButton from '@/desktop/ui/FButton.vue'
 import { computed, defineComponent, h, onMounted, ref } from 'vue'
 import { closeToast, showFailToast, showLoadingToast, showSuccessToast } from '@/composables/vantFeedback'
 import { teledriveApi } from '@/api'

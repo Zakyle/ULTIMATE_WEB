@@ -135,7 +135,8 @@
       </div>
     </section>
 
-    <section class="card-surface session-card">
+    <!-- 桌面版还没有会话时不显示一排「-」 -->
+    <section v-if="!desktopUi || sessionId" class="card-surface session-card">
       <div class="session-grid">
         <div>
           <div class="label">会话 ID</div>
@@ -283,6 +284,7 @@
 </template>
 
 <script setup>
+import { desktopUi } from '@/desktop/desktopUi'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onDesktopDrop } from '@/runtime/desktopShell'
 import { useRoute } from 'vue-router'

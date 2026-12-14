@@ -1,5 +1,9 @@
 <template>
-  <div class="recommendation-detail desktop-page-shell">
+  <div
+    class="comic-detail recommendation-detail desktop-page-shell f-detail"
+    :class="{ 'has-tint': coverTint }"
+    :style="tintStyle(coverTint)"
+  >
     <van-nav-bar title="预览漫画详情" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
         <van-icon
@@ -35,163 +39,220 @@
     />
 
     <div v-else class="detail-content">
-      <div class="cover-section" :style="{ '--hero-cover': recommendationCoverUrl ? `url(&quot;${recommendationCoverUrl}&quot;)` : 'none' }">
+      <section class="hero" :style="{ '--hero-cover': recommendationCoverUrl ? `url(&quot;${recommendationCoverUrl}&quot;)` : 'none' }">
         <div class="hero-backdrop" aria-hidden="true" />
-        <div class="cover-main">
-          <div class="cover-wrapper">
-            <van-image
-              :src="recommendationCoverUrl"
-              fit="cover"
-              class="cover"
-              lazy-load
-              @click="startReading"
-            />
-            <span class="source-tag">预览库</span>
+
+        <div class="hero-cover">
+          <van-image
+            :src="recommendationCoverUrl"
+            fit="cover"
+            class="cover"
+            lazy-load
+            @click="startReading"
+          >
+            <template #loading>
+              <van-loading class="loading" />
+            </template>
+          </van-image>
+          <span class="source-badge source-badge--preview">预览库</span>
+          <div v-if="progressPercent > 0" class="cover-progress" aria-hidden="true">
+            <i :style="{ width: `${progressPercent}%` }" />
           </div>
-          <div class="info">
-            <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
-            <h1 class="title">{{ recommendation.title }}</h1>
-            <div class="author-row">
-              <p class="author" v-if="recommendation.author">
-                <span class="author-link" @click="filterByAuthor(recommendation.author)">{{ recommendation.author }}</span>
-              </p>
-              <p class="author" v-else>未知作者</p>
+        </div>
+
+        <div class="hero-body">
+          <div class="hero-eyebrow">
+            <span v-if="platformLabel" class="eyebrow-chip">{{ platformLabel }}</span>
+            <span class="eyebrow-chip" :class="`eyebrow-chip--${readingStatus}`">{{ READING_STATUS_LABELS[readingStatus] }}</span>
+            <van-icon name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
+          </div>
+
+          <h1 class="title">{{ recommendation.title }}</h1>
+          <p v-if="subTitle" class="title-sub">{{ subTitle }}</p>
+
+          <div class="author-row">
+            <button v-if="recommendation.author" type="button" class="author-chip" @click="filterByAuthor(recommendation.author)">
+              <span class="author-avatar">{{ String(recommendation.author).slice(0, 1) }}</span>
+              <span class="author-name">{{ recommendation.author }}</span>
+            </button>
+            <span v-else class="author-unknown">未知作者</span>
+            <van-button
+              v-if="recommendation.author && !isSubscribed"
+              size="mini"
+              type="primary"
+              plain
+              :loading="subscribing"
+              @click="subscribeAuthor"
+            >
+              订阅作者
+            </van-button>
+            <span v-else-if="recommendation.author && isSubscribed" class="subscribed-tag">已订阅</span>
+          </div>
+
+          <div class="stat-row">
+            <div v-for="stat in heroStats" :key="stat.label" class="stat">
+              <span class="stat-value">{{ stat.value }}</span>
+              <span class="stat-label">{{ stat.label }}</span>
+            </div>
+          </div>
+
+          <div class="hero-progress" :title="`阅读进度 ${progressPercent}%`">
+            <div class="hero-progress__head">
+              <span>阅读进度</span>
+              <span class="hero-progress__text">
+                {{ recommendation.current_page || 0 }} / {{ recommendation.total_page || 0 }} 页 · {{ progressPercent }}%
+              </span>
+            </div>
+            <div class="hero-progress__track">
+              <div class="hero-progress__bar" :style="{ width: `${progressPercent}%` }" />
+            </div>
+          </div>
+
+          <div class="hero-actions">
+            <van-button type="primary" class="read-button" @click="startReading">
+              <span class="read-button__inner">
+                <AppIcon name="play" :size="14" />
+                {{ recommendation.current_page > 1 ? `继续阅读 · 第 ${recommendation.current_page} 页` : '开始阅读' }}
+              </span>
+            </van-button>
+            <div class="detail-action-strip">
               <van-button
-                v-if="recommendation.author && !isSubscribed"
-                size="mini"
+                size="small"
+                plain
+                class="favorite-action"
+                :class="{ 'is-active': isFavorited }"
+                :icon="isFavorited ? 'star' : 'star-o'"
+                :loading="favoriteLoading"
+                @click="handleToggleFavorite"
+              >
+                {{ isFavorited ? '已收藏' : '收藏' }}
+              </van-button>
+              <van-button size="small" plain icon="records-o" @click="openListManager">
+                加入清单
+              </van-button>
+              <van-button size="small" plain icon="down" :loading="migratingToLocal" @click="handleMigrateToLocal">
+                导入本地库
+              </van-button>
+              <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
+                删除
+              </van-button>
+              <!-- 桌面版没有顶栏，顶栏「更多」里的操作放到这里 -->
+              <van-button
+                v-if="desktopUi"
+                size="small"
+                plain
+                icon="ellipsis"
+                class="more-action"
+                title="更多操作"
+                @click="openMore"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="detail-body">
+        <div class="detail-main">
+          <section v-if="recommendation.desc" class="panel">
+            <h2 class="section-title">简介</h2>
+            <p class="desc">{{ recommendation.desc }}</p>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading">
+              <h2 class="section-title">标签</h2>
+              <span v-if="recommendation.tags && recommendation.tags.length" class="section-hint">{{ recommendation.tags.length }} 个</span>
+            </div>
+            <div class="tags-container">
+              <van-tag
+                v-for="tag in recommendation.tags"
+                :key="tag.id"
+                size="medium"
                 type="primary"
                 plain
-                @click="subscribeAuthor"
-                :loading="subscribing"
+                class="tag tag-filter-link"
+                tabindex="0"
+                role="link"
+                :title="`点击筛选「${tag.name}」`"
+                @keydown.enter="filterByTag(tag.id)"
+                :closeable="showTagRemove"
+                @click="filterByTag(tag.id)"
+                @close="handleRemoveTag(tag)"
               >
-                订阅作者
-              </van-button>
-              <van-tag v-else-if="recommendation.author && isSubscribed" type="success" size="medium">
-                已订阅
+                {{ tag.name }}
               </van-tag>
+              <span v-if="!recommendation.tags || recommendation.tags.length === 0" class="tags-empty">暂无标签</span>
+              <button type="button" class="tag-tool" title="添加标签" @click="openAddTagPopup">
+                <van-icon name="plus" />
+              </button>
+              <button
+                v-if="recommendation.tags && recommendation.tags.length > 0"
+                type="button"
+                class="tag-tool tag-tool--danger"
+                :class="{ 'is-active': showTagRemove }"
+                title="移除标签"
+                @click="showTagRemove = !showTagRemove"
+              >
+                <van-icon name="minus" />
+              </button>
             </div>
+          </section>
 
-            <div class="stats">
-              <span class="stat-item stat-item--mono">{{ recommendation.id }}</span>
-              <span class="stat-item">{{ recommendation.total_page }} 页</span>
-              <span class="stat-item">已读 {{ recommendation.current_page }}/{{ recommendation.total_page }}</span>
+          <section v-if="previewImages.length > 0" class="panel">
+            <div class="section-heading">
+              <h2 class="section-title">内容预览</h2>
+              <span class="section-hint">{{ previewImages.length }} 张</span>
             </div>
-
-            <div class="hero-progress" :title="`阅读进度 ${progressPercent}%`">
-              <div class="hero-progress__track">
-                <div class="hero-progress__bar" :style="{ width: `${progressPercent}%` }" />
+            <div class="preview-grid">
+              <div
+                v-for="(url, index) in previewImages"
+                :key="index"
+                class="preview-item"
+                @click="previewImage(index)"
+              >
+                <img :src="url" class="preview-image" loading="lazy" />
+                <span class="preview-page">P{{ recommendation.preview_pages?.[index] ?? index + 1 }}</span>
               </div>
-              <span class="hero-progress__text">{{ progressPercent }}%</span>
             </div>
-          </div>
+          </section>
         </div>
 
-        <div class="score-section">
-          <span class="score-label">评分</span>
-          <MyScoreRate v-model="scoreValue" class="score-rate" @change="handleScoreChange" />
-        </div>
+        <aside class="detail-side">
+          <section class="panel score-panel">
+            <div class="section-heading">
+              <h2 class="section-title">我的评分</h2>
+            </div>
+            <MyScoreRate v-model="scoreValue" :clearable="true" class="score-rate" @change="handleScoreChange" />
+          </section>
 
-        <div class="action-section hero-actions">
-          <van-button type="primary" size="large" @click="startReading" class="read-button">
-            <span class="read-button__inner">
-              <AppIcon name="play" :size="14" />
-              {{ recommendation.current_page > 1 ? `继续阅读 · 第 ${recommendation.current_page} 页` : '开始阅读' }}
-            </span>
-          </van-button>
-          <div class="detail-action-strip">
-            <van-button
-              size="small"
-              plain
-              class="favorite-action"
-              :class="{ 'is-active': isFavorited }"
-              :icon="isFavorited ? 'star' : 'star-o'"
-              :loading="favoriteLoading"
-              @click="handleToggleFavorite"
-            >
-              {{ isFavorited ? '已收藏' : '收藏' }}
-            </van-button>
-            <van-button size="small" plain icon="records-o" @click="openListManager">
-              加入清单
-            </van-button>
-            <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
-              删除
-            </van-button>
-          </div>
-        </div>
+          <section class="panel">
+            <h2 class="section-title">详细信息</h2>
+            <dl class="info-grid">
+              <div v-for="row in infoRows" :key="row.label" class="info-row">
+                <dt class="info-label">{{ row.label }}</dt>
+                <dd class="info-value" :class="{ 'info-value--mono': row.mono }">
+                  <span v-if="row.kind === 'lists'" class="list-chips">
+                    <button
+                      v-for="list in row.lists"
+                      :key="list.id"
+                      type="button"
+                      class="list-chip"
+                      @click="router.push({ name: 'ListDetail', params: { id: list.id } })"
+                    >
+                      {{ list.name }}
+                    </button>
+                  </span>
+                  <template v-else>
+                    <span class="info-text" :title="row.value">{{ row.value }}</span>
+                    <span v-if="row.hint" class="info-hint">{{ row.hint }}</span>
+                  </template>
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </aside>
       </div>
 
-      <div class="tags-section">
-        <h2 class="section-title">标签</h2>
-        <div class="tags-container">
-          <van-tag
-            v-for="tag in recommendation.tags"
-            :key="tag.id"
-            size="medium"
-            type="primary"
-            plain
-            class="tag tag-filter-link"
-            tabindex="0"
-            role="link"
-            :title="`点击筛选「${tag.name}」`"
-            @keydown.enter="filterByTag(tag.id)"
-            :closeable="showTagRemove"
-            @click="filterByTag(tag.id)"
-            @close="handleRemoveTag(tag)"
-          >
-            {{ tag.name }}
-          </van-tag>
-          <van-tag
-            size="medium"
-            type="primary"
-            class="tag tag-add"
-            @click="openAddTagPopup"
-          >
-            <van-icon name="plus" size="12" />
-          </van-tag>
-          <van-tag
-            v-if="recommendation.tags && recommendation.tags.length > 0"
-            size="medium"
-            type="danger"
-            :plain="!showTagRemove"
-            class="tag tag-remove"
-            @click="showTagRemove = !showTagRemove"
-          >
-            <van-icon name="minus" size="12" />
-          </van-tag>
-          <van-tag
-            v-if="!recommendation.tags || recommendation.tags.length === 0"
-            size="medium"
-            type="default"
-          >
-            暂无标签
-          </van-tag>
-        </div>
-      </div>
-
-      <div class="desc-section" v-if="recommendation.desc">
-        <h2 class="section-title">简介</h2>
-        <p class="desc">{{ recommendation.desc }}</p>
-      </div>
-
-      <div class="preview-section" v-if="recommendation.preview_image_urls && recommendation.preview_image_urls.length > 0">
-        <h2 class="section-title">内容预览</h2>
-        <div class="preview-grid">
-          <div
-            v-for="(url, index) in recommendation.preview_image_urls"
-            :key="index"
-            class="preview-item"
-            @click="previewImage(index)"
-          >
-            <img
-              :src="resolvePreviewUrl(url)"
-              class="preview-image"
-            />
-            <span class="preview-page">第{{ recommendation.preview_pages[index] }}页</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 图片预览 -->
       <van-image-preview
         v-model:show="showPreview"
         :images="previewImages"
@@ -200,7 +261,6 @@
         close-icon="close"
         @change="onPreviewChange"
       />
-
     </div>
 
     <van-action-sheet
@@ -301,7 +361,8 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRecommendationStore, useTagStore, useListStore } from '@/stores'
 import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
-import {   getCoverUrl } from '@/utils'
+import { getCoverUrl, comicReadingStatus, READING_STATUS_LABELS, formatDateTime, formatRelativeTime } from '@/utils'
+import { useCoverTint, tintStyle } from '@/desktop/coverTint'
 
 const route = useRoute()
 const router = useRouter()
@@ -391,6 +452,72 @@ const recommendationCoverUrl = computed(() => {
   return getCoverUrl(recommendation.value.cover_url || recommendation.value.cover_path)
 })
 
+const readingStatus = computed(() => (recommendation.value ? comicReadingStatus(recommendation.value) : 'unread'))
+
+const platformLabel = computed(() => String(recommendation.value?.plugin_name || recommendation.value?.platform || '').trim())
+
+const subTitle = computed(() => {
+  const jp = String(recommendation.value?.title_jp || '').trim()
+  return jp && jp !== String(recommendation.value?.title || '').trim() ? jp : ''
+})
+
+const sizeLabel = computed(() =>
+  Number(recommendation.value?.storage_size_bytes || 0) > 0 ? recommendation.value.storage_size_label || '' : ''
+)
+
+const heroStats = computed(() => {
+  const item = recommendation.value
+  if (!item) return []
+  const score = Number(item.score || 0)
+  const stats = [
+    { label: '页数', value: item.total_page || 0 },
+    { label: '评分', value: score > 0 ? (Number.isInteger(score) ? score : score.toFixed(1)) : '—' }
+  ]
+  if (sizeLabel.value) stats.push({ label: '缓存', value: sizeLabel.value })
+  stats.push({ label: '最近阅读', value: item.last_read_time ? formatRelativeTime(item.last_read_time) : '从未' })
+  return stats
+})
+
+const FAVORITE_LIST_IDS = new Set(['list_favorites_comic', 'list_favorites_video'])
+const memberLists = computed(() => {
+  const ids = Array.isArray(recommendation.value?.list_ids) ? recommendation.value.list_ids : []
+  if (!ids.length) return []
+  const byId = new Map((listStore.lists || []).map((list) => [list.id, list]))
+  return ids
+    .filter((id) => !FAVORITE_LIST_IDS.has(id))
+    .map((id) => byId.get(id))
+    .filter(Boolean)
+    .map((list) => ({ id: list.id, name: list.name }))
+})
+
+const infoRows = computed(() => {
+  const item = recommendation.value
+  if (!item) return []
+  const rows = []
+  const push = (row) => {
+    if (row.kind === 'lists' ? row.lists?.length : String(row.value ?? '').trim()) rows.push(row)
+  }
+  push({ label: '原标题', value: subTitle.value })
+  push({ label: '作者', value: item.author })
+  push({ label: '来源', value: platformLabel.value || '预览库' })
+  push({ label: 'ID', value: item.id, mono: true })
+  push({ label: '页数', value: item.total_page ? `${item.total_page} 页` : '' })
+  push({
+    label: '缓存',
+    value: [item.storage_file_count ? `${item.storage_file_count} 个文件` : '', sizeLabel.value].filter(Boolean).join(' · ')
+  })
+  push({
+    label: '收录于',
+    value: item.create_time ? formatDateTime(item.create_time) : '',
+    hint: item.create_time ? formatRelativeTime(item.create_time) : ''
+  })
+  push({ label: '最近阅读', value: item.last_read_time ? formatDateTime(item.last_read_time) : '从未阅读' })
+  push({ label: '清单', kind: 'lists', lists: memberLists.value })
+  return rows
+})
+
+const coverTint = useCoverTint(() => (desktopUi.value ? recommendationCoverUrl.value : ''))
+
 // ============ Methods ============
 
 async function fetchDetail() {
@@ -425,10 +552,6 @@ function startReading() {
 function previewImage(index) {
   previewIndex.value = index
   showPreview.value = true
-}
-
-function resolvePreviewUrl(url) {
-  return getCoverUrl(url)
 }
 
 /**
@@ -587,792 +710,4 @@ watch(() => route.params.id, async (newId) => {
 
 </script>
 
-<style scoped>
-.recommendation-detail {
-  padding-bottom: 20px;
-  background: transparent;
-}
-
-.nav-icon {
-  font-size: 20px;
-  margin-left: 12px;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.nav-icon.active {
-  color: var(--warning-500);
-}
-
-.tag-add {
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-.tag-add:hover {
-  opacity: 1;
-}
-
-.empty {
-  padding: 40px 0;
-}
-
-.detail-content {
-  background: var(--surface-2);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  box-shadow: 0 16px 30px rgba(2, 8, 18, 0.38);
-}
-
-.cover-section {
-  display: flex;
-  padding: 16px;
-  gap: 16px;
-  background: linear-gradient(125deg, var(--brand-600) 0%, #1c49ad 65%, #12316f 100%);
-  color: #fff;
-}
-
-.cover {
-  width: 120px;
-  height: 160px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.cover-wrapper {
-  position: relative;
-  width: 120px;
-  flex-shrink: 0;
-}
-
-.source-tag {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 2;
-}
-
-.info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-}
-
-.info-edit-btn {
-  position: absolute;
-  top: 0;
-  right: 0;
-  font-size: 18px;
-  color: rgba(255, 255, 255, 0.75);
-  cursor: pointer;
-  padding: 4px;
-  z-index: 1;
-  transition: color var(--motion-fast) var(--ease-standard);
-}
-
-.info-edit-btn:hover {
-  color: #fff;
-}
-
-.title {
-  margin: 0 0 8px 0;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.3;
-  padding-right: 34px;
-}
-
-.author-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.author {
-  margin: 0;
-  font-size: 14px;
-  opacity: 0.9;
-}
-
-.author-link {
-  color: #d7e8ff;
-  cursor: pointer;
-  transition: opacity var(--motion-fast) var(--ease-standard);
-}
-
-.author-link:hover {
-  opacity: 0.86;
-}
-
-.stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.stat-item {
-  font-size: 12px;
-  background: rgba(255, 255, 255, 0.18);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  padding: 4px 8px;
-  border-radius: var(--radius-full);
-}
-
-.detail-action-strip {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 14px auto 0;
-}
-
-.detail-action-strip :deep(.van-button) {
-  min-width: 112px;
-  border: 0;
-  border-radius: var(--radius-full);
-  box-shadow: 0 10px 20px rgba(17, 27, 45, 0.12);
-}
-
-.score-section {
-  margin-top: auto;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-}
-
-.score-label {
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.9);
-}
-
-.score-rate {
-  margin: 8px 0;
-}
-
-.tags-section,
-.desc-section,
-.preview-section {
-  padding: 16px;
-  border-bottom: 1px solid rgba(73, 98, 146, 0.15);
-}
-
-.section-title {
-  margin: 0 0 12px 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.tags-container {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.tag {
-  cursor: pointer;
-}
-
-.desc {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--text-secondary);
-  white-space: pre-wrap;
-}
-
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-}
-
-@media (min-width: 480px) {
-  .preview-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-
-@media (min-width: 768px) {
-  .preview-grid {
-    grid-template-columns: repeat(4, 1fr);
-  }
-}
-
-@media (min-width: 1200px) {
-  .preview-grid {
-    grid-template-columns: repeat(5, 1fr);
-  }
-}
-
-.preview-item {
-  position: relative;
-  cursor: pointer;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: linear-gradient(145deg, #15243f 0%, #203659 100%);
-}
-
-.preview-image {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-.preview-page {
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  background: rgba(16, 29, 57, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: #fff;
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: var(--radius-full);
-}
-
-.action-section {
-  padding: 16px;
-  text-align: center;
-}
-
-.action-buttons {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
-
-.action-buttons .van-button {
-  min-width: 80px;
-}
-
-.read-button {
-  width: 100%;
-}
-
-.list-popup {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.list-count {
-  margin-left: 4px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.list-action {
-  padding: 12px 16px;
-  border-top: 1px solid var(--border-soft);
-}
-
-@media (max-width: 767px) {
-  .recommendation-detail {
-    padding-bottom: 70px;
-  }
-
-  .detail-content {
-    border-radius: var(--radius-lg);
-  }
-
-  .cover-section {
-    padding: 14px;
-    gap: 12px;
-  }
-
-  .cover {
-    width: 110px;
-    height: 148px;
-  }
-
-  .cover-wrapper {
-    width: 110px;
-  }
-
-  .score-section {
-    padding: 8px 10px;
-  }
-
-  .detail-action-strip {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-    gap: 8px;
-  }
-
-  .detail-action-strip :deep(.van-button) {
-    width: 100%;
-    min-width: 0;
-    padding-inline: 6px;
-  }
-}
-
-@media (min-width: 1024px) {
-  .recommendation-detail {
-    padding: 16px;
-  }
-
-  .detail-content {
-    max-width: 1180px;
-    margin: 0 auto;
-  }
-}
-/* ============================== 详情页视觉（重设计） ============================== */
-.recommendation-detail {
-  padding-bottom: 32px;
-  border-radius: var(--radius-xl);
-}
-
-.detail-content {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  animation: detailIn 520ms var(--ease-out) both;
-}
-
-@keyframes detailIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.nav-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-left: 4px;
-  border-radius: var(--radius-md);
-  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
-}
-
-.nav-icon:hover {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-}
-
-.nav-icon.active {
-  color: #ffb020;
-}
-
-/* ---------- 封面区 ---------- */
-.cover-section {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  gap: 22px;
-  padding: 32px 32px 28px;
-  background: transparent;
-  color: var(--text-primary);
-}
-
-.hero-backdrop {
-  position: absolute;
-  inset: -60px;
-  z-index: -1;
-  background-image: var(--hero-cover);
-  background-position: center;
-  background-size: cover;
-  filter: blur(48px) saturate(1.5);
-  opacity: 0.38;
-  transform: scale(1.15);
-}
-
-.hero-backdrop::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 0%, var(--surface-1) 92%);
-}
-
-html[data-theme='dark'] .hero-backdrop {
-  opacity: 0.3;
-}
-
-.cover-main {
-  gap: 28px;
-  align-items: flex-end;
-}
-
-.cover-wrapper {
-  width: 188px;
-}
-
-.cover {
-  width: 188px;
-  height: auto;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(0, 0, 0, 0.06);
-  transition: transform 420ms var(--ease-out), box-shadow 420ms var(--ease-out);
-}
-
-.cover:hover {
-  transform: translateY(-3px) scale(1.01);
-}
-
-.source-tag {
-  top: 10px;
-  left: 10px;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: rgba(10, 10, 14, 0.6) !important;
-  color: #fff !important;
-  font-size: 11px;
-  backdrop-filter: blur(8px);
-}
-
-.info {
-  padding-bottom: 4px;
-}
-
-.info-edit-btn {
-  color: var(--text-tertiary);
-  border-radius: var(--radius-sm);
-}
-
-.info-edit-btn:hover {
-  color: var(--text-strong);
-  background: var(--surface-hover);
-}
-
-.title {
-  margin: 0 0 10px;
-  padding-right: 40px;
-  color: var(--text-strong);
-  font-family: var(--font-display);
-  font-size: clamp(22px, 2.2vw, 30px);
-  font-weight: 750;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-}
-
-.author {
-  opacity: 1;
-  color: var(--text-secondary);
-}
-
-.author-link {
-  color: var(--brand-600);
-  font-weight: 600;
-}
-
-.author-link:hover {
-  opacity: 1;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.author-row {
-  gap: 10px;
-  margin-bottom: 16px;
-}
-
-.stats {
-  gap: 6px;
-  margin-bottom: 14px;
-}
-
-.stat-item {
-  padding: 3px 9px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 550;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-item--mono {
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.hero-progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 360px;
-  margin-bottom: 14px;
-}
-
-.hero-progress__track {
-  flex: 1;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--radius-full);
-  background: var(--surface-pressed);
-}
-
-.hero-progress__bar {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--brand-500), var(--brand-600));
-  transition: width 700ms var(--ease-out);
-}
-
-.hero-progress__text {
-  min-width: 36px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------- 评分 ---------- */
-.score-section {
-  padding: 10px 16px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
-  backdrop-filter: blur(12px);
-}
-
-.score-label {
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-/* ---------- 操作 ---------- */
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 0;
-  text-align: left;
-}
-
-.hero-actions .read-button {
-  width: auto;
-  min-width: 200px;
-  height: 46px;
-  padding: 0 26px;
-  border-radius: var(--radius-lg);
-  font-size: 15px;
-}
-
-.read-button__inner {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.detail-action-strip {
-  margin: 0;
-  gap: 8px;
-}
-
-.detail-action-strip :deep(.van-button) {
-  min-width: 0;
-  height: 38px;
-  padding: 0 14px;
-  border-radius: var(--radius-md);
-  box-shadow: none;
-}
-
-.detail-action-strip :deep(.van-button--plain:not(.van-button--danger)) {
-  border-color: var(--border-soft);
-  background: color-mix(in srgb, var(--surface-3) 80%, transparent);
-  color: var(--text-primary);
-}
-
-.detail-action-strip :deep(.favorite-action.is-active) {
-  border-color: rgba(255, 176, 32, 0.4);
-  background: rgba(255, 176, 32, 0.12);
-  color: #d98a00;
-}
-
-/* ---------- 内容分区 ---------- */
-.tags-section,
-.desc-section,
-.preview-section {
-  padding: 22px 32px;
-  border-bottom: 0;
-}
-
-.section-title {
-  color: var(--text-strong);
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.desc {
-  color: var(--text-secondary);
-  line-height: 1.75;
-}
-
-.preview-item {
-  border-radius: var(--radius-md);
-  transition: transform 360ms var(--ease-out), box-shadow 360ms var(--ease-out);
-}
-
-.preview-item:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-md);
-}
-
-/* ---------- 加载骨架 ---------- */
-.detail-skeleton {
-  display: flex;
-  gap: 28px;
-  padding: 32px;
-}
-
-.detail-skeleton__cover {
-  width: 188px;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-lg);
-  flex-shrink: 0;
-}
-
-.detail-skeleton__lines {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 12px;
-  padding-bottom: 8px;
-}
-
-.detail-skeleton__line {
-  height: 14px;
-  border-radius: var(--radius-sm);
-}
-
-@media (max-width: 767px) {
-  .recommendation-detail {
-    padding-bottom: 40px;
-  }
-
-  .cover-section {
-    padding: 20px 16px 18px;
-    gap: 16px;
-  }
-
-  .cover-main {
-    gap: 16px;
-  }
-
-  .cover-wrapper,
-  .cover {
-    width: 116px;
-  }
-
-  .cover {
-    height: auto;
-  }
-
-  .title {
-    font-size: 18px;
-    padding-right: 30px;
-  }
-
-  .author-row {
-    margin-bottom: 10px;
-  }
-
-  .hero-progress {
-    margin-bottom: 8px;
-  }
-
-  .hero-actions .read-button {
-    width: 100%;
-  }
-
-  .detail-action-strip {
-    display: flex;
-    width: 100%;
-    gap: 6px;
-  }
-
-  .detail-action-strip :deep(.van-button) {
-    flex: 1 1 0;
-    min-width: 0;
-    height: 38px;
-    padding: 0 4px;
-    font-size: 13px;
-  }
-
-  .detail-action-strip :deep(.van-button__icon) {
-    margin-right: 3px;
-  }
-
-  .tags-section,
-  .desc-section,
-  .preview-section {
-    padding: 16px;
-  }
-
-  .detail-skeleton {
-    gap: 16px;
-    padding: 20px 16px;
-  }
-
-  .detail-skeleton__cover {
-    width: 116px;
-  }
-}
-
-.cover-section {
-  flex-direction: column;
-}
-
-.cover-main {
-  display: flex;
-}
-
-.source-tag {
-  position: absolute;
-  z-index: 2;
-  font-weight: 650;
-}
-
-.score-section {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  margin: 0;
-  width: fit-content;
-  max-width: 100%;
-}
-
-.score-section :deep(.van-rate) {
-  flex-wrap: wrap;
-}
-
-@media (min-width: 1024px) {
-  .recommendation-detail {
-    padding: 0 0 32px;
-  }
-
-  .detail-content {
-    max-width: none;
-  }
-}
-</style>
+<style scoped src="@/styles/comic-detail.css"></style>

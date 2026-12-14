@@ -888,14 +888,24 @@ export function useReaderEngine(hooks) {
         continue
       }
 
-      const centerDistance = Math.abs(getRectAxisCenter(rect) - viewportCenter)
+      // 左右连续浏览：页面比窗口窄时一屏能同时看全好几页，按「露出的比例」比较，
+      // 都看全了就取阅读方向上最靠前的那一页；按露出的宽度比会总是选中最宽的那页，
+      // 翻到第 2 页时页码却跳到最后一页
+      const isLeftRight = pageMode.value === 'left_right'
+      const score = isLeftRight ? visibleExtent / extent : visibleExtent
+      const scoreEpsilon = isLeftRight ? 0.01 : epsilon
+      const distance = isLeftRight
+        ? isLeftRightReadingReversed.value
+          ? Math.abs(viewportEnd - pageEnd)
+          : Math.abs(pageStart - viewportStart)
+        : Math.abs(getRectAxisCenter(rect) - viewportCenter)
       if (
-        visibleExtent > bestVisible + epsilon ||
-        (Math.abs(visibleExtent - bestVisible) <= epsilon && centerDistance < bestDistance - epsilon)
+        score > bestVisible + scoreEpsilon ||
+        (Math.abs(score - bestVisible) <= scoreEpsilon && distance < bestDistance - epsilon)
       ) {
         bestPage = getPageFromDisplayIndex(index, totalPage.value)
-        bestVisible = visibleExtent
-        bestDistance = centerDistance
+        bestVisible = score
+        bestDistance = distance
       }
     }
 

@@ -1,0 +1,103 @@
+const { test, expect } = require("../../../shared/e2e_helpers");
+
+/**
+ * 用例描述:
+ * - 用例目的: 看护桌面版预览库详情页和导入子页面的布局。
+ * - 测试步骤:
+ *   1. 预览漫画详情：和本地漫画详情同一套布局（大标题、数字行、详细信息侧栏），不显示手机顶栏。
+ *   2. 预览视频详情：带 f-detail 外观，不显示手机顶栏。
+ *   3. 本地导入：还没有导入会话时不显示一排「-」；主按钮不横跨整行。
+ *   4. TeleDrive：用桌面版页面标题，旧的标题块不出现。
+ * - 历史变更:
+ *   - 2026-12-14: 新增。
+ */
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const PREVIEW_COMIC_ID = "CA910003";
+const PREVIEW_VIDEO_ID = "VAREC9001";
+
+test("preview comic detail uses the desktop detail layout", async ({ page }) => {
+  // 种子数据里没有固定的预览漫画，详情接口直接给一份
+  await page.route("**/api/v1/recommendation/detail**", (route) =>
+    route.fulfill({
+      json: {
+        code: 200,
+        msg: "ok",
+        data: {
+          id: PREVIEW_COMIC_ID,
+          title: "Preview Desktop Layout",
+          author: "Preview Author",
+          desc: "",
+          source: "preview",
+          total_page: 3,
+          current_page: 2,
+          score: 4,
+          tags: [],
+          tag_ids: [],
+          list_ids: [],
+          is_deleted: false,
+          is_favorited: false,
+          cover_path: "/static/cover/CA/100001.png",
+          preview_image_urls: [],
+          preview_pages: [],
+        },
+      },
+    })
+  );
+  await page.goto(`/recommendation/${PREVIEW_COMIC_ID}`);
+  const root = page.locator(".recommendation-detail.f-detail");
+  await expect(root.locator(".hero .title")).toBeVisible();
+  await expect(root.locator(".van-nav-bar")).toBeHidden();
+  await expect(root.locator(".stat-row .stat").first()).toBeVisible();
+  await expect(root.locator(".read-button")).toBeVisible();
+  await expect(root.locator(".detail-side .info-grid")).toContainText(PREVIEW_COMIC_ID);
+  await expect(root.getByRole("button", { name: "导入本地库" })).toBeVisible();
+});
+
+test("preview video detail uses the desktop detail look", async ({ page }) => {
+  await page.route("**/api/v1/video/recommendation/detail**", (route) =>
+    route.fulfill({
+      json: {
+        code: 200,
+        msg: "ok",
+        data: {
+          id: PREVIEW_VIDEO_ID,
+          title: "Recommendation Seed Video",
+          code: "REC-9001",
+          actors: ["Actor Rec"],
+          list_ids: [],
+          tag_ids: [],
+          tags: [],
+          source: "preview",
+          is_deleted: false,
+          cover_path: "/static/cover/VA/900001.png",
+          thumbnail_images: [],
+        },
+      },
+    })
+  );
+  await page.goto(`/video-recommendation/${PREVIEW_VIDEO_ID}`);
+  const root = page.locator(".video-detail.f-detail");
+  await expect(root.locator(".video-title")).toHaveText("Recommendation Seed Video");
+  await expect(root.locator(".van-nav-bar").first()).toBeHidden();
+});
+
+test("local import hides the empty session card and keeps the parse button compact", async ({ page }) => {
+  await page.goto("/import");
+  const panel = page.locator(".comic-local-import-page");
+  await expect(panel.locator(".source-card")).toBeVisible();
+  await expect(panel.locator(".session-card")).toHaveCount(0);
+
+  const parse = panel.locator(".source-card .van-button--block").last();
+  await expect(parse).toBeVisible();
+  const [buttonBox, cardBox] = await Promise.all([parse.boundingBox(), panel.locator(".source-card").boundingBox()]);
+  expect(buttonBox.width).toBeLessThan(cardBox.width / 2);
+});
+
+test("teledrive page uses the desktop page header", async ({ page }) => {
+  await page.goto("/teledrive-import");
+  const root = page.locator(".teledrive-page");
+  await expect(root.locator(".f-page-head__title")).toHaveText("TeleDrive");
+  await expect(root.locator(".topline")).toHaveCount(0);
+  await expect(root.getByRole("button", { name: /刷新/ }).first()).toBeVisible();
+});

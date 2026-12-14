@@ -1,0 +1,211 @@
+/* ==========================================================================
+   导入相关子页面的桌面版：本地导入（漫画 / 视频）、TeleDrive
+   - 卡片改成 Fluent 卡片，分段按钮改成紧凑的分段控件
+   - 主按钮不再横跨整行，靠右放
+   只覆盖外观，结构和逻辑不变
+   ========================================================================== */
+
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) {
+  --imp-gap: 16px;
+}
+
+/* ---------- 卡片 ---------- */
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page) .card-surface,
+html.ui-desktop .teledrive-page :is(.panel, .metric) {
+  margin-top: var(--imp-gap);
+  padding: 16px 20px;
+  border: 1px solid var(--f-card-stroke);
+  border-radius: var(--f-radius-overlay);
+  background: var(--f-card);
+  box-shadow: none;
+}
+
+/* 顶部「两阶段导入」说明：不要卡片，只是一段说明 + 步骤 */
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page) .hero.card-surface {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page) .hero h2 {
+  font: 600 16px/22px var(--f-font);
+  color: var(--f-text-1);
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page) .hero p {
+  margin-top: 4px;
+  color: var(--f-text-2);
+  line-height: 20px;
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page) .hero-steps span {
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+  border: 1px solid var(--f-control-stroke);
+  color: var(--f-text-2);
+}
+
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page) .section-title h3 {
+  font: 600 16px/22px var(--f-font);
+  color: var(--f-text-1);
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page) :is(.hint, .picker-tip) {
+  color: var(--f-text-3);
+}
+
+/* ---------- 分段控件（导入源、标记模式、视频分组） ---------- */
+html.ui-desktop .comic-local-import-page :is(.mode-toggle, .mark-mode-row) {
+  display: inline-flex;
+  width: auto;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: var(--f-radius-control);
+  background: var(--f-control-alt, var(--f-control));
+}
+html.ui-desktop .comic-local-import-page :is(.mode-btn, .mark-mode-btn) {
+  flex: none;
+  min-width: 96px;
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: calc(var(--f-radius-control) - 1px);
+  background: transparent;
+  color: var(--f-text-2);
+  font: 400 13px/28px var(--f-font);
+}
+html.ui-desktop .comic-local-import-page :is(.mode-btn, .mark-mode-btn) + :is(.mode-btn, .mark-mode-btn) {
+  border-left: 0;
+}
+html.ui-desktop .comic-local-import-page :is(.mode-btn, .mark-mode-btn):hover:not(.active) {
+  background: var(--f-control-hover);
+  color: var(--f-text-1);
+}
+html.ui-desktop .comic-local-import-page :is(.mode-btn, .mark-mode-btn).active {
+  background: var(--f-layer-solid, var(--f-card));
+  color: var(--f-accent-text-on-layer, var(--f-accent));
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--f-control-stroke), 0 1px 2px rgb(0 0 0 / 0.08);
+}
+html.ui-desktop .comic-local-import-page .mode-toggle { display: flex; width: fit-content; margin-bottom: 12px; }
+
+/* ---------- 主按钮：靠右，不横跨整行 ---------- */
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--block {
+  display: flex;
+  width: auto;
+  min-width: 140px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0 20px;
+  border-radius: var(--f-radius-control);
+  font-size: 14px;
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--primary:not(.van-button--plain) {
+  border-color: var(--f-accent);
+  background: var(--f-accent);
+  color: var(--f-accent-text, #fff);
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--primary:not(.van-button--plain):not(.van-button--disabled):hover {
+  background: var(--f-accent-hover);
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--small {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--f-radius-control);
+  font-size: 13px;
+}
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) :is(.van-button--plain, .van-button--default):not(.van-button--danger) {
+  border-color: var(--f-control-stroke);
+  border-bottom-color: var(--f-control-stroke-bottom);
+  background: var(--f-control);
+  color: var(--f-text-1);
+}
+
+/* ==========================================================================
+   TeleDrive：去掉外层卡片，页头用 FPageHeader
+   ========================================================================== */
+html.ui-desktop .teledrive-page.desktop-page-shell {
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+html.ui-desktop .teledrive-page > .van-nav-bar { display: none; }
+html.ui-desktop .teledrive-page .f-page-head .status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+  color: var(--f-text-2);
+  font-size: 13px;
+}
+html.ui-desktop .teledrive-page .f-page-head .status-pill.healthy { color: var(--f-success, #0f7b0f); }
+html.ui-desktop .teledrive-page .f-page-head .status-pill.danger { color: var(--f-danger); }
+
+html.ui-desktop .teledrive-page .metrics { gap: 12px; margin-top: 0; }
+html.ui-desktop .teledrive-page .metric { margin-top: 0; padding: 12px 16px; }
+html.ui-desktop .teledrive-page .metric span { color: var(--f-text-3); font-size: 12px; }
+html.ui-desktop .teledrive-page .metric strong { color: var(--f-text-1); font: 600 15px/22px var(--f-font); }
+
+/* 选项卡：Fluent 的 pivot 样式 */
+html.ui-desktop .teledrive-page .van-tabs__wrap { height: 40px; }
+html.ui-desktop .teledrive-page .van-tabs__nav { background: transparent; padding: 0; }
+html.ui-desktop .teledrive-page .van-tab {
+  flex: none;
+  padding: 0 12px;
+  color: var(--f-text-2);
+  font: 400 14px/40px var(--f-font);
+}
+html.ui-desktop .teledrive-page .van-tab--active { color: var(--f-text-1); font-weight: 600; }
+html.ui-desktop .teledrive-page .van-tabs__line {
+  bottom: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--f-accent);
+}
+html.ui-desktop .teledrive-page :is(h3, .workflow-head h3) {
+  font: 600 16px/22px var(--f-font);
+  color: var(--f-text-1);
+}
+html.ui-desktop .teledrive-page :is(.workflow-head p, .panel p) { color: var(--f-text-2); }
+
+/* 视频导入的「视频类型」「导入粒度」：同样用分段控件 */
+html.ui-desktop .video-local-import-page .grouping-mode-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--f-control-stroke);
+  border-radius: var(--f-radius-control);
+  background: var(--f-control);
+}
+html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.van-button {
+  flex: none;
+  min-width: 96px;
+  height: 28px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: calc(var(--f-radius-control) - 1px);
+  background: transparent;
+  color: var(--f-text-2);
+  font: 400 13px/28px var(--f-font);
+  box-shadow: none;
+}
+html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.van-button:hover:not(.van-button--primary) {
+  background: var(--f-control-hover);
+  color: var(--f-text-1);
+}
+html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.van-button--primary {
+  background: var(--f-layer-solid, var(--f-card));
+  color: var(--f-accent);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--f-control-stroke), 0 1px 2px rgb(0 0 0 / 0.08);
+}
