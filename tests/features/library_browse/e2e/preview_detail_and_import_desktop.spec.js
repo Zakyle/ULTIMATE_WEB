@@ -89,7 +89,7 @@ test("local import hides the empty session card and keeps the parse button compa
   await expect(panel.locator(".source-card")).toBeVisible();
   await expect(panel.locator(".session-card")).toHaveCount(0);
 
-  const parse = panel.locator(".source-card .van-button--block").last();
+  const parse = panel.locator(".source-card .f-btn--block").last();
   await expect(parse).toBeVisible();
   const [buttonBox, cardBox] = await Promise.all([parse.boundingBox(), panel.locator(".source-card").boundingBox()]);
   expect(buttonBox.width).toBeLessThan(cardBox.width / 2);

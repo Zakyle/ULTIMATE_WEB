@@ -580,10 +580,11 @@ export const useComicStore = defineStore('comic', () => {
       if (response.code === 200) {
         return response.data || { results: [], platform_info: {}, page: 1, limit: 20, has_more: false }
       }
-      return { results: [], platform_info: {}, page: 1, limit: 20, has_more: false }
+      return { results: [], platform_info: {}, page: 1, limit: 20, has_more: false, error: String(response.msg || '搜索失败') }
     } catch (err) {
       console.error('[Comic] 第三方搜索失败:', err)
-      return { results: [], platform_info: {}, page: 1, limit: 20, has_more: false }
+      // error：让搜索页能说出失败原因，而不是显示「未找到结果」
+      return { results: [], platform_info: {}, page: 1, limit: 20, has_more: false, error: String(err?.message || err || '搜索失败') }
     } finally {
       loading.value = false
     }

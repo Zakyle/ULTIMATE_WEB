@@ -110,6 +110,7 @@ html.ui-desktop .van-search .toolbar-search-clear:hover {
   color: var(--f-text-1);
 }
 html.ui-desktop .van-search .van-field__clear .van-icon,
+html.ui-desktop .van-search .van-field__clear .ui-icon,
 html.ui-desktop .van-search .toolbar-search-clear .van-icon { font-size: 10px; }
 html.ui-desktop .van-search .van-icon-clear::before,
 html.ui-desktop .van-search .toolbar-search-clear .van-icon-cross::before {

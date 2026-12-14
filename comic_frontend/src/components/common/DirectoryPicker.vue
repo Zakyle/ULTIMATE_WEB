@@ -4,11 +4,11 @@
     :title="desktopReady ? '选择文件夹…' : '浏览服务端目录…'"
     @click="openBrowser"
   >
-    <van-icon name="folder-o" class="picker-icon" />
+    <UiIcon name="folder-o" class="picker-icon" />
     <span class="picker-label">浏览</span>
   </span>
 
-  <van-popup
+  <UiModal
     v-model:show="showPopup"
     :position="isMobile ? 'bottom' : 'center'"
     :round="isMobile"
@@ -21,8 +21,9 @@
       <!-- Header -->
       <div class="browser-header">
         <div class="browser-title">选择服务端目录</div>
+        <button v-if="desktopUi" type="button" class="browser-close f-glyph" aria-label="关闭" @click="showPopup = false">&#xE711;</button>
         <div class="browser-path-bar">
-          <van-button
+          <UiButton
             v-if="currentPath"
             icon="arrow-left"
             size="small"
@@ -31,18 +32,18 @@
             @click="goUp"
           >
             上级
-          </van-button>
+          </UiButton>
           <span class="current-path-text">{{ currentPath || '全部磁盘' }}</span>
         </div>
       </div>
 
       <!-- Loading -->
-      <van-loading v-if="loading" type="spinner" class="browser-loading" />
+      <UiLoading v-if="loading" type="spinner" class="browser-loading" />
 
       <!-- Error -->
-      <van-empty v-else-if="error" :description="error">
-        <van-button size="small" @click="refreshCurrent">重试</van-button>
-      </van-empty>
+      <UiEmpty v-else-if="error" :description="error">
+        <UiButton size="small" @click="refreshCurrent">重试</UiButton>
+      </UiEmpty>
 
       <!-- Directory List -->
       <div v-else class="browser-list">
@@ -53,30 +54,32 @@
           :class="{ 'is-dir': entry.is_dir }"
           @click="entry.is_dir ? enterDir(entry) : null"
         >
-          <van-icon
+          <UiIcon
             :name="entry.is_dir ? 'folder' : 'file-o'"
             class="item-icon"
             :class="{ 'dir-icon': entry.is_dir }"
           />
           <span class="item-name">{{ entry.name }}</span>
           <span v-if="!entry.is_dir && entry.size" class="item-size">{{ formatSize(entry.size) }}</span>
-          <van-icon v-if="entry.is_dir" name="arrow" class="item-arrow" />
+          <UiIcon v-if="entry.is_dir" name="arrow" class="item-arrow" />
         </div>
 
-        <van-empty v-if="entries.length === 0" description="此目录为空" />
+        <UiEmpty v-if="entries.length === 0" description="此目录为空" />
       </div>
 
       <!-- Footer -->
       <div v-if="currentPath" class="browser-footer">
-        <van-button type="primary" block @click="confirmSelect">
+        <UiButton type="primary" block @click="confirmSelect">
           选中当前目录
-        </van-button>
+        </UiButton>
       </div>
     </div>
-  </van-popup>
+  </UiModal>
 </template>
 
 <script setup>
+import { desktopUi } from '@/desktop/desktopUi'
+import { UiButton, UiEmpty, UiIcon, UiLoading, UiModal } from '@/components/ui'
 import { ref, onMounted } from 'vue'
 import { listDirectory } from '@/api/comic'
 import { useDevice } from '@/composables/useDevice'
@@ -385,12 +388,29 @@ function confirmSelect() {
   background: var(--surface-0);
 }
 
+.browser-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--f-text-2, var(--text-secondary));
+  font-size: 12px;
+}
+.browser-close:hover { background: var(--f-subtle-hover, rgba(0, 0, 0, 0.05)); }
+
 .directory-browser.desktop-browser {
   border-radius: var(--radius-md);
   overflow: hidden;
 }
 
 .browser-header {
+  position: relative;
   padding: 16px 14px 8px;
   border-bottom: 1px solid var(--border-soft);
   flex-shrink: 0;

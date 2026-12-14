@@ -302,10 +302,11 @@ export const useVideoStore = defineStore('video', () => {
           total: res.data.total || 0,
         }
       }
-      return { results: [], platform: 'all', platform_info: {}, page: 1, limit: 20, has_more: false }
+      return { results: [], platform: 'all', platform_info: {}, page: 1, limit: 20, has_more: false, error: String(res?.msg || '搜索失败') }
     } catch (e) {
       console.error('[Video] 第三方搜索失败:', e)
-      return { results: [], platform: 'all', platform_info: {}, page: 1, limit: 20, has_more: false }
+      // error：让搜索页能说出失败原因，而不是显示「未找到结果」
+      return { results: [], platform: 'all', platform_info: {}, page: 1, limit: 20, has_more: false, error: String(e?.message || e || '搜索失败') }
     } finally {
       loading.value = false
     }

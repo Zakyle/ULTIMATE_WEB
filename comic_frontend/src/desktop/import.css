@@ -89,35 +89,11 @@ html.ui-desktop .comic-local-import-page :is(.mode-btn, .mark-mode-btn).active {
 html.ui-desktop .comic-local-import-page .mode-toggle { display: flex; width: fit-content; margin-bottom: 12px; }
 
 /* ---------- 主按钮：靠右，不横跨整行 ---------- */
-:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--block {
-  display: flex;
+:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .f-btn--block {
   width: auto;
   min-width: 140px;
-  height: 32px;
   margin-left: auto;
   padding: 0 20px;
-  border-radius: var(--f-radius-control);
-  font-size: 14px;
-}
-:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--primary:not(.van-button--plain) {
-  border-color: var(--f-accent);
-  background: var(--f-accent);
-  color: var(--f-accent-text, #fff);
-}
-:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--primary:not(.van-button--plain):not(.van-button--disabled):hover {
-  background: var(--f-accent-hover);
-}
-:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) .van-button--small {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--f-radius-control);
-  font-size: 13px;
-}
-:is(html.ui-desktop .comic-local-import-page, html.ui-desktop .video-local-import-page, html.ui-desktop .teledrive-page) :is(.van-button--plain, .van-button--default):not(.van-button--danger) {
-  border-color: var(--f-control-stroke);
-  border-bottom-color: var(--f-control-stroke-bottom);
-  background: var(--f-control);
-  color: var(--f-text-1);
 }
 
 /* ==========================================================================
@@ -131,7 +107,6 @@ html.ui-desktop .teledrive-page.desktop-page-shell {
   background: none;
   box-shadow: none;
 }
-html.ui-desktop .teledrive-page > .van-nav-bar { display: none; }
 html.ui-desktop .teledrive-page .f-page-head .status-pill {
   display: inline-flex;
   align-items: center;
@@ -152,22 +127,8 @@ html.ui-desktop .teledrive-page .metric { margin-top: 0; padding: 12px 16px; }
 html.ui-desktop .teledrive-page .metric span { color: var(--f-text-3); font-size: 12px; }
 html.ui-desktop .teledrive-page .metric strong { color: var(--f-text-1); font: 600 15px/22px var(--f-font); }
 
-/* 选项卡：Fluent 的 pivot 样式 */
-html.ui-desktop .teledrive-page .van-tabs__wrap { height: 40px; }
-html.ui-desktop .teledrive-page .van-tabs__nav { background: transparent; padding: 0; }
-html.ui-desktop .teledrive-page .van-tab {
-  flex: none;
-  padding: 0 12px;
-  color: var(--f-text-2);
-  font: 400 14px/40px var(--f-font);
-}
-html.ui-desktop .teledrive-page .van-tab--active { color: var(--f-text-1); font-weight: 600; }
-html.ui-desktop .teledrive-page .van-tabs__line {
-  bottom: 2px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--f-accent);
-}
+/* 选项卡：UiTabs 在桌面版就是 Fluent 的 Pivot */
+html.ui-desktop .teledrive-page .ui-tabs__nav { margin-bottom: 16px; }
 html.ui-desktop .teledrive-page :is(h3, .workflow-head h3) {
   font: 600 16px/22px var(--f-font);
   color: var(--f-text-1);
@@ -186,7 +147,7 @@ html.ui-desktop .video-local-import-page .grouping-mode-buttons {
   border-radius: var(--f-radius-control);
   background: var(--f-control);
 }
-html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.van-button {
+html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.f-btn {
   flex: none;
   min-width: 96px;
   height: 28px;
@@ -199,11 +160,11 @@ html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button
   font: 400 13px/28px var(--f-font);
   box-shadow: none;
 }
-html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.van-button:hover:not(.van-button--primary) {
+html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.f-btn:hover:not(.f-btn--accent) {
   background: var(--f-control-hover);
   color: var(--f-text-1);
 }
-html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.van-button--primary {
+html.ui-desktop .video-local-import-page .grouping-mode-buttons .grouping-button.f-btn--accent {
   background: var(--f-layer-solid, var(--f-card));
   color: var(--f-accent);
   font-weight: 600;

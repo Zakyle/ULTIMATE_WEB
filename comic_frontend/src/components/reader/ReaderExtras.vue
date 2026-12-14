@@ -10,7 +10,7 @@
         <header class="reader-panel-head">
           <strong>阅读设置</strong>
           <button type="button" class="reader-panel-link" @click="resetReaderPrefs">恢复默认</button>
-          <button type="button" class="reader-panel-close" aria-label="关闭" @click="$emit('update:panel', '')"><van-icon name="cross" /></button>
+          <button type="button" class="reader-panel-close" aria-label="关闭" @click="$emit('update:panel', '')"><UiIcon name="cross" /></button>
         </header>
         <div class="reader-tabs" role="tablist">
           <button
@@ -31,7 +31,7 @@
       <section v-else class="reader-panel reader-panel--thumbs" role="dialog" aria-label="页面缩略图">
         <header class="reader-panel-head">
           <strong>第 {{ page }} 页，共 {{ total }} 页</strong>
-          <button type="button" class="reader-panel-close" aria-label="关闭" @click="$emit('update:panel', '')"><van-icon name="cross" /></button>
+          <button type="button" class="reader-panel-close" aria-label="关闭" @click="$emit('update:panel', '')"><UiIcon name="cross" /></button>
         </header>
         <div ref="thumbsRef" class="reader-panel-body reader-thumbs">
           <button
@@ -53,6 +53,7 @@
 </template>
 
 <script setup>
+import { UiIcon } from '@/components/ui'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PrefList from '@/components/settings/PrefList.vue'
 import { READER_SCHEMA, readerPrefs, resetReaderPrefs, setReaderPref } from '@/composables/readerPrefs'

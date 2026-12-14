@@ -1,14 +1,19 @@
 <template>
-  <van-popup
+  <AdaptiveSheet
     :show="show"
     :position="isDesktop ? 'center' : 'bottom'"
     round
     class="content-order-editor-popup"
     :style="popupStyle"
+    title="自定义排序"
+    primary-text="保存"
+    close-text="关闭"
+    wide
     @update:show="emit('update:show', $event)"
+    @primary="saveOrder"
   >
     <div class="content-order-editor">
-      <van-nav-bar title="自定义排序" left-text="关闭" @click-left="close">
+      <van-nav-bar v-if="!desktopUi" title="自定义排序" left-text="关闭" @click-left="close">
         <template #right>
           <van-button type="primary" size="small" @click="saveOrder">保存</van-button>
         </template>
@@ -55,7 +60,7 @@
               aria-label="置顶"
               @click="moveToTop(index)"
             >
-              <van-icon name="back-top" />
+              <UiIcon name="back-top" />
             </button>
             <button
               type="button"
@@ -64,7 +69,7 @@
               aria-label="上移"
               @click="moveBy(index, -1)"
             >
-              <van-icon name="arrow-up" />
+              <UiIcon name="arrow-up" />
             </button>
             <button
               type="button"
@@ -73,7 +78,7 @@
               aria-label="下移"
               @click="moveBy(index, 1)"
             >
-              <van-icon name="arrow-down" />
+              <UiIcon name="arrow-down" />
             </button>
             <button
               type="button"
@@ -82,18 +87,21 @@
               aria-label="置底"
               @click="moveToBottom(index)"
             >
-              <van-icon name="back-top" class="content-order-editor__bottom-icon" />
+              <UiIcon name="back-top" class="content-order-editor__bottom-icon" />
             </button>
           </div>
         </div>
       </div>
     </div>
-  </van-popup>
+  </AdaptiveSheet>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useDevice } from '@/composables/useDevice'
+import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
+import { desktopUi } from '@/desktop/desktopUi'
+import { UiIcon } from '@/components/ui'
 
 const props = defineProps({
   show: {

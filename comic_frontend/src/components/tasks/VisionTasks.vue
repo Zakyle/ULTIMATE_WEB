@@ -1,7 +1,7 @@
 <template>
   <section v-if="visible" class="vision-tasks">
     <div class="vision-title">
-      <van-icon name="photograph" />
+      <UiIcon name="photograph" />
       <span>识图补全</span>
     </div>
     <div class="vision-card">
@@ -15,7 +15,7 @@
         </div>
         <p v-if="visionBatchUsage" class="vision-provider-note">{{ visionBatchUsage }}</p>
         <div class="vision-batch-actions">
-          <van-button
+          <UiButton
             size="mini"
             type="primary"
             round
@@ -24,8 +24,8 @@
             @click="startVisionBatchAll"
           >
             批量补全缺失（{{ visionMissingCount }} 本）
-          </van-button>
-          <van-button
+          </UiButton>
+          <UiButton
             v-if="visionBatch.running"
             size="mini"
             plain
@@ -33,7 +33,7 @@
             @click="stopVisionBatchRun"
           >
             停止
-          </van-button>
+          </UiButton>
         </div>
         <p class="vision-provider-note">
           逐本排队跑识图，结果进「待确认草稿」；跑完不会自动写回。顺序按页数从少到多。
@@ -51,8 +51,8 @@
           </div>
           <p class="vision-failure-error">{{ failure.error }}</p>
           <div class="vision-draft-actions">
-            <van-button size="mini" type="primary" round @click="retryVisionDraft(failure)">重试</van-button>
-            <van-button size="mini" plain round @click="clearVisionFailure(failure)">清除</van-button>
+            <UiButton size="mini" type="primary" round @click="retryVisionDraft(failure)">重试</UiButton>
+            <UiButton size="mini" plain round @click="clearVisionFailure(failure)">清除</UiButton>
           </div>
         </div>
       </div>
@@ -67,8 +67,8 @@
           <p class="vision-draft-tags">{{ draftTagText(draft) }}</p>
           <p v-if="draftUsageText(draft)" class="vision-draft-meta">{{ draftUsageText(draft) }}</p>
           <div class="vision-draft-actions">
-            <van-button size="mini" type="primary" round @click="applyVisionDraft(draft)">写回</van-button>
-            <van-button size="mini" plain round @click="discardVisionDraft(draft)">丢弃</van-button>
+            <UiButton size="mini" type="primary" round @click="applyVisionDraft(draft)">写回</UiButton>
+            <UiButton size="mini" plain round @click="discardVisionDraft(draft)">丢弃</UiButton>
           </div>
         </div>
       </div>
@@ -77,6 +77,7 @@
 </template>
 
 <script setup>
+import { UiButton, UiIcon } from '@/components/ui'
 // 识图补全的批量任务、失败重试和待确认草稿；模型和接口在「系统设置 → 漫画 → 检索方式」里配置
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'

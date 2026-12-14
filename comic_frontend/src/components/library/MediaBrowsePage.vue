@@ -28,7 +28,7 @@
             aria-label="清空搜索"
             @click.stop="clearSearchKeyword"
           >
-            <van-icon name="cross" />
+            <UiIcon name="cross" />
           </button>
         </template>
       </van-search>
@@ -134,13 +134,13 @@
         </button>
       </div>
       <button v-if="isGeneral" type="button" class="folder-toggle" @click="setFlatFolders(!flatFolders)">
-        <van-icon :name="flatFolders ? 'cluster-o' : 'apps-o'" />{{ flatFolders ? '按文件夹看' : '平铺全部' }}
+        <UiIcon :name="flatFolders ? 'cluster-o' : 'apps-o'" />{{ flatFolders ? '按文件夹看' : '平铺全部' }}
       </button>
     </div>
 
     <nav v-if="showKinds && shownKind === 'general' && (folderCrumbs.length > 1 || !flatFolders)" class="folder-crumbs" aria-label="当前文件夹">
       <template v-for="(crumb, index) in folderCrumbs" :key="crumb.path">
-        <van-icon v-if="index" name="arrow" class="folder-crumbs__arrow" />
+        <UiIcon v-if="index" name="arrow" class="folder-crumbs__arrow" />
         <button
           type="button"
           class="folder-crumb"
@@ -163,7 +163,7 @@
       <FButton variant="subtle" compact @click="clearAllFilters">全部清除</FButton>
     </div>
     <div v-else-if="activeFilters.length > 0" class="active-filters">
-      <van-tag 
+      <UiTag 
         v-for="filter in activeFilters" 
         :key="filter.id" 
         closeable 
@@ -171,8 +171,8 @@
         @close="removeFilter(filter)"
       >
         {{ filter.label }}
-      </van-tag>
-      <van-button size="mini" plain @click="clearAllFilters">清空</van-button>
+      </UiTag>
+      <UiButton size="mini" plain @click="clearAllFilters">清空</UiButton>
     </div>
 
     <div v-if="showCustomSortBanner && desktopUi" class="f-infobar browse-infobar" role="status">
@@ -182,15 +182,15 @@
     </div>
     <div v-else-if="showCustomSortBanner" class="custom-sort-banner">
       <div class="custom-sort-banner__copy">当前按自定义顺序显示</div>
-      <van-button size="small" plain type="primary" @click="openCustomOrderEditor">
+      <UiButton size="small" plain type="primary" @click="openCustomOrderEditor">
         调整顺序
-      </van-button>
+      </UiButton>
     </div>
 
     <slot name="banner" />
 
     <!-- Content Area -->
-    <van-pull-refresh v-model="pullRefreshing" class="browse-pull" :disabled="desktopUi" :success-text="pullText" @refresh="emit('pull')">
+    <UiPullRefresh v-model="pullRefreshing" class="browse-pull" :disabled="desktopUi" :success-text="pullText" @refresh="emit('pull')">
     <div ref="contentEl" class="content-area" :class="{ 'is-refreshing': isRefreshing }">
       <KeepAlive>
         <FolderGrid v-if="isVideoMode && folders.length" :folders="folders" :mode="mediaViewMode" @open="openFolder" />
@@ -238,7 +238,7 @@
       :total-items="totalItems"
       :page-size="pageSize"
     />
-    </van-pull-refresh>
+    </UiPullRefresh>
 
     <!-- Management Bar (Bottom) -->
     <FCommandBar
@@ -259,18 +259,18 @@
       <div v-if="isManageMode" class="manage-bar">
         <div class="selection-info">已选 {{ selectedIds.length }} 项</div>
         <div class="manage-btns">
-          <van-button size="small" @click="exitManageMode">取消</van-button>
-          <van-button size="small" plain @click="toggleSelectAllItems">
+          <UiButton size="small" @click="exitManageMode">取消</UiButton>
+          <UiButton size="small" plain @click="toggleSelectAllItems">
             {{ isAllItemsSelected ? '取消全选' : '全选全部' }}
-          </van-button>
+          </UiButton>
           <slot name="manage-before" />
-          <van-button size="small" type="primary" :disabled="selectedIds.length === 0" @click="openBatchListPopup">
+          <UiButton size="small" type="primary" :disabled="selectedIds.length === 0" @click="openBatchListPopup">
             加入清单
-          </van-button>
+          </UiButton>
           <slot name="manage-after" />
-          <van-button size="small" type="danger" :disabled="selectedIds.length === 0" @click="batchMoveToTrash">
+          <UiButton size="small" type="danger" :disabled="selectedIds.length === 0" @click="batchMoveToTrash">
             移入回收站
-          </van-button>
+          </UiButton>
         </div>
       </div>
     </transition>
@@ -323,13 +323,13 @@
       :style="isDesktop ? { width: 'min(700px, 92vw)', height: '85vh' } : { height: '80%' }"
     >
       <div class="filter-panel">
-        <van-nav-bar title="筛选" left-text="关闭" @click-left="showFilterPanel = false">
+        <UiNavBar title="筛选" left-text="关闭" @click-left="showFilterPanel = false">
           <template #right>
-            <van-button type="primary" size="small" @click="applyFilters()">
+            <UiButton type="primary" size="small" @click="applyFilters()">
               确定
-            </van-button>
+            </UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
 
         <AdvancedFilter
           v-model:include-tags="includeTags"
@@ -387,15 +387,15 @@
       :style="{ height: '60%' }"
     >
       <div class="batch-list-popup">
-        <van-nav-bar title="批量加入清单">
+        <UiNavBar title="批量加入清单">
           <template #right>
-            <van-button type="primary" size="small" @click="batchAddToLists">保存</van-button>
+            <UiButton type="primary" size="small" @click="batchAddToLists">保存</UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
 
-        <van-checkbox-group v-model="batchSelectedListIds">
-          <van-cell-group inset>
-            <van-cell
+        <UiCheckboxGroup v-model="batchSelectedListIds">
+          <UiCellGroup inset>
+            <UiCell
               v-for="list in availableLists"
               :key="list.id"
               clickable
@@ -406,14 +406,14 @@
                 <span class="list-count">({{ list.item_count || 0 }})</span>
               </template>
               <template #right-icon>
-                <van-checkbox :name="list.id" />
+                <UiCheckbox :name="list.id" @click.stop />
               </template>
-            </van-cell>
-          </van-cell-group>
-        </van-checkbox-group>
+            </UiCell>
+          </UiCellGroup>
+        </UiCheckboxGroup>
 
         <div class="list-action">
-          <van-button type="primary" block @click="batchAddToLists">保存</van-button>
+          <UiButton type="primary" block @click="batchAddToLists">保存</UiButton>
         </div>
       </div>
     </van-popup>
@@ -429,6 +429,7 @@
 </template>
 
 <script setup>
+import { UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiIcon, UiNavBar, UiPullRefresh, UiTag } from '@/components/ui'
 import SortPanel from '@/components/common/SortPanel.vue'
 import FolderGrid from '@/components/library/FolderGrid.vue'
 import MediaGrid from '@/components/common/MediaGrid.vue'
@@ -684,7 +685,8 @@ watch(mediaViewMode, async () => {
   color: var(--brand-600);
 }
 
-.is-spinning :deep(.van-icon) {
+.is-spinning :deep(.van-icon),
+.is-spinning :deep(.ui-icon) {
   animation: refresh-spin 600ms linear infinite;
 }
 

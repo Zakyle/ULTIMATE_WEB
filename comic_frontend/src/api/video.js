@@ -24,6 +24,11 @@ export const videoApi = {
   search(keyword) {
     return request.get('/v1/video/search', { params: { keyword } })
   },
+
+  /** 在视频预览库里搜（标题、番号等） */
+  searchRecommendations(keyword) {
+    return request.get('/v1/video/recommendation/search', { params: { keyword } })
+  },
   
   updateScore(videoId, score) {
     return request.put('/v1/video/score', { video_id: videoId, score })

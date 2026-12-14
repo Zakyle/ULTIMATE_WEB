@@ -2,24 +2,38 @@
   <button
     :type="type"
     class="f-btn"
-    :class="[`f-btn--${variant}`, { 'f-btn--icon': iconOnly, 'f-btn--compact': compact }]"
-    :disabled="disabled"
+    :class="[`f-btn--${variant}`, {
+      'f-btn--icon': iconOnly,
+      'f-btn--compact': compact,
+      'f-btn--danger': danger && variant === 'accent',
+      'f-btn--danger-text': danger && variant !== 'accent',
+      'f-btn--block': block,
+      'is-loading': loading
+    }]"
+    :disabled="disabled || loading"
+    :aria-busy="loading || undefined"
   >
-    <i v-if="glyph" class="f-glyph f-btn__glyph">{{ glyph }}</i>
+    <FSpinner v-if="loading" :size="16" />
+    <i v-else-if="glyph" class="f-glyph f-btn__glyph">{{ glyph }}</i>
     <span v-if="$slots.default" class="f-btn__text"><slot /></span>
   </button>
 </template>
 
 <script setup>
 import { computed, useSlots } from 'vue'
+import FSpinner from './FSpinner.vue'
 
 // variant: standard（默认，白底描边）/ accent（强调色实心）/ subtle（透明，悬停才有底）
+// danger：删除类（红字；accent 时红底）；loading：转圈并禁用；block：占满一行
 defineProps({
   variant: { type: String, default: 'standard' },
   glyph: { type: String, default: '' },
   type: { type: String, default: 'button' },
   disabled: { type: Boolean, default: false },
-  compact: { type: Boolean, default: false }
+  compact: { type: Boolean, default: false },
+  danger: { type: Boolean, default: false },
+  loading: { type: Boolean, default: false },
+  block: { type: Boolean, default: false }
 })
 const slots = useSlots()
 const iconOnly = computed(() => !slots.default)
@@ -89,4 +103,11 @@ const iconOnly = computed(() => !slots.default)
 .f-btn--subtle:disabled { background: transparent; }
 /* 选中态（用作切换按钮时） */
 .f-btn--subtle[aria-pressed='true'] { background: var(--f-subtle-hover); color: var(--f-accent-fg); }
+
+.f-btn--block { display: flex; width: 100%; }
+.f-btn.is-loading:disabled { color: var(--f-text-2); }
+.f-btn--accent.is-loading:disabled { background: var(--f-accent); color: var(--f-accent-text); opacity: 0.75; }
+/* 删除类：普通按钮红字（f-btn--danger-text）；强调按钮红底用 FOverlayHost 里已有的 .f-btn--danger */
+.f-btn--danger-text { color: var(--f-danger); }
+.f-btn--danger-text:disabled { color: var(--f-text-disabled); }
 </style>

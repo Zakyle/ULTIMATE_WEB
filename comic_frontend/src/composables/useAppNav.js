@@ -49,6 +49,8 @@ const MINE_CHILD_ROUTES = new Set([
 const MODE_BOUND_ROUTES = {
   ComicDetail: { type: 'comic', target: { video: 'Library' } },
   RecommendationDetail: { type: 'comic', target: { video: 'Preview' } },
+  ComicReader: { type: 'comic', target: { video: 'Library' } },
+  RecommendationReader: { type: 'comic', target: { video: 'Preview' } },
   TagDetail: { type: 'comic', target: { video: 'VideoTagManage' } },
   VideoDetail: { type: 'video', target: { comic: 'Library' } },
   VideoRecommendationDetail: { type: 'video', target: { comic: 'Preview' } },

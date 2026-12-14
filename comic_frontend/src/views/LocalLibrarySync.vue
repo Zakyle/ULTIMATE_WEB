@@ -1,8 +1,8 @@
 <template>
   <div class="local-sync-page" :class="{ 'desktop-page-shell': !embedded, embedded }">
-    <van-nav-bar v-if="!embedded" title="本地文件夹同步" left-text="返回" left-arrow @click-left="$router.back()">
+    <UiNavBar v-if="!embedded" title="本地文件夹同步" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
-        <van-button
+        <UiButton
           size="small"
           type="primary"
           :loading="syncingAll"
@@ -10,9 +10,9 @@
           @click="syncAll"
         >
           全部同步
-        </van-button>
+        </UiButton>
       </template>
-    </van-nav-bar>
+    </UiNavBar>
 
     <main class="sync-shell">
       <section class="sync-card settings-card">
@@ -27,7 +27,7 @@
         <div class="settings-controls">
           <label class="settings-row">
             <span>定时自动同步</span>
-            <van-switch :model-value="overview.auto_sync" size="20px" @update:model-value="setAutoSync" />
+            <UiSwitch :model-value="overview.auto_sync" size="20px" @update:model-value="setAutoSync" />
           </label>
           <label class="settings-row">
             <span>同步间隔</span>
@@ -42,7 +42,7 @@
               </option>
             </select>
           </label>
-          <van-button
+          <UiButton
             v-if="embedded"
             size="small"
             type="primary"
@@ -52,7 +52,7 @@
             @click="syncAll"
           >
             立即全部同步
-          </van-button>
+          </UiButton>
           <span class="settings-hint">
             {{ overview.last_auto_sync_at ? `上次全部同步：${formatTime(overview.last_auto_sync_at)}` : '还没有执行过全部同步' }}
           </span>
@@ -68,7 +68,7 @@
               （远端结果的番号对不上、或像登录页 / 错误页的会被丢弃）；仍然没有封面的再用 ffmpeg 截图生成封面。
             </p>
           </div>
-          <van-switch
+          <UiSwitch
             :model-value="overview.auto_process_videos !== false"
             size="20px"
             @update:model-value="setAutoProcess"
@@ -77,16 +77,16 @@
         <div class="process-footer">
           <span class="settings-hint">
             <template v-if="processing.running_id || processing.queued > 0">
-              <van-loading size="12" /> 正在处理，剩余 {{ processing.queued + (processing.running_id ? 1 : 0) }} 个
+              <UiLoading size="12" /> 正在处理，剩余 {{ processing.queued + (processing.running_id ? 1 : 0) }} 个
             </template>
             <template v-else-if="processing.done > 0">
               本次已处理 {{ processing.done }} 个：补全 {{ processing.enriched }}，生成封面 {{ processing.thumbnails }}
             </template>
             <template v-else>队列空闲</template>
           </span>
-          <van-button size="small" plain :loading="queueingExisting" @click="processExisting">
+          <UiButton size="small" plain :loading="queueingExisting" @click="processExisting">
             处理现有视频
-          </van-button>
+          </UiButton>
         </div>
       </section>
 
@@ -96,14 +96,14 @@
             <h3>{{ section.title }}</h3>
             <p>{{ section.hint }}</p>
           </div>
-          <van-button size="small" plain :loading="checking === section.type" @click="openMissing(section.type)">
+          <UiButton size="small" plain :loading="checking === section.type" @click="openMissing(section.type)">
             检查失效文件
             <span v-if="missingCounts[section.type] > 0" class="missing-count">{{ missingCounts[section.type] }}</span>
-          </van-button>
+          </UiButton>
         </header>
 
         <div class="add-row">
-          <van-field
+          <UiField
             v-model="drafts[section.type]"
             class="add-field"
             :placeholder="section.placeholder"
@@ -113,14 +113,14 @@
             <template #right-icon>
               <DirectoryPicker v-model="drafts[section.type]" />
             </template>
-          </van-field>
+          </UiField>
           <select v-if="section.type === 'video'" v-model="draftKind" class="settings-select" aria-label="视频类型">
             <option value="">影片</option>
             <option value="general">普通视频</option>
           </select>
-          <van-button type="primary" size="small" :loading="adding === section.type" @click="addFolder(section.type)">
+          <UiButton type="primary" size="small" :loading="adding === section.type" @click="addFolder(section.type)">
             添加文件夹
-          </van-button>
+          </UiButton>
         </div>
 
         <div v-if="!foldersOf(section.type).length" class="empty-folders">
@@ -131,13 +131,13 @@
           <li v-for="folder in foldersOf(section.type)" :key="folder.id" class="folder-item" :class="{ disabled: !folder.enabled }">
             <div class="folder-main">
               <div class="folder-path" :title="folder.path">
-                <van-icon name="folder-o" />
+                <UiIcon name="folder-o" />
                 <span>{{ folder.path }}</span>
                 <span v-if="!folder.exists" class="folder-badge danger">目录不可访问</span>
               </div>
               <div class="folder-status">
                 <template v-if="syncingId === folder.id || overview.running_folder_id === folder.id">
-                  <van-loading size="12" /> 正在同步…
+                  <UiLoading size="12" /> 正在同步…
                 </template>
                 <template v-else-if="folder.last_sync_at">
                   <span :class="folder.last_status === 'error' ? 'status-error' : 'status-ok'">
@@ -172,13 +172,13 @@
                 <option value="per_file">每个视频单独</option>
                 <option value="leaf_dir">按目录合并</option>
               </select>
-              <van-switch
+              <UiSwitch
                 :model-value="folder.enabled"
                 size="18px"
                 title="参与自动同步"
                 @update:model-value="updateFolder(folder, { enabled: $event })"
               />
-              <van-button
+              <UiButton
                 size="small"
                 plain
                 type="primary"
@@ -187,9 +187,9 @@
                 @click="syncFolder(folder)"
               >
                 立即同步
-              </van-button>
+              </UiButton>
               <button type="button" class="icon-btn" title="移除监视（不会删除已导入的内容）" @click="removeFolder(folder)">
-                <van-icon name="delete-o" />
+                <UiIcon name="delete-o" />
               </button>
             </div>
           </li>
@@ -207,6 +207,7 @@
 </template>
 
 <script setup>
+import { UiButton, UiField, UiIcon, UiLoading, UiNavBar, UiSwitch } from '@/components/ui'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from '@/composables/vantFeedback'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'

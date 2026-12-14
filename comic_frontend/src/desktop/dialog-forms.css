@@ -100,6 +100,34 @@
 .f-dialog .tag-add-content { padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .f-dialog .tag-option-list { max-height: 40vh; overflow: auto; }
 
+/* ---------- 自适应组件（components/ui）放进对话框 / 导入面板时：分组不画卡片，字段竖排 ---------- */
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .ui-cell-group__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+:is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .ui-cell-group__body > .ui-cell + .ui-cell { border-top: 0; }
+/* 勾选列表（加入清单、选择标签）：紧凑的可点行 */
+.f-dialog :is(.list-popup, .tag-select-list) .ui-cell-group__body { gap: 0; }
+.f-dialog :is(.list-popup, .tag-select-list) .ui-cell {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--f-radius-control);
+}
+.f-dialog :is(.list-popup, .tag-select-list) .ui-checkbox-group { max-height: 50vh; overflow: auto; }
+.f-dialog .tag-select-list .tag-count { margin-left: 6px; color: var(--f-text-3); font-size: 12px; }
+
+/* 页面里连着的几个输入框之间留出间距（分组里用 gap，对话框正文另有规则） */
+html.ui-desktop :not(.ui-cell-group__body, .f-dialog__body) > .ui-field + .ui-field { margin-top: 12px; }
+
+/* 编辑信息弹层底部「按标题更新信息」：手机版两侧留白，桌面对话框里和字段对齐 */
+.edit-refresh-row { padding: 0 16px 16px; }
+.f-dialog .edit-refresh-row { padding: 0; }
+
 /* ---------- 桌面版：Vant 开关换成 Fluent 的拨动开关 ---------- */
 html.ui-desktop .van-switch {
   --van-switch-width: 40px;

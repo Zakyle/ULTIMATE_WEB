@@ -24,14 +24,15 @@
     </template>
     <template #manage-after>
       <FButton v-if="desktopUi" glyph="&#xE896;" :disabled="selectedIds.length === 0" @click="batchImportToLocal">导入本地库</FButton>
-      <van-button v-else size="small" type="primary" :disabled="selectedIds.length === 0" @click="batchImportToLocal">
+      <UiButton v-else size="small" type="primary" :disabled="selectedIds.length === 0" @click="batchImportToLocal">
         导入本地库
-      </van-button>
+      </UiButton>
     </template>
   </MediaBrowsePage>
 </template>
 
 <script setup>
+import { UiButton } from '@/components/ui'
 import { ref } from 'vue'
 import { notify } from '@/composables/uiFeedback'
 import FButton from '@/desktop/ui/FButton.vue'

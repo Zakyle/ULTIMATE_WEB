@@ -39,33 +39,19 @@ html.ui-desktop .f-detail.desktop-page-shell {
   overflow: visible;
 }
 
-/* 标题栏已经有返回；顶栏上的收藏、更多挪到了操作栏里 */
-html.ui-desktop .f-detail > .van-nav-bar { display: none; }
+/* 标题栏已经有返回；手机版顶栏上的收藏、更多在桌面版挪到了操作栏里 */
 
 /* ---------- 操作栏（两页共用） ---------- */
 html.ui-desktop .f-detail .detail-action-strip { gap: 8px; }
-html.ui-desktop .f-detail .detail-action-strip .van-button {
+html.ui-desktop .f-detail .detail-action-strip .f-btn {
   height: 40px;
   padding: 0 14px;
-  border-radius: var(--f-radius-control);
-  font-size: 14px;
-}
-html.ui-desktop .f-detail .detail-action-strip .van-button--plain:not(.van-button--danger) {
-  border-color: var(--f-control-stroke);
-  border-bottom-color: var(--f-control-stroke-bottom);
-  background: var(--f-control);
-  color: var(--f-text-1);
 }
 html.ui-desktop .f-detail .detail-action-strip .favorite-action.is-active {
   color: #e69500;
 }
 html.ui-desktop[data-theme='dark'] .f-detail .detail-action-strip .favorite-action.is-active {
   color: #ffc83d;
-}
-html.ui-desktop .f-detail .detail-action-strip .van-button--plain.van-button--danger {
-  border-color: var(--f-control-stroke);
-  background: var(--f-control);
-  color: var(--f-danger);
 }
 html.ui-desktop .f-detail .detail-action-strip .more-action {
   width: 40px;
@@ -138,19 +124,16 @@ html.ui-desktop .comic-detail.f-detail .hero-progress__track { height: 4px; back
 html.ui-desktop .comic-detail.f-detail .hero-progress__bar { background: var(--tint-line); }
 
 /* 唯一的主按钮：封面主色 */
-html.ui-desktop .f-detail .read-button.van-button--primary {
-  min-width: 0;
+html.ui-desktop .f-detail .read-button.f-btn--accent {
   height: 40px;
   padding: 0 22px;
   border: 0;
-  border-radius: var(--f-radius-control);
   background: var(--tint-btn);
   color: var(--tint-btn-fg);
-  font: 600 14px/1 var(--f-font);
-  box-shadow: none;
+  font-weight: 600;
 }
-html.ui-desktop .f-detail .read-button.van-button--primary:not(.van-button--disabled):hover { background: var(--tint-btn-hover); }
-html.ui-desktop .f-detail .read-button.van-button--primary:not(.van-button--disabled):active {
+html.ui-desktop .f-detail .read-button.f-btn--accent:hover:not(:disabled) { background: var(--tint-btn-hover); }
+html.ui-desktop .f-detail .read-button.f-btn--accent:active:not(:disabled) {
   background: var(--tint-btn);
   color: var(--tint-btn-fg);
   opacity: 0.85;
@@ -243,6 +226,10 @@ html.ui-desktop .video-detail.f-detail .video-preview,
 html.ui-desktop .video-detail.f-detail .video-player-section {
   max-width: min(100%, calc((100vh - 230px) * 16 / 9));
   margin-inline: auto;
+}
+/* 没有可播放的正片：只是一张封面 + 提示，不占满一屏，标题和信息留在首屏 */
+html.ui-desktop .video-detail.f-detail .video-preview.is-unavailable {
+  max-width: min(100%, 560px);
 }
 html.ui-desktop .video-detail.f-detail .video-stage {
   margin: calc(-1 * var(--layout-pad, 24px)) calc(-1 * var(--layout-pad, 24px)) 0;
@@ -365,9 +352,14 @@ html.ui-desktop .video-detail.f-detail :is(.preview-video-section, .thumbnails-s
   overflow: visible;
 }
 html.ui-desktop .video-detail.f-detail .preview-video-section { position: relative; }
-html.ui-desktop .video-detail.f-detail .preview-video-section .van-cell-group { position: static; background: none; }
-html.ui-desktop .video-detail.f-detail .preview-video-section .van-cell-group::after { display: none; }
-html.ui-desktop .video-detail.f-detail .preview-video-section .van-cell-group__title {
+html.ui-desktop .video-detail.f-detail :is(.preview-video-section, .thumbnails-section) .ui-cell-group__body {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+}
+html.ui-desktop .video-detail.f-detail .preview-video-section .ui-cell-group__title {
+  margin: 0;
   padding: 0 0 12px;
   color: var(--f-text-1);
   font: 600 18px/32px var(--f-font-display);
@@ -379,19 +371,12 @@ html.ui-desktop .video-detail.f-detail .preview-video-actions {
   right: 0;
   padding: 0;
 }
-html.ui-desktop .video-detail.f-detail .preview-video-actions .van-button,
-html.ui-desktop .video-detail.f-detail .thumbnail-section-heading .van-button {
+html.ui-desktop .video-detail.f-detail .preview-video-actions .f-btn,
+html.ui-desktop .video-detail.f-detail .thumbnail-section-heading .f-btn {
   height: 32px;
   padding: 0 12px;
-  border: 1px solid var(--f-control-stroke);
-  border-bottom-color: var(--f-control-stroke-bottom);
-  border-radius: var(--f-radius-control);
-  background: var(--f-control);
-  color: var(--f-text-1);
   font-size: 13px;
 }
-html.ui-desktop .video-detail.f-detail .preview-video-actions .van-button:hover,
-html.ui-desktop .video-detail.f-detail .thumbnail-section-heading .van-button:hover { background: var(--f-control-hover); }
 html.ui-desktop .video-detail.f-detail .preview-video-player-container { padding: 0; }
 html.ui-desktop .video-detail.f-detail .preview-video-empty {
   min-height: 72px;

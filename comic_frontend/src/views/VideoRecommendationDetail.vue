@@ -4,28 +4,28 @@
     :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile, 'has-tint': coverTint }"
     :style="tintStyle(coverTint)"
   >
-    <van-nav-bar
+    <UiNavBar
       title="预览视频详情"
       left-text="返回"
       left-arrow
       @click-left="goBack"
     >
       <template #right>
-        <van-icon
+        <UiIcon
           :name="isFavoritedVideo ? 'star' : 'star-o'"
           class="nav-icon"
           :class="{ active: isFavoritedVideo }"
           @click="toggleFavorite"
           :title="isFavoritedVideo ? '取消收藏' : '收藏'"
         />
-        <van-icon
+        <UiIcon
           name="delete-o"
           class="nav-icon"
           @click="handleMoveToTrash"
           title="移入回收站"
         />
       </template>
-    </van-nav-bar>
+    </UiNavBar>
     
     <div v-if="loading" class="video-skeleton" aria-busy="true">
       <div class="ui-skeleton video-skeleton__stage" />
@@ -62,7 +62,7 @@
         <div v-if="primarySourceGroups.length > 1 || currentProviderGroups.length > 1" class="player-controls">
           <div v-if="primarySourceGroups.length > 1" class="source-selector">
             <span class="source-label">播放源</span>
-            <van-button
+            <UiButton
               v-for="group in primarySourceGroups"
               :key="group.key"
               :type="activePrimarySourceKey === group.key ? 'primary' : 'default'"
@@ -74,11 +74,11 @@
               <span v-if="!group.available" class="resolution-badge">
                 不可用
               </span>
-            </van-button>
+            </UiButton>
           </div>
           <div v-if="currentProviderGroups.length > 1" class="source-selector">
             <span class="source-label">{{ activePrimarySourceKey === 'remote' ? '远程平台' : '播放平台' }}</span>
-            <van-button 
+            <UiButton 
               v-for="group in currentProviderGroups"
               :key="group.key"
               :type="activeProviderKey === group.key ? 'primary' : 'default'"
@@ -87,7 +87,7 @@
               @click="switchProviderGroup(group)"
             >
               {{ group.label }}
-            </van-button>
+            </UiButton>
           </div>
         </div>
       </div>
@@ -95,14 +95,14 @@
       <!-- 封面预览 -->
       <div v-else class="video-preview" :class="{ 'is-unavailable': !canPlayPrimary }" @click="handleCoverPlayClick">
         <div class="cover-container">
-          <van-image 
+          <UiImage 
             v-if="preferredCoverUrl"
             :src="preferredCoverUrl" 
             fit="cover"
             class="cover-image"
           />
           <div v-else class="cover-placeholder">
-            <van-icon name="video-o" />
+            <UiIcon name="video-o" />
             <span>暂无封面</span>
           </div>
         </div>
@@ -164,16 +164,16 @@
               :title="`在 ${recommendation.source_page.label} 打开：${recommendation.source_page.url}`"
             >
               在 {{ recommendation.source_page.label }} 打开
-              <van-icon name="share-o" />
+              <UiIcon name="share-o" />
             </a>
           </div>
-          <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
+          <UiIcon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
         </header>
 
         <VideoStats :video="recommendation" />
 
         <div class="detail-action-strip">
-          <van-button
+          <UiButton
             size="small"
             plain
             class="favorite-action"
@@ -182,13 +182,13 @@
             @click="toggleFavorite"
           >
             {{ isFavoritedVideo ? '已收藏' : '收藏' }}
-          </van-button>
-          <van-button size="small" plain icon="records-o" @click="openListManager">
+          </UiButton>
+          <UiButton size="small" plain icon="records-o" @click="openListManager">
             加入清单
-          </van-button>
-          <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
+          </UiButton>
+          <UiButton size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
             删除
-          </van-button>
+          </UiButton>
         </div>
 
         <dl class="info-grid">
@@ -208,7 +208,7 @@
                   <span class="actor-avatar">{{ String(actor).slice(0, 1) }}</span>
                   <span class="actor-name">{{ actor }}</span>
                 </button>
-                <van-button
+                <UiButton
                   v-if="!isActorSubscribed(actor)"
                   size="mini"
                   type="primary"
@@ -218,7 +218,7 @@
                   :loading="subscribingActors.includes(actor)"
                 >
                   订阅
-                </van-button>
+                </UiButton>
                 <span v-else class="subscribed-tag">已订阅</span>
               </div>
             </dd>
@@ -258,7 +258,7 @@
           <div class="info-row">
             <dt class="label">标签</dt>
             <dd class="tag-list">
-              <van-tag
+              <UiTag
                 v-for="tag in recommendation.tags"
                 :key="tag.id"
                 plain
@@ -272,9 +272,9 @@
                 @close="handleRemoveTag(tag)"
               >
                 {{ tag.name }}
-              </van-tag>
+              </UiTag>
               <button type="button" class="tag-tool" title="添加标签" @click="openAddTagPopup">
-                <van-icon name="plus" size="12" />
+                <UiIcon name="plus" size="12" />
               </button>
               <button
                 v-if="recommendation.tags && recommendation.tags.length"
@@ -284,7 +284,7 @@
                 :title="showTagRemove ? '完成' : '移除标签'"
                 @click="showTagRemove = !showTagRemove"
               >
-                <van-icon :name="showTagRemove ? 'success' : 'minus'" size="12" />
+                <UiIcon :name="showTagRemove ? 'success' : 'minus'" size="12" />
               </button>
             </dd>
           </div>
@@ -294,9 +294,9 @@
       <MagnetList :key="`magnets-${recommendation.id}`" :magnets="recommendation.magnets || []" :code="recommendation.code || ''" />
 
       <div v-if="recommendation" class="preview-video-section">
-        <van-cell-group title="预览视频">
+        <UiCellGroup title="预览视频">
           <div class="preview-video-actions">
-            <van-button
+            <UiButton
               size="small"
               plain
               type="primary"
@@ -304,10 +304,10 @@
               @click="refreshPreviewVideo"
             >
               更新预览视频
-            </van-button>
+            </UiButton>
           </div>
           <div v-if="previewAssetList.length > 1" class="preview-video-source-selector">
-            <van-button
+            <UiButton
               v-for="asset in previewAssetList"
               :key="asset.key"
               size="small"
@@ -316,7 +316,7 @@
               @click="selectPreviewAsset(asset.key)"
             >
               {{ asset.label }}
-            </van-button>
+            </UiButton>
           </div>
           <div class="preview-video-player-container">
             <video
@@ -332,13 +332,13 @@
               暂无可用预览视频，可点击上方按钮尝试更新
             </div>
           </div>
-        </van-cell-group>
+        </UiCellGroup>
       </div>
       
       <div v-if="preferredThumbnailImages.length > 0" class="thumbnails-section">
-        <van-cell-group title="预览图">
+        <UiCellGroup title="预览图">
           <div class="thumbnail-grid">
-            <van-image 
+            <UiImage 
               v-for="(img, index) in preferredThumbnailImages" 
               :key="index"
               :src="getCoverUrl(img)"
@@ -347,7 +347,7 @@
               @click="previewImages(index)"
             />
           </div>
-        </van-cell-group>
+        </UiCellGroup>
       </div>
     </div>
     
@@ -358,13 +358,13 @@
       description="该视频可能已被删除"
     />
     
-    <van-action-sheet 
+    <UiActionSheet 
       v-model:show="showActions" 
       :actions="actions" 
       @select="handleAction"
     />
 
-    <van-action-sheet
+    <UiActionSheet
       v-model:show="showQualityPicker"
       :actions="qualityOptions"
       @select="onQualitySelect"
@@ -381,15 +381,15 @@
       @primary="addToLists"
     >
       <div class="list-popup">
-        <van-nav-bar v-if="!desktopUi" title="加入清单">
+        <UiNavBar v-if="!desktopUi" title="加入清单">
           <template #right>
-            <van-button type="primary" size="small" @click="addToLists">保存</van-button>
+            <UiButton type="primary" size="small" @click="addToLists">保存</UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
         
-        <van-checkbox-group v-model="selectedListIds">
-          <van-cell-group inset>
-            <van-cell 
+        <UiCheckboxGroup v-model="selectedListIds">
+          <UiCellGroup inset>
+            <UiCell 
               v-for="list in customLists" 
               :key="list.id"
               clickable
@@ -400,14 +400,14 @@
                 <span class="list-count">({{ list.video_count || 0 }})</span>
               </template>
               <template #right-icon>
-                <van-checkbox :name="list.id" />
+                <UiCheckbox :name="list.id" @click.stop />
               </template>
-            </van-cell>
-          </van-cell-group>
-        </van-checkbox-group>
+            </UiCell>
+          </UiCellGroup>
+        </UiCheckboxGroup>
         
         <div v-if="!desktopUi" class="list-action">
-          <van-button type="primary" block @click="addToLists">保存</van-button>
+          <UiButton type="primary" block @click="addToLists">保存</UiButton>
         </div>
       </div>
     </AdaptiveSheet>
@@ -423,35 +423,35 @@
       @primary="saveEdit"
     >
       <div class="edit-popup">
-        <van-nav-bar v-if="!desktopUi" title="编辑视频信息">
+        <UiNavBar v-if="!desktopUi" title="编辑视频信息">
           <template #right>
-            <van-button type="primary" size="small" @click="saveEdit">保存</van-button>
+            <UiButton type="primary" size="small" @click="saveEdit">保存</UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
 
-        <van-cell-group inset>
-          <van-field v-model="editForm.title" label="标题" placeholder="请输入标题" />
-          <van-field v-model="editForm.code" label="番号" placeholder="请输入番号" />
-          <van-field v-model="editForm.date" label="日期" placeholder="请输入发布日期" />
-          <van-field v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
+        <UiCellGroup inset>
+          <UiField v-model="editForm.title" label="标题" placeholder="请输入标题" />
+          <UiField v-model="editForm.code" label="番号" placeholder="请输入番号" />
+          <UiField v-model="editForm.date" label="日期" placeholder="请输入发布日期" />
+          <UiField v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
           <VersionBadgeEditor
             v-model="editForm.versionBadges"
             :auto-badges="recommendation.name_badges_auto || []"
             :has-auto-source="(recommendation.name_badges_auto || []).length > 0"
           />
-          <van-field
+          <UiField
             v-model="editForm.actors"
             label="演员"
             placeholder="多个演员请用逗号分隔"
           />
-          <van-field
+          <UiField
             v-model="editForm.desc"
             label="简介"
             type="textarea"
             rows="3"
             placeholder="请输入简介"
           />
-        </van-cell-group>
+        </UiCellGroup>
       </div>
     </AdaptiveSheet>
 
@@ -466,16 +466,16 @@
       @primary="saveTags"
     >
       <div class="tag-popup">
-        <van-nav-bar v-if="!desktopUi" title="添加标签">
+        <UiNavBar v-if="!desktopUi" title="添加标签">
           <template #right>
-            <van-button type="primary" size="small" @click="saveTags">保存</van-button>
+            <UiButton type="primary" size="small" @click="saveTags">保存</UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
 
         <div class="tag-select-list">
-          <van-checkbox-group v-model="selectedTagIds">
-            <van-cell-group inset>
-              <van-cell
+          <UiCheckboxGroup v-model="selectedTagIds">
+            <UiCellGroup inset>
+              <UiCell
                 v-for="tag in allTags"
                 :key="tag.id"
                 clickable
@@ -486,11 +486,11 @@
                   <span class="tag-count">({{ tag.video_count || 0 }})</span>
                 </template>
                 <template #right-icon>
-                  <van-checkbox :name="tag.id" />
+                  <UiCheckbox :name="tag.id" @click.stop />
                 </template>
-              </van-cell>
-            </van-cell-group>
-          </van-checkbox-group>
+              </UiCell>
+            </UiCellGroup>
+          </UiCheckboxGroup>
         </div>
       </div>
     </AdaptiveSheet>
@@ -508,6 +508,7 @@
 </template>
 
 <script setup>
+import { UiActionSheet, UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiField, UiIcon, UiImage, UiNavBar, UiTag } from '@/components/ui'
 import { desktopUi } from '@/desktop/desktopUi'
 import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
 import { useVideoDetail } from '@/composables/useVideoDetail'

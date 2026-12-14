@@ -54,16 +54,16 @@
         </div>
       </div>
 
-      <van-cell-group v-if="importTarget === 'recommendation'" inset class="panel-fields">
-        <van-cell title="自动下载封面和预览视频" label="导入到预览库后在后台下载高清封面和预览视频；搜索、订阅等其他入口的导入也按这个设置">
+      <UiCellGroup v-if="importTarget === 'recommendation'" inset class="panel-fields">
+        <UiCell title="自动下载封面和预览视频" label="导入到预览库后在后台下载高清封面和预览视频；搜索、订阅等其他入口的导入也按这个设置">
           <template #right-icon>
-            <van-switch
+            <UiSwitch
               :model-value="configStore.autoDownloadPreviewImportAssets"
               @update:model-value="updateAutoDownload"
             />
           </template>
-        </van-cell>
-      </van-cell-group>
+        </UiCell>
+      </UiCellGroup>
 
       <div class="panel-section">
         <div class="option-title">来源平台</div>
@@ -83,15 +83,15 @@
         <div v-else class="option-empty">当前模式暂无可用平台</div>
       </div>
 
-      <van-cell-group inset class="panel-fields">
-        <van-field
+      <UiCellGroup inset class="panel-fields">
+        <UiField
           v-if="importType === 'by_id'"
           v-model="importId"
           :label="isVideoMode ? '番号' : 'ID'"
           :placeholder="isVideoMode ? '请输入番号（如 ARBB-048）' : '请输入内容ID'"
           clearable
         />
-        <van-field
+        <UiField
           v-else
           :model-value="importFile ? importFile.name : ''"
           label="文件"
@@ -99,7 +99,7 @@
           readonly
           @click="triggerImportFileInput"
         />
-      </van-cell-group>
+      </UiCellGroup>
 
       <input
         ref="importFileInput"
@@ -110,15 +110,16 @@
       />
 
       <div class="panel-actions">
-        <van-button type="primary" block round :loading="importing" @click="submit">
+        <UiButton type="primary" block round :loading="importing" @click="submit">
           创建导入任务
-        </van-button>
+        </UiButton>
       </div>
     </section>
   </div>
 </template>
 
 <script setup>
+import { UiButton, UiCell, UiCellGroup, UiField, UiSwitch } from '@/components/ui'
 import { computed, onMounted, ref, watch } from 'vue'
 import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 

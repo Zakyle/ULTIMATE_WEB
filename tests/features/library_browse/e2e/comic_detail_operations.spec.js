@@ -33,7 +33,8 @@ test("comic detail page updates score via API", async ({ page }) => {
   await page.goto(`/comic/${TRASH_TEST_COMIC_ID}`);
   await expect(page.locator(".title")).toContainText(TRASH_TEST_COMIC_TITLE);
 
-  const rateComponent = page.locator(".score-rate .van-rate__item").nth(3);
+  // 手机版是 van-rate，桌面版是自适应组件 UiRate
+  const rateComponent = page.locator(".score-rate .van-rate__item, .score-rate .ui-rate__star").nth(3);
   await rateComponent.click();
 
   await expect
@@ -49,7 +50,7 @@ test("comic detail page updates score via API", async ({ page }) => {
     )
     .toBeTruthy();
 
-  const restoreRate = page.locator(".score-rate .van-rate__item").nth(1);
+  const restoreRate = page.locator(".score-rate .van-rate__item, .score-rate .ui-rate__star").nth(1);
   await restoreRate.click();
 
   await page.waitForTimeout(500);

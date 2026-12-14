@@ -1,8 +1,8 @@
 <template>
-  <van-field label="版本标签" class="version-badge-field">
+  <UiField label="版本标签" class="version-badge-field">
     <template #input>
       <div class="version-badge-editor">
-        <van-checkbox
+        <UiCheckbox
           v-if="hasAutoSource"
           :model-value="modelValue.auto"
           shape="square"
@@ -11,28 +11,29 @@
           @update:model-value="setAuto"
         >
           {{ autoLabel }}<span class="auto-hint">（{{ autoText }}）</span>
-        </van-checkbox>
-        <van-checkbox-group
+        </UiCheckbox>
+        <UiCheckboxGroup
           :model-value="shownBadges"
           direction="horizontal"
           :disabled="modelValue.auto"
           @update:model-value="setBadges"
         >
-          <van-checkbox
+          <UiCheckbox
             v-for="badge in badgeOptions"
             :key="badge"
             :name="badge"
             shape="square"
             icon-size="16px"
-          >{{ badge }}</van-checkbox>
-        </van-checkbox-group>
+          >{{ badge }}</UiCheckbox>
+        </UiCheckboxGroup>
       </div>
     </template>
-  </van-field>
+  </UiField>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { UiCheckbox, UiCheckboxGroup, UiField } from '@/components/ui'
 
 /**
  * 「版本标签」编辑（视频 / 漫画共用，漫画传 badges / auto-label）：modelValue = { auto: Boolean, badges: String[] }。

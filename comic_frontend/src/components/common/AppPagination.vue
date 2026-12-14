@@ -19,7 +19,7 @@
           aria-label="上一页"
           @click="goToPage(safePage - 1)"
         >
-          <van-icon name="arrow-left" />
+          <UiIcon name="arrow-left" />
         </button>
 
         <button
@@ -46,7 +46,7 @@
           aria-label="下一页"
           @click="goToPage(safePage + 1)"
         >
-          <van-icon name="arrow" />
+          <UiIcon name="arrow" />
         </button>
 
         <button
@@ -77,6 +77,7 @@
 </template>
 
 <script setup>
+import { UiIcon } from '@/components/ui'
 import { computed, ref, watch } from 'vue'
 import { showToast } from '@/composables/vantFeedback'
 import { useDevice } from '@/composables/useDevice'

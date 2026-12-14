@@ -92,11 +92,12 @@ with py7zr.SevenZipFile(str(archive_path), "w", password=password) as archive:
   runPython(script, [archivePath, memberPath, password, PNG_1X1_BASE64]);
 }
 
+// 手机版是 van-switch，桌面版是自适应组件 UiSwitch（Fluent 拨动开关，里面是 checkbox）
 function ensureSwitchState(page, expectedOn) {
-  return page.locator(".import-mode-switch .van-switch").first().evaluate((node, on) => {
-    const isOn = node.classList.contains("van-switch--on");
+  return page.locator(".import-mode-switch :is(.van-switch, .ui-switch)").first().evaluate((node, on) => {
+    const isOn = node.classList.contains("van-switch--on") || node.classList.contains("on");
     if (isOn !== on) {
-      node.click();
+      (node.querySelector("input") || node).click();
     }
   }, expectedOn);
 }
@@ -117,15 +118,15 @@ async function parseSoftRefPath(page, sourcePath, { archivePassword = "" } = {})
 
   await ensureSwitchState(page, true);
 
-  const sourceInput = page.locator(".source-panel .van-field__control").first();
+  const sourceInput = page.locator(".source-panel :is(.van-field__control, .ui-field input)").first();
   await sourceInput.fill(sourcePath);
 
   if (archivePassword) {
-    const passwordInput = page.locator(".source-panel .van-field__control").nth(1);
+    const passwordInput = page.locator(".source-panel :is(.van-field__control, .ui-field input)").nth(1);
     await passwordInput.fill(archivePassword);
   }
 
-  await page.locator(".source-panel .van-button--block").first().click();
+  await page.locator(".source-panel :is(.van-button--block, .f-btn--block)").first().click();
 
   await expect
     .poll(

@@ -1,7 +1,7 @@
 <template>
   <div class="comic-reader" :class="readerClass" :style="readerStyle" ref="readerRoot">
     <ReaderDesktopChrome v-if="desktopUi" :reader="reader" :meta="meta" />
-    <van-nav-bar 
+    <UiNavBar 
       v-else
       class="reader-nav"
       v-show="showMenu"
@@ -16,18 +16,18 @@
           {{ isSinglePageBrowsing ? '单页' : '多页' }}
         </span>
       </template>
-    </van-nav-bar>
+    </UiNavBar>
     
     <div v-if="loading" class="loading">
-      <van-loading type="spinner" color="#fff" />
+      <UiLoading type="spinner" color="#fff" />
       <div v-if="statusText" class="download-progress">
         {{ statusText }}
       </div>
     </div>
     
     <div v-else-if="error" class="error">
-      <van-empty description="加载失败" />
-      <van-button type="primary" @click="loadImages">重试</van-button>
+      <UiEmpty description="加载失败" />
+      <UiButton type="primary" @click="loadImages">重试</UiButton>
     </div>
     
     <div v-else class="reader-content" ref="readerContent" @click.self="toggleMenuVisibility">
@@ -132,7 +132,7 @@
           draggable="false"
         />
         <div class="zoom-close" @click="exitZoomMode">
-          <van-icon name="cross" size="24" />
+          <UiIcon name="cross" size="24" />
         </div>
         <div class="zoom-info">
           {{ Math.round(zoomLevel * 100) }}%
@@ -164,15 +164,15 @@
         </div>
       </div>
       <div class="actions">
-        <van-button size="small" @click="togglePageMode" class="mode-btn">
+        <UiButton size="small" @click="togglePageMode" class="mode-btn">
           {{ pageMode === 'left_right' ? '左右' : '上下' }}
-        </van-button>
-        <van-button size="small" @click="prevPage">上一页</van-button>
-        <van-button size="small" @click="nextPage">下一页</van-button>
-        <van-button v-if="canFullscreen" size="small" @click="toggleFullscreen">全屏</van-button>
-        <van-button size="small" @click="openPanel('thumbs')">缩略图</van-button>
-        <van-button size="small" @click="toggleAuto">{{ autoPlaying ? '停止自动' : '自动' }}</van-button>
-        <van-button size="small" @click="openPanel('settings')">设置</van-button>
+        </UiButton>
+        <UiButton size="small" @click="prevPage">上一页</UiButton>
+        <UiButton size="small" @click="nextPage">下一页</UiButton>
+        <UiButton v-if="canFullscreen" size="small" @click="toggleFullscreen">全屏</UiButton>
+        <UiButton size="small" @click="openPanel('thumbs')">缩略图</UiButton>
+        <UiButton size="small" @click="toggleAuto">{{ autoPlaying ? '停止自动' : '自动' }}</UiButton>
+        <UiButton size="small" @click="openPanel('settings')">设置</UiButton>
       </div>
     </div>
 
@@ -189,6 +189,7 @@
 </template>
 
 <script setup>
+import { UiButton, UiEmpty, UiIcon, UiLoading, UiNavBar } from '@/components/ui'
 import { supportsFullscreen } from '@/runtime/browser'
 import ReaderExtras from '@/components/reader/ReaderExtras.vue'
 import ReaderDesktopChrome from '@/components/reader/ReaderDesktopChrome.vue'

@@ -9,13 +9,14 @@
     @click="$emit('click', $event)"
   >
     <slot>
-      <van-icon v-if="icon" :name="icon" />
+      <UiIcon v-if="icon" :name="icon" />
     </slot>
     <span v-if="badge" class="tib__badge">{{ badge }}</span>
   </button>
 </template>
 
 <script setup>
+import { UiIcon } from '@/components/ui'
 /**
  * 工具栏图标按钮：鼠标停留时立即在按钮下方显示功能说明（不用浏览器 title 的延迟气泡），
  * 读屏用 aria-label。active 表示当前生效（如已选中的显示模式、已有筛选条件）。

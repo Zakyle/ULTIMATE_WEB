@@ -138,14 +138,14 @@
               </button>
             </div>
             <label class="set-slider" :class="{ 'is-disabled': backdropKind === 'none' }">
-              <span class="set-slider__label">透明程度</span>
+              <span class="set-slider__label">{{ transparencyLabel }}透明程度</span>
               <span class="set-slider__hint">更实</span>
               <input
                 type="range"
                 min="0"
                 max="100"
                 step="5"
-                aria-label="透明程度"
+                :aria-label="`${transparencyLabel}透明程度`"
                 :disabled="backdropKind === 'none'"
                 :value="backdropTransparency"
                 :style="{ '--fill': `${backdropTransparency}%` }"
@@ -154,6 +154,7 @@
               <span class="set-slider__hint">更透</span>
               <span class="set-slider__value">{{ backdropTransparency }}%</span>
             </label>
+            <p class="set-material__note">亚克力和云母各记一份透明程度，切换材质时自动换成对应的值</p>
           </template>
         </FSettingsCard>
       </section>
@@ -391,7 +392,8 @@ import { computed } from 'vue'
 import { useSystemConfig } from '@/composables/useSystemConfig'
 import { ACCENT_PRESETS, accentChoice, isCustomAccent, setAccentChoice } from '@/desktop/accent'
 import {
-  BACKDROP_OPTIONS, backdropAvailable, backdropKind, backdropTransparency, setBackdropKind, setBackdropTransparency
+  BACKDROP_OPTIONS, backdropAvailable, backdropKind, backdropTransparency, setBackdropKind, setBackdropTransparency,
+  transparencyKind
 } from '@/desktop/backdrop'
 import FButton from '@/desktop/ui/FButton.vue'
 import FComboBox from '@/desktop/ui/FComboBox.vue'
@@ -466,6 +468,7 @@ const themeLabel = computed(() => THEME_CARDS.find((item) => item.value === conf
 
 const appIconUrl = `${import.meta.env.BASE_URL || '/'}app-icon-192.png`
 const backdropLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === backdropKind.value)?.label || '亚克力')
+const transparencyLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === transparencyKind.value)?.label || '')
 const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
 </script>
 
@@ -784,7 +787,13 @@ const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
   font: 400 13px/18px var(--f-font);
 }
 .set-slider.is-disabled { opacity: 0.45; }
-.set-slider__label { min-width: 64px; color: var(--f-text-1); }
+.set-slider__label { min-width: 96px; color: var(--f-text-1); white-space: nowrap; }
+.set-material__note {
+  margin: 8px 0 0;
+  color: var(--f-text-3);
+  font-size: 12px;
+  line-height: 16px;
+}
 .set-slider__hint { color: var(--f-text-3); font-size: 12px; }
 .set-slider__value { min-width: 40px; color: var(--f-text-2); text-align: right; font-variant-numeric: tabular-nums; }
 .set-slider input[type='range'] {

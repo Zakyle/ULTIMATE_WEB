@@ -4,7 +4,7 @@
     class="video-local-import-page"
     :class="embedded ? 'is-embedded' : 'desktop-page-shell'"
   >
-    <van-nav-bar
+    <UiNavBar
       v-if="!embedded"
       title="本地视频导入"
       left-arrow
@@ -31,7 +31,7 @@
         <span class="hint">{{ desktopReady ? '点「浏览」选择文件夹，或直接把文件夹拖进窗口' : '仅支持服务端本机绝对路径' }}</span>
       </div>
 
-      <van-field
+      <UiField
         v-model="sourcePath"
         label="本地路径"
         placeholder="例如 D:\\Videos\\LOCAL"
@@ -40,11 +40,11 @@
         <template #right-icon>
           <DirectoryPicker v-model="sourcePath" />
         </template>
-      </van-field>
+      </UiField>
 
       <div class="import-mode-switch">
         <span class="switch-side" :class="{ active: importMode === 'hardlink_move' }">托管</span>
-        <van-switch
+        <UiSwitch
           v-model="isSoftlinkMode"
           size="20px"
         />
@@ -61,12 +61,12 @@
           <h3>视频类型</h3>
         </div>
         <div class="grouping-mode-buttons">
-          <van-button size="small" :type="videoKind === '' ? 'primary' : 'default'" class="grouping-button" @click="videoKind = ''">
+          <UiButton size="small" :type="videoKind === '' ? 'primary' : 'default'" class="grouping-button" @click="videoKind = ''">
             影片
-          </van-button>
-          <van-button size="small" :type="videoKind === 'general' ? 'primary' : 'default'" class="grouping-button" @click="videoKind = 'general'">
+          </UiButton>
+          <UiButton size="small" :type="videoKind === 'general' ? 'primary' : 'default'" class="grouping-button" @click="videoKind = 'general'">
             普通视频
-          </van-button>
+          </UiButton>
         </div>
         <div class="switch-desc">
           {{ videoKind === 'general' ? '普通视频：不联网，标题用文件名，每个文件一条，按文件夹浏览' : '影片：按文件名里的番号联网补全标题、封面、演员' }}
@@ -79,30 +79,30 @@
           <span class="hint">默认智能识别分P</span>
         </div>
         <div class="grouping-mode-buttons">
-          <van-button
+          <UiButton
             size="small"
             :type="groupingMode === 'smart' ? 'primary' : 'default'"
             class="grouping-button"
             @click="groupingMode = 'smart'"
           >
             智能识别分P
-          </van-button>
-          <van-button
+          </UiButton>
+          <UiButton
             size="small"
             :type="groupingMode === 'per_file' ? 'primary' : 'default'"
             class="grouping-button"
             @click="groupingMode = 'per_file'"
           >
             每个视频单独导入
-          </van-button>
-          <van-button
+          </UiButton>
+          <UiButton
             size="small"
             :type="groupingMode === 'leaf_dir' ? 'primary' : 'default'"
             class="grouping-button"
             @click="groupingMode = 'leaf_dir'"
           >
             叶子目录合并为多集
-          </van-button>
+          </UiButton>
         </div>
         <div class="switch-desc">
           {{ groupingModeHints[groupingMode] }}
@@ -117,7 +117,7 @@
         已启用引用导入：源文件保留在原位置，库内只记录路径，适合已有整理好的媒体库。
       </div>
 
-      <van-button
+      <UiButton
         type="primary"
         block
         :loading="importing"
@@ -125,7 +125,7 @@
         @click="runImport"
       >
         开始导入
-      </van-button>
+      </UiButton>
     </section>
 
     <section v-if="result" class="card-surface result-card">
@@ -156,28 +156,29 @@
         </div>
       </div>
 
-      <van-cell-group v-if="previewSkippedItems.length" inset title="部分跳过项">
-        <van-cell
+      <UiCellGroup v-if="previewSkippedItems.length" inset title="部分跳过项">
+        <UiCell
           v-for="(item, index) in previewSkippedItems"
           :key="`skipped-${index}`"
           :title="item.file || '-'"
           :label="item.reason || ''"
         />
-      </van-cell-group>
+      </UiCellGroup>
 
-      <van-cell-group v-if="previewFailedItems.length" inset title="部分失败项">
-        <van-cell
+      <UiCellGroup v-if="previewFailedItems.length" inset title="部分失败项">
+        <UiCell
           v-for="(item, index) in previewFailedItems"
           :key="`failed-${index}`"
           :title="item.file || '-'"
           :label="item.reason || ''"
         />
-      </van-cell-group>
+      </UiCellGroup>
     </section>
   </div>
 </template>
 
 <script setup>
+import { UiButton, UiCell, UiCellGroup, UiField, UiNavBar, UiSwitch } from '@/components/ui'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { desktopReady, onDesktopDrop } from '@/runtime/desktopShell'
 import { offerWatchFolder } from '@/utils/watchFolderOffer'

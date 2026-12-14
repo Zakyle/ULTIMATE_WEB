@@ -1,21 +1,21 @@
 <template>
   <div class="comic-detail desktop-page-shell f-detail" :class="{ 'has-tint': coverTint }" :style="tintStyle(coverTint)">
-    <van-nav-bar title="漫画详情" left-text="返回" left-arrow @click-left="$router.back()">
+    <UiNavBar title="漫画详情" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
         <template v-if="isThirdPartyMode">
-          <van-button size="small" type="primary" @click="handleThirdPartyImport" :loading="importing">
+          <UiButton size="small" type="primary" @click="handleThirdPartyImport" :loading="importing">
             导入
-          </van-button>
+          </UiButton>
         </template>
         <template v-else>
-          <van-icon
+          <UiIcon
             :name="isFavorited ? 'star' : 'star-o'"
             class="nav-icon"
             :class="{ active: isFavorited }"
             @click="handleToggleFavorite"
             :title="isFavorited ? '取消收藏' : '收藏'"
           />
-          <van-icon
+          <UiIcon
             name="ellipsis"
             class="nav-icon"
             @click="showActionSheet = true"
@@ -23,7 +23,7 @@
           />
         </template>
       </template>
-    </van-nav-bar>
+    </UiNavBar>
     
     <div v-if="isLoading" class="detail-skeleton" aria-busy="true">
       <div class="ui-skeleton detail-skeleton__cover" />
@@ -36,7 +36,7 @@
     </div>
     
     <div v-else-if="!comic" class="empty">
-      <van-empty :description="emptyDescription" />
+      <UiEmpty :description="emptyDescription" />
     </div>
     
     <div v-else class="detail-content">
@@ -44,7 +44,7 @@
         <div class="hero-backdrop" aria-hidden="true" />
 
         <div class="hero-cover">
-          <van-image
+          <UiImage
             :src="coverUrl"
             fit="cover"
             class="cover"
@@ -52,9 +52,9 @@
             @click="isThirdPartyMode ? startThirdPartyReading() : startReading()"
           >
             <template #loading>
-              <van-loading class="loading" />
+              <UiLoading class="loading" />
             </template>
-          </van-image>
+          </UiImage>
           <span class="source-badge" :class="`source-badge--${sourceBadge.tone}`">{{ sourceBadge.label }}</span>
           <div v-if="!isThirdPartyMode && progressPercent > 0" class="cover-progress" aria-hidden="true">
             <i :style="{ width: `${progressPercent}%` }" />
@@ -87,7 +87,7 @@
               class="eyebrow-chip"
               :class="`eyebrow-chip--${readingStatus}`"
             >{{ READING_STATUS_LABELS[readingStatus] }}</span>
-            <van-icon v-if="!isThirdPartyMode" name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
+            <UiIcon v-if="!isThirdPartyMode" name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
           </div>
 
           <h1 class="title">{{ comic.title }}</h1>
@@ -101,8 +101,8 @@
             <span v-if="comic.author && comic.author_alias" class="author-alias" :title="`别名：${comic.author_alias}`">
               别名 {{ comic.author_alias }}
             </span>
-            <span v-else class="author-unknown">未知作者</span>
-            <van-button
+            <span v-else-if="!comic.author" class="author-unknown">未知作者</span>
+            <UiButton
               v-if="!isThirdPartyMode && comic.author && !isSubscribed"
               size="mini"
               type="primary"
@@ -111,7 +111,7 @@
               @click="subscribeAuthor"
             >
               订阅作者
-            </van-button>
+            </UiButton>
             <span v-else-if="!isThirdPartyMode && comic.author && isSubscribed" class="subscribed-tag">已订阅</span>
           </div>
 
@@ -136,27 +136,27 @@
 
           <div class="hero-actions">
             <template v-if="isThirdPartyMode">
-              <van-button
+              <UiButton
                 type="primary"
                 class="read-button"
                 :disabled="!comic.image_urls || comic.image_urls.length === 0"
                 @click="startThirdPartyReading"
               >
                 在线阅读
-              </van-button>
-              <van-button plain class="secondary-button" :loading="importing" @click="handleThirdPartyImport">
+              </UiButton>
+              <UiButton plain class="secondary-button" :loading="importing" @click="handleThirdPartyImport">
                 导入到本地
-              </van-button>
+              </UiButton>
             </template>
             <template v-else>
-              <van-button type="primary" class="read-button" @click="startReading">
+              <UiButton type="primary" class="read-button" @click="startReading">
                 <span class="read-button__inner">
                   <AppIcon name="play" :size="14" />
                   {{ comic.current_page > 1 ? `继续阅读 · 第 ${comic.current_page} 页` : '开始阅读' }}
                 </span>
-              </van-button>
+              </UiButton>
               <div class="detail-action-strip">
-                <van-button
+                <UiButton
                   size="small"
                   plain
                   class="favorite-action"
@@ -166,11 +166,11 @@
                   @click="handleToggleFavorite"
                 >
                   {{ isFavorited ? '已收藏' : '收藏' }}
-                </van-button>
-                <van-button size="small" plain icon="records-o" @click="openListManager">
+                </UiButton>
+                <UiButton size="small" plain icon="records-o" @click="openListManager">
                   加入清单
-                </van-button>
-                <van-button
+                </UiButton>
+                <UiButton
                   v-if="visionDraftAvailable"
                   size="small"
                   plain
@@ -179,12 +179,12 @@
                   @click="handleVisionDraft"
                 >
                   识图补全
-                </van-button>
-                <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
+                </UiButton>
+                <UiButton size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
                   删除
-                </van-button>
+                </UiButton>
                 <!-- 桌面版没有顶栏，顶栏「更多」里的操作放到这里 -->
-                <van-button
+                <UiButton
                   v-if="desktopUi"
                   size="small"
                   plain
@@ -212,7 +212,7 @@
               <span v-if="comic.tags && comic.tags.length" class="section-hint">{{ comic.tags.length }} 个</span>
             </div>
             <div class="tags-container">
-              <van-tag
+              <UiTag
                 v-for="tag in comic.tags"
                 :key="tag.id"
                 size="medium"
@@ -228,10 +228,10 @@
                 @close="handleRemoveTag(tag)"
               >
                 {{ tag.name }}
-              </van-tag>
+              </UiTag>
               <span v-if="!comic.tags || comic.tags.length === 0" class="tags-empty">暂无标签</span>
               <button type="button" class="tag-tool" title="添加标签" @click="openAddTagPopup">
-                <van-icon name="plus" />
+                <UiIcon name="plus" />
               </button>
               <button
                 v-if="comic.tags && comic.tags.length > 0"
@@ -241,7 +241,7 @@
                 title="移除标签"
                 @click="showTagRemove = !showTagRemove"
               >
-                <van-icon name="minus" />
+                <UiIcon name="minus" />
               </button>
             </div>
           </section>
@@ -249,9 +249,9 @@
           <section v-else-if="thirdPartyTagNames.length" class="panel">
             <h2 class="section-title">标签</h2>
             <div class="tags-container">
-              <van-tag v-for="name in thirdPartyTagNames" :key="name" size="medium" type="primary" plain class="tag">
+              <UiTag v-for="name in thirdPartyTagNames" :key="name" size="medium" type="primary" plain class="tag">
                 {{ name }}
-              </van-tag>
+              </UiTag>
             </div>
           </section>
 
@@ -279,15 +279,15 @@
                 <span class="chapter-main">
                   <span class="chapter-title-row">
                     <span class="chapter-name">{{ chapter.title }}</span>
-                    <van-tag v-if="chapter.isCurrent" size="medium" type="primary" plain class="chapter-current-tag">
+                    <UiTag v-if="chapter.isCurrent" size="medium" type="primary" plain class="chapter-current-tag">
                       当前
-                    </van-tag>
+                    </UiTag>
                   </span>
                   <span class="chapter-meta">{{ chapter.pageRangeLabel }} · 共 {{ chapter.pageCountLabel }}</span>
                 </span>
                 <span class="chapter-side">
                   <span class="chapter-state">{{ chapter.statusText }}</span>
-                  <van-icon name="arrow" class="chapter-arrow" />
+                  <UiIcon name="arrow" class="chapter-arrow" />
                 </span>
               </button>
             </div>
@@ -384,7 +384,7 @@
                     :title="`复制${row.label}`"
                     @click="copyValue(row.copy, row.label)"
                   >
-                    <van-icon name="description" />
+                    <UiIcon name="description" />
                   </button>
                 </dd>
               </div>
@@ -393,7 +393,7 @@
         </aside>
       </div>
 
-      <van-image-preview
+      <UiImagePreview
         v-model:show="showPreview"
         :images="previewImages"
         :start-position="previewIndex"
@@ -403,7 +403,7 @@
       />
     </div>
     
-    <van-action-sheet 
+    <UiActionSheet 
       v-model:show="showActionSheet" 
       :actions="actions" 
       @select="onActionSelect"
@@ -418,17 +418,17 @@
       @primary="saveEdit"
     >
       <div class="edit-popup">
-        <van-nav-bar v-if="!desktopUi" title="编辑漫画信息">
+        <UiNavBar v-if="!desktopUi" title="编辑漫画信息">
           <template #right>
-            <van-button type="primary" size="small" @click="saveEdit">保存</van-button>
+            <UiButton type="primary" size="small" @click="saveEdit">保存</UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
         
-        <van-cell-group inset>
-          <van-field v-model="editForm.title" label="标题" placeholder="请输入标题" />
-          <van-field v-model="editForm.author" label="作者" placeholder="请输入作者" />
-          <van-field v-model="editForm.author_alias" label="作者别名" placeholder="没有可留空" />
-          <van-field
+        <UiCellGroup inset>
+          <UiField v-model="editForm.title" label="标题" placeholder="请输入标题" />
+          <UiField v-model="editForm.author" label="作者" placeholder="请输入作者" />
+          <UiField v-model="editForm.author_alias" label="作者别名" placeholder="没有可留空" />
+          <UiField
             v-model="editForm.series"
             label="系列"
             :placeholder="comic.series_auto ? `留空按标题识别：${comic.series_auto}` : '原作 / 系列名，没有可留空'"
@@ -439,16 +439,16 @@
             :auto-badges="comic.name_badges_auto || []"
             auto-label="按标题自动识别"
           />
-          <van-field 
+          <UiField 
             v-model="editForm.desc" 
             label="简介" 
             type="textarea" 
             rows="3"
             placeholder="请输入简介" 
           />
-        </van-cell-group>
-        <div v-if="comic.source !== 'preview'" style="padding: 0 16px 16px;">
-          <van-button
+        </UiCellGroup>
+        <div v-if="comic.source !== 'preview'" class="edit-refresh-row">
+          <UiButton
             type="primary"
             plain
             block
@@ -456,7 +456,7 @@
             @click="refreshLocalMetadata"
           >
             按标题更新信息
-          </van-button>
+          </UiButton>
         </div>
       </div>
     </AdaptiveSheet>
@@ -472,11 +472,11 @@
       @primary="addToLists"
     >
       <div class="list-popup">
-        <van-nav-bar v-if="!desktopUi" title="加入清单" left-text="取消" @click-left="showListPopup = false" />
+        <UiNavBar v-if="!desktopUi" title="加入清单" left-text="取消" @click-left="showListPopup = false" />
         
-        <van-checkbox-group v-model="selectedListIds">
-          <van-cell-group inset>
-            <van-cell 
+        <UiCheckboxGroup v-model="selectedListIds">
+          <UiCellGroup inset>
+            <UiCell 
               v-for="list in customLists" 
               :key="list.id"
               clickable
@@ -487,14 +487,14 @@
                 <span class="list-count">({{ list.comic_count || 0 }})</span>
               </template>
               <template #right-icon>
-                <van-checkbox :name="list.id" />
+                <UiCheckbox :name="list.id" @click.stop />
               </template>
-            </van-cell>
-          </van-cell-group>
-        </van-checkbox-group>
+            </UiCell>
+          </UiCellGroup>
+        </UiCheckboxGroup>
         
         <div v-if="!desktopUi" class="list-action">
-          <van-button type="primary" block @click="addToLists">保存</van-button>
+          <UiButton type="primary" block @click="addToLists">保存</UiButton>
         </div>
       </div>
     </AdaptiveSheet>
@@ -542,6 +542,7 @@ import { copyTextToClipboard } from '@/runtime/browser'
 import { desktopUi } from '@/desktop/desktopUi'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
 import { showActionMenu } from '@/desktop/ui/overlays'
+import { UiActionSheet, UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiEmpty, UiField, UiIcon, UiImage, UiImagePreview, UiLoading, UiNavBar, UiTag } from '@/components/ui'
 
 const route = useRoute()
 const router = useRouter()

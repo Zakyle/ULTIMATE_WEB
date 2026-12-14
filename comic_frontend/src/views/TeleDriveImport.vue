@@ -1,8 +1,8 @@
 <template>
   <div class="teledrive-page desktop-page-shell">
-    <van-nav-bar title="TeleDrive" left-text="返回" left-arrow @click-left="$router.back()">
+    <UiNavBar title="TeleDrive" left-text="返回" left-arrow @click-left="$router.back()">
       <template #right>
-        <van-button
+        <UiButton
           icon="replay"
           size="small"
           plain
@@ -11,9 +11,9 @@
           @click="refreshAll"
         >
           刷新
-        </van-button>
+        </UiButton>
       </template>
-    </van-nav-bar>
+    </UiNavBar>
 
     <!-- 桌面版：Fluent 页面标题，状态和刷新放在右侧 -->
     <FPageHeader
@@ -26,7 +26,7 @@
         :class="{ healthy: isHealthy, danger: status && !isHealthy }"
         :title="statusHint"
       >
-        <van-icon :name="isHealthy ? 'passed' : 'warning-o'" />
+        <UiIcon :name="isHealthy ? 'passed' : 'warning-o'" />
         <span>{{ statusLabel }}</span>
       </span>
       <FButton glyph="&#xE72C;" :disabled="loadingStatus" @click="refreshAll">
@@ -41,13 +41,13 @@
       </div>
       <div class="status-strip">
         <div class="status-pill" :class="{ healthy: isHealthy, danger: status && !isHealthy }">
-          <van-icon :name="isHealthy ? 'passed' : 'warning-o'" />
+          <UiIcon :name="isHealthy ? 'passed' : 'warning-o'" />
           <span>{{ statusLabel }}</span>
         </div>
         <span class="status-detail">{{ statusHint }}</span>
         <!-- 桌面版隐藏了顶部导航栏，刷新按钮放到这里 -->
         <button type="button" class="status-refresh" :disabled="loadingStatus" @click="refreshAll">
-          <van-icon name="replay" />
+          <UiIcon name="replay" />
           <span>{{ loadingStatus ? '刷新中…' : '刷新' }}</span>
         </button>
       </div>
@@ -73,15 +73,15 @@
     </section>
 
     <section v-if="!isHealthy && status" class="notice-panel">
-      <van-icon name="info-o" />
+      <UiIcon name="info-o" />
       <span>{{ statusHint }}</span>
       <router-link to="/config">去配置</router-link>
     </section>
 
     <div class="workspace-grid">
       <section class="panel workflow-panel">
-        <van-tabs v-model:active="activeWorkflow" shrink>
-          <van-tab title="频道导入" name="import">
+        <UiTabs v-model:active="activeWorkflow" shrink>
+          <UiTab title="频道导入" name="import">
             <div class="workflow-head">
               <div>
                 <h3>导入频道媒体</h3>
@@ -92,8 +92,8 @@
               />
             </div>
 
-            <van-cell-group inset>
-              <van-field
+            <UiCellGroup inset>
+              <UiField
                 v-model.number="limit"
                 type="number"
                 label="扫描条数"
@@ -101,15 +101,15 @@
                 min="1"
                 max="1000"
               />
-              <van-cell title="转存普通图片" label="让 Telegram photo 也能进入 TeleDrive 文件管理">
+              <UiCell title="转存普通图片" label="让 Telegram photo 也能进入 TeleDrive 文件管理">
                 <template #right-icon>
-                  <van-switch v-model="convertPhotos" />
+                  <UiSwitch v-model="convertPhotos" />
                 </template>
-              </van-cell>
-            </van-cell-group>
+              </UiCell>
+            </UiCellGroup>
 
             <div class="action-row">
-              <van-button
+              <UiButton
                 icon="search"
                 plain
                 type="primary"
@@ -118,8 +118,8 @@
                 @click="previewImport"
               >
                 预览
-              </van-button>
-              <van-button
+              </UiButton>
+              <UiButton
                 icon="plus"
                 type="primary"
                 :loading="running"
@@ -127,11 +127,11 @@
                 @click="runImport"
               >
                 导入
-              </van-button>
+              </UiButton>
             </div>
-          </van-tab>
+          </UiTab>
 
-          <van-tab title="预览库同步" name="sync">
+          <UiTab title="预览库同步" name="sync">
             <div class="workflow-head">
               <div>
                 <h3>同步固定目录</h3>
@@ -142,8 +142,8 @@
               />
             </div>
 
-            <van-cell-group inset>
-              <van-field
+            <UiCellGroup inset>
+              <UiField
                 v-model.number="syncLimit"
                 type="number"
                 label="扫描文件数"
@@ -151,10 +151,10 @@
                 min="1"
                 max="50000"
               />
-            </van-cell-group>
+            </UiCellGroup>
 
             <div class="action-row">
-              <van-button
+              <UiButton
                 icon="search"
                 plain
                 type="primary"
@@ -163,8 +163,8 @@
                 @click="previewLibrarySync"
               >
                 预览
-              </van-button>
-              <van-button
+              </UiButton>
+              <UiButton
                 icon="success"
                 type="primary"
                 :loading="syncing"
@@ -172,10 +172,10 @@
                 @click="runLibrarySync"
               >
                 同步
-              </van-button>
+              </UiButton>
             </div>
-          </van-tab>
-        </van-tabs>
+          </UiTab>
+        </UiTabs>
 
         <ResultSummary
           v-if="currentResult && activeWorkflow === 'import'"
@@ -199,7 +199,7 @@
             <h3>最近媒体</h3>
             <p>确认图片和视频是否能经 Ultimate 后端代理打开。</p>
           </div>
-          <van-button
+          <UiButton
             icon="replay"
             size="small"
             plain
@@ -208,25 +208,25 @@
             @click="loadCatalog"
           >
             刷新
-          </van-button>
+          </UiButton>
         </div>
 
         <div v-if="activeVideoUrl" class="video-preview">
           <video controls playsinline preload="metadata" :src="activeVideoUrl"></video>
         </div>
 
-        <van-empty v-if="!catalogItems.length && !loadingCatalog" description="暂无 TeleDrive 媒体" />
+        <UiEmpty v-if="!catalogItems.length && !loadingCatalog" description="暂无 TeleDrive 媒体" />
         <div v-else class="media-list">
           <article v-for="item in catalogItems" :key="item.id" class="media-item">
             <button class="thumb" type="button" @click="selectMedia(item)">
-              <van-image v-if="itemKind(item) === 'image'" :src="mediaUrl(item)" fit="cover" />
-              <van-icon v-else :name="itemKind(item) === 'video' ? 'play-circle-o' : 'description-o'" />
+              <UiImage v-if="itemKind(item) === 'image'" :src="mediaUrl(item)" fit="cover" />
+              <UiIcon v-else :name="itemKind(item) === 'video' ? 'play-circle-o' : 'description-o'" />
             </button>
             <div class="media-meta">
               <strong>{{ item.name || item.id }}</strong>
               <span>{{ itemKind(item) || 'file' }} · {{ formatBytes(item.size) }}</span>
             </div>
-            <van-button
+            <UiButton
               v-if="itemKind(item) === 'video'"
               icon="play-circle-o"
               size="small"
@@ -235,7 +235,7 @@
               @click="playVideo(item)"
             >
               播放
-            </van-button>
+            </UiButton>
           </article>
         </div>
       </section>
@@ -249,7 +249,7 @@
         </div>
         <div class="console-actions">
           <HelpPopover text="这里嵌入的是 TeleDrive 原生页面，主要用于移动文件夹或检查文件。同步规则仍由 Ultimate 的 /comic 与 /video 目录决定。" />
-          <van-button
+          <UiButton
             v-if="teldriveWebUrl"
             icon="link-o"
             size="small"
@@ -258,8 +258,8 @@
             @click="openConsoleExternal"
           >
             新窗口
-          </van-button>
-          <van-button
+          </UiButton>
+          <UiButton
             icon="desktop-o"
             size="small"
             plain
@@ -267,7 +267,7 @@
             @click="showConsole = !showConsole"
           >
             {{ showConsole ? '收起' : '打开' }}
-          </van-button>
+          </UiButton>
         </div>
       </div>
 
@@ -278,13 +278,14 @@
           :src="teldriveWebUrl"
           title="TeleDrive"
         ></iframe>
-        <van-empty v-else description="未能推断 TeleDrive Web 地址" />
+        <UiEmpty v-else description="未能推断 TeleDrive Web 地址" />
       </div>
     </section>
   </div>
 </template>
 
 <script setup>
+import { UiButton, UiCell, UiCellGroup, UiEmpty, UiField, UiIcon, UiImage, UiNavBar, UiSwitch, UiTab, UiTabs } from '@/components/ui'
 import { desktopUi } from '@/desktop/desktopUi'
 import FPageHeader from '@/desktop/ui/FPageHeader.vue'
 import FButton from '@/desktop/ui/FButton.vue'
@@ -1055,12 +1056,14 @@ function formatBytes(value) {
   cursor: pointer;
 }
 
-.thumb :deep(.van-image) {
+.thumb :deep(.van-image),
+.thumb :deep(.ui-image) {
   width: 100%;
   height: 100%;
 }
 
-.thumb .van-icon {
+.thumb .van-icon,
+.thumb .ui-icon {
   font-size: 24px;
 }
 

@@ -1,5 +1,5 @@
 <template>
-  <van-popup
+  <UiModal
     :show="show"
     round
     position="center"
@@ -16,7 +16,7 @@
           <div class="crop-hint">拖动框选择要显示的部分，拖四个角或滚动滚轮缩放</div>
         </div>
         <button type="button" class="crop-close" aria-label="关闭" @click="emit('update:show', false)">
-          <van-icon name="cross" />
+          <UiIcon name="cross" />
         </button>
       </div>
 
@@ -58,18 +58,19 @@
       </div>
 
       <div class="crop-actions">
-        <van-button size="small" plain :disabled="saving" @click="emit('save', null)">恢复默认</van-button>
+        <UiButton size="small" plain :disabled="saving" @click="emit('save', null)">恢复默认</UiButton>
         <span class="crop-spacer" />
-        <van-button size="small" :disabled="saving" @click="emit('update:show', false)">取消</van-button>
-        <van-button size="small" type="primary" :loading="saving" :disabled="!frame" @click="save">保存</van-button>
+        <UiButton size="small" :disabled="saving" @click="emit('update:show', false)">取消</UiButton>
+        <UiButton size="small" type="primary" :loading="saving" :disabled="!frame" @click="save">保存</UiButton>
       </div>
     </div>
-  </van-popup>
+  </UiModal>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { normalizeCoverCrop } from '@/utils/coverCrop'
+import { UiButton, UiIcon, UiModal } from '@/components/ui'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -237,6 +238,12 @@ onBeforeUnmount(stopDrag)
   width: min(92vw, 860px);
   max-height: 92vh;
   overflow: hidden;
+}
+
+/* 桌面版是 Fluent 对话框外壳（UiModal），宽度由内容决定 */
+html.ui-desktop .crop-editor {
+  box-sizing: border-box;
+  width: min(calc(100vw - 48px), 860px);
 }
 
 .crop-editor {

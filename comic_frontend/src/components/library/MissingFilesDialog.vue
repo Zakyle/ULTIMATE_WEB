@@ -1,9 +1,10 @@
 <template>
-  <van-popup
+  <UiModal
     :show="show"
     round
     position="bottom"
     :style="{ height: '72%' }"
+    :desktop-style="{ width: 'min(640px, calc(100vw - 48px))', height: 'min(72vh, 720px)' }"
     @update:show="emit('update:show', $event)"
   >
     <div class="missing-dialog">
@@ -15,31 +16,31 @@
           </p>
         </div>
         <button type="button" class="missing-close" aria-label="关闭" @click="close">
-          <van-icon name="cross" />
+          <UiIcon name="cross" />
         </button>
       </header>
 
       <div class="missing-toolbar">
-        <van-checkbox
+        <UiCheckbox
           :model-value="allSelected"
           :indeterminate="someSelected"
           :disabled="!items.length || !!busy"
           @update:model-value="toggleAll"
         >
           全选（{{ selectedIds.length }}/{{ items.length }}）
-        </van-checkbox>
+        </UiCheckbox>
         <button type="button" class="missing-refresh" :disabled="loading || !!busy" @click="load(true)">
-          <van-icon name="replay" /> 重新检查
+          <UiIcon name="replay" /> 重新检查
         </button>
       </div>
 
       <div class="missing-body">
-        <van-loading v-if="loading" class="missing-loading" size="24">正在检查本地文件…</van-loading>
+        <UiLoading v-if="loading" class="missing-loading" size="24">正在检查本地文件…</UiLoading>
         <div v-else-if="!items.length" class="missing-empty">
-          <van-icon name="passed" />
+          <UiIcon name="passed" />
           <span>没有失效的{{ typeLabel }}，一切正常。</span>
         </div>
-        <van-checkbox-group v-else v-model="selectedIds" class="missing-list">
+        <UiCheckboxGroup v-else v-model="selectedIds" class="missing-list">
           <div
             v-for="item in items"
             :key="item.id"
@@ -47,7 +48,7 @@
             :class="{ selected: selectedIds.includes(item.id) }"
             @click="toggleItem(item.id)"
           >
-            <van-checkbox :name="item.id" :disabled="!!busy" @click.stop />
+            <UiCheckbox :name="item.id" :disabled="!!busy" @click.stop />
             <span class="missing-main">
               <span class="missing-title">{{ item.title }}</span>
               <span class="missing-meta">
@@ -59,7 +60,7 @@
               <span v-if="item.location" class="missing-location" :title="item.location">{{ item.location }}</span>
             </span>
           </div>
-        </van-checkbox-group>
+        </UiCheckboxGroup>
       </div>
 
       <footer class="missing-footer">
@@ -68,10 +69,10 @@
           <button v-if="showSyncLink" type="button" class="missing-link" @click="goSyncSettings">管理同步文件夹</button>
         </span>
         <div class="missing-actions">
-          <van-button size="small" :disabled="!selectedIds.length || !!busy" :loading="busy === 'selected'" @click="cleanSelected">
+          <UiButton size="small" :disabled="!selectedIds.length || !!busy" :loading="busy === 'selected'" @click="cleanSelected">
             删除选中
-          </van-button>
-          <van-button
+          </UiButton>
+          <UiButton
             size="small"
             type="danger"
             :disabled="!items.length || !!busy"
@@ -79,14 +80,15 @@
             @click="cleanAll"
           >
             一键清空
-          </van-button>
+          </UiButton>
         </div>
       </footer>
     </div>
-  </van-popup>
+  </UiModal>
 </template>
 
 <script setup>
+import { UiButton, UiCheckbox, UiCheckboxGroup, UiIcon, UiLoading, UiModal } from '@/components/ui'
 /**
  * 失效本地文件清理弹窗（本地库漫画 / 视频通用）。
  * 打开时拉取失效列表；清理成功后 emit('cleaned', result)，由页面刷新列表。
@@ -289,7 +291,8 @@ function cleanAll() {
   font-size: 14px;
 }
 
-.missing-empty .van-icon {
+.missing-empty .van-icon,
+.missing-empty .ui-icon {
   font-size: 20px;
   color: var(--success, var(--success-500));
 }

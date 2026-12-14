@@ -4,7 +4,7 @@
     class="comic-local-import-page"
     :class="embedded ? 'is-embedded' : 'desktop-page-shell'"
   >
-    <van-nav-bar
+    <UiNavBar
       v-if="!embedded"
       title="本地漫画导入"
       left-arrow
@@ -48,10 +48,10 @@
 
       <div v-if="sourceMode === 'upload'" class="source-panel">
         <div class="picker-row">
-          <van-button type="primary" plain size="small" @click="triggerArchiveInput">
+          <UiButton type="primary" plain size="small" @click="triggerArchiveInput">
             选择压缩包
-          </van-button>
-          <van-tag type="primary" plain>{{ archiveFiles.length }} 个</van-tag>
+          </UiButton>
+          <UiTag type="primary" plain>{{ archiveFiles.length }} 个</UiTag>
         </div>
 
         <div class="picker-tip">
@@ -67,7 +67,7 @@
           @change="onArchiveFilesSelected"
         >
 
-        <van-button
+        <UiButton
           type="primary"
           block
           :loading="parsing"
@@ -75,11 +75,11 @@
           @click="startUploadParse"
         >
           上传并解析
-        </van-button>
+        </UiButton>
       </div>
 
       <div v-else class="source-panel">
-        <van-field
+        <UiField
           v-model="sourcePath"
           label="本地路径"
           placeholder="例如 D:\\漫画\\合集 或 /data/comic.zip"
@@ -87,8 +87,8 @@
           <template #right-icon>
             <DirectoryPicker v-model="sourcePath" />
           </template>
-        </van-field>
-        <van-field
+        </UiField>
+        <UiField
           v-if="pathImportMode === 'softlink_ref'"
           v-model="pathArchivePassword"
           label="压缩包密码"
@@ -98,7 +98,7 @@
         />
         <div class="import-mode-switch">
           <span class="switch-side" :class="{ active: pathImportMode === 'hardlink_move' }">托管</span>
-          <van-switch
+          <UiSwitch
             v-model="isSoftlinkMode"
             size="20px"
           />
@@ -107,9 +107,9 @@
         </div>
         <div v-if="recoverableSessions.length" class="recover-row">
           <div class="hint">检测到未完成导入会话，可继续上一次任务。</div>
-          <van-button plain size="small" :loading="recoveringSession" @click="resumeLatestSession">
+          <UiButton plain size="small" :loading="recoveringSession" @click="resumeLatestSession">
             继续上次任务
-          </van-button>
+          </UiButton>
         </div>
         <div class="picker-tip">
           路径模式仅支持手动输入服务端本机绝对路径（可填写压缩包或文件夹）。
@@ -123,7 +123,7 @@
         <div v-if="pathImportMode === 'softlink_ref'" class="picker-tip">
           引用导入当前仅支持单层压缩包，不支持继续解析压缩包内嵌套压缩包。
         </div>
-        <van-button
+        <UiButton
           type="primary"
           block
           :loading="parsing"
@@ -131,7 +131,7 @@
           @click="startPathParse"
         >
           从路径解析
-        </van-button>
+        </UiButton>
       </div>
     </section>
 
@@ -152,7 +152,7 @@
         </div>
       </div>
       <div class="session-actions">
-        <van-button size="small" plain @click="clearCurrentSession" :disabled="!sessionId">清理会话</van-button>
+        <UiButton size="small" plain @click="clearCurrentSession" :disabled="!sessionId">清理会话</UiButton>
       </div>
     </section>
 
@@ -200,15 +200,15 @@
             </button>
             <span v-else class="tree-toggle placeholder">·</span>
             <span class="tree-name">{{ row.id === '.' ? '根目录' : row.real_name }}</span>
-            <van-tag plain size="mini">图片数量 {{ row.total_images }}</van-tag>
-            <van-tag v-if="row.role === 'author'" type="success" size="mini">作者目录</van-tag>
-            <van-tag v-if="row.role === 'work'" type="primary" size="mini">作品目录</van-tag>
-            <van-tag v-if="row.isTag" type="warning" size="mini">标签目录</van-tag>
+            <UiTag plain size="mini">图片数量 {{ row.total_images }}</UiTag>
+            <UiTag v-if="row.role === 'author'" type="success" size="mini">作者目录</UiTag>
+            <UiTag v-if="row.role === 'work'" type="primary" size="mini">作品目录</UiTag>
+            <UiTag v-if="row.isTag" type="warning" size="mini">标签目录</UiTag>
           </div>
         </div>
         <div class="tree-footer-actions">
-          <van-button plain size="small" @click="restoreDefaultLayers">恢复默认标记</van-button>
-          <van-button plain size="small" @click="clearAllLayers">清空全部标记</van-button>
+          <UiButton plain size="small" @click="restoreDefaultLayers">恢复默认标记</UiButton>
+          <UiButton plain size="small" @click="clearAllLayers">清空全部标记</UiButton>
         </div>
       </div>
 
@@ -264,14 +264,14 @@
         <h3>提交导入</h3>
       </div>
       <div class="result-actions">
-        <van-button
+        <UiButton
           type="success"
           @click="commitImport"
           :loading="committing"
           :disabled="!sessionId"
         >
           提交导入
-        </van-button>
+        </UiButton>
       </div>
       <div class="commit-summary" v-if="commitSummary">
         <div>状态：{{ commitSummary.status }}</div>
@@ -284,6 +284,7 @@
 </template>
 
 <script setup>
+import { UiButton, UiField, UiNavBar, UiSwitch, UiTag } from '@/components/ui'
 import { desktopUi } from '@/desktop/desktopUi'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onDesktopDrop } from '@/runtime/desktopShell'

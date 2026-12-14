@@ -10,9 +10,9 @@
         </div>
       </div>
       <div class="task-header-right">
-        <van-tag :color="store.getStatusColor(task.status)">
+        <UiTag :color="store.getStatusColor(task.status)">
           {{ store.getStatusText(task.status) }}
-        </van-tag>
+        </UiTag>
         <div class="task-actions">
           <button
             v-if="!history && task.status === 'paused' && store.taskSupports(task, 'resume')"
@@ -21,7 +21,7 @@
             title="继续下载"
             @click="store.handleResume(task)"
           >
-            <van-icon name="play-circle-o" size="20" />
+            <UiIcon name="play-circle-o" size="20" />
           </button>
           <button
             v-else-if="!history && task.status !== 'paused' && store.taskSupports(task, 'pause')"
@@ -30,7 +30,7 @@
             title="暂停下载"
             @click="store.handlePause(task)"
           >
-            <van-icon name="pause-circle-o" size="20" />
+            <UiIcon name="pause-circle-o" size="20" />
           </button>
           <button
             v-if="store.taskSupports(task, 'remove')"
@@ -39,7 +39,7 @@
             :title="history ? '删除记录' : '删除任务'"
             @click="store.handleRemove(task)"
           >
-            <van-icon name="delete-o" size="20" />
+            <UiIcon name="delete-o" size="20" />
           </button>
         </div>
       </div>
@@ -63,7 +63,7 @@
         <span v-if="task.dir">{{ task.dir }}</span>
       </div>
       <div v-if="task.error_message" class="error-message">
-        <van-icon name="warning-o" />
+        <UiIcon name="warning-o" />
         <span>{{ task.error_message }}</span>
       </div>
     </template>
@@ -75,6 +75,7 @@
 </template>
 
 <script setup>
+import { UiIcon, UiTag } from '@/components/ui'
 import { useDownloadTaskStore } from '@/stores/downloadTask'
 
 defineProps({

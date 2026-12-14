@@ -39,7 +39,7 @@ html.ui-desktop .media-browse .toolbar .tib.is-active {
   color: var(--f-accent-fg);
 }
 html.ui-desktop .media-browse .toolbar .tib svg { width: 16px; height: 16px; }
-html.ui-desktop .media-browse .toolbar .tib .van-icon { font-size: 16px; }
+html.ui-desktop .media-browse .toolbar .tib :is(.van-icon, .ui-icon) { font-size: 16px; }
 html.ui-desktop .media-browse .toolbar .tib__badge {
   top: 2px;
   right: 2px;

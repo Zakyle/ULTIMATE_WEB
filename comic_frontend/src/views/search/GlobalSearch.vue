@@ -7,7 +7,7 @@
 
     <div v-else class="search-header">
       <div class="search-input-wrapper">
-        <van-icon v-if="!desktopUi" name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
+        <UiIcon v-if="!desktopUi" name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
         <van-search
           v-model="keyword"
           :placeholder="searchPlaceholder"
@@ -25,14 +25,21 @@
       <div class="search-subtitle">仅搜索全网内容，输入关键词后点击搜索或按回车触发。</div>
 
       <div v-if="isVideoMode" class="tag-search-entry">
-        <van-button size="small" plain type="primary" icon="filter-o" @click="goToTagSearch">
+        <UiButton size="small" plain type="primary" icon="filter-o" @click="goToTagSearch">
           标签搜索
-        </van-button>
+        </UiButton>
       </div>
     </div>
 
     <div ref="searchContentRef" class="search-content" @scroll.passive="saveScrollTop">
-      <van-loading v-if="loading" class="loading-center" />
+      <!-- 桌面版：先列出本地库 / 预览库里已经有的 -->
+      <LocalSearchResults
+        v-if="desktopUi && localKeyword"
+        :keyword="localKeyword"
+        :mode="isVideoMode ? 'video' : 'comic'"
+      />
+      <h2 v-if="desktopUi && localKeyword" class="remote-section-title">全网结果</h2>
+      <UiLoading v-if="loading" class="loading-center" />
 
       <EmptyState
         v-else-if="results.length === 0"
@@ -47,9 +54,9 @@
         </div>
         <div v-else class="remote-select-bar">
           <span class="selected-count">已选 {{ selectedIds.length }} 项</span>
-          <van-button size="small" plain type="primary" @click="toggleSelectAllRemote">
+          <UiButton size="small" plain type="primary" @click="toggleSelectAllRemote">
             {{ isAllRemoteSelected ? '取消全选' : '全选' }}
-          </van-button>
+          </UiButton>
         </div>
 
         <div class="remote-results-grid" :class="{ 'video-mode': isVideoMode }">
@@ -61,7 +68,7 @@
             @click="toggleSelection(item)"
           >
             <div class="card-cover" :style="getRemoteCoverStyle(item)">
-              <van-image
+              <UiImage
                 :src="getCoverUrl(item)"
                 :fit="getCoverFit(item)"
                 class="cover-image"
@@ -70,14 +77,14 @@
               <div v-if="shouldRenderPlatformBadge(item)" class="platform-badge">{{ getPlatformBadgeLabel(item) }}</div>
               <div v-if="item.score" class="card-score score-badge">{{ formatScore(item.score) }}</div>
               <div v-if="isSelected(item)" class="select-overlay">
-                <van-icon name="success" class="select-icon" />
+                <UiIcon name="success" class="select-icon" />
               </div>
               <div class="card-hover-actions">
                 <div class="hover-action-btn" title="查看详情" @click.stop="goToDetail(item)">
-                  <van-icon name="eye-o" />
+                  <UiIcon name="eye-o" />
                 </div>
                 <div class="hover-action-btn" title="选中" @click.stop="toggleSelection(item)">
-                  <van-icon name="success" />
+                  <UiIcon name="success" />
                 </div>
               </div>
             </div>
@@ -94,7 +101,7 @@
         </FCommandBar>
         <div v-else-if="selectedIds.length > 0" class="floating-import-bar">
           <span class="floating-selection-info">已选 {{ selectedIds.length }} 项</span>
-          <van-button type="primary" @click="handleImport">导入选中</van-button>
+          <UiButton type="primary" @click="handleImport">导入选中</UiButton>
         </div>
 
         <div v-if="hasMore" class="load-more">
@@ -115,19 +122,19 @@
           <FButton v-if="desktopUi" class="load-more-btn" :disabled="loadingMore" @click="loadMore">
             <FSpinner v-if="loadingMore" size="16" />{{ loadingMore ? '正在加载…' : '加载更多' }}
           </FButton>
-          <van-button v-else block plain :loading="loadingMore" @click="loadMore">
+          <UiButton v-else block plain :loading="loadingMore" @click="loadMore">
             加载更多
-          </van-button>
+          </UiButton>
         </div>
       </div>
     </div>
 
-    <van-action-sheet v-if="!desktopUi" v-model:show="showImportSheet" title="导入位置">
+    <UiActionSheet v-if="!desktopUi" v-model:show="showImportSheet" title="导入位置">
       <div class="sheet-content">
-        <van-button block type="primary" @click="confirmImport('home')">导入到本地库</van-button>
-        <van-button block type="success" @click="confirmImport('recommendation')">导入到预览库</van-button>
+        <UiButton block type="primary" @click="confirmImport('home')">导入到本地库</UiButton>
+        <UiButton block type="success" @click="confirmImport('recommendation')">导入到预览库</UiButton>
       </div>
-    </van-action-sheet>
+    </UiActionSheet>
   </div>
 </template>
 
@@ -138,6 +145,7 @@ let handledSearchIntent = ''
 </script>
 
 <script setup>
+import { UiActionSheet, UiButton, UiIcon, UiImage, UiLoading } from '@/components/ui'
 import { ref, computed, nextTick, onActivated, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
@@ -148,6 +156,7 @@ import FButton from '@/desktop/ui/FButton.vue'
 import FPageHeader from '@/desktop/ui/FPageHeader.vue'
 import FCommandBar from '@/desktop/ui/FCommandBar.vue'
 import FSpinner from '@/desktop/ui/FSpinner.vue'
+import LocalSearchResults from '@/desktop/LocalSearchResults.vue'
 import { desktopUi } from '@/desktop/desktopUi'
 import { isTypingTarget } from '@/composables/useAppNav'
 import { showConfirmDialog, showToast } from '@/composables/vantFeedback'
@@ -204,7 +213,17 @@ const desktopSubtitle = computed(() => {
   return `在顶部搜索框输入关键词，按回车搜索全网${scope}`
 })
 
+/** 第三方搜索失败的原因（网络、插件没启用等）；空串表示没出错 */
+const searchError = ref('')
+/** 已执行的搜索词：给顶部的「本地已有」用（输入框里还没回车的字不算） */
+const localKeyword = ref(searchExecuted.value ? String(keyword.value || '').trim() : '')
+// 搜索状态被清空（如切换漫画 / 视频）时，「本地已有」一起清掉，不留上一次的结果
+watch(searchExecuted, (executed) => {
+  if (!executed) localKeyword.value = ''
+})
+
 const emptyTitle = computed(() => {
+  if (searchExecuted.value && searchError.value) return '搜索失败'
   return searchExecuted.value ? '未找到结果' : '开始全网搜索'
 })
 
@@ -215,6 +234,7 @@ const emptyDescription = computed(() => {
   if (!String(keyword.value || '').trim()) {
     return '请输入关键词开始搜索'
   }
+  if (searchError.value) return searchError.value
   return '尝试调整关键词后重新搜索'
 })
 
@@ -386,6 +406,7 @@ async function confirmImport(target) {
 async function handleSearch() {
   const normalizedKeyword = String(keyword.value || '').trim()
   searchExecuted.value = true
+  localKeyword.value = normalizedKeyword
   results.value = []
   currentPage.value = 0
   hasMore.value = false
@@ -427,8 +448,10 @@ async function restoreScrollTop() {
 
 async function searchRemote(searchKeyword) {
   const platform = selectedPlatforms.value.length > 0 ? selectedPlatforms.value.join(',') : 'all'
+  searchError.value = ''
   if (isVideoMode.value) {
     const res = await videoStore.thirdPartySearch(searchKeyword, platform, 1, 40)
+    searchError.value = res.error || ''
     if (res.results) {
       searchStore.setSearchState({
         keyword: searchKeyword,
@@ -447,6 +470,7 @@ async function searchRemote(searchKeyword) {
   }
 
   const res = await comicStore.thirdPartySearch(searchKeyword, platform, 1, 40)
+  searchError.value = res.error || ''
   if (res.results) {
     searchStore.setSearchState({
       keyword: searchKeyword,
@@ -548,6 +572,12 @@ onBeforeUnmount(saveScrollTop)
 </script>
 
 <style scoped>
+.remote-section-title {
+  margin: 18px 0 4px;
+  color: var(--f-text-1);
+  font: 600 18px/24px var(--f-font-display);
+}
+
 .search-page {
   background: transparent;
   display: flex;
@@ -835,7 +865,8 @@ onBeforeUnmount(saveScrollTop)
   background: rgba(0, 0, 0, 0.75);
 }
 
-.hover-action-btn .van-icon {
+.hover-action-btn .van-icon,
+.hover-action-btn .ui-icon {
   font-size: 20px;
   color: #fff;
 }

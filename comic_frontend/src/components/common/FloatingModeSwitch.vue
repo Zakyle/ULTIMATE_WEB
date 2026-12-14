@@ -11,11 +11,12 @@
     @keydown.space.prevent="toggleMode"
     @contextmenu.prevent
   >
-    <van-icon :name="mode === 'video' ? 'video-o' : 'photo-o'" class="fms-icon" />
+    <UiIcon :name="mode === 'video' ? 'video-o' : 'photo-o'" class="fms-icon" />
   </button>
 </template>
 
 <script setup>
+import { UiIcon } from '@/components/ui'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 import { useModeStore } from '@/stores/mode'

@@ -2,8 +2,8 @@
   <div v-if="total" class="magnets-section">
     <div class="magnets-head" role="button" tabindex="0" :aria-expanded="expanded" @click="expanded = !expanded" @keydown.enter.self="expanded = !expanded">
       <span class="magnets-title">磁力链接（{{ shown.length }}）</span>
-      <van-button size="mini" plain type="default" @click.stop="router.push({ name: 'DownloadTasks' })">下载任务</van-button>
-      <van-icon :name="expanded ? 'arrow-up' : 'arrow-down'" />
+      <UiButton size="mini" plain type="default" @click.stop="router.push({ name: 'DownloadTasks' })">下载任务</UiButton>
+      <UiIcon :name="expanded ? 'arrow-up' : 'arrow-down'" />
     </div>
     <template v-if="expanded">
       <p v-if="!shown.length" class="magnets-none">共 {{ total }} 条磁力，没有 LTX 或高清的</p>
@@ -16,12 +16,12 @@
             <span v-if="magnet.date" class="magnet-date">{{ magnet.date }}</span>
           </div>
         </div>
-        <van-loading v-if="sendingKey === getMagnetLink(magnet)" size="18" class="magnet-icon" />
-        <van-icon v-else name="down" class="magnet-icon is-send" title="发送到下载器" @click="sendToDownloader(magnet, { code })" />
-        <van-icon name="description" class="magnet-icon" title="复制磁力链接" @click="copyMagnet(magnet)" />
+        <UiLoading v-if="sendingKey === getMagnetLink(magnet)" size="18" class="magnet-icon" />
+        <UiIcon v-else name="down" class="magnet-icon is-send" title="发送到下载器" @click="sendToDownloader(magnet, { code })" />
+        <UiIcon name="description" class="magnet-icon" title="复制磁力链接" @click="copyMagnet(magnet)" />
       </div>
     </template>
-    <van-action-sheet
+    <UiActionSheet
       v-model:show="showEnginePicker"
       :actions="enginePickerActions"
       cancel-text="取消"
@@ -33,6 +33,7 @@
 </template>
 
 <script setup>
+import { UiActionSheet, UiButton, UiIcon, UiLoading } from '@/components/ui'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {

@@ -3,10 +3,10 @@
     <button v-for="item in folders" :key="item.path" type="button" class="folder-tile" @click="emit('open', item.path)">
       <span class="folder-tile__covers" :class="`is-${item.covers.length}`">
         <img v-for="url in item.covers" :key="url" :src="toBackendUrl(url)" alt="" loading="lazy">
-        <van-icon v-if="!item.covers.length" name="video-o" />
+        <UiIcon v-if="!item.covers.length" name="video-o" />
       </span>
       <span class="folder-tile__text">
-        <span class="folder-tile__name" :title="item.name"><van-icon name="folder-o" />{{ item.name }}</span>
+        <span class="folder-tile__name" :title="item.name"><UiIcon name="folder-o" />{{ item.name }}</span>
         <span class="folder-tile__count">{{ item.count }} 个视频<template v-if="item.size"> · {{ formatSize(item.size) }}</template></span>
       </span>
     </button>
@@ -14,6 +14,7 @@
 </template>
 
 <script setup>
+import { UiIcon } from '@/components/ui'
 import { toBackendUrl } from '@/utils/url'
 import { formatSize } from '@/utils/videoKind'
 
@@ -110,7 +111,8 @@ const emit = defineEmits(['open'])
   object-fit: cover;
 }
 
-.folder-tile__covers .van-icon {
+.folder-tile__covers .van-icon,
+.folder-tile__covers .ui-icon {
   margin: auto;
   color: var(--text-tertiary);
   font-size: 30px;
@@ -145,7 +147,8 @@ const emit = defineEmits(['open'])
   font-size: 13px;
 }
 
-.folder-tile__name .van-icon {
+.folder-tile__name .van-icon,
+.folder-tile__name .ui-icon {
   margin-right: 5px;
   color: var(--brand-600);
 }

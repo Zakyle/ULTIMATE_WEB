@@ -21,7 +21,7 @@
           :class="{ 'is-loaded': isCoverLoaded(item) || !hasCover(item), 'is-poster': isPosterCover(item) }"
           :style="getGridCoverStyle(item)"
         >
-          <van-image
+          <UiImage
             v-if="hasCover(item)"
             :src="getGridCoverUrl(item)"
             :fit="resolveCoverFit(item)"
@@ -108,7 +108,7 @@
               :aria-label="isFavorited(item) ? '取消收藏' : '收藏'"
               @click.stop="$emit('toggle-favorite', item)"
             >
-              <van-icon :name="isFavorited(item) ? 'star' : 'star-o'" />
+              <UiIcon :name="isFavorited(item) ? 'star' : 'star-o'" />
             </button>
             <button
               v-if="isVideoItem(item)"
@@ -262,7 +262,7 @@
                 title="添加到下载"
                 @click.stop="sendToDownloader(getBestMagnet(item), { code: item.code, key: item.id })"
               >
-                <van-loading v-if="magnetSendingKey === item.id" size="12" color="currentColor" />
+                <UiLoading v-if="magnetSendingKey === item.id" size="12" color="currentColor" />
                 <AppIcon v-else name="download" :size="13" :stroke-width="2.2" />
                 <span class="card-action__label">下载</span>
               </button>
@@ -284,7 +284,7 @@
       <template v-else>
         <div class="list-content">
           <div class="list-thumb" :style="getCoverStyle(item)">
-            <van-image
+            <UiImage
               v-cover-crop="item.display?.cover_crop"
               :src="getCoverUrl(item)"
               fit="cover"
@@ -309,7 +309,7 @@
               :class="{ active: isFavorited(item) }"
               @click.stop="$emit('toggle-favorite', item)"
             >
-              <van-icon :name="isFavorited(item) ? 'star' : 'star-o'" />
+              <UiIcon :name="isFavorited(item) ? 'star' : 'star-o'" />
             </button>
             <button
               v-if="selectable"
@@ -325,7 +325,7 @@
       </template>
     </div>
 
-    <van-action-sheet
+    <UiActionSheet
       v-model:show="showEnginePicker"
       :actions="enginePickerActions"
       cancel-text="取消"
@@ -337,6 +337,7 @@
 </template>
 
 <script setup>
+import { UiActionSheet, UiIcon, UiImage, UiLoading } from '@/components/ui'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import { useDevice } from '@/composables/useDevice'
@@ -1965,7 +1966,8 @@ html[data-theme='dark'] .media-cover::before {
   box-shadow: var(--shadow-xs);
 }
 
-.list-thumb :deep(.van-image) {
+.list-thumb :deep(.van-image),
+.list-thumb :deep(.ui-image) {
   width: 100%;
   height: 100%;
 }

@@ -1,14 +1,14 @@
 <template>
   <div class="tag-search-page">
     <div class="page-header">
-      <van-icon v-if="!desktopUi" name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
+      <UiIcon v-if="!desktopUi" name="arrow-left" class="back-icon glass-button" role="button" aria-label="返回" @click="$router.back()" />
       <div class="header-copy">
       <div class="header-title">{{ currentPlatformLabel }} 标签搜索</div>
       <div class="header-subtitle">多选平台内置标签后搜索并导入</div>
     </div>
   </div>
 
-  <van-loading v-if="!platformsLoaded || !platformStatusChecked" class="loading-center" />
+  <UiLoading v-if="!platformsLoaded || !platformStatusChecked" class="loading-center" />
 
   <div v-else-if="availablePlatforms.length === 0" class="mode-empty">
     <EmptyState
@@ -46,15 +46,15 @@
         <FButton variant="accent" glyph="&#xE721;" :disabled="selectedTagIds.length === 0 || loadingTags || loading" @click="handleSearch">搜索</FButton>
       </div>
       <div v-else class="filter-action-btns">
-        <van-button
+        <UiButton
           size="small"
           plain
           :disabled="selectedTagIds.length === 0"
           @click="clearSelectedTags"
         >
           清空
-        </van-button>
-        <van-button
+        </UiButton>
+        <UiButton
           size="small"
           type="primary"
           :disabled="selectedTagIds.length === 0 || loadingTags"
@@ -62,7 +62,7 @@
           @click="handleSearch"
         >
           搜索
-        </van-button>
+        </UiButton>
       </div>
     </div>
 
@@ -77,7 +77,7 @@
       >{{ tag.name }}<i class="f-glyph" aria-hidden="true">&#xE711;</i></button>
     </div>
     <div v-else-if="selectedTags.length > 0" class="selected-tags">
-      <van-tag
+      <UiTag
         v-for="tag in selectedTags"
         :key="tag.id"
         closeable
@@ -85,10 +85,10 @@
         @close="removeSelectedTag(tag.id)"
       >
         {{ tag.name }}
-      </van-tag>
+      </UiTag>
     </div>
 
-    <van-loading v-if="loadingTags" class="loading-center" />
+    <UiLoading v-if="loadingTags" class="loading-center" />
 
     <template v-else>
       <div class="tags-container">
@@ -135,7 +135,7 @@
       <span v-if="searchExecuted" class="results-count">{{ normalizedResults.length }} 项</span>
     </div>
 
-    <van-loading v-if="loading" class="loading-center" />
+    <UiLoading v-if="loading" class="loading-center" />
 
     <EmptyState
       v-else-if="searchExecuted && normalizedResults.length === 0"
@@ -156,9 +156,9 @@
       </div>
       <div v-else class="remote-select-bar">
         <span class="selected-count">已选 {{ selectedResultIds.length }} 项</span>
-        <van-button size="small" plain type="primary" @click="toggleSelectAllResults">
+        <UiButton size="small" plain type="primary" @click="toggleSelectAllResults">
           {{ isAllResultsSelected ? '取消全选' : '全选' }}
-        </van-button>
+        </UiButton>
       </div>
 
       <div class="remote-results-grid" :class="isVideoMode ? 'video-mode' : 'comic-mode'">
@@ -173,7 +173,7 @@
             class="card-cover"
             :style="getCardCoverStyle(item)"
           >
-            <van-image
+            <UiImage
               :src="getCoverUrl(item)"
               :fit="getCardCoverFit(item)"
               class="cover-image"
@@ -182,7 +182,7 @@
             <div v-if="shouldRenderPlatformBadge(item)" class="platform-badge">{{ getPlatformBadgeLabel(item) }}</div>
             <div v-if="item.score" class="card-score score-badge">{{ formatScore(item.score) }}</div>
             <div v-if="isResultSelected(item)" class="select-overlay">
-              <van-icon name="success" class="select-icon" />
+              <UiIcon name="success" class="select-icon" />
             </div>
           </div>
           <div class="card-info">
@@ -199,9 +199,9 @@
         <FButton v-if="desktopUi" class="load-more-btn" :disabled="loadingMore" @click="loadMore">
           <FSpinner v-if="loadingMore" size="16" />{{ loadingMore ? '正在加载…' : '加载更多' }}
         </FButton>
-        <van-button v-else block plain :loading="loadingMore" @click="loadMore">
+        <UiButton v-else block plain :loading="loadingMore" @click="loadMore">
           加载更多
-        </van-button>
+        </UiButton>
       </div>
     </div>
     </div>
@@ -213,19 +213,20 @@
     </FCommandBar>
     <div v-else-if="selectedResultIds.length > 0" class="floating-import-bar">
       <span class="floating-selection-info">已选 {{ selectedResultIds.length }} 项</span>
-      <van-button type="primary" @click="showImportSheet = true">导入选中</van-button>
+      <UiButton type="primary" @click="showImportSheet = true">导入选中</UiButton>
     </div>
 
-    <van-action-sheet v-if="!desktopUi" v-model:show="showImportSheet" title="导入位置">
+    <UiActionSheet v-if="!desktopUi" v-model:show="showImportSheet" title="导入位置">
       <div class="sheet-content">
-        <van-button block type="primary" @click="confirmImport('home')">导入到本地库</van-button>
-        <van-button block type="success" @click="confirmImport('recommendation')">导入到预览库</van-button>
+        <UiButton block type="primary" @click="confirmImport('home')">导入到本地库</UiButton>
+        <UiButton block type="success" @click="confirmImport('recommendation')">导入到预览库</UiButton>
       </div>
-    </van-action-sheet>
+    </UiActionSheet>
   </div>
 </template>
 
 <script setup>
+import { UiActionSheet, UiButton, UiIcon, UiImage, UiLoading, UiTag } from '@/components/ui'
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useOwnRoute } from '@/composables/useKeptPage'
 import {  useRouter } from 'vue-router'

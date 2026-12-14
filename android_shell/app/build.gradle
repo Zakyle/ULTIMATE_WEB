@@ -16,8 +16,8 @@ android {
         // 平板基本都是 64 位；带上 32 位是给老平板留的，播放内核的原生库按架构分开打包
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         buildConfigField 'String', 'BUILD_STAMP', "\"${new Date().format('MMdd-HHmm')}\""
-        versionCode Integer.parseInt((project.findProperty('ulwVersionCode') ?: '84').toString())
-        versionName (project.findProperty('ulwVersionName') ?: '0.83.0').toString()
+        versionCode Integer.parseInt((project.findProperty('ulwVersionCode') ?: '85').toString())
+        versionName (project.findProperty('ulwVersionName') ?: '0.84.0').toString()
     }
 
     signingConfigs {

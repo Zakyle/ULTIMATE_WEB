@@ -1,6 +1,6 @@
 <template>
   <div class="my-score">
-    <van-rate
+    <UiRate
       :model-value="Number(modelValue) || 0"
       :count="5"
       allow-half
@@ -20,6 +20,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { UiRate } from '@/components/ui'
 
 /**
  * 「我的评分」：5 分满分、0.5 一档，默认不评分（null）。漫画 / 视频 / 预览库详情页共用。

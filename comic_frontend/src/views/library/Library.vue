@@ -18,25 +18,25 @@
         <FButton v-tip="'暂时忽略'" variant="subtle" compact glyph="&#xE711;" aria-label="暂时忽略" @click="dismissMissingBanner" />
       </div>
       <div v-else-if="missingCount > 0 && !missingDismissed" class="missing-banner" role="status">
-        <van-icon name="warning-o" class="missing-banner-icon" />
+        <UiIcon name="warning-o" class="missing-banner-icon" />
         <span class="missing-banner-copy">
           有 {{ missingCount }} 个{{ isVideoMode ? '视频' : '漫画' }}的本地文件已被移动或删除
         </span>
-        <van-button size="small" plain type="danger" @click="showMissingDialog = true">查看并清理</van-button>
+        <UiButton size="small" plain type="danger" @click="showMissingDialog = true">查看并清理</UiButton>
         <button type="button" class="missing-banner-dismiss" aria-label="暂时忽略" title="暂时忽略" @click="dismissMissingBanner">
-          <van-icon name="cross" />
+          <UiIcon name="cross" />
         </button>
       </div>
     </template>
 
     <template #manage-before>
       <FButton v-if="desktopUi" glyph="&#xE9F5;" :disabled="selectedIds.length === 0" @click="openBatchTaskMenu($event.currentTarget)">批量处理</FButton>
-      <van-button v-else size="small" type="primary" plain :disabled="selectedIds.length === 0" @click="openBatchTaskSheet">
+      <UiButton v-else size="small" type="primary" plain :disabled="selectedIds.length === 0" @click="openBatchTaskSheet">
         批量处理
-      </van-button>
+      </UiButton>
     </template>
 
-    <van-action-sheet
+    <UiActionSheet
       v-if="!desktopUi"
       v-model:show="showBatchTaskSheet"
       title="批量处理"
@@ -54,6 +54,7 @@
 </template>
 
 <script setup>
+import { UiActionSheet, UiButton, UiIcon } from '@/components/ui'
 import { ref, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { confirmAction, notify } from '@/composables/uiFeedback'

@@ -1,5 +1,5 @@
 <template>
-  <van-popup
+  <UiModal
     v-model:show="store.showAddPopup"
     round
     teleport="body"
@@ -10,12 +10,12 @@
     <div class="add-popup-content">
       <div class="add-popup-header">
         <span class="add-popup-title">手动添加下载链接</span>
-        <van-icon name="cross" class="add-popup-close" @click="store.showAddPopup = false" />
+        <UiIcon name="cross" class="add-popup-close" @click="store.showAddPopup = false" />
       </div>
       <div class="add-popup-hint">
         支持磁力链接、HTTP/FTP 直链、BT 种子文件链接，每行一个。
       </div>
-      <van-field
+      <UiField
         :model-value="store.selectedEngine ? store.selectedEngine.name : '请选择下载引擎'"
         readonly
         is-link
@@ -23,13 +23,13 @@
         placeholder="请选择下载引擎"
         @click="store.openEnginePicker"
       />
-      <van-field
+      <UiField
         v-model="store.manualSubfolder"
         label="子文件夹"
         placeholder="可选，如 ABC-123，留空用根目录"
         clearable
       />
-      <van-field
+      <UiField
         v-model="store.manualLinks"
         type="textarea"
         rows="6"
@@ -38,7 +38,7 @@
         placeholder="每行一个链接&#10;magnet:?xt=urn:btih:...&#10;https://example.com/file.torrent"
       />
       <div class="add-popup-actions">
-        <van-button
+        <UiButton
           block
           type="primary"
           :loading="store.addingLinks"
@@ -46,19 +46,20 @@
           @click="store.submitManualLinks"
         >
           创建任务
-        </van-button>
+        </UiButton>
       </div>
     </div>
-    <van-action-sheet
+    <UiActionSheet
       v-model:show="store.showEnginePicker"
       :actions="store.enginePickerActions"
       cancel-text="取消"
       @select="store.onEngineSelect"
     />
-  </van-popup>
+  </UiModal>
 </template>
 
 <script setup>
+import { UiActionSheet, UiButton, UiField, UiIcon, UiModal } from '@/components/ui'
 import { computed } from 'vue'
 import { useDownloadTaskStore } from '@/stores/downloadTask'
 import { useDevice } from '@/composables/useDevice'

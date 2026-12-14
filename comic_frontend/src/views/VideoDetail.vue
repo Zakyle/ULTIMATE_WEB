@@ -4,28 +4,28 @@
     :class="{ 'video-detail-desktop': isDesktop, 'video-detail-mobile': isMobile, 'has-tint': coverTint }"
     :style="tintStyle(coverTint)"
   >
-    <van-nav-bar
+    <UiNavBar
       title="视频详情"
       left-text="返回"
       left-arrow
       @click-left="goBack"
     >
       <template #right>
-        <van-icon
+        <UiIcon
           :name="isFavoritedVideo ? 'star' : 'star-o'"
           class="nav-icon"
           :class="{ active: isFavoritedVideo }"
           @click="toggleFavorite"
           :title="isFavoritedVideo ? '取消收藏' : '收藏'"
         />
-        <van-icon
+        <UiIcon
           name="ellipsis"
           class="nav-icon"
           @click="showActions = true"
           title="更多操作"
         />
       </template>
-    </van-nav-bar>
+    </UiNavBar>
     
     <div v-if="loading" class="video-skeleton" aria-busy="true">
       <div class="ui-skeleton video-skeleton__stage" />
@@ -66,7 +66,7 @@
         <div v-if="primarySourceGroups.length > 1 || currentProviderGroups.length > 1" class="player-controls">
           <div v-if="primarySourceGroups.length > 1" class="source-selector">
             <span class="source-label">播放源</span>
-            <van-button
+            <UiButton
               v-for="group in primarySourceGroups"
               :key="group.key"
               :type="activePrimarySourceKey === group.key ? 'primary' : 'default'"
@@ -78,11 +78,11 @@
               <span v-if="!group.available" class="resolution-badge">
                 不可用
               </span>
-            </van-button>
+            </UiButton>
           </div>
           <div v-if="currentProviderGroups.length > 1" class="source-selector">
             <span class="source-label">{{ activePrimarySourceKey === 'remote' ? '远程平台' : '播放平台' }}</span>
-            <van-button 
+            <UiButton 
               v-for="group in currentProviderGroups"
               :key="group.key"
               :type="activeProviderKey === group.key ? 'primary' : 'default'"
@@ -91,7 +91,7 @@
               @click="switchProviderGroup(group)"
             >
               {{ group.label }}
-            </van-button>
+            </UiButton>
           </div>
         </div>
       </div>
@@ -99,14 +99,14 @@
       <!-- 封面预览 -->
       <div v-else class="video-preview" :class="{ 'is-unavailable': !canPlayPrimary }" @click="handleCoverPlayClick">
         <div class="cover-container">
-          <van-image 
+          <UiImage 
             v-if="preferredCoverUrl"
             :src="preferredCoverUrl" 
             fit="cover"
             class="cover-image"
           />
           <div v-else class="cover-placeholder">
-            <van-icon name="video-o" />
+            <UiIcon name="video-o" />
             <span>暂无封面</span>
           </div>
         </div>
@@ -168,7 +168,7 @@
               :title="`从本视频移除 P${episode.index}（不删除文件）`"
               @click="removePart(episode)"
             >
-              <van-icon name="cross" />
+              <UiIcon name="cross" />
             </button>
           </div>
         </div>
@@ -226,16 +226,16 @@
               :title="`在 ${video.source_page.label} 打开：${video.source_page.url}`"
             >
               在 {{ video.source_page.label }} 打开
-              <van-icon name="share-o" />
+              <UiIcon name="share-o" />
             </a>
           </div>
-          <van-icon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
+          <UiIcon name="edit" class="info-edit-btn" @click="openEdit" title="编辑信息" />
         </header>
 
         <VideoStats v-if="!isThirdParty" :video="video" />
 
         <div v-if="!isThirdParty" class="detail-action-strip">
-          <van-button
+          <UiButton
             size="small"
             plain
             class="favorite-action"
@@ -244,12 +244,12 @@
             @click="toggleFavorite"
           >
             {{ isFavoritedVideo ? '已收藏' : '收藏' }}
-          </van-button>
-          <van-button size="small" plain icon="records-o" @click="openListManager">
+          </UiButton>
+          <UiButton size="small" plain icon="records-o" @click="openListManager">
             加入清单
-          </van-button>
+          </UiButton>
           <template v-if="desktopLocalFiles && isLocalVideo">
-            <van-button
+            <UiButton
               size="small"
               plain
               icon="play-circle-o"
@@ -257,23 +257,33 @@
               @click="openLocally('play')"
             >
               外部播放
-            </van-button>
+            </UiButton>
+            <UiButton
+              v-if="desktopUi"
+              size="small"
+              plain
+              icon="arrow-down"
+              class="player-menu-btn"
+              title="选择外部播放器"
+              @click="openPlayerMenu"
+            />
             <van-popover
+              v-else
               v-model:show="showPlayerMenu"
               :actions="playerMenuActions"
               placement="bottom-end"
               @select="onPlayerMenuSelect"
             >
               <template #reference>
-                <van-button size="small" plain icon="arrow-down" class="player-menu-btn" title="选择外部播放器" />
+                <UiButton size="small" plain icon="arrow-down" class="player-menu-btn" title="选择外部播放器" />
               </template>
             </van-popover>
           </template>
-          <van-button size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
+          <UiButton size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
             删除
-          </van-button>
+          </UiButton>
           <!-- 桌面版没有顶栏，顶栏「更多」里的操作放到这里 -->
-          <van-button
+          <UiButton
             v-if="desktopUi"
             size="small"
             plain
@@ -306,7 +316,7 @@
                   <span class="actor-avatar">{{ String(actor).slice(0, 1) }}</span>
                   <span class="actor-name">{{ actor }}</span>
                 </button>
-                <van-button
+                <UiButton
                   v-if="!isActorSubscribed(actor)"
                   size="mini"
                   type="primary"
@@ -316,7 +326,7 @@
                   :loading="subscribingActors.includes(actor)"
                 >
                   订阅
-                </van-button>
+                </UiButton>
                 <span v-else class="subscribed-tag">已订阅</span>
               </div>
             </dd>
@@ -356,7 +366,7 @@
           <div class="info-row">
             <dt class="label">标签</dt>
             <dd class="tag-list">
-              <van-tag
+              <UiTag
                 v-for="tag in video.tags"
                 :key="tag.id"
                 plain
@@ -370,9 +380,9 @@
                 @close="handleRemoveTag(tag)"
               >
                 {{ tag.name }}
-              </van-tag>
+              </UiTag>
               <button type="button" class="tag-tool" title="添加标签" @click="openAddTagPopup">
-                <van-icon name="plus" size="12" />
+                <UiIcon name="plus" size="12" />
               </button>
               <button
                 v-if="video.tags && video.tags.length"
@@ -382,7 +392,7 @@
                 :title="showTagRemove ? '完成' : '移除标签'"
                 @click="showTagRemove = !showTagRemove"
               >
-                <van-icon :name="showTagRemove ? 'success' : 'minus'" size="12" />
+                <UiIcon :name="showTagRemove ? 'success' : 'minus'" size="12" />
               </button>
             </dd>
           </div>
@@ -405,23 +415,23 @@
         </dl>
 
         <div v-if="isThirdParty && preferredThumbnailImages.length > 0" class="thumbnail-actions">
-          <van-button
+          <UiButton
             type="default"
             plain
             size="small"
             @click="showPreviewImages = !showPreviewImages"
           >
             {{ showPreviewImages ? '隐藏预览图' : `显示预览图（${preferredThumbnailImages.length} 张）` }}
-          </van-button>
+          </UiButton>
         </div>
       </section>
       
       <MagnetList v-if="!isGeneral" :key="`magnets-${video.id}`" :magnets="video.magnets || []" :code="video.code || ''" />
 
       <div v-if="!isGeneral" class="preview-video-section">
-        <van-cell-group title="预览视频">
+        <UiCellGroup title="预览视频">
           <div class="preview-video-actions">
-            <van-button
+            <UiButton
               size="small"
               plain
               type="primary"
@@ -429,10 +439,10 @@
               @click="refreshPreviewVideo"
             >
               更新预览视频
-            </van-button>
+            </UiButton>
           </div>
           <div v-if="previewAssetList.length > 1" class="preview-video-source-selector">
-            <van-button
+            <UiButton
               v-for="asset in previewAssetList"
               :key="asset.key"
               size="small"
@@ -441,7 +451,7 @@
               @click="selectPreviewAsset(asset.key)"
             >
               {{ asset.label }}
-            </van-button>
+            </UiButton>
           </div>
           <div class="preview-video-player-container">
             <video
@@ -457,7 +467,7 @@
               暂无可用预览视频，可点击上方按钮尝试更新
             </div>
           </div>
-        </van-cell-group>
+        </UiCellGroup>
       </div>
       
       <div
@@ -466,7 +476,7 @@
       >
         <div class="thumbnail-section-heading">
           <span>预览图</span>
-          <van-button
+          <UiButton
             v-if="isLocalVideo && localThumbnailCapability.show_generate_action"
             type="primary"
             plain
@@ -478,9 +488,9 @@
             @click="generateLocalThumbnails"
           >
             {{ localThumbnailImages.length > 0 ? '更新预览图' : '获取预览图' }}
-          </van-button>
+          </UiButton>
         </div>
-        <van-cell-group>
+        <UiCellGroup>
           <div v-if="preferredThumbnailImages.length > 0" class="thumbnail-grid">
             <div
               v-for="(img, index) in preferredThumbnailImages"
@@ -488,7 +498,7 @@
               class="thumbnail-card"
               @click="previewImages(index)"
             >
-              <van-image
+              <UiImage
                 :src="getCoverUrl(img)"
                 fit="cover"
                 class="thumbnail-item"
@@ -504,7 +514,7 @@
           <div v-else class="thumbnail-empty">
             {{ autoThumbnailsFor === videoId ? '正在截取预览图…' : '暂无预览图' }}
           </div>
-        </van-cell-group>
+        </UiCellGroup>
       </div>
     </div>
     
@@ -515,13 +525,13 @@
       description="该视频可能已被删除"
     />
     
-    <van-action-sheet 
+    <UiActionSheet 
       v-model:show="showActions" 
       :actions="actions" 
       @select="handleAction"
     />
 
-    <van-action-sheet
+    <UiActionSheet
       v-model:show="showQualityPicker"
       :actions="qualityOptions"
       @select="onQualitySelect"
@@ -541,9 +551,9 @@
       @primary="saveThumbnailCoverSelection"
     >
       <div class="thumbnail-picker">
-        <van-nav-bar v-if="!desktopUi" title="选择视频封面">
+        <UiNavBar v-if="!desktopUi" title="选择视频封面">
           <template #right>
-            <van-button
+            <UiButton
               type="primary"
               size="small"
               :disabled="!canSubmitThumbnailCover"
@@ -551,9 +561,9 @@
               @click="saveThumbnailCoverSelection"
             >
               设为封面
-            </van-button>
+            </UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
 
         <div class="thumbnail-picker-hint">
           选择 JavDB 封面，或从预览图里选一张作为封面。
@@ -604,39 +614,39 @@
       @primary="saveEdit"
     >
       <div class="edit-popup">
-        <van-nav-bar v-if="!desktopUi" title="编辑视频信息">
+        <UiNavBar v-if="!desktopUi" title="编辑视频信息">
           <template #right>
-            <van-button type="primary" size="small" @click="saveEdit">保存</van-button>
+            <UiButton type="primary" size="small" @click="saveEdit">保存</UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
 
-        <van-cell-group inset>
-          <van-field v-model="editForm.title" label="标题" placeholder="请输入标题" />
-          <van-field v-if="!isGeneral" v-model="editForm.code" label="番号" placeholder="请输入番号" />
-          <van-field v-model="editForm.date" label="日期" :placeholder="isGeneral ? '请输入日期' : '请输入发布日期'" />
-          <van-field v-if="!isGeneral" v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
-          <van-field v-if="!isGeneral" v-model="editForm.maker" label="片商" placeholder="请输入片商（制作商）" />
+        <UiCellGroup inset>
+          <UiField v-model="editForm.title" label="标题" placeholder="请输入标题" />
+          <UiField v-if="!isGeneral" v-model="editForm.code" label="番号" placeholder="请输入番号" />
+          <UiField v-model="editForm.date" label="日期" :placeholder="isGeneral ? '请输入日期' : '请输入发布日期'" />
+          <UiField v-if="!isGeneral" v-model="editForm.series" label="系列" placeholder="请输入系列名称" />
+          <UiField v-if="!isGeneral" v-model="editForm.maker" label="片商" placeholder="请输入片商（制作商）" />
           <VersionBadgeEditor
             v-if="!isGeneral"
             v-model="editForm.versionBadges"
             :auto-badges="video.name_badges_auto || []"
           />
-          <van-field
+          <UiField
             v-if="!isGeneral"
             v-model="editForm.actors"
             label="演员"
             placeholder="多个演员请用逗号分隔"
           />
-          <van-field
+          <UiField
             v-model="editForm.desc"
             label="简介"
             type="textarea"
             rows="3"
             placeholder="请输入简介"
           />
-        </van-cell-group>
-        <div v-if="isLocalVideo && !isGeneral" style="padding: 0 16px 16px;">
-          <van-button
+        </UiCellGroup>
+        <div v-if="isLocalVideo && !isGeneral" class="edit-refresh-row">
+          <UiButton
             type="primary"
             plain
             block
@@ -644,7 +654,7 @@
             @click="refreshLocalMetadata"
           >
             按番号更新信息
-          </van-button>
+          </UiButton>
           <p class="metadata-refresh-hint">会用远端数据覆盖标题、演员、标签，并重新下载封面、截图和预览视频。</p>
         </div>
       </div>
@@ -662,15 +672,15 @@
       @primary="addToLists"
     >
       <div class="list-popup">
-        <van-nav-bar v-if="!desktopUi" title="加入清单">
+        <UiNavBar v-if="!desktopUi" title="加入清单">
           <template #right>
-            <van-button type="primary" size="small" @click="addToLists">保存</van-button>
+            <UiButton type="primary" size="small" @click="addToLists">保存</UiButton>
           </template>
-        </van-nav-bar>
+        </UiNavBar>
         
-        <van-checkbox-group v-model="selectedListIds">
-          <van-cell-group inset>
-            <van-cell 
+        <UiCheckboxGroup v-model="selectedListIds">
+          <UiCellGroup inset>
+            <UiCell 
               v-for="list in customLists" 
               :key="list.id"
               clickable
@@ -681,14 +691,14 @@
                 <span class="list-count">({{ list.video_count || 0 }})</span>
               </template>
               <template #right-icon>
-                <van-checkbox :name="list.id" />
+                <UiCheckbox :name="list.id" @click.stop />
               </template>
-            </van-cell>
-          </van-cell-group>
-        </van-checkbox-group>
+            </UiCell>
+          </UiCellGroup>
+        </UiCheckboxGroup>
         
         <div v-if="!desktopUi" class="list-action">
-          <van-button type="primary" block @click="addToLists">保存</van-button>
+          <UiButton type="primary" block @click="addToLists">保存</UiButton>
         </div>
       </div>
     </AdaptiveSheet>
@@ -744,7 +754,8 @@ import { isLocalPreviewAssetPath } from '@/utils/videoStream'
 import { desktopCaps, openLocalItem, chooseExternalPlayer, resetExternalPlayer } from '@/runtime/desktopShell'
 import { desktopUi } from '@/desktop/desktopUi'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
-import { showActionMenu } from '@/desktop/ui/overlays'
+import { showActionMenu, showMenu } from '@/desktop/ui/overlays'
+import { UiActionSheet, UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiField, UiIcon, UiImage, UiNavBar, UiTag } from '@/components/ui'
 
 const route = useRoute()
 const router = useRouter()
@@ -804,6 +815,15 @@ const playerMenuActions = computed(() => [
 async function openLocally(action) {
   const result = await openLocalItem('video', videoId.value, { episode: currentEpisodeIndex.value || 0, action })
   if (!result?.ok) showFailToast(result?.message || '打开失败')
+}
+
+// 桌面版：外部播放器下拉用 Fluent 菜单（手机版是 van-popover）
+function openPlayerMenu(event) {
+  showMenu(event.currentTarget, playerMenuActions.value.map((item) => ({
+    label: item.text,
+    disabled: item.disabled,
+    onClick: () => onPlayerMenuSelect(item)
+  })))
 }
 
 async function onPlayerMenuSelect(item) {
