@@ -154,6 +154,11 @@
               <span class="set-slider__hint">更透</span>
               <span class="set-slider__value">{{ backdropTransparency }}%</span>
             </label>
+            <p v-if="backdropNeedsRestart" class="set-material__note" role="status">
+              {{ backdropKind === 'none'
+                ? '重启 Ultimate 后，键盘媒体键和系统媒体控制才会接管网页里的播放'
+                : '重启 Ultimate 后窗口才会透出材质（媒体键接管会让背景不透明，有材质时自动关闭）' }}
+            </p>
           </template>
         </FSettingsCard>
       </section>
@@ -391,7 +396,8 @@ import { computed } from 'vue'
 import { useSystemConfig } from '@/composables/useSystemConfig'
 import { ACCENT_PRESETS, accentChoice, isCustomAccent, setAccentChoice } from '@/desktop/accent'
 import {
-  BACKDROP_OPTIONS, backdropAvailable, backdropKind, backdropTransparency, setBackdropKind, setBackdropTransparency
+  BACKDROP_OPTIONS, backdropAvailable, backdropKind, backdropNeedsRestart, backdropTransparency, setBackdropKind,
+  setBackdropTransparency
 } from '@/desktop/backdrop'
 import FButton from '@/desktop/ui/FButton.vue'
 import FComboBox from '@/desktop/ui/FComboBox.vue'
@@ -727,6 +733,12 @@ const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
 .sample-link { color: var(--f-accent-fg, var(--f-accent)); text-decoration: underline; }
 
 /* 窗口材质 */
+.set-material__note {
+  margin: 10px 0 0;
+  color: var(--f-text-2);
+  font-size: 12px;
+  line-height: 16px;
+}
 .set-material {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 220px));

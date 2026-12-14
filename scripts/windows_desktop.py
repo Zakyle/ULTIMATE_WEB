@@ -469,6 +469,14 @@ def lan_addresses() -> List[str]:
 
 # ---------------------------------------------------------------- Windows 小工具
 
+def webview2_browser_args(media_keys: bool) -> str:
+    """WebView2 的额外启动参数。media_keys：接管键盘媒体键 / Win11 系统媒体控制（和窗口材质的透明背景冲突）。"""
+    args = ["--disable-features=ElasticOverscroll"]
+    if media_keys:
+        args.append("--enable-features=HardwareMediaKeyHandling")
+    return " ".join(args)
+
+
 def apply_titlebar_theme(hwnd: int, dark: bool) -> None:
     try:
         dwm = ctypes.windll.dwmapi
@@ -1269,6 +1277,7 @@ class DesktopApp:
     # ---- 自绘标题栏：网页画的最小化 / 最大化 / 关闭按钮
     custom_titlebar = False
     backdrop = False  # 窗口背景是否用了系统材质（网页背景可以半透明）
+    launched_media_keys = False  # 这次启动时 WebView2 是否接管了媒体键（见 media_keys）
 
     def window_maximized(self) -> bool:
         try:
@@ -1738,6 +1747,14 @@ class DesktopApp:
                     pass
         self.window = None
 
+    @property
+    def media_keys(self) -> bool:
+        """这次启动要不要让 WebView2 接管键盘媒体键。
+
+        HardwareMediaKeyHandling 会让 WebView2 的透明背景失效（实测：开了它，网页底下总有一层不透明底色），
+        所以只在「不透明」时开。启动时定下来，之后换材质要重启才变。"""
+        return self.settings.get("backdrop", "acrylic") == "none"
+
     def dwm_dark(self) -> bool:
         """窗口本身（边框、系统材质）用不用深色。
 
@@ -1776,6 +1793,7 @@ class DesktopApp:
         webview.settings["IGNORE_SSL_ERRORS"] = True
 
         self.api = DesktopApi(self)
+        self.launched_media_keys = self.media_keys
         geometry = self._initial_geometry()
         self.window = webview.create_window(
             APP_NAME,
@@ -1804,12 +1822,8 @@ class DesktopApp:
 
         storage = state_dir() / "webview2"
         icon = wl._launcher_icon_path(self.root)
-        # WebView2 默认不接管键盘媒体键 / 系统媒体控制（Win11 音量弹窗里的播放暂停）；
         # 环境变量会覆盖 pywebview 自己设的参数，所以把它那条也带上
-        os.environ.setdefault(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-features=ElasticOverscroll --enable-features=HardwareMediaKeyHandling",
-        )
+        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", webview2_browser_args(self.media_keys))
         webview.start(
             self.boot,
             private_mode=False,  # 保留登录状态、筛选、阅读设置等本地存储
@@ -1867,6 +1881,7 @@ class DesktopApi:
             # 窗口背景是系统的亚克力材质：网页把底色换成半透明
             "backdrop": bool(self._app.backdrop),
             "backdrop_kind": str(self._app.settings.get("backdrop", "acrylic")),
+            "backdrop_restart": self._app.media_keys != self._app.launched_media_keys,
             # Windows 设置里的强调色色板（浅3…深3），网页的「跟随系统」强调色用它
             "accent_palette": desktop_titlebar.system_accent_palette(),
         }
@@ -1890,7 +1905,7 @@ class DesktopApi:
         ok = bool(desktop_titlebar.apply_backdrop(hwnd, kind))
         # 「不透明」时窗口边框跟随网页主题；有材质时固定浅色材质
         apply_titlebar_theme(hwnd, self._app.dwm_dark())
-        return {"ok": ok}
+        return {"ok": ok, "restart": self._app.media_keys != self._app.launched_media_keys}
 
     # ---- 服务设置（网页「管理 → 服务设置」）
     def service_settings_state(self):
