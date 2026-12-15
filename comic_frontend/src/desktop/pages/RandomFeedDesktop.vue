@@ -271,13 +271,42 @@ watch(items, (list) => {
 
 let resizeObserver = null
 let lastColumnCount = 0
-function onResize() {
+let resizeTimer = 0
+
+function currentColumnCount() {
   const width = scrollerRef.value?.clientWidth || 0
-  if (!width) return
-  const count = columnCountFor(width - 48)
-  if (count === lastColumnCount) return
-  lastColumnCount = count
+  return width ? columnCountFor(width - 48) : 0
+}
+
+// 宽度停下来再决定要不要换列数：收起侧栏、从详情页返回时内容区宽度有一段过渡动画，
+// 中途可能短暂少一列，跟着重排的话所有卡片会换位置，回来就找不到刚才看的那张
+function onResize() {
+  window.clearTimeout(resizeTimer)
+  const count = currentColumnCount()
+  if (!count || count === lastColumnCount) return
+  resizeTimer = window.setTimeout(() => {
+    const settled = currentColumnCount()
+    if (!settled || settled === lastColumnCount) return
+    lastColumnCount = settled
+    relayoutInPlace()
+  }, 200)
+}
+
+// 列数真的变了：重排后让视野里最上面那张图留在原来的高度
+async function relayoutInPlace() {
+  const scroller = scrollerRef.value
+  const viewTop = scroller?.getBoundingClientRect().top || 0
+  const tile = scroller?.scrollTop
+    ? [...scroller.querySelectorAll('.rf-tile')]
+      .map((el) => ({ index: el.dataset.index, rect: el.getBoundingClientRect() }))
+      .filter(({ rect }) => rect.bottom > viewTop + 40)
+      .sort((a, b) => a.rect.top - b.rect.top)[0]
+    : null
   layoutAll()
+  if (!tile) return
+  await nextTick()
+  const moved = scroller.querySelector(`.rf-tile[data-index="${tile.index}"]`)
+  if (moved) scroller.scrollTop += moved.getBoundingClientRect().top - tile.rect.top
 }
 
 // ---------- 数据
@@ -518,6 +547,7 @@ onDeactivated(deactivate)
 onUnmounted(() => {
   active = false
   window.removeEventListener('keydown', onKeydown)
+  window.clearTimeout(resizeTimer)
   resizeObserver?.disconnect()
   sentinelObserver?.disconnect()
   scrollerRef.value?.removeEventListener('scroll', onScroll)

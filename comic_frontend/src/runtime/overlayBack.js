@@ -1,7 +1,7 @@
 // 返回（浏览器后退 / iPhone 侧滑 / 安卓返回键）时先关掉打开的弹层，没有弹层才离开页面。
 
 // 桌面布局（安卓平板也用）的弹层：下拉菜单、对话框、看图层、随机流大图。它们都按 Esc 关，返回键就当按了一次 Esc。
-const FLUENT_OVERLAYS = '.f-menu-catcher, .f-dialog-smoke, .ui-preview, .rf-viewer'
+const FLUENT_OVERLAYS = '.f-pane-scrim, .f-menu-catcher, .f-dialog-smoke, .ui-preview, .rf-viewer'
 
 function isShown(el) {
   if (el.__ulwClosing || /leave-(active|to)/.test(el.className)) return false

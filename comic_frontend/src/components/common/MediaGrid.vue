@@ -88,7 +88,6 @@
               class="media-score is-composite"
               :title="compositeScoreTitle(item)"
             >
-              <span class="media-score__label">综合</span>
               <span class="media-score__star">★</span>{{ getCompositeScore(item).score.toFixed(2) }}
             </div>
           </div>
@@ -1438,13 +1437,6 @@ html[data-theme='dark'] .media-cover::before {
   backdrop-filter: blur(8px);
 }
 
-.media-score__label {
-  margin-right: 1px;
-  color: rgba(255, 255, 255, 0.72);
-  font-size: 11px;
-  font-weight: 500;
-}
-
 .media-score__star {
   color: #ffc53d;
   font-size: 11px;
@@ -2138,11 +2130,6 @@ html[data-theme='dark'] .media-cover::before {
     right: 5px;
     bottom: 6px;
     gap: 3px;
-  }
-
-  .mode-small .media-score__label,
-  .mode-medium .media-score__label {
-    display: none;
   }
 
   .mode-small .media-cover .media-score,

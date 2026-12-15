@@ -20,6 +20,7 @@ import './desktop/touch.css'
 import './desktop/accent'
 import './desktop/backdrop'
 import { vTip } from './desktop/ui/overlays'
+import { installTouchPress } from './desktop/touchPress'
 import { vCoverCrop } from '@/utils/coverCrop'
 import '@/runtime/androidShell'
 import { setupIosFeel } from '@/runtime/iosFeel'
@@ -84,6 +85,7 @@ pinia.use(piniaPluginPersistedstate)
 const app = createApp(App)
 setupHomeScreen(router)
 setupIosFeel()
+installTouchPress()
 app.use(router)
 app.use(pinia)
 const configStore = useConfigStore(pinia)

@@ -6,15 +6,23 @@
    - 强调色由 accent.js 写入（--f-accent* 和 --brand-*）
    ========================================================================== */
 
+/* 没有 Segoe 图标字体的设备（安卓平板等）用的替代字体：同样的码位，换成开源 Fluent 图标。
+   排在 Segoe 后面，Windows 上不会下载。由 scripts/build_icon_font.py 生成 */
+@font-face {
+  font-family: "Ultimate Icons";
+  src: url("../assets/fonts/ulw-icons.woff2") format("woff2");
+  font-display: block;
+}
+
 html.ui-desktop {
   --f-font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   --f-font-display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   --f-font-small: "Segoe UI Variable Small", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-  --f-icons: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  --f-icons: "Segoe Fluent Icons", "Segoe MDL2 Assets", "Ultimate Icons";
 
   --f-titlebar-h: 48px;
-  --f-pane-w: 280px;
-  --f-pane-compact-w: 56px;
+  --f-pane-w: 248px;
+  --f-pane-compact-w: 80px;
   --f-radius-control: 4px;
   --f-radius-overlay: 8px;
   --f-ease: cubic-bezier(0, 0, 0, 1);

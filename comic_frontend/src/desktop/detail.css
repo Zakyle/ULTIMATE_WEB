@@ -393,3 +393,50 @@ html.ui-desktop .video-detail.f-detail .thumbnail-section-heading {
   color: var(--f-text-1);
   font: 600 18px/32px var(--f-font-display);
 }
+
+/* ==========================================================================
+   窄屏（竖着拿的平板、窄窗口）：封面缩小，数字、进度、按钮排到封面下面整行；
+   手机版 767px 以下的规则会把数字排成方格，这里改回桌面的一排竖线分隔、放不下就换行
+   ========================================================================== */
+@media (max-width: 820px) {
+  html.ui-desktop .comic-detail.f-detail .hero {
+    grid-template-columns: 168px minmax(0, 1fr);
+    gap: 20px 24px;
+    min-height: 0;
+    padding: 28px calc(var(--layout-pad, 24px) + 4px) 28px;
+  }
+  html.ui-desktop .comic-detail.f-detail .hero-cover { width: 168px; }
+  html.ui-desktop .comic-detail.f-detail .title { font-size: 26px; line-height: 32px; }
+  html.ui-desktop .comic-detail.f-detail .stat-row,
+  html.ui-desktop .video-detail.f-detail .stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 12px;
+  }
+  html.ui-desktop .comic-detail.f-detail .stat,
+  html.ui-desktop .video-detail.f-detail .stat-row .stat {
+    flex: 0 0 auto;
+    align-items: flex-start;
+    padding: 0 16px 0 0;
+  }
+  html.ui-desktop .comic-detail.f-detail .stat + .stat,
+  html.ui-desktop .video-detail.f-detail .stat-row .stat + .stat { padding-left: 16px; }
+  html.ui-desktop .comic-detail.f-detail .hero-progress { max-width: none; }
+  html.ui-desktop .f-detail .detail-action-strip { flex-wrap: wrap; }
+  html.ui-desktop .comic-detail.f-detail .detail-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding: 0 4px;
+  }
+  html.ui-desktop .video-detail.f-detail .video-info { grid-template-columns: minmax(0, 1fr); }
+  html.ui-desktop .video-detail.f-detail .video-info > .info-grid {
+    grid-column: 1;
+    grid-row: auto;
+    margin-top: 20px;
+  }
+}
+@media (max-width: 767px) {
+  /* 手机版规则会把主按钮、次按钮拉满整行；平板上按钮正常宽度更好按 */
+  html.ui-desktop .comic-detail.f-detail .secondary-button { width: auto; }
+  html.ui-desktop .comic-detail.f-detail .detail-action-strip { width: auto; }
+}

@@ -6,10 +6,11 @@
       @mouseenter="pauseHero = true"
       @mouseleave="pauseHero = false"
     >
-      <!-- 顶部大图：最近看过的几部轮播，背景是封面虚化；鼠标按住左右拖可以换一张 -->
+      <!-- 顶部大图：最近看过的几部轮播，背景是封面虚化；鼠标按住或手指左右拖可以换一张 -->
       <div
         class="lib-hero"
         :class="{ 'is-dragging': heroDrag.active }"
+        :style="{ '--hero-dir': heroDir }"
         aria-roledescription="轮播"
         @pointerdown="onHeroPointerDown"
         @click.capture="onHeroClickCapture"
@@ -19,7 +20,7 @@
           <div v-for="item in [heroItem]" :key="item.id" class="lib-hero__slide">
             <div class="lib-hero__bg" :style="{ backgroundImage: cssUrl(coverOf(item)) }" />
             <div class="lib-hero__shade" />
-            <div class="lib-hero__body" :style="heroDrag.active ? { transform: `translateX(${heroDrag.dx * 0.35}px)`, opacity: 1 - Math.min(0.5, Math.abs(heroDrag.dx) / 600) } : null">
+            <div class="lib-hero__body" :style="heroDrag.active ? { transform: `translateX(${heroDrag.dx * 0.5}px)`, opacity: 1 - Math.min(0.5, Math.abs(heroDrag.dx) / 600) } : null">
               <div class="lib-hero__info">
                 <div class="lib-hero__eyebrow">{{ heroEyebrow(item) }}</div>
                 <h1 class="lib-hero__title" :title="item.title">{{ item.title }}</h1>
@@ -58,7 +59,7 @@
               :class="{ on: index === heroIndex }"
               :aria-selected="index === heroIndex"
               :aria-label="item.title"
-              @click="heroIndex = index"
+              @click="goHero(index)"
             />
           </div>
         </template>
@@ -346,10 +347,21 @@ const heroItem = computed(() => heroItems.value[Math.min(heroIndex.value, heroIt
 const pauseHero = ref(false)
 let heroTimer = 0
 
+// 切换方向：1 = 下一张（新的从右边进来），-1 = 上一张
+const heroDir = ref(1)
+
 function stepHero(direction) {
   const count = heroItems.value.length
   if (count < 2) return
+  heroDir.value = direction
   heroIndex.value = (heroIndex.value + direction + count) % count
+  startHeroTimer()
+}
+
+function goHero(index) {
+  if (index === heroIndex.value) return
+  heroDir.value = index > heroIndex.value ? 1 : -1
+  heroIndex.value = index
   startHeroTimer()
 }
 
@@ -357,6 +369,7 @@ function startHeroTimer() {
   stopHeroTimer()
   heroTimer = window.setInterval(() => {
     if (pauseHero.value || document.hidden || heroItems.value.length < 2) return
+    heroDir.value = 1
     heroIndex.value = (heroIndex.value + 1) % heroItems.value.length
   }, HERO_INTERVAL)
 }
@@ -365,15 +378,16 @@ function stopHeroTimer() {
   heroTimer = 0
 }
 
-// 鼠标按住左右拖：拖过 80 像素换一张；拖过就不算点击
+// 鼠标按住或手指左右拖：拖过一段距离（或快速一甩）换一张；拖过就不算点击
 const HERO_SWIPE = 80
+const HERO_FLICK = 0.45 // 像素 / 毫秒
 const heroDrag = reactive({ active: false, dx: 0 })
 let heroStart = null
 let heroSuppressClick = false
 
 function onHeroPointerDown(event) {
-  if (event.pointerType !== 'mouse' || event.button !== 0 || heroItems.value.length < 2) return
-  heroStart = { x: event.clientX, y: event.clientY, id: event.pointerId }
+  if (event.button !== 0 || !event.isPrimary || heroItems.value.length < 2) return
+  heroStart = { x: event.clientX, y: event.clientY, id: event.pointerId, t: event.timeStamp }
   window.addEventListener('pointermove', onHeroPointerMove)
   window.addEventListener('pointerup', onHeroPointerUp)
   window.addEventListener('pointercancel', onHeroPointerUp)
@@ -393,13 +407,16 @@ function onHeroPointerUp(event) {
   window.removeEventListener('pointercancel', onHeroPointerUp)
   const wasDragging = heroDrag.active
   const dx = heroDrag.dx
+  const speed = heroStart && event ? Math.abs(dx) / Math.max(1, event.timeStamp - heroStart.t) : 0
   heroStart = null
   heroDrag.active = false
   heroDrag.dx = 0
   if (!wasDragging) return
   heroSuppressClick = true
   setTimeout(() => { heroSuppressClick = false }, 0)
-  if (event?.type === 'pointerup' && Math.abs(dx) >= HERO_SWIPE) stepHero(dx < 0 ? 1 : -1)
+  if (event?.type === 'pointerup' && (Math.abs(dx) >= HERO_SWIPE || (Math.abs(dx) >= 24 && speed >= HERO_FLICK))) {
+    stepHero(dx < 0 ? 1 : -1)
+  }
 }
 function onHeroClickCapture(event) {
   if (!heroSuppressClick) return
@@ -745,6 +762,13 @@ html:not([data-theme='dark']) .lib-hero__shade {
 .lib-hero-fade-leave-active { transition: opacity 600ms var(--f-ease); }
 .lib-hero-fade-enter-from,
 .lib-hero-fade-leave-to { opacity: 0; }
+/* 文字和封面跟着切换方向滑：下一张从右边进来、旧的往左边出去 */
+.lib-hero-fade-enter-active .lib-hero__body,
+.lib-hero-fade-leave-active .lib-hero__body {
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1), opacity 520ms var(--f-ease);
+}
+.lib-hero-fade-enter-from .lib-hero__body { transform: translateX(calc(var(--hero-dir, 1) * 64px)); }
+.lib-hero-fade-leave-to .lib-hero__body { transform: translateX(calc(var(--hero-dir, 1) * -64px)); }
 
 /* ---------- 横排 ---------- */
 .lib-row {
@@ -860,12 +884,14 @@ html[data-theme='dark'] .lib-card:hover .lib-card__art {
 
 @media (prefers-reduced-motion: reduce) {
   .lib-hero-fade-enter-active,
-  .lib-hero-fade-leave-active { transition: none; }
+  .lib-hero-fade-leave-active,
+  .lib-hero-fade-enter-active .lib-hero__body,
+  .lib-hero-fade-leave-active .lib-hero__body { transition: none; }
 }
 
 /* ---------- 首页新增 ---------- */
 .home-page { padding-bottom: 40px; }
-.lib-hero { user-select: none; }
+.lib-hero { user-select: none; touch-action: pan-y; }
 .lib-hero.is-dragging { cursor: grabbing; }
 .lib-hero.is-dragging .lib-hero__body { transition: none; }
 .lib-hero__body { transition: transform var(--f-normal) var(--f-ease), opacity var(--f-normal) var(--f-ease); }

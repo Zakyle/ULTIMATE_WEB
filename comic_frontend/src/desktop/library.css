@@ -314,6 +314,36 @@ html.ui-desktop .mode-small .cover-hover__fav { width: 26px; }
 /* 「未读」是默认状态，不再在每张封面上标一遍；已读 / 在读和进度条照旧 */
 html.ui-desktop .media-card .read-status.is-unread { display: none; }
 
+/* 封面上的小标签（已读、平台、番号、中字 / 无码等、评分）和卡片下的作者标签：缩小一号，少挡封面 */
+html.ui-desktop .media-card :is(.read-status, .cover-badge) {
+  height: 17px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+}
+html.ui-desktop .media-card :is(.media-platform, .media-code) {
+  padding: 1px 5px;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+html.ui-desktop .media-card .cover-topleft { top: 6px; left: 6px; gap: 3px; }
+html.ui-desktop .media-card .cover-badges { left: 6px; bottom: 7px; gap: 3px; }
+html.ui-desktop .media-card .cover-scores { right: 6px; bottom: 7px; gap: 3px; }
+html.ui-desktop .media-card .media-cover .media-score {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+html.ui-desktop .media-card .person-chip {
+  height: 19px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 19px;
+}
+
 /* ---------- 本地库 / 预览库：桌面版控件 ---------- */
 html.ui-desktop .toolbar-search--desktop { flex: 0 1 340px; min-width: 200px; }
 

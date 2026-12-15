@@ -87,9 +87,20 @@ test("desktop random feed keeps scroll position after visiting a detail page", a
   });
   await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBe(800);
 
-  // 在窗口中间右键（不用 locator 点卡片：那样会先把卡片滚进视野，改掉滚动位置）
-  const box = await scroller.boundingBox();
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
+  // 右键一张正露在视野里的卡片（不用 locator 点：那样会先把卡片滚进视野，改掉滚动位置）。
+  // 不能直接点窗口正中间：列数是偶数时正中间是两列之间的空隙
+  const point = await scroller.evaluate((node) => {
+    const view = node.getBoundingClientRect();
+    for (const card of node.querySelectorAll('[data-testid="random-feed-card"]')) {
+      const rect = card.getBoundingClientRect();
+      const top = Math.max(rect.top, view.top);
+      const bottom = Math.min(rect.bottom, view.bottom);
+      if (bottom - top > 80) return { x: rect.left + rect.width / 2, y: (top + bottom) / 2 };
+    }
+    return null;
+  });
+  expect(point).not.toBeNull();
+  await page.mouse.click(point.x, point.y, { button: "right" });
   await page.getByText("查看详情", { exact: true }).click();
   await expect.poll(() => new URL(page.url()).pathname).not.toBe("/random-feed");
 

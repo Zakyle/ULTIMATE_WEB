@@ -5,13 +5,13 @@
 html.ui-touch .tb-kbd,
 html.ui-touch .f-menu__shortcut { display: none; }
 
-/* 顶栏：竖屏时宽度不够，内容类型切换不换行 */
-html.ui-touch .tb-mode-btn { white-space: nowrap; }
+/* 侧栏里的内容类型切换不换行 */
+html.ui-touch .pn-mode__btn { white-space: nowrap; }
 html.ui-touch .tb-btn,
-html.ui-touch .tb-mode-btn { min-height: 40px; }
+html.ui-touch .pn-mode__btn { min-height: 40px; }
 
 /* 侧边导航、按钮、菜单项、列表行加高 */
-html.ui-touch .nav-item { min-height: 48px; }
+html.ui-touch .f-pane:not(.is-rail) .nav-item { min-height: 44px; }
 html.ui-touch .f-btn { min-height: 40px; }
 html.ui-touch .f-btn--compact { min-height: 36px; }
 html.ui-touch .f-menu__item { min-height: 44px; }
@@ -36,3 +36,47 @@ html.ui-touch img {
 
 /* 细滚动条在触屏上没用，交给系统的滚动指示 */
 html.ui-touch ::-webkit-scrollbar { width: 0; height: 0; }
+
+/* ---------- 按下反馈：触屏没有悬停，按下去要马上有反应 ---------- */
+/* 安卓 WebView 默认点哪儿都闪一块半透明蓝框，换成下面各自的按下效果 */
+html.ui-touch,
+html.ui-touch * { -webkit-tap-highlight-color: transparent; }
+
+/* .is-pressed 由 touchPress.js 在手指按下时加上（:active 在安卓上会延迟），两者都认 */
+/* 卡片：按住微微缩小，松手弹回 */
+html.ui-touch :is(.media-card, .lib-card, .f-tile, .lib-hero__art) {
+  transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+html.ui-touch :is(.media-card, .lib-card, .f-tile, .lib-hero__art).is-pressed {
+  transform: scale(0.965);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+
+/* 按钮、导航、菜单项、分段切换：按下变深并轻微缩小 */
+html.ui-touch :is(.f-btn, .tb-btn, .pn-mode__btn, .lib-btn, .tib, .lib-hero__step, .mg-stat) {
+  transition: transform 160ms var(--f-ease, ease), background-color 120ms ease, color 120ms ease;
+}
+html.ui-touch :is(.f-btn, .tb-btn, .pn-mode__btn, .lib-btn, .tib, .lib-hero__step, .mg-stat):is(:active, .is-pressed):not(:disabled) {
+  transform: scale(0.95);
+  transition-duration: 70ms;
+}
+html.ui-touch :is(.nav-item, .f-menu__item, .f-pivot__item, .f-settings-card, .mg-stat):is(:active, .is-pressed) {
+  background-color: var(--f-subtle-pressed);
+}
+/* 窄栏：按下时是图标外的胶囊变深，不是整列 */
+html.ui-touch .f-pane.is-rail .nav-item:is(:active, .is-pressed) { background-color: transparent; }
+html.ui-touch .f-pane.is-rail .nav-item.is-pressed .nav-icon { background: var(--f-subtle-pressed); transform: scale(0.94); }
+
+/* ---------- 进入页面：内容从下方轻轻上滑淡入（Fluent 的入场动画） ---------- */
+html.ui-touch .f-page-enter-active {
+  transition: opacity 220ms var(--f-ease, ease), transform 320ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+html.ui-touch .f-page-enter-from { transform: translateY(14px); }
+
+@media (prefers-reduced-motion: reduce) {
+  html.ui-touch :is(.media-card, .lib-card, .f-tile, .lib-hero__art, .f-btn, .tb-btn, .pn-mode__btn, .lib-btn, .tib),
+  html.ui-touch .f-page-enter-active { transition: none; }
+  html.ui-touch :is(.media-card, .lib-card, .f-tile, .lib-hero__art, .f-btn, .tb-btn, .pn-mode__btn, .lib-btn, .tib, .mg-stat):is(:active, .is-pressed) { transform: none; }
+  html.ui-touch .f-page-enter-from { transform: none; }
+}

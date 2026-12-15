@@ -108,7 +108,8 @@ const formatCount = (value) => (typeof value === 'number' ? value.toLocaleString
 
 .mg-stats {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  /* 宽屏一排六个；窄屏（竖着的平板）放不下就自动折成两排，数字和文字不再被挤成竖排 */
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 8px;
   margin-bottom: 28px;
 }

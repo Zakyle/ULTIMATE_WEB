@@ -2,7 +2,7 @@
   <div
     class="f-shell"
     :class="{
-      'pane-compact': paneCompact,
+      'pane-compact': paneRail,
       'is-immersive': immersive,
       'has-caption': customTitlebar,
       'is-scrolled': scrolled
@@ -14,12 +14,22 @@
         <button
           type="button"
           class="tb-btn"
-          :title="paneCompact ? '展开导航' : '收起导航'"
-          :aria-label="paneCompact ? '展开导航' : '收起导航'"
-          :aria-expanded="!paneCompact"
+          :title="paneExpanded ? '收起导航' : '展开导航'"
+          :aria-label="paneExpanded ? '收起导航' : '展开导航'"
+          :aria-expanded="paneExpanded"
           @click="togglePane"
         >
           <i class="f-glyph">&#xE700;</i>
+        </button>
+        <button
+          type="button"
+          class="tb-btn tb-back"
+          :disabled="!canGoBack"
+          title="返回（Alt ←）"
+          aria-label="返回"
+          @click="goBack"
+        >
+          <i class="f-glyph">&#xE72B;</i>
         </button>
         <div class="tb-app">
           <img class="tb-logo" :src="appIconUrl" alt="" aria-hidden="true" draggable="false">
@@ -57,19 +67,26 @@
       </div>
 
       <div class="tb-right">
-        <div class="tb-mode" role="group" aria-label="内容类型">
+        <!-- 全局的小操作：手机访问（只在桌面窗口里）、主题切换 -->
+        <div class="tb-actions">
           <button
-            v-for="item in MODES"
-            :key="item.value"
+            v-if="inShell"
             type="button"
-            class="tb-mode-btn"
-            :class="{ active: modeStore.currentMode === item.value }"
-            :aria-pressed="modeStore.currentMode === item.value"
-            :title="`${item.label}（Ctrl ${item.key}）`"
-            @click="modeStore.setMode(item.value)"
+            class="tb-btn"
+            title="手机 / 平板访问：显示局域网地址和二维码"
+            aria-label="手机访问"
+            @click="openDesktopMobileAccess"
           >
-            <i class="f-glyph">{{ item.glyph }}</i>
-            <span>{{ item.label }}</span>
+            <i class="f-glyph">&#xE8EA;</i>
+          </button>
+          <button
+            type="button"
+            class="tb-btn"
+            :title="`界面主题：${themeMeta.label}（点击切换）`"
+            :aria-label="`界面主题：${themeMeta.label}（点击切换）`"
+            @click="cycleTheme"
+          >
+            <i class="f-glyph">{{ themeMeta.glyph }}</i>
           </button>
         </div>
         <div v-if="customTitlebar" class="tb-caption">
@@ -92,82 +109,20 @@
       </div>
     </header>
 
-    <!-- 导航窗格 -->
-    <nav class="f-pane" aria-label="主导航">
-      <!-- 返回放在导航最上面（标题栏只留收起 / 展开导航）；Alt ← 和鼠标侧键照常可用 -->
-      <button
-        type="button"
-        class="nav-item nav-back"
-        :disabled="!canGoBack"
-        :title="paneCompact ? '返回（Alt ←）' : 'Alt ←'"
-        aria-label="返回"
-        @click="goBack"
-      >
-        <i class="f-glyph nav-glyph">&#xE72B;</i>
-        <span class="nav-label">返回</span>
-      </button>
-      <div class="pane-list">
-        <router-link
-          v-for="item in topItems"
-          :key="item.path"
-          v-slot="{ href, navigate }"
-          :to="item.path"
-          custom
-        >
-          <a
-            :href="href"
-            class="nav-item"
-            :class="{ active: activeNavPath === item.path }"
-            :title="paneCompact ? item.label : undefined"
-            :aria-current="activeNavPath === item.path ? 'page' : undefined"
-            @click="onNavClick(item.path, navigate, $event)"
-          >
-            <i class="f-glyph nav-glyph">{{ item.glyph }}</i>
-            <span class="nav-label">{{ item.label }}</span>
-          </a>
-        </router-link>
-      </div>
-      <div class="pane-footer">
-        <button
-          v-if="inShell"
-          type="button"
-          class="nav-item"
-          title="手机 / 平板访问：显示局域网地址和二维码"
-          @click="openDesktopMobileAccess"
-        >
-          <i class="f-glyph nav-glyph">&#xE8EA;</i>
-          <span class="nav-label">手机访问</span>
-        </button>
-        <button
-          type="button"
-          class="nav-item"
-          :title="`界面主题：${themeMeta.label}（点击切换）`"
-          @click="cycleTheme"
-        >
-          <i class="f-glyph nav-glyph">{{ themeMeta.glyph }}</i>
-          <span class="nav-label">{{ themeMeta.label }}</span>
-        </button>
-        <router-link
-          v-for="item in bottomItems"
-          :key="item.path"
-          v-slot="{ href, navigate }"
-          :to="item.path"
-          custom
-        >
-          <a
-            :href="href"
-            class="nav-item"
-            :class="{ active: activeNavPath === item.path }"
-            :title="paneCompact ? item.label : undefined"
-            :aria-current="activeNavPath === item.path ? 'page' : undefined"
-            @click="onNavClick(item.path, navigate, $event)"
-          >
-            <i class="f-glyph nav-glyph">{{ item.glyph }}</i>
-            <span class="nav-label">{{ item.label }}</span>
-          </a>
-        </router-link>
-      </div>
-    </nav>
+    <!-- 导航侧栏：宽屏展开，窄屏是带字的窄栏，点菜单键时浮在内容上展开 -->
+    <transition name="f-scrim">
+      <div v-if="overlayOpen" class="f-pane-scrim" aria-hidden="true" @click="closeOverlay" />
+    </transition>
+    <NavPane
+      v-if="!immersive"
+      :items="visibleNavItems"
+      :active-path="activeNavPath"
+      :rail="paneRail && !overlayOpen"
+      :overlay="overlayOpen"
+      :on-nav-click="onNavClick"
+      @navigate="closeOverlay"
+      @swipe-open="overlayOpen = true"
+    />
 
     <!-- 内容层：Mica 底上的一块圆角面板 -->
     <div class="f-layer" aria-hidden="true" />
@@ -189,6 +144,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useJavdbCookieWatch } from '@/composables/useJavdbCookieWatch'
 import { useAppNav } from '@/composables/useAppNav'
 import FOverlayHost from './ui/FOverlayHost.vue'
+import NavPane from './NavPane.vue'
 import {
   desktopCaps,
   desktopReady,
@@ -197,11 +153,6 @@ import {
   onDesktopWindowState,
   openDesktopMobileAccess
 } from '@/runtime/desktopShell'
-
-const MODES = [
-  { value: 'comic', label: '漫画', glyph: '', key: '1' },
-  { value: 'video', label: '视频', glyph: '', key: '2' }
-]
 
 useJavdbCookieWatch()
 
@@ -237,17 +188,18 @@ const {
   }
 })
 
-const topItems = computed(() => visibleNavItems.value.filter((item) => !item.pinBottom))
-const bottomItems = computed(() => visibleNavItems.value.filter((item) => item.pinBottom))
-
 // 阅读器：收起导航窗格，只留标题栏
 const immersive = computed(() => isReaderRoute.value)
 
-// ---------- 导航窗格展开 / 收起（记住选择；窗口窄时自动收起）
+// ---------- 导航侧栏：宽屏展开（可手动收成窄栏，记住选择）；窗口窄时固定是窄栏，
+// 菜单键改成临时浮层展开，不挤内容
 const PANE_KEY = 'ulw.desktop.paneCompact'
+const NARROW_WIDTH = 1100
 const paneCompactChoice = ref(readPaneChoice())
-const narrow = ref(window.innerWidth < 1100)
-const paneCompact = computed(() => paneCompactChoice.value || narrow.value)
+const narrow = ref(window.innerWidth < NARROW_WIDTH)
+const overlayOpen = ref(false)
+const paneRail = computed(() => paneCompactChoice.value || narrow.value)
+const paneExpanded = computed(() => overlayOpen.value || !paneRail.value)
 
 function readPaneChoice() {
   try {
@@ -259,17 +211,23 @@ function readPaneChoice() {
 
 function togglePane() {
   if (narrow.value) {
-    narrow.value = false
-    paneCompactChoice.value = false
-  } else {
-    paneCompactChoice.value = !paneCompactChoice.value
+    overlayOpen.value = !overlayOpen.value
+    return
   }
+  paneCompactChoice.value = !paneCompactChoice.value
   try {
     window.localStorage.setItem(PANE_KEY, paneCompactChoice.value ? '1' : '0')
   } catch (_) {
     // 写不进去就只在本次生效
   }
 }
+
+function closeOverlay() {
+  overlayOpen.value = false
+}
+
+watch(() => route.fullPath, closeOverlay)
+watch(narrow, (value) => { if (!value) closeOverlay() })
 
 // 页面滚动后标题栏换成更实的底色（窗口材质下标题栏半透明，内容滚到它下面会透出来）
 const scrolled = ref(false)
@@ -278,7 +236,7 @@ function onScroll() {
 }
 
 function onResize() {
-  narrow.value = window.innerWidth < 1100
+  narrow.value = window.innerWidth < NARROW_WIDTH
 }
 
 // ---------- 返回
@@ -338,6 +296,12 @@ let stopWindowState = () => {}
 
 // ---------- 快捷键：Ctrl+1 / Ctrl+2 切漫画 / 视频，Alt+← 返回
 function onKeydown(event) {
+  if (event.key === 'Escape' && overlayOpen.value) {
+    // 浮层侧栏开着：Esc（安卓返回键也会走到这里）先关它
+    event.preventDefault()
+    closeOverlay()
+    return
+  }
   if (event.ctrlKey && !event.shiftKey && !event.altKey && (event.key === '1' || event.key === '2')) {
     event.preventDefault()
     modeStore.setMode(event.key === '1' ? 'comic' : 'video')
@@ -491,6 +455,12 @@ onUnmounted(() => {
   color: var(--f-text-1);
   white-space: nowrap;
 }
+/* 窄屏（竖着拿的平板、窄窗口）：三列等分放不下，左右按内容收紧，搜索框占剩下的，应用名不显示 */
+@media (max-width: 820px) {
+  .f-titlebar { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .tb-title { display: none; }
+  .tb-center { padding: 0 8px; }
+}
 
 .tb-center {
   display: flex;
@@ -574,36 +544,13 @@ onUnmounted(() => {
 }
 .f-shell:not(.has-caption) .tb-right { padding-right: 12px; }
 
-/* 漫画 / 视频：分段按钮 */
-.tb-mode {
-  display: flex;
-  padding: 3px;
-  border: 0;
-  border-radius: 17px;
-  background: var(--f-shell-field);
-}
-.tb-mode-btn {
+/* 右上角的小操作：手机访问、主题 */
+.tb-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 14px;
-  background: transparent;
-  color: var(--f-text-2);
-  font: 400 12px/16px var(--f-font-small);
-  cursor: default;
-  transition: background var(--f-fast) var(--f-ease), color var(--f-fast) var(--f-ease);
+  gap: 2px;
 }
-.tb-mode-btn .f-glyph { font-size: 12px; }
-.tb-mode-btn:hover:not(.active) { color: var(--f-text-1); background: var(--f-subtle-hover); }
-.tb-mode-btn.active {
-  background: var(--f-shell-raised);
-  color: var(--f-accent-fg, var(--f-text-1));
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
-}
+.tb-actions .tb-btn .f-glyph { font-size: 15px; }
 
 /* 窗口按钮：46 宽，铺满标题栏高度 */
 .tb-caption {
@@ -627,98 +574,18 @@ onUnmounted(() => {
 .cap-close:hover { background: var(--f-caption-close); color: #fff; }
 .cap-close:active { background: #c84031; color: rgba(255, 255, 255, 0.7); }
 
-/* ============================== 导航窗格 ============================== */
-.f-pane {
+/* ============================== 导航侧栏 ==============================
+   样式在 NavPane.vue；这里只有窄屏浮层展开时盖住内容的半透明遮罩 */
+.f-pane-scrim {
   position: fixed;
-  top: var(--f-titlebar-h);
-  bottom: 0;
-  left: 0;
-  z-index: 250;
-  display: flex;
-  flex-direction: column;
-  width: var(--pane);
-  padding: 8px 8px 10px;
-  background: var(--f-shell-bg);
-  overflow: hidden;
-  transition: width var(--f-normal) var(--f-ease);
+  inset: var(--f-titlebar-h) 0 0 0;
+  z-index: 310;
+  background: rgb(0 0 0 / 0.28);
 }
-.pane-list,
-.pane-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.pane-list {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-.pane-footer {
-  padding-top: 4px;
-}
-.nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  height: 36px;
-  padding: 0 12px 0 14px;
-  border: 0;
-  border-radius: var(--f-radius-control);
-  background: transparent;
-  color: var(--f-text-1);
-  font: 400 14px/20px var(--f-font);
-  text-decoration: none;
-  text-align: left;
-  white-space: nowrap;
-  cursor: default;
-  transition: background var(--f-fast) var(--f-ease);
-}
-.nav-item:hover { background: var(--f-subtle-hover); }
-.nav-item:active { background: var(--f-subtle-pressed); color: var(--f-text-2); }
-.nav-item.active {
-  background: color-mix(in srgb, var(--f-accent) 12%, transparent);
-  color: var(--f-accent-fg, var(--f-text-1));
-  font-weight: 600;
-}
-.nav-item.active:hover { background: color-mix(in srgb, var(--f-accent) 18%, transparent); }
-.nav-item.active .nav-glyph { color: var(--f-accent-fg, var(--f-accent)); }
-/* 选中项左侧的强调色短条 */
-.nav-item::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 3px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--f-accent);
-  transform: translateY(-50%) scaleY(0);
-  transition: transform var(--f-normal) var(--f-ease);
-}
-.nav-item.active::before { transform: translateY(-50%) scaleY(1); }
-.nav-back {
-  flex: none;
-  margin-bottom: 4px;
-  color: var(--f-text-2);
-}
-.nav-back:disabled {
-  color: var(--f-text-disabled);
-  background: transparent;
-}
-.nav-back::before { display: none; }
-.nav-glyph {
-  flex: none;
-  width: 20px;
-  font-size: 16px;
-  text-align: center;
-}
-.nav-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: opacity var(--f-fast) var(--f-ease);
-}
-.pane-compact .nav-label { opacity: 0; }
+.f-scrim-enter-active,
+.f-scrim-leave-active { transition: opacity 200ms var(--f-ease); }
+.f-scrim-enter-from,
+.f-scrim-leave-to { opacity: 0; }
 
 /* ============================== 内容层 ============================== */
 .f-layer {
