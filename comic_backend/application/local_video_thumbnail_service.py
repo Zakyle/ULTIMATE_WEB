@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from core.constants import PROJECT_ROOT
 from core.runtime_profile import get_runtime_profile, is_mobile_core_profile
@@ -194,18 +194,56 @@ class FFmpegLocalVideoThumbnailService:
         part = f"{os.path.abspath(output_path)}.part"
         try:
             self._capture_to(video_path, seconds, part, scale, exact)
-            # 刚写完的文件可能正被杀毒软件占着，等一下再换名
-            for attempt in range(10):
-                try:
-                    os.replace(part, output_path)
-                    break
-                except PermissionError:
-                    if attempt == 9:
-                        raise
-                    time.sleep(0.1)
+            self._publish(part, output_path)
         finally:
             if os.path.exists(part):
                 os.remove(part)
+
+    @staticmethod
+    def _publish(part: str, output_path: str) -> None:
+        # 刚写完的文件可能正被杀毒软件占着，等一下再换名
+        for attempt in range(10):
+            try:
+                os.replace(part, output_path)
+                return
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.1)
+
+    def capture_frames(
+        self, video_path: str, targets: List[Tuple[float, str]], *, scale: str, exact: bool = False
+    ) -> None:
+        """一个 ffmpeg 一次截几张（targets 是「秒数, 输出文件」）：省掉逐张启动进程、解析文件头的时间。
+
+        每张各存各的文件，截不到的位置就没有那个文件，不影响别的。每个输入都要占一份解码内存，
+        4K 视频一张约 200MB，一次别给太多。
+        """
+        source = os.path.abspath(video_path)
+        args = [self.ffmpeg_path, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+        for seconds, _ in targets:
+            args += ["-threads", "1"]
+            if not exact:
+                args.append("-noaccurate_seek")
+            args += ["-ss", f"{max(0.0, float(seconds)):.3f}", "-i", source]
+        parts = []
+        for index, (_, output_path) in enumerate(targets):
+            # 名字和单张截取的分开，同时在截同一张也不会互相覆盖
+            part = f"{os.path.abspath(output_path)}.batch.part"
+            parts.append((part, output_path))
+            args += [
+                "-map", f"{index}:V:0", "-frames:v", "1", "-vf", f"scale={scale}",
+                "-strict", "unofficial", "-q:v", "4", "-f", "image2", "-update", "1", part,
+            ]
+        try:
+            self._run(args, allow_non_zero=True)
+            for part, output_path in parts:
+                if os.path.isfile(part) and os.path.getsize(part) > 0:
+                    self._publish(part, output_path)
+        finally:
+            for part, _ in parts:
+                if os.path.exists(part):
+                    os.remove(part)
 
     def _capture_to(self, video_path: str, seconds: float, output_path: str, scale: str, exact: bool) -> None:
         for accurate in ((True, False) if exact else (False,)):

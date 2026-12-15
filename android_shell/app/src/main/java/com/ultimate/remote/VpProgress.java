@@ -9,14 +9,19 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.LruCache;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,15 +31,17 @@ import okhttp3.Response;
 
 /**
  * 进度条（.vp-progress）：4dp 轨道（拖动时 6dp），已缓冲 / 已播放，片头片尾黄色标记，白色圆点带主题色光圈。
- * 拖动时上方显示缩略图和时间（.vp-preview）：电脑生成过雪碧图的用雪碧图，否则按需取单张截图。
+ * 拖动时上方显示缩略图和时间（.vp-preview）：电脑生成过雪碧图的用雪碧图，否则按需取单张截图（顺序见 SeekFrames）。
  */
 final class VpProgress extends View {
     interface Listener {
         void onScrubStart();
 
-        void onScrub(double time);
+        /** moved：手指真的拖开了，不只是点了一下 */
+        void onScrub(double time, boolean moved);
 
-        void onScrubEnd(double time);
+        /** cancelled：被系统打断，不要跳过去 */
+        void onScrubEnd(double time, boolean cancelled);
     }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -50,6 +57,33 @@ final class VpProgress extends View {
         }
     };
     private final Set<String> loading = new HashSet<>();
+    // 单张截图，键是毫秒数
+    private final SeekFrames seekFrames = new SeekFrames(new SeekFrames.Loader() {
+        @Override
+        public void load(int generation, long ms, boolean exact) {
+            loadFrame(generation, ms, exact);
+        }
+
+        @Override
+        public void loadBatch(int generation, List<Long> points, boolean exact) {
+            loadFrames(generation, points, exact);
+        }
+    });
+    private final LruCache<Long, Bitmap> frames = new LruCache<Long, Bitmap>(48 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(Long key, Bitmap value) {
+            return value.getAllocationByteCount();
+        }
+
+        @Override
+        protected void entryRemoved(boolean evicted, Long key, Bitmap old, Bitmap fresh) {
+            if (evicted) seekFrames.evicted(key);
+        }
+    };
+    private boolean released;
+    private String thumbBatch = "";
+    private float downX;
+    private boolean dragMoved;
 
     private double duration;
     private double played;
@@ -81,6 +115,7 @@ final class VpProgress extends View {
         this.duration = duration;
         this.played = played;
         this.buffered = buffered;
+        prepareFrames();
         invalidate();
     }
 
@@ -99,11 +134,24 @@ final class VpProgress extends View {
 
     void setThumbs(JSONObject info, boolean enabled, float ratio) {
         storyboard = info.optJSONObject("storyboard");
-        thumbBase = info.optString("thumbBase");
-        thumbQuery = info.optString("thumbQuery");
+        String base = info.optString("thumbBase");
+        String query = info.optString("thumbQuery");
+        if (!base.equals(thumbBase) || !query.equals(thumbQuery)) {
+            thumbBase = base;
+            thumbQuery = query;
+            seekFrames.reset();
+            frames.evictAll();
+            thumbBatch = info.optString("thumbBatch");
+            seekFrames.setBatchSize(thumbBatch.isEmpty() ? 1 : info.optInt("thumbBatchSize", 1));
+        }
         previewEnabled = enabled;
         if (ratio > 0) videoRatio = ratio;
         invalidate();
+    }
+
+    /** 知道时长后先铺一遍全片的截图 */
+    private void prepareFrames() {
+        if (!released && previewEnabled && storyboard == null && !thumbBase.isEmpty()) seekFrames.setDuration(duration);
     }
 
     /** 手势横滑拖进度时，在进度条上显示目标位置的缩略图；-1 关掉 */
@@ -114,6 +162,11 @@ final class VpProgress extends View {
 
     boolean dragging() {
         return dragging;
+    }
+
+    /** 进度条上 2dp 对应多少秒：手指分不出更细的差别，拖动时画面差这么多看不出来 */
+    double fingerTolerance() {
+        return duration * Vp.dp(getContext(), 2) / Math.max(1, right() - left());
     }
 
     private float left() {
@@ -206,7 +259,7 @@ final class VpProgress extends View {
                     bitmap = (Bitmap) tile[0];
                     src = (Rect) tile[1];
                 }
-            } else if (!thumbBase.isEmpty()) {
+            } else if (!released && !thumbBase.isEmpty()) {
                 bitmap = frame(time);
             }
         }
@@ -254,17 +307,66 @@ final class VpProgress extends View {
         return new Object[]{bitmap, new Rect(col * tw, row * th, col * tw + tw, row * th + th)};
     }
 
-    /** 单张截图按 2 秒取整，拖动时不至于每一下都去请求 */
+    /** 当前位置的截图；还没取到就先用最接近的一张 */
     private Bitmap frame(double time) {
-        long ms = Math.round(Math.floor(time / 2) * 2000);
-        Bitmap exact = image(thumbBase + "/" + ms + ".jpg?exact=0" + thumbQuery);
-        if (exact != null) return exact;
-        // 还没取到：先用旁边已经有的
-        for (int d = 1; d <= 5; d++) {
-            Bitmap near = images.get(thumbBase + "/" + Math.max(0, ms - d * 2000) + ".jpg?exact=0" + thumbQuery);
-            if (near != null) return near;
-        }
-        return null;
+        long ms = seekFrames.want(time);
+        return ms < 0 ? null : frames.get(ms);
+    }
+
+    private void loadFrame(int generation, long ms, boolean exact) {
+        String url = thumbBase + "/" + ms + ".jpg?exact=" + (exact ? 1 : 0) + thumbQuery;
+        pool.execute(() -> {
+            Bitmap result = null;
+            boolean gone = false;
+            try (Response response = Http.client(pin).newCall(new Request.Builder().url(url).build()).execute()) {
+                if (response.isSuccessful() && response.body() != null) {
+                    result = BitmapFactory.decodeStream(response.body().byteStream());
+                }
+                gone = result == null;
+            } catch (Exception ignored) {
+            }
+            Bitmap done = result;
+            boolean none = gone;
+            ui.post(() -> {
+                if (released || !seekFrames.current(generation)) return;
+                if (done != null) frames.put(ms, done);
+                seekFrames.done(generation, ms, done != null, none);
+                if (done != null && previewTime >= 0) invalidate();
+            });
+        });
+    }
+
+    /** 一次取几张：电脑一起截，图用 base64 放在一个回答里 */
+    private void loadFrames(int generation, List<Long> points, boolean exact) {
+        StringBuilder at = new StringBuilder();
+        for (long ms : points) at.append(at.length() > 0 ? "," : "").append(ms);
+        String url = thumbBatch + "?at=" + at + "&exact=" + (exact ? 1 : 0) + thumbQuery;
+        pool.execute(() -> {
+            Map<Long, Bitmap> result = new HashMap<>();
+            try (Response response = Http.client(pin).newCall(new Request.Builder().url(url).build()).execute()) {
+                if (response.isSuccessful() && response.body() != null) {
+                    JSONObject data = new JSONObject(response.body().string()).optJSONObject("data");
+                    JSONArray list = data == null ? null : data.optJSONArray("frames");
+                    for (int i = 0; list != null && i < list.length(); i++) {
+                        JSONObject item = list.getJSONObject(i);
+                        byte[] bytes = Base64.decode(item.getString("data"), Base64.DEFAULT);
+                        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                        if (bitmap != null) result.put(item.getLong("ms"), bitmap);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            ui.post(() -> {
+                if (released || !seekFrames.current(generation)) return;
+                for (long ms : points) {
+                    Bitmap bitmap = result.get(ms);
+                    if (bitmap != null) frames.put(ms, bitmap);
+                    // 没拿到的不记成「截不出来」：真拖到那里时还能单独要
+                    seekFrames.done(generation, ms, bitmap != null, false);
+                }
+                if (!result.isEmpty() && previewTime >= 0) invalidate();
+            });
+        });
     }
 
     private Bitmap image(String url) {
@@ -303,22 +405,27 @@ final class VpProgress extends View {
                 if (e.getY() < getHeight() - Vp.dp(getContext(), 34)) return false;
                 getParent().requestDisallowInterceptTouchEvent(true);
                 dragging = true;
+                dragMoved = false;
+                downX = e.getX();
                 previewTime = time;
                 listener.onScrubStart();
-                listener.onScrub(time);
+                listener.onScrub(time, false);
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 previewTime = time;
-                listener.onScrub(time);
+                if (Math.abs(e.getX() - downX) > ViewConfiguration.get(getContext()).getScaledTouchSlop()) dragMoved = true;
+                listener.onScrub(time, dragMoved);
                 invalidate();
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
+                boolean cancelled = e.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                if (!dragging) return true;
                 dragging = false;
                 previewTime = -1;
-                played = time;
-                listener.onScrubEnd(time);
+                if (!cancelled) played = time;
+                listener.onScrubEnd(time, cancelled);
                 invalidate();
                 return true;
             default:
@@ -327,7 +434,10 @@ final class VpProgress extends View {
     }
 
     void release() {
+        released = true;
+        seekFrames.reset();
         pool.shutdownNow();
         images.evictAll();
+        frames.evictAll();
     }
 }

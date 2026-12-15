@@ -44,6 +44,41 @@ def test_frames_are_captured_once_and_cached(clip, monkeypatch):
 
 
 @needs_ffmpeg
+def test_batch_captures_together_and_shares_cache(clip, monkeypatch):
+    service = sb.VideoStoryboardService()
+    single = service.frame_path(str(clip), 1000, exact=True)
+    batches = []
+    real = service._capture_batch
+    monkeypatch.setattr(service, "_capture_batch", lambda v, todo, *a: (batches.append(len(todo)), real(v, todo, *a)))
+    # 单张截取也截不到的（远远越过片尾）不在结果里；已经有的不再截；
+    # 落在最后一帧之后的那张单独补上，其余的时间不能错位
+    assert service.frame_path(str(clip), 60000, exact=True) is None
+    got = service.frame_paths(str(clip), [1000, 5000, 60000, 20000, 15000], exact=True)
+    assert batches == [3] and got[1000] == single and set(got) == {1000, 5000, 20000, 15000}
+    for ms in (5000, 15000):
+        fresh = single + f".{ms}.jpg"
+        service._capture(str(clip), ms / 1000, str(clip.parent), fresh, True)
+        from PIL import Image, ImageChops
+
+        with Image.open(fresh) as a, Image.open(got[ms]) as b:
+            assert ImageChops.difference(a.convert("L"), b.convert("L")).getextrema()[1] < 40
+    # 第二次全部走缓存，也没留下半成品
+    assert service.frame_paths(str(clip), [1000, 5000, 15000], exact=True) and batches == [3]
+    assert not list((clip.parent / "frames").rglob("*.part"))
+
+
+@needs_ffmpeg
+def test_batch_on_broken_file(tmp_path, clip, monkeypatch):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"x")
+    service = sb.VideoStoryboardService()
+    assert service.frame_paths(str(broken), [0, 1000]) == {}
+    monkeypatch.setattr(service, "_capture_batch", lambda *a: pytest.fail("不该再截"))
+    assert service.frame_paths(str(broken), [0, 1000]) == {}
+    assert service.frame_paths(str(tmp_path / "none.mp4"), [0]) == {}
+
+
+@needs_ffmpeg
 def test_failed_frame_is_not_retried(tmp_path, clip, monkeypatch):
     broken = tmp_path / "broken.mp4"
     broken.write_bytes(b"x")

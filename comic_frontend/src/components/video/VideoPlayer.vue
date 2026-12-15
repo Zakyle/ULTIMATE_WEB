@@ -1348,7 +1348,9 @@ async function loadStoryboard(src) {
     framesInfo = {
       base: new URL(data.frame_base, local.origin).href,
       query: local.episode ? `&episode=${local.episode}` : '',
-      count: data.count
+      count: data.count,
+      batch: data.batch_base ? new URL(data.batch_base, local.origin).href : '',
+      batchSize: data.batch_size || 0
     }
     framesMode.value = true
     if (nativeOn) pushNativeInfo()
@@ -1469,11 +1471,20 @@ async function startFrames() {
   const token = storyboardToken
   const total = duration.value
   const count = Math.max(1, Math.min(framesInfo.count, Math.floor(total)))
-  for (const index of spreadOrder(count)) {
+  const exact = total <= EXACT_FRAME_MAX_DURATION
+  const times = spreadOrder(count).map((index) => (index + 0.5) * total / count)
+  const { batch, batchSize } = framesInfo
+  for (const [order, time] of times.entries()) {
     // 一张一张来：视频多半在机械硬盘上，不能抢正在播放的视频；指针停着要看的那张先截
     while (exactLoading && token === storyboardToken) await new Promise((resolve) => setTimeout(resolve, 100))
     if (token !== storyboardToken) return
-    await loadFrame((index + 0.5) * total / count, total <= EXACT_FRAME_MAX_DURATION)
+    if (batch && batchSize > 1 && order % batchSize === 0) {
+      // 让电脑先把接下来几张一起截好，比一张张截快几倍；没成功也不要紧，下面会单独取
+      const at = times.slice(order, order + batchSize).map((t) => Math.round(t * 1000)).join(',')
+      await fetch(`${batch}?at=${at}&exact=${exact ? 1 : 0}&data=0${framesInfo.query}`, { credentials: 'include' }).catch(() => {})
+      if (token !== storyboardToken) return
+    }
+    await loadFrame(time, exact)
     if (token !== storyboardToken) return
   }
 }
@@ -2260,7 +2271,12 @@ function nativeInfo() {
     // 以前生成过整张预览图的用整张的，没有的一张一张取
     ...(storyboard.value
       ? { storyboard: storyboard.value }
-      : framesInfo ? { thumbBase: framesInfo.base, thumbQuery: framesInfo.query } : {})
+      : framesInfo ? {
+          thumbBase: framesInfo.base,
+          thumbQuery: framesInfo.query,
+          thumbBatch: framesInfo.batch,
+          thumbBatchSize: framesInfo.batchSize
+        } : {})
   }
 }
 

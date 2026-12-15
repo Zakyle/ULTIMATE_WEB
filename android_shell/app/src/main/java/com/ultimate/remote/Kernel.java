@@ -56,6 +56,15 @@ interface Kernel {
 
     void seek(double seconds);
 
+    /**
+     * 拖动进度时反复调：主画面跟着显示那一处，不出声；来不及显示的中间位置自动跳过。
+     * tolerance：允许差几秒，好直接用附近的关键帧。拖完一定要调 endScrub。
+     */
+    void scrubTo(double seconds, double tolerance);
+
+    /** 拖完了：准确跳到这里，恢复拖动前的播放 / 暂停 */
+    void endScrub(double seconds);
+
     double position();
 
     double duration();

@@ -1468,6 +1468,8 @@ def get_local_video_storyboard(video_id):
         elif result.get("status") == "frames":
             # 播放器在后面拼「/毫秒数.jpg」
             result["frame_base"] = f"/api/v1/video/local-frame/{quote(str(video_id), safe='')}/{result['key']}"
+            # 一次要几张：后面拼「?at=毫秒数,毫秒数」
+            result["batch_base"] = f"/api/v1/video/local-frames/{quote(str(video_id), safe='')}/{result['key']}"
         return success_response(result)
     except Exception as e:
         error_logger.error(f"获取进度条预览图失败: {e}")
@@ -1636,6 +1638,37 @@ def get_local_video_storyboard_sheet(video_id, key, index):
     # 缓存键里带了文件大小和修改时间，内容不会变
     resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
     return resp
+
+
+@video_bp.route('/local-frames/<video_id>/<key>', methods=['GET'])
+def get_local_video_frames(video_id, key):
+    """一次取几张进度条截图（at=毫秒数,毫秒数）。data=0 只截好放着，不把图带回去。"""
+    from application.video_storyboard_service import FRAME_BATCH_SIZE, storyboard_key, video_storyboard_service
+
+    try:
+        points = [int(part) for part in request.args.get("at", "").split(",") if part.strip()]
+    except ValueError:
+        points = []
+    if not points or len(points) > FRAME_BATCH_SIZE or min(points) < 0:
+        return error_response(400, f"参数 at 要给 1 到 {FRAME_BATCH_SIZE} 个毫秒数")
+    try:
+        episode_index = request.args.get("episode", default=0, type=int) or 0
+        resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
+        if not resolved or not os.path.isfile(resolved) or storyboard_key(resolved) != key:
+            return error_response(404, "视频文件不存在或已更换")
+        paths = video_storyboard_service.frame_paths(resolved, points, request.args.get("exact") == "1")
+        with_data = request.args.get("data") != "0"
+        frames = []
+        for milliseconds, path in paths.items():
+            frame = {"ms": milliseconds}
+            if with_data:
+                with open(path, "rb") as handle:
+                    frame["data"] = base64.b64encode(handle.read()).decode("ascii")
+            frames.append(frame)
+        return success_response({"frames": frames})
+    except Exception as e:
+        error_logger.error(f"批量获取进度条截图失败: {e}")
+        return error_response(500, "服务器内部错误")
 
 
 @video_bp.route('/local-frame/<video_id>/<key>/<int:milliseconds>.jpg', methods=['GET'])

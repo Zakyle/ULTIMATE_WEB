@@ -108,6 +108,7 @@ final class Media3Kernel implements Kernel, Player.Listener {
     public void load(String url, double startSeconds) {
         ready = false;
         reportedUnsupported = false;
+        stopScrub();
         player.setMediaItem(MediaItem.fromUri(url), Math.max(0, Math.round(startSeconds * 1000)));
         player.prepare();
         player.setPlayWhenReady(true);
@@ -138,6 +139,34 @@ final class Media3Kernel implements Kernel, Player.Listener {
     @Override
     public void seek(double seconds) {
         player.seekTo(Math.max(0, Math.round(seconds * 1000)));
+    }
+
+    private boolean scrubbing;
+
+    @Override
+    public void scrubTo(double seconds, double tolerance) {
+        if (!scrubbing) {
+            scrubbing = true;
+            double total = duration();
+            Double part = total > 0 ? Math.max(0, Math.min(1, tolerance / total)) : null;
+            player.setScrubbingModeParameters(player.getScrubbingModeParameters().buildUpon()
+                    .setFractionalSeekTolerance(part, part).build());
+            player.setScrubbingModeEnabled(true);
+        }
+        seek(seconds);
+    }
+
+    @Override
+    public void endScrub(double seconds) {
+        // 先退出拖动模式再跳：最后这一下要准确，不用附近的关键帧凑合
+        stopScrub();
+        seek(seconds);
+    }
+
+    private void stopScrub() {
+        if (!scrubbing) return;
+        scrubbing = false;
+        player.setScrubbingModeEnabled(false);
     }
 
     @Override

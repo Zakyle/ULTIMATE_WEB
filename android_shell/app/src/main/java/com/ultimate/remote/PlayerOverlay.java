@@ -290,6 +290,8 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         bottom.setClickable(true);
         bottom.setClipChildren(false);
         bottom.setClipToPadding(false);
+        // 缩略图画在控制区外面；默认半透明时会先合成一层再按控制区裁掉，淡入时缩略图就缺一截
+        bottom.forceHasOverlappingRendering(false);
 
         LinearLayout meta = new LinearLayout(c);
         meta.setOrientation(LinearLayout.HORIZONTAL);
@@ -326,14 +328,15 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             }
 
             @Override
-            public void onScrub(double time) {
+            public void onScrub(double time, boolean moved) {
                 timeView.setText(Ui.time(time));
+                if (moved) follow(time, Math.max(1, progress.fingerTolerance()));
             }
 
             @Override
-            public void onScrubEnd(double time) {
+            public void onScrubEnd(double time, boolean cancelled) {
                 scrubbing = false;
-                if (kernel != null) kernel.seek(time);
+                endFollow(cancelled ? -1 : time);
                 wake();
             }
         });
@@ -522,6 +525,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     private void open(JSONObject data) {
         info = new JSONObject();
+        liveScrub = false;
         merge(data);
         syncFromInfo(true);
         double start = data.optDouble("start", 0);
@@ -599,6 +603,8 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     // ================================================================ 内核
 
     private void useKernel(String name, double start) {
+        // 正拖着时换内核：旧内核的拖动状态作废，松手照常跳过去
+        liveScrub = false;
         if (kernel != null) {
             videoHost.removeAllViews();
             kernel.release();
@@ -616,7 +622,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     void switchKernel(String name, String message) {
         if (kernel == null) return;
-        double at = kernel.position();
+        double at = settledPosition();
         useKernel(name, at > 1 ? at : info.optDouble("start", 0));
         if (message != null) flash(message);
     }
@@ -635,8 +641,10 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     @Override
     public void onStateChanged() {
         if (kernel == null) return;
-        setLoading(kernel.isBuffering() && kernel.isPlaying());
+        // 拖动时每跳一下都会缓冲，别一直闪转圈
+        setLoading(!liveScrub && kernel.isBuffering() && kernel.isPlaying());
         refreshPlayState();
+        if (liveScrub) return;
         if (!kernel.isPlaying()) {
             setIdle(false);
             ui.removeCallbacks(goIdle);
@@ -648,6 +656,8 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     @Override
     public void onEnded() {
+        // 拖到片尾附近不算播完
+        if (liveScrub) return;
         // B 点设在片尾时可能先播完：照样回到 A
         if (abActive() && kernel != null) {
             loopBack();
@@ -672,7 +682,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         if (!triedFallback && !fallback.isEmpty() && !fallback.equals(url)) {
             // 直放不行：让电脑实时换成 HLS 再用系统播放器放
             triedFallback = true;
-            double at = kernel.position();
+            double at = settledPosition();
             url = fallback;
             useKernel("media3", at > 1 ? at : info.optDouble("start", 0));
             flash(message + "，改用电脑转封装播放");
@@ -713,6 +723,48 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     double position() {
         return kernel != null ? kernel.position() : 0;
+    }
+
+    // ---- 拖动时主画面跟着走
+
+    /** 主画面正跟着手指走；scrubOrigin 是拖动前的位置 */
+    private boolean liveScrub;
+    private double scrubOrigin;
+
+    boolean followEnabled() {
+        return prefs.getBoolean("liveScrub", true);
+    }
+
+    void toggleFollow() {
+        boolean next = !followEnabled();
+        prefs.edit().putBoolean("liveScrub", next).apply();
+        panel.refresh();
+    }
+
+    /** 记进度用的位置：拖到一半还没松手，算拖动前的 */
+    private double settledPosition() {
+        return liveScrub ? scrubOrigin : position();
+    }
+
+    private void follow(double time, double tolerance) {
+        // HLS 不跟：电脑实时转封装的每跳一下都要重新切一段，在线视频则会一直去请求网站
+        if (kernel == null || closed || !followEnabled() || url.contains(".m3u8")) return;
+        double dur = duration();
+        if (dur <= 0) return;
+        if (!liveScrub) {
+            scrubOrigin = kernel.position();
+            liveScrub = true;
+        }
+        kernel.scrubTo(Math.max(0, Math.min(time, dur - 0.5)), tolerance);
+    }
+
+    /** 松手：跳到 target；target < 0 是被打断，回到拖动前的位置 */
+    private void endFollow(double target) {
+        boolean live = liveScrub;
+        liveScrub = false;
+        if (kernel == null) return;
+        if (live) kernel.endScrub(target >= 0 ? target : scrubOrigin);
+        else if (target >= 0) kernel.seek(target);
     }
 
     // ================================================================ 操作（和网页的同名函数一样）
@@ -1020,7 +1072,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     }
 
     private void checkAbLoop(double pos) {
-        if (!abActive() || abWaiting || scrubbing || kernel == null || !kernel.isPlaying()) return;
+        if (!abActive() || abWaiting || scrubbing || liveScrub || kernel == null || !kernel.isPlaying()) return;
         if (pos >= abB - 0.05) loopBack();
     }
 
@@ -1273,7 +1325,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             if (closed) return;
             long now = SystemClock.elapsedRealtime();
             if (kernel != null) {
-                if (kernel.isPlaying() && lastTickAt > 0) watched += (now - lastTickAt) / 1000.0 * rate;
+                if (!liveScrub && kernel.isPlaying() && lastTickAt > 0) watched += (now - lastTickAt) / 1000.0 * rate;
                 double pos = kernel.position();
                 double dur = duration();
                 if (!scrubbing && swipeTarget < 0) timeView.setText(Ui.time(pos));
@@ -1295,7 +1347,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     };
 
     private void emitTime(boolean force) {
-        if (kernel == null || closed) return;
+        if (kernel == null || closed || liveScrub) return;
         if (!force && !kernel.isPlaying()) return;
         lastEmitAt = SystemClock.elapsedRealtime();
         JSONObject out = new JSONObject();
@@ -1481,6 +1533,10 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     /** 渐隐 + 往外移 8dp（网页 260ms） */
     private void fade(View v, boolean show, int dir) {
+        // 已经是（或正在变成）这个状态就别重来：横滑拖进度时每动一下都会走到这里，
+        // 动画一直从头开始的话，控制栏和缩略图会始终透明
+        if (Boolean.valueOf(show).equals(v.getTag())) return;
+        v.setTag(show);
         float shift = Vp.dp(getContext(), 8) * dir;
         v.animate().cancel();
         if (show) {
@@ -1702,6 +1758,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             double time = Math.max(0, Math.min(Math.max(0, dur - 0.5), startValue + dx / getWidth() * span));
             swipeTarget = time;
             showSeekHud(time, time - startValue, dur);
+            follow(time, 1);
         } else if ("brightness".equals(mode) || "volume".equals(mode)) {
             double value = Math.max(0, Math.min(1, startValue - dy / (getHeight() * 0.75)));
             if ("brightness".equals(mode)) setBrightness((float) value);
@@ -1719,9 +1776,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             hideHud(0);
             return;
         }
-        if ("seek".equals(m) && swipeTarget >= 0 && !cancelled && kernel != null) {
-            kernel.seek(swipeTarget);
-            flash(Ui.time(swipeTarget));
+        if ("seek".equals(m) && swipeTarget >= 0) {
+            endFollow(cancelled ? -1 : swipeTarget);
+            if (!cancelled) flash(Ui.time(swipeTarget));
         }
         if (moved) {
             swipeTarget = -1;
@@ -2004,7 +2061,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         if (closed) return;
         closed = true;
         ui.removeCallbacksAndMessages(null);
-        double at = kernel != null ? kernel.position() : 0;
+        double at = settledPosition();
         JSONObject out = new JSONObject();
         try {
             out.put("time", at);

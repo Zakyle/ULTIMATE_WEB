@@ -1,7 +1,7 @@
 """本地视频的进度条预览图，按需截取。
 
-播放时前端先要均匀分布的几十张，鼠标 / 手指停下来再要当前位置的那张。每张单独用 ffmpeg 跳过去截，
-只读那附近的数据，截过的存在缓存目录里。以前整片生成好的雪碧图（storyboards 目录）继续用。
+播放时前端先要均匀分布的几十张（一批几张一起截），鼠标 / 手指停下来再要当前位置的那张。
+都是用 ffmpeg 跳过去截，只读那附近的数据，截过的存在缓存目录里。以前整片生成好的雪碧图（storyboards 目录）继续用。
 结果按「文件路径 + 大小 + 修改时间」做缓存键，文件换了自动重新截。
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.constants import VIDEO_CACHE_DIR
 from core.runtime_profile import is_mobile_core_profile
@@ -25,6 +25,8 @@ FRAME_SCALE = "320:320:force_original_aspect_ratio=decrease:force_divisible_by=2
 # 最多留多少个视频的截图
 MAX_FRAME_DIRS = 600
 CAPTURE_WAIT_SECONDS = 20
+# 一次最多一起截几张：再多省不了多少时间，4K 视频每多一张就多占约 200MB 内存
+FRAME_BATCH_SIZE = 6
 MANIFEST_NAME = "storyboard.json"
 STORYBOARD_VERSION = 2
 
@@ -50,6 +52,8 @@ class VideoStoryboardService:
         self._failed: set = set()
         # 机械硬盘同时跳好几个位置反而更慢
         self._slots = threading.BoundedSemaphore(2)
+        # 一批要占不少内存，同一时间只截一批
+        self._batch_lock = threading.Lock()
 
     @staticmethod
     def supported() -> bool:
@@ -65,7 +69,7 @@ class VideoStoryboardService:
             return {"status": "ready", **manifest}
         if not self.supported():
             return {"status": "unsupported"}
-        return {"status": "frames", "key": key, "count": FRAME_COUNT}
+        return {"status": "frames", "key": key, "count": FRAME_COUNT, "batch_size": FRAME_BATCH_SIZE}
 
     def load_manifest(self, key: str) -> Optional[Dict[str, Any]]:
         path = os.path.join(storyboard_root(), key, MANIFEST_NAME)
@@ -86,10 +90,9 @@ class VideoStoryboardService:
         """某个时间点的截图，没有就现截；截不到返回 None。"""
         if not video_path or not os.path.isfile(video_path) or not self.supported():
             return None
-        # 按 0.1 秒取整，挨得很近的位置共用一张
-        tick = max(0, int(milliseconds)) // 100
         folder = os.path.join(frame_root(), storyboard_key(video_path))
-        path = os.path.join(folder, f"{tick:07d}{'x' if exact else ''}.jpg")
+        tick = self._tick(milliseconds)
+        path = self._frame_file(folder, tick, exact)
         if os.path.isfile(path):
             return path
         with self._lock:
@@ -117,10 +120,61 @@ class VideoStoryboardService:
             with self._lock:
                 self._frame_locks.pop(path, None)
 
-    def _capture(self, video_path: str, seconds: float, folder: str, path: str, exact: bool) -> None:
+    @staticmethod
+    def _tick(milliseconds: int) -> int:
+        # 按 0.1 秒取整，挨得很近的位置共用一张
+        return max(0, int(milliseconds)) // 100
+
+    @staticmethod
+    def _frame_file(folder: str, tick: int, exact: bool) -> str:
+        return os.path.join(folder, f"{tick:07d}{'x' if exact else ''}.jpg")
+
+    def frame_paths(self, video_path: str, milliseconds: List[int], exact: bool = False) -> Dict[int, str]:
+        """一次要几张：没截过的一起截。返回「毫秒数 → 文件」，截不到的不在里面。"""
+        if not video_path or not os.path.isfile(video_path) or not self.supported():
+            return {}
+        folder = os.path.join(frame_root(), storyboard_key(video_path))
+        wanted = {ms: self._frame_file(folder, self._tick(ms), exact) for ms in milliseconds[:FRAME_BATCH_SIZE]}
+
+        def missing() -> Dict[str, float]:
+            with self._lock:
+                return {
+                    path: self._tick(ms) / 10 for ms, path in wanted.items()
+                    if path not in self._failed and not os.path.isfile(path)
+                }
+
+        if missing() and self._batch_lock.acquire(timeout=CAPTURE_WAIT_SECONDS):
+            try:
+                # 等锁的时候别人可能已经截好了
+                todo = missing()
+                if todo and self._slots.acquire(timeout=CAPTURE_WAIT_SECONDS):
+                    try:
+                        self._capture_batch(video_path, todo, folder, exact)
+                    except Exception as exc:  # noqa: BLE001
+                        error_logger.warning(f"批量截取进度条预览图失败 {video_path}: {exc}")
+                        return {ms: path for ms, path in wanted.items() if os.path.isfile(path)}
+                    finally:
+                        self._slots.release()
+                    # 批量没截出来的（比如落在最后一帧之后）单独再试，还不行会记下来不再截
+                    for path, seconds in missing().items():
+                        self.frame_path(video_path, round(seconds * 1000), exact)
+            finally:
+                self._batch_lock.release()
+        return {ms: path for ms, path in wanted.items() if os.path.isfile(path)}
+
+    def _prepare_folder(self, folder: str) -> None:
         if not os.path.isdir(folder):
             os.makedirs(folder, exist_ok=True)
             self._prune(os.path.dirname(folder))
+
+    def _capture_batch(self, video_path: str, todo: Dict[str, float], folder: str, exact: bool) -> None:
+        self._prepare_folder(folder)
+        FFmpegLocalVideoThumbnailService().capture_frames(
+            video_path, [(seconds, path) for path, seconds in todo.items()], scale=FRAME_SCALE, exact=exact
+        )
+
+    def _capture(self, video_path: str, seconds: float, folder: str, path: str, exact: bool) -> None:
+        self._prepare_folder(folder)
         FFmpegLocalVideoThumbnailService().capture_frame(video_path, seconds, path, scale=FRAME_SCALE, exact=exact)
 
     @staticmethod

@@ -121,6 +121,7 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
         mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         mpv.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         mpv.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
+        mpv.observeProperty("seeking", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         mpv.observeProperty("video-params/w", MPVLib.MpvFormat.MPV_FORMAT_INT64);
         mpv.observeProperty("video-params/h", MPVLib.MpvFormat.MPV_FORMAT_INT64);
         mpv.observeProperty("track-list/count", MPVLib.MpvFormat.MPV_FORMAT_INT64);
@@ -150,6 +151,9 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
         if (pendingUrl == null || released) return;
         String url = pendingUrl;
         pendingUrl = null;
+        scrubbing = false;
+        scrubTarget = -1;
+        ui.removeCallbacks(scrubNext);
         loaded = false;
         started = false;
         ended = false;
@@ -162,18 +166,23 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
 
     @Override
     public void play() {
+        if (scrubbing) {
+            scrubResume = true;
+            return;
+        }
         if (ended) seek(0);
         mpv.setPropertyBoolean("pause", false);
     }
 
     @Override
     public void pause() {
+        scrubResume = false;
         mpv.setPropertyBoolean("pause", true);
     }
 
     @Override
     public boolean isPlaying() {
-        return loaded && !paused && !ended;
+        return scrubbing ? scrubResume : loaded && !paused && !ended;
     }
 
     @Override
@@ -186,6 +195,55 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
         ended = false;
         position = Math.max(0, seconds);
         mpv.command(new String[]{"seek", String.format(Locale.US, "%.3f", Math.max(0, seconds)), "absolute"});
+    }
+
+    // ---- 拖动时画面跟着走：mpv 没有专门的模式，自己来：暂停着只跳关键帧，
+    // 上一下的画面出来了再跳下一下，中间经过的直接丢掉
+    private static final long SCRUB_WAIT_MS = 400;
+    private boolean scrubbing;
+    private boolean scrubResume;
+    private double scrubTarget = -1;
+    private long scrubBusyUntil;
+    private final Runnable scrubNext = this::scrubNext;
+
+    @Override
+    public void scrubTo(double seconds, double tolerance) {
+        if (released || !loaded) return;
+        if (!scrubbing) {
+            scrubResume = isPlaying();
+            scrubbing = true;
+            scrubBusyUntil = 0;
+            mpv.setPropertyBoolean("pause", true);
+        }
+        scrubTarget = Math.max(0, seconds);
+        scrubNext();
+    }
+
+    private void scrubNext() {
+        ui.removeCallbacks(scrubNext);
+        if (released || !scrubbing || scrubTarget < 0) return;
+        long left = scrubBusyUntil - android.os.SystemClock.elapsedRealtime();
+        if (left > 0) {
+            // 万一没等到「跳完了」的通知，也别一直卡着
+            ui.postDelayed(scrubNext, left);
+            return;
+        }
+        double target = scrubTarget;
+        scrubTarget = -1;
+        scrubBusyUntil = android.os.SystemClock.elapsedRealtime() + SCRUB_WAIT_MS;
+        ended = false;
+        mpv.command(new String[]{"seek", String.format(Locale.US, "%.3f", target), "absolute+keyframes"});
+    }
+
+    @Override
+    public void endScrub(double seconds) {
+        boolean resume = scrubResume;
+        boolean was = scrubbing;
+        scrubbing = false;
+        scrubTarget = -1;
+        ui.removeCallbacks(scrubNext);
+        seek(seconds);
+        if (was && resume) mpv.setPropertyBoolean("pause", false);
     }
 
     @Override
@@ -526,6 +584,15 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
             case "paused-for-cache":
                 buffering = value;
                 break;
+            case "seeking":
+                if (!value) {
+                    ui.post(() -> {
+                        if (!scrubbing) return;
+                        scrubBusyUntil = 0;
+                        scrubNext();
+                    });
+                }
+                return;
             case "eof-reached":
                 if (value && loaded && !ended) {
                     ended = true;
