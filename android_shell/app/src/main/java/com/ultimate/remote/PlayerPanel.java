@@ -212,6 +212,9 @@ final class PlayerPanel {
             case "enhance":
                 enhance();
                 break;
+            case "abloop":
+                abloop();
+                break;
             default:
                 break;
         }
@@ -247,6 +250,8 @@ final class PlayerPanel {
                 return "播放内核";
             case "enhance":
                 return "画质增强";
+            case "abloop":
+                return "A-B 循环";
             default:
                 return "";
         }
@@ -331,6 +336,7 @@ final class PlayerPanel {
         add(link(R.drawable.vp_info, "视频信息", infoBrief, true, v -> go("info", true)));
         boolean skipOn = p.skip.optBoolean("enabled") && (p.skip.optDouble("intro", 0) > 0 || p.skip.optDouble("outro", 0) > 0);
         add(link(R.drawable.vp_skip, "片头片尾", skipOn ? "已开启" : "", true, v -> go("skip", true)));
+        add(link(R.drawable.vp_loop, "A-B 循环", p.abSummary(), true, v -> go("abloop", true)));
         List<String> enhance = new java.util.ArrayList<>();
         if (p.kernel != null && p.kernel.supportsEnhance()) {
             if (!"off".equals(p.enhanceScale())) enhance.add(PlayerOverlay.scaleLabel(p.enhanceScale()));
@@ -417,6 +423,60 @@ final class PlayerPanel {
 
     private void mode() {
         for (String[] m : PLAY_MODES) add(option(m[1], m[2], m[0].equals(p.playMode), v -> p.setPlayMode(m[0])));
+    }
+
+    // ---- A-B 循环
+
+    private void abloop() {
+        LinearLayout status = new LinearLayout(c);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(Vp.dp(c, 10), Vp.dp(c, 6), Vp.dp(c, 10), Vp.dp(c, 4));
+        status.addView(Vp.text(c, p.abActive() ? "正在循环" : p.abA >= 0 ? "已定 A 点" : "未设置", 14, Vp.TEXT_92), Vp.grow());
+        String range = p.abSummary();
+        status.addView(Vp.bold(Vp.text(c, range.isEmpty() ? "—" : range, 13, p.abA >= 0 ? Vp.accent : Vp.TEXT_50)));
+        add(status);
+
+        Vp.Chips mark = chips(0);
+        mark.addView(Vp.chip(c, "当前位置设为 A", false, v -> p.abMarkA()));
+        mark.addView(Vp.chip(c, "当前位置设为 B", false, v -> p.abMarkB()));
+        if (p.abA >= 0) mark.addView(Vp.chip(c, "跳到 A", false, v -> p.abJumpToA()));
+        if (p.abA >= 0) mark.addView(Vp.chip(c, "取消循环", false, v -> p.abClear()));
+
+        String[][] parts = {{"A", "微调 A 点"}, {"B", "微调 B 点"}};
+        double[] steps = {-1, -0.1, 0.1, 1};
+        for (String[] part : parts) {
+            boolean isA = "A".equals(part[0]);
+            if (isA ? p.abA < 0 : p.abB < 0) continue;
+            add(Vp.sectionLabel(c, part[1]));
+            Vp.Chips g = chips(4);
+            for (double step : steps) {
+                String label = (step > 0 ? "+" : "−") + (Math.abs(step) < 1 ? "0.1" : "1") + " 秒";
+                g.addView(Vp.chip(c, label, false, v -> p.abNudge(isA, step)));
+            }
+        }
+
+        add(Vp.sectionLabel(c, "循环次数"));
+        Vp.Chips times = chips(4);
+        int[] counts = {0, 3, 5, 10};
+        for (int n : counts) {
+            times.addView(Vp.chip(c, n == 0 ? "一直" : n + " 遍", p.abTimes == n, v -> p.setAbTimes(n)));
+        }
+
+        add(Vp.sectionLabel(c, "回到 A 点前停顿"));
+        Vp.Chips pause = chips(4);
+        int[] pauses = {0, 1000, 2000, 3000};
+        for (int ms : pauses) {
+            pause.addView(Vp.chip(c, ms == 0 ? "不停" : ms / 1000 + " 秒", p.abPauseMs == ms, v -> p.setAbPause(ms)));
+        }
+
+        add(Vp.sectionLabel(c, "练习速度"));
+        Vp.Chips speed = chips(4);
+        double[] rates = {0.5, 0.75, 1, 1.25};
+        for (double r : rates) {
+            speed.addView(Vp.chip(c, PlayerOverlay.rateLabel(r) + "x", Math.abs(r - p.rate) < 0.001, v -> p.setRate(r)));
+        }
+
+        add(Vp.note(c, "底部的「A-B」按钮：按一次定 A 点，再按一次定 B 点开始循环，第三次取消；长按打开这里。换集后自动清掉。"));
     }
 
     // ---- 片头片尾

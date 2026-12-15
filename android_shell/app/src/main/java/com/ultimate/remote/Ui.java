@@ -91,6 +91,13 @@ final class Ui {
                 : String.format(java.util.Locale.US, "%d:%02d", m, r);
     }
 
+    /** 带十分之一秒：1:23.4（A-B 循环微调用） */
+    static String timePrecise(double seconds) {
+        if (!(seconds >= 0) || Double.isInfinite(seconds)) seconds = 0;
+        long tenths = Math.round(seconds * 10);
+        return time(tenths / 10) + "." + (tenths % 10);
+    }
+
     /** 选项面板里的一行 */
     static final class Option {
         final String label;

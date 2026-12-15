@@ -33,6 +33,15 @@
           <span class="select-value">{{ appThemeLabel }} <van-icon name="arrow-down" size="12" /></span>
         </div>
         <van-cell
+          v-if="tabletLayoutSelectable"
+          title="平板使用桌面布局"
+          label="宽屏、侧边导航，和电脑上一样。切换后页面会重新载入，只保存在这台设备"
+        >
+          <template #right-icon>
+            <van-switch :model-value="tabletDesktop" @update:model-value="onTabletLayout" />
+          </template>
+        </van-cell>
+        <van-cell
           v-if="isMobile"
           title="悬浮切换按钮"
           label="在页面上显示可拖拽的漫画/视频切换按钮，点击切换、拖动移动、松手吸附到屏幕边缘"
@@ -477,6 +486,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import PrefList from '@/components/settings/PrefList.vue'
+import { setTabletLayout, tabletLayoutSelectable, tabletWantsDesktop } from '@/desktop/tabletLayout'
 import { useSystemConfig } from '@/composables/useSystemConfig'
 import { slideIn, vSlider } from '@/utils/motion'
 
@@ -560,6 +570,13 @@ function onDocumentClick() {
 
 onMounted(() => document.addEventListener('click', onDocumentClick))
 onUnmounted(() => document.removeEventListener('click', onDocumentClick))
+
+// 平板布局：换了要重新载入，路由按当前布局选页面组件
+const tabletDesktop = tabletWantsDesktop()
+function onTabletLayout(on) {
+  setTabletLayout(on ? 'desktop' : 'mobile')
+  window.location.reload()
+}
 </script>
 
 <style scoped>

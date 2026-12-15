@@ -87,6 +87,8 @@ export const vTip = {
   mounted(el, binding) {
     bindTip(el, binding.value)
     el.__fTipEnter = () => {
+      // 触屏（安卓平板的桌面布局）：点一下会模拟出 mouseenter，提示会一直挂着，不弹
+      if (document.documentElement.classList.contains('ui-touch')) return
       clearTimeout(tipTimer)
       // 已经有提示在显示时（在一排按钮上滑过）立刻切换，否则等半秒
       tipTimer = setTimeout(() => showTipFor(el), tipState.open ? 0 : 500)

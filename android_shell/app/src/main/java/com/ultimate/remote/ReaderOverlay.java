@@ -2,15 +2,23 @@ package com.ultimate.remote;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BitmapRegionDecoder;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
+import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -21,6 +29,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -41,21 +51,30 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 原生漫画查看器（盖在网页上面的一层）。三种看法：
- * - 翻页：一次一页；平板横放时两页并排（封面可单独一页，横版大图单独一页），可从右往左翻
- * - 条漫：一页接一页往下滚，可双指放大
- * 翻页模式用大图分块解码，放大到很大也清楚。进度、阅读时长和网页阅读器存在同一个地方。
+ * 原生漫画查看器（盖在网页上面的一层），平板优先。
+ * - 翻页：一次一页；横屏（或设成总是）两页并排，封面单独、横版大图单独，可移位一页；可从右往左翻；
+ *   四种缩放（适应屏幕 / 宽度 / 高度 / 原始大小），放大后点翻页区先在页内移动再翻页
+ * - 条漫：一页接一页往下滚，可调页间距和两侧留白，可双指放大
+ * - 菜单：页面缩略图条、进度条、上下章、常用开关；设置面板（横屏侧边栏 / 竖屏底部）里是全部选项
+ * - 点按区域五种布局可反向、自动翻页 / 自动滚动、裁白边、背景色、单独亮度、夜间调暗、护眼暖色、黑白、
+ *   锁定方向、常显页码时间电量、音量键 / 键盘翻页、每本漫画单独记住模式和方向
+ * 进度、阅读时长和网页阅读器存在同一个地方。
  */
 @SuppressLint("ViewConstructor")
 final class ReaderOverlay extends FrameLayout {
+    private static final int[] BG_COLORS = {Color.BLACK, 0xFF2B2B2B, 0xFFF4F4F4};
+
     private final NativeHost host;
     private final String comicId;
     private final int requestedPage;
@@ -65,51 +84,84 @@ final class ReaderOverlay extends FrameLayout {
     private final ExecutorService work = Executors.newFixedThreadPool(2);
     private final PageCache cache;
     private final File spreadDir;
+    private final File cropDir;
     private final long openedAt = SystemClock.elapsedRealtime();
 
     // 数据
     private String title = "";
     private final List<String> pages = new ArrayList<>();
     private final List<Float> ratios = new ArrayList<>(); // 高 / 宽，0 表示不知道
-    private final List<int[]> chapters = new ArrayList<>();
+    private final List<Integer> chapters = new ArrayList<>(); // 每章第一页
     private final List<String> chapterTitles = new ArrayList<>();
     private int page = 1;
     private int savedPage;
     private boolean closed;
     private volatile String note = "";
 
-    // 设置
+    // 设置（native_reader）
+    private boolean perComic;
     private boolean scrollMode;
-    private boolean spreadAuto;
     private boolean rtl;
+    private int spreadMode;      // 0 横屏时 1 总是 2 关闭
     private boolean coverAlone;
+    private boolean shift;       // 双页移位一页（这本单独记）
+    private int scaleType;       // 0 适应屏幕 1 宽度 2 高度 3 原始
+    private boolean crop;
+    private boolean animate;
+    private int tapLayout;       // 0 左右 1 L 形 2 Kindle 3 边缘 4 关闭
+    private boolean tapInvert;
     private boolean volumeKeys;
+    private int bg;              // 0 黑 1 灰 2 白
+    private int orient;          // 0 跟随 1 横屏 2 竖屏
+    private boolean pageInfo;
+    private boolean brightnessOn;
+    private int brightness;      // 1..100
+    private int dim;             // 0..70 夜间调暗
+    private int warm;            // 0..60 护眼暖色
+    private boolean gray;
+    private int gap;             // 条漫页间距 dp
+    private int side;            // 条漫两侧留白 %
+    private int autoSpeed;       // 1..10
 
     // 界面
     private final FrameLayout content;
+    private final View dimView;
+    private final View warmView;
+    private final TextView infoView;
     private final ProgressBar loading;
     private final TextView message;
     private final FrameLayout menu;
     private final TextView titleView;
+    private final TextView subtitleView;
     private final TextView pageView;
     private final TextView noteView;
     private final SeekBar seekBar;
-    private final TextView modeChip;
-    private final TextView spreadChip;
-    private final TextView dirChip;
-    private final TextView coverChip;
-    private final TextView volumeChip;
-    private final TextView chapterChip;
+    private final TextView totalView;
+    private final View prevChapterButton;
+    private final View nextChapterButton;
+    private final RecyclerView thumbs;
+    private final LinearLayoutManager thumbLayout;
+    private final ThumbAdapter thumbAdapter = new ThumbAdapter();
+    private final LruCache<String, Bitmap> thumbBitmaps = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return value.getAllocationByteCount();
+        }
+    };
+    private final LinearLayout chips;
     private View sheet;
+    private SettingsSheet settings;
+    private TapZoneView zoneHint;
 
     private ViewPager2 pager;
-    private PagedAdapter pagedAdapter;
     private final List<int[]> spreads = new ArrayList<>();
     private RecyclerView strip;
     private ZoomFrame zoom;
-    private StripAdapter stripAdapter;
     private LinearLayoutManager stripLayout;
     private final LruCache<String, Bitmap> stripBitmaps;
+
+    private boolean autoRunning;
+    private float autoCarry;
 
     ReaderOverlay(NativeHost host, String comicId, int requestedPage, boolean preview) {
         super(host.activity());
@@ -119,15 +171,14 @@ final class ReaderOverlay extends FrameLayout {
         this.preview = preview;
         Context c = getContext();
         prefs = c.getSharedPreferences("native_reader", Context.MODE_PRIVATE);
-        scrollMode = "scroll".equals(prefs.getString("mode", "paged"));
-        spreadAuto = !"off".equals(prefs.getString("spread", "auto"));
-        rtl = prefs.getBoolean("rtl", false);
-        coverAlone = prefs.getBoolean("cover", true);
-        volumeKeys = prefs.getBoolean("volume", true);
+        loadPrefs();
         cache = new PageCache(c, host.pin());
         spreadDir = new File(c.getCacheDir(), "reader_spreads");
+        cropDir = new File(c.getCacheDir(), "reader_crops");
         //noinspection ResultOfMethodCallIgnored
         spreadDir.mkdirs();
+        //noinspection ResultOfMethodCallIgnored
+        cropDir.mkdirs();
         int memory = (int) Math.min(Runtime.getRuntime().maxMemory() / 5, 256L * 1024 * 1024);
         stripBitmaps = new LruCache<String, Bitmap>(memory) {
             @Override
@@ -136,12 +187,24 @@ final class ReaderOverlay extends FrameLayout {
             }
         };
 
-        setBackgroundColor(Color.BLACK);
         setClickable(true);
         setFocusable(true);
 
         content = new FrameLayout(c);
         addView(content, match());
+        dimView = new View(c);
+        dimView.setClickable(false);
+        addView(dimView, match());
+        warmView = new View(c);
+        warmView.setClickable(false);
+        addView(warmView, match());
+
+        infoView = Ui.text(c, "", 12, 0xCCFFFFFF, false);
+        infoView.setPadding(Ui.dp(c, 10), Ui.dp(c, 3), Ui.dp(c, 10), Ui.dp(c, 3));
+        infoView.setBackground(Ui.round(0x80000000, Ui.dp(c, 10)));
+        FrameLayout.LayoutParams infoLp = Ui.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        infoLp.setMargins(0, 0, Ui.dp(c, 10), Ui.dp(c, 8));
+        addView(infoView, infoLp);
 
         loading = new ProgressBar(c);
         addView(loading, Ui.frame(Ui.dp(c, 48), Ui.dp(c, 48), Gravity.CENTER));
@@ -151,7 +214,7 @@ final class ReaderOverlay extends FrameLayout {
         message.setVisibility(GONE);
         addView(message, Ui.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
-        // ---- 菜单（点屏幕中间呼出）
+        // ---- 菜单（点菜单区呼出）
         menu = new FrameLayout(c);
         menu.setVisibility(GONE);
         addView(menu, match());
@@ -159,60 +222,77 @@ final class ReaderOverlay extends FrameLayout {
         LinearLayout top = new LinearLayout(c);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 24), Ui.dp(c, 12));
-        top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xE6000000, 0xB3000000}));
+        top.setPadding(Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10));
+        top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF0101012, 0xD9101012}));
         top.setClickable(true);
         top.addView(Ui.icon(c, R.drawable.ic_back, 48, v -> close()));
+        LinearLayout heading = new LinearLayout(c);
+        heading.setOrientation(LinearLayout.VERTICAL);
+        heading.setPadding(Ui.dp(c, 6), 0, Ui.dp(c, 12), 0);
         titleView = Ui.text(c, "", 17, Color.WHITE, true);
-        titleView.setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 16), 0);
-        top.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        pageView = Ui.text(c, "", 15, Ui.TEXT_2, false);
-        top.addView(pageView);
+        subtitleView = Ui.text(c, "", 13, Ui.TEXT_2, false);
+        heading.addView(titleView);
+        heading.addView(subtitleView);
+        top.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(Ui.icon(c, R.drawable.vp_playlist, 48, v -> showChapters()));
+        top.addView(Ui.icon(c, R.drawable.vp_settings, 48, v -> showSettings()));
         menu.addView(top, Ui.frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         LinearLayout bottom = new LinearLayout(c);
         bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setPadding(Ui.dp(c, 24), Ui.dp(c, 12), Ui.dp(c, 24), Ui.dp(c, 20));
-        bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0xB3000000}));
+        bottom.setPadding(Ui.dp(c, 16), Ui.dp(c, 10), Ui.dp(c, 16), Ui.dp(c, 14));
+        bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF0101012, 0xD9101012}));
         bottom.setClickable(true);
         noteView = Ui.text(c, "", 13, Ui.TEXT_2, false);
         noteView.setVisibility(GONE);
         bottom.addView(noteView);
+
+        thumbs = new RecyclerView(c);
+        thumbLayout = new LinearLayoutManager(c, LinearLayoutManager.HORIZONTAL, false);
+        thumbs.setLayoutManager(thumbLayout);
+        thumbs.setAdapter(thumbAdapter);
+        thumbs.setClipToPadding(false);
+        thumbs.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams thumbsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 112));
+        thumbsLp.bottomMargin = Ui.dp(c, 6);
+        bottom.addView(thumbs, thumbsLp);
+
+        LinearLayout seekRow = new LinearLayout(c);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        prevChapterButton = Ui.icon(c, R.drawable.vp_prev, 44, v -> stepChapter(-1));
+        seekRow.addView(prevChapterButton);
+        pageView = Ui.text(c, "", 14, Color.WHITE, true);
+        pageView.setMinWidth(Ui.dp(c, 44));
+        pageView.setGravity(Gravity.CENTER);
+        seekRow.addView(pageView);
         seekBar = new SeekBar(c);
-        seekBar.setPadding(Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12));
-        bottom.addView(seekBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout chips = new LinearLayout(c);
+        seekBar.setPadding(Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12));
+        seekRow.addView(seekBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        totalView = Ui.text(c, "", 14, Ui.TEXT_2, false);
+        totalView.setMinWidth(Ui.dp(c, 44));
+        totalView.setGravity(Gravity.CENTER);
+        seekRow.addView(totalView);
+        nextChapterButton = Ui.icon(c, R.drawable.vp_next, 44, v -> stepChapter(1));
+        seekRow.addView(nextChapterButton);
+        bottom.addView(seekRow);
+
+        chips = new LinearLayout(c);
         chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.setGravity(Gravity.CENTER);
-        modeChip = addChip(chips, v -> setScrollMode(!scrollMode));
-        spreadChip = addChip(chips, v -> {
-            spreadAuto = !spreadAuto;
-            prefs.edit().putString("spread", spreadAuto ? "auto" : "off").apply();
-            rebuild();
-        });
-        dirChip = addChip(chips, v -> {
-            rtl = !rtl;
-            prefs.edit().putBoolean("rtl", rtl).apply();
-            rebuild();
-        });
-        coverChip = addChip(chips, v -> {
-            coverAlone = !coverAlone;
-            prefs.edit().putBoolean("cover", coverAlone).apply();
-            rebuild();
-        });
-        volumeChip = addChip(chips, v -> {
-            volumeKeys = !volumeKeys;
-            prefs.edit().putBoolean("volume", volumeKeys).apply();
-            refreshMenu();
-        });
-        chapterChip = addChip(chips, v -> showChapters());
-        bottom.addView(chips);
+        android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(c);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.addView(chips);
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipLp.gravity = Gravity.CENTER_HORIZONTAL;
+        chipLp.topMargin = Ui.dp(c, 4);
+        bottom.addView(chipScroll, chipLp);
         menu.addView(bottom, Ui.frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (fromUser) pageView.setText((progress + 1) + " / " + pages.size());
+                if (!fromUser) return;
+                pageView.setText(String.valueOf(progress + 1));
+                thumbLayout.scrollToPositionWithOffset(progress, Math.max(0, thumbs.getWidth() / 2 - Ui.dp(getContext(), 36)));
             }
 
             @Override
@@ -225,20 +305,238 @@ final class ReaderOverlay extends FrameLayout {
             }
         });
 
+        applyLook();
         refreshMenu();
         work.execute(this::load);
     }
 
-    private TextView addChip(LinearLayout row, View.OnClickListener click) {
-        TextView chip = Ui.chip(getContext(), "", click);
-        LinearLayout.LayoutParams lp = Ui.wrap();
-        lp.setMargins(Ui.dp(getContext(), 4), Ui.dp(getContext(), 4), Ui.dp(getContext(), 4), 0);
-        row.addView(chip, lp);
-        return chip;
-    }
-
     private static FrameLayout.LayoutParams match() {
         return new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    }
+
+    // ================================================================ 设置
+
+    private void loadPrefs() {
+        perComic = prefs.getBoolean("perComic", false);
+        String mode = perComic ? prefs.getString("mode@" + comicId, null) : null;
+        scrollMode = "scroll".equals(mode != null ? mode : prefs.getString("mode", "paged"));
+        rtl = perComic && prefs.contains("rtl@" + comicId) ? prefs.getBoolean("rtl@" + comicId, false) : prefs.getBoolean("rtl", false);
+        String spread = prefs.getString("spread", "auto");
+        spreadMode = "always".equals(spread) ? 1 : "off".equals(spread) ? 2 : 0;
+        coverAlone = prefs.getBoolean("cover", true);
+        shift = prefs.getBoolean("shift@" + comicId, false);
+        scaleType = prefs.getInt("scale", 0);
+        crop = prefs.getBoolean("crop", false);
+        animate = prefs.getBoolean("animate", true);
+        tapLayout = prefs.getInt("tap", 0);
+        tapInvert = prefs.getBoolean("tapInvert", false);
+        volumeKeys = prefs.getBoolean("volume", true);
+        bg = prefs.getInt("bg", 0);
+        orient = prefs.getInt("orient", 0);
+        pageInfo = prefs.getBoolean("pageInfo", true);
+        brightnessOn = prefs.getBoolean("brightnessOn", false);
+        brightness = prefs.getInt("brightness", 50);
+        dim = prefs.getInt("dim", 0);
+        warm = prefs.getInt("warm", 0);
+        gray = prefs.getBoolean("gray", false);
+        gap = prefs.getInt("gap", 0);
+        side = prefs.getInt("side", 0);
+        autoSpeed = prefs.getInt("autoSpeed", 4);
+    }
+
+    private void saveMode() {
+        SharedPreferences.Editor e = prefs.edit();
+        if (perComic) {
+            e.putString("mode@" + comicId, scrollMode ? "scroll" : "paged").putBoolean("rtl@" + comicId, rtl);
+        } else {
+            e.putString("mode", scrollMode ? "scroll" : "paged").putBoolean("rtl", rtl);
+        }
+        e.apply();
+    }
+
+    private void resetPrefs() {
+        SharedPreferences.Editor e = prefs.edit();
+        for (String key : prefs.getAll().keySet()) {
+            if (!key.contains("@") && !"zoneHint".equals(key)) e.remove(key);
+        }
+        e.apply();
+        loadPrefs();
+        applyLook();
+        rebuild();
+    }
+
+    /** 亮度、调暗、暖色、黑白、背景、方向、页码条 */
+    private void applyLook() {
+        int bgColor = BG_COLORS[Math.max(0, Math.min(2, bg))];
+        setBackgroundColor(bgColor);
+        content.setBackgroundColor(bgColor);
+        dimView.setBackgroundColor(Color.argb(Math.round(dim / 100f * 255), 0, 0, 0));
+        dimView.setVisibility(dim > 0 ? VISIBLE : GONE);
+        warmView.setBackgroundColor(Color.argb(Math.round(warm / 100f * 255), 255, 140, 40));
+        warmView.setVisibility(warm > 0 ? VISIBLE : GONE);
+        if (gray) {
+            ColorMatrix m = new ColorMatrix();
+            m.setSaturation(0f);
+            Paint p = new Paint();
+            p.setColorFilter(new ColorMatrixColorFilter(m));
+            content.setLayerType(LAYER_TYPE_HARDWARE, p);
+        } else {
+            content.setLayerType(LAYER_TYPE_NONE, null);
+        }
+        Window w = host.activity().getWindow();
+        WindowManager.LayoutParams a = w.getAttributes();
+        a.screenBrightness = brightnessOn ? Math.max(0.01f, brightness / 100f) : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        w.setAttributes(a);
+        host.requestOrientation(orient == 1 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : orient == 2 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        refreshInfo();
+    }
+
+    private static final String[] MODE_NAMES = {"翻页", "条漫"};
+    private static final String[] SPREAD_NAMES = {"横屏时", "总是", "关闭"};
+    private static final String[] SCALE_NAMES = {"适应屏幕", "适应宽度", "适应高度", "原始大小"};
+    private static final String[] TAP_NAMES = {"左右", "L 形", "Kindle", "边缘", "关闭"};
+    private static final String[] ORIENT_NAMES = {"跟随系统", "锁定横屏", "锁定竖屏"};
+
+    private void showSettings() {
+        if (settings != null && settings.isOpen()) return;
+        stopAuto();
+        settings = new SettingsSheet(this, "阅读设置", this::fillSettings, () -> settings = null);
+    }
+
+    private void fillSettings(SettingsSheet s) {
+        s.section("阅读方式");
+        s.choice("模式", "条漫适合一长条的韩漫、网漫", MODE_NAMES, scrollMode ? 1 : 0, i -> setScrollMode(i == 1));
+        if (!scrollMode) {
+            s.choice("翻页方向", "日漫一般从右往左", new String[]{"从左往右", "从右往左"}, rtl ? 1 : 0, i -> {
+                rtl = i == 1;
+                saveMode();
+                rebuild();
+            });
+        }
+        s.toggle("每本漫画单独记住", "模式和翻页方向只对这一本生效，下次打开这本还是这样", perComic, on -> {
+            perComic = on;
+            prefs.edit().putBoolean("perComic", on).apply();
+            saveMode();
+        });
+
+        if (!scrollMode) {
+            s.section("翻页");
+            s.choice("两页并排", "像翻开的书一样一屏两页；横版的跨页大图总是单独一屏", SPREAD_NAMES, spreadMode, i -> {
+                spreadMode = i;
+                prefs.edit().putString("spread", i == 1 ? "always" : i == 2 ? "off" : "auto").apply();
+                rebuild();
+            });
+            if (spreadMode != 2) {
+                s.toggle("封面单独一页", "第 1 页是封面时打开，之后 2-3、4-5 成对", coverAlone, on -> {
+                    coverAlone = on;
+                    prefs.edit().putBoolean("cover", on).apply();
+                    rebuild();
+                });
+                s.toggle("这本移位一页", "跨页图被拆到两屏时打开；只对这一本生效", shift, on -> setShift(on));
+            }
+            s.choice("缩放", "适应宽度时，点翻页区会先在这一页里往下移，到底了才翻页", SCALE_NAMES, scaleType, i -> {
+                scaleType = i;
+                prefs.edit().putInt("scale", i).apply();
+                rebuild();
+            });
+            s.toggle("翻页动画", "关掉后点击翻页直接切换，墨水屏或觉得晃眼时用", animate, on -> {
+                animate = on;
+                prefs.edit().putBoolean("animate", on).apply();
+            });
+        } else {
+            s.section("条漫");
+            s.slider("页间距", 0, 40, gap, v -> v == 0 ? "无" : v + " dp", null, v -> {
+                gap = v;
+                prefs.edit().putInt("gap", v).apply();
+                rebuild();
+            });
+            s.slider("两侧留白", 0, 30, side, v -> v == 0 ? "无" : v + "%", null, v -> {
+                side = v;
+                prefs.edit().putInt("side", v).apply();
+                rebuild();
+            });
+        }
+        s.toggle("裁掉白边", "自动去掉页面四周的白边 / 黑边，小屏看得更大", crop, on -> {
+            crop = on;
+            prefs.edit().putBoolean("crop", on).apply();
+            stripBitmaps.evictAll();
+            rebuild();
+        });
+
+        s.section("自动翻页");
+        s.slider(scrollMode ? "自动滚动速度" : "自动翻页速度", 1, 10, autoSpeed,
+                v -> scrollMode ? String.valueOf(v) : String.format(Locale.US, "%.1f 秒一页", autoInterval(v) / 1000f), null, v -> {
+                    autoSpeed = v;
+                    prefs.edit().putInt("autoSpeed", v).apply();
+                });
+
+        s.section("点按与按键");
+        s.choice("点按区域", "点屏幕哪里翻上一页 / 下一页 / 呼出菜单", TAP_NAMES, tapLayout, i -> {
+            tapLayout = i;
+            prefs.edit().putInt("tap", i).apply();
+            ui.post(() -> showZones(1800));
+        });
+        s.toggle("点按区域反向", "上一页和下一页的位置互换", tapInvert, on -> {
+            tapInvert = on;
+            prefs.edit().putBoolean("tapInvert", on).apply();
+            ui.post(() -> showZones(1800));
+        });
+        s.action("看看点按区域", "在屏幕上标出各个区域", () -> {
+            if (settings != null) settings.close();
+            showZones(2500);
+        });
+        s.toggle("音量键翻页", "音量减下一页、音量加上一页；外接键盘的方向键、空格、翻页键一直可用", volumeKeys, on -> {
+            volumeKeys = on;
+            prefs.edit().putBoolean("volume", on).apply();
+        });
+
+        s.section("显示");
+        s.choice("背景", null, new String[]{"黑色", "深灰", "白色"}, bg, i -> {
+            bg = i;
+            prefs.edit().putInt("bg", i).apply();
+            applyLook();
+            rebuild();
+        });
+        s.choice("屏幕方向", "只在看漫画时生效", ORIENT_NAMES, orient, i -> {
+            orient = i;
+            prefs.edit().putInt("orient", i).apply();
+            applyLook();
+        });
+        s.toggle("常显页码、时间和电量", "右下角一小行", pageInfo, on -> {
+            pageInfo = on;
+            prefs.edit().putBoolean("pageInfo", on).apply();
+            refreshInfo();
+        });
+
+        s.section("亮度与色彩");
+        s.toggle("单独设置亮度", "看漫画时用自己的亮度，关掉跟随系统", brightnessOn, on -> {
+            brightnessOn = on;
+            prefs.edit().putBoolean("brightnessOn", on).apply();
+            applyLook();
+        });
+        if (brightnessOn) {
+            s.slider("亮度", 1, 100, brightness, v -> v + "%", v -> {
+                brightness = v;
+                applyLook();
+            }, v -> prefs.edit().putInt("brightness", v).apply());
+        }
+        s.slider("夜间调暗", 0, 70, dim, v -> v == 0 ? "关" : v + "%", v -> {
+            dim = v;
+            applyLook();
+        }, v -> prefs.edit().putInt("dim", v).apply());
+        s.slider("护眼暖色", 0, 60, warm, v -> v == 0 ? "关" : v + "%", v -> {
+            warm = v;
+            applyLook();
+        }, v -> prefs.edit().putInt("warm", v).apply());
+        s.toggle("黑白", "去掉颜色，看黑白漫画更干净", gray, on -> {
+            gray = on;
+            prefs.edit().putBoolean("gray", on).apply();
+            applyLook();
+        });
+
+        s.section("其他");
+        s.action("恢复默认设置", "每本单独记住的模式、方向、移位不变", this::resetPrefs);
     }
 
     // ================================================================ 取数据（后台线程）
@@ -276,13 +574,13 @@ final class ReaderOverlay extends FrameLayout {
             rs.add(ratio(dims, i - 1));
         }
         JSONArray chapterList = detail.optJSONArray("chapters");
-        List<int[]> ch = new ArrayList<>();
+        List<Integer> ch = new ArrayList<>();
         List<String> chTitles = new ArrayList<>();
         if (chapterList != null) {
             for (int i = 0; i < chapterList.length(); i++) {
                 JSONObject item = chapterList.optJSONObject(i);
                 if (item == null || item.optInt("start_page") <= 0) continue;
-                ch.add(new int[]{item.optInt("start_page")});
+                ch.add(item.optInt("start_page"));
                 chTitles.add(item.optString("title"));
             }
         }
@@ -386,13 +684,14 @@ final class ReaderOverlay extends FrameLayout {
         } catch (Exception ignored) {
         }
         closed = true;
+        resetWindow();
         work.shutdownNow();
         cache.shutdown();
         host.emit("native.open", out);
         host.closeOverlay(this);
     }
 
-    private void ready(String name, List<String> urls, List<Float> rs, List<int[]> ch, List<String> chTitles, int start) {
+    private void ready(String name, List<String> urls, List<Float> rs, List<Integer> ch, List<String> chTitles, int start) {
         if (closed) return;
         title = name;
         pages.clear();
@@ -409,6 +708,12 @@ final class ReaderOverlay extends FrameLayout {
         noteView.setText(note);
         noteView.setVisibility(note.isEmpty() ? GONE : VISIBLE);
         rebuild();
+        ui.post(clockTick);
+        // 第一次用：标一下点按区域
+        if (!prefs.getBoolean("zoneHint", false)) {
+            prefs.edit().putBoolean("zoneHint", true).apply();
+            ui.postDelayed(() -> showZones(2500), 400);
+        }
     }
 
     // ================================================================ 排版
@@ -418,7 +723,8 @@ final class ReaderOverlay extends FrameLayout {
     }
 
     private boolean spreadOn() {
-        return spreadAuto && landscape() && !scrollMode;
+        if (scrollMode || spreadMode == 2) return false;
+        return spreadMode == 1 || landscape();
     }
 
     private float ratioOf(int number) {
@@ -435,9 +741,11 @@ final class ReaderOverlay extends FrameLayout {
         spreads.clear();
         int n = pages.size();
         boolean two = spreadOn();
+        // 封面单独 + 移位 = 第 1 页和第 2 页成对；不单独 + 移位 = 第 1 页单独
+        boolean firstAlone = coverAlone != shift;
         int i = 1;
         while (i <= n) {
-            boolean alone = !two || wide(i) || (coverAlone && i == 1) || i == n || wide(i + 1);
+            boolean alone = !two || wide(i) || (firstAlone && i == 1) || i == n || wide(i + 1);
             if (alone) {
                 spreads.add(new int[]{i});
                 i += 1;
@@ -446,6 +754,11 @@ final class ReaderOverlay extends FrameLayout {
                 i += 2;
             }
         }
+    }
+
+    private boolean hasPairs() {
+        for (int[] s : spreads) if (s.length == 2) return true;
+        return false;
     }
 
     private int spreadIndexOf(int number) {
@@ -458,16 +771,20 @@ final class ReaderOverlay extends FrameLayout {
     /** 换模式、旋转屏幕、下了新页：重新排版，停在当前页 */
     private void rebuild() {
         if (pages.isEmpty() || closed) return;
+        stopAuto();
         int keep = page;
         content.removeAllViews();
         pager = null;
         strip = null;
         zoom = null;
+        stripLayout = null;
         if (scrollMode) {
             buildStrip(keep);
         } else {
             buildPager(keep);
         }
+        thumbLayout.setReverseLayout(rtl && !scrollMode);
+        thumbAdapter.notifyDataSetChanged();
         refreshMenu();
     }
 
@@ -480,8 +797,124 @@ final class ReaderOverlay extends FrameLayout {
         boolean flipped = (w > h) != (lastWidth > lastHeight);
         lastWidth = w;
         lastHeight = h;
-        // 平板转了方向：双页 / 单页要重新排
-        if (flipped && !pages.isEmpty()) post(this::rebuild);
+        // 平板转了方向：双页 / 单页要重新排；设置面板也要换位置
+        if (flipped && !pages.isEmpty()) {
+            post(this::rebuild);
+            if (settings != null && settings.isOpen()) {
+                settings.close();
+                post(this::showSettings);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 页面文件（裁白边）
+
+    /** 取一页的本机文件；开了裁白边时给裁好的版本（裁不出来就用原图） */
+    private void prepared(String url, PageCache.Callback done) {
+        cache.fetch(url, file -> {
+            if (file == null || !crop) {
+                done.done(file);
+                return;
+            }
+            File out = new File(cropDir, PageCache.hash(url));
+            if (out.exists()) {
+                // 空文件表示「不用裁」
+                done.done(out.length() > 0 ? out : file);
+                return;
+            }
+            work.execute(() -> {
+                File result = cropBorders(file, out);
+                ui.post(() -> {
+                    if (!closed) done.done(result);
+                });
+            });
+        });
+    }
+
+    private static int luminance(int color) {
+        return (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000;
+    }
+
+    private static boolean lineUniform(Bitmap b, int ref, boolean row, int index) {
+        int length = row ? b.getWidth() : b.getHeight();
+        int odd = 0;
+        int limit = Math.max(1, length / 100);
+        for (int i = 0; i < length; i++) {
+            int px = row ? b.getPixel(i, index) : b.getPixel(index, i);
+            if (Math.abs(luminance(px) - ref) > 30 && ++odd > limit) return false;
+        }
+        return true;
+    }
+
+    /** 找出四周和角上颜色一样（接近白或接近黑）的边，裁掉。返回裁好的文件或原文件。 */
+    @SuppressWarnings("deprecation")
+    private static File cropBorders(File src, File out) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(src.getPath(), bounds);
+            int width = bounds.outWidth;
+            int height = bounds.outHeight;
+            if (width <= 0 || height <= 0) return markNoCrop(src, out);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (Math.max(width, height) / (opts.inSampleSize * 2) >= 500) opts.inSampleSize *= 2;
+            Bitmap small = BitmapFactory.decodeFile(src.getPath(), opts);
+            if (small == null) return markNoCrop(src, out);
+            int w = small.getWidth();
+            int h = small.getHeight();
+            int ref = luminance(small.getPixel(0, 0));
+            // 只裁白边或黑边：角上是中间色（画面铺满到边）就不动
+            if (ref > 45 && ref < 210) {
+                small.recycle();
+                return markNoCrop(src, out);
+            }
+            int top = 0;
+            while (top < h - 1 && lineUniform(small, ref, true, top)) top++;
+            int bottom = h - 1;
+            while (bottom > top && lineUniform(small, ref, true, bottom)) bottom--;
+            int left = 0;
+            while (left < w - 1 && lineUniform(small, ref, false, left)) left++;
+            int right = w - 1;
+            while (right > left && lineUniform(small, ref, false, right)) right--;
+            small.recycle();
+            float sx = width / (float) w;
+            float sy = height / (float) h;
+            int pad = 2;
+            Rect r = new Rect(
+                    Math.max(0, Math.round((left - pad) * sx)),
+                    Math.max(0, Math.round((top - pad) * sy)),
+                    Math.min(width, Math.round((right + 1 + pad) * sx)),
+                    Math.min(height, Math.round((bottom + 1 + pad) * sy)));
+            boolean little = r.width() > width * 0.97f && r.height() > height * 0.97f;
+            boolean tooMuch = r.width() < width * 0.4f || r.height() < height * 0.4f;
+            if (little || tooMuch) return markNoCrop(src, out);
+            BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(src.getPath(), false);
+            BitmapFactory.Options ro = new BitmapFactory.Options();
+            ro.inSampleSize = 1;
+            while (r.height() / ro.inSampleSize > 6000 || r.width() / ro.inSampleSize > 6000) ro.inSampleSize *= 2;
+            Bitmap region = decoder.decodeRegion(r, ro);
+            decoder.recycle();
+            if (region == null) return markNoCrop(src, out);
+            File tmp = new File(out.getPath() + ".part");
+            try (FileOutputStream stream = new FileOutputStream(tmp)) {
+                region.compress(Bitmap.CompressFormat.JPEG, 92, stream);
+            } finally {
+                region.recycle();
+            }
+            return tmp.renameTo(out) ? out : src;
+        } catch (Exception | OutOfMemoryError e) {
+            return src;
+        }
+    }
+
+    private static File markNoCrop(File src, File out) {
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            out.createNewFile();
+        } catch (Exception ignored) {
+        }
+        return src;
     }
 
     // ---------------------------------------------------------------- 翻页
@@ -491,8 +924,7 @@ final class ReaderOverlay extends FrameLayout {
         pager = new ViewPager2(getContext());
         pager.setLayoutDirection(rtl ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
         pager.setOffscreenPageLimit(1);
-        pagedAdapter = new PagedAdapter();
-        pager.setAdapter(pagedAdapter);
+        pager.setAdapter(new PagedAdapter());
         pager.setCurrentItem(spreadIndexOf(keep), false);
         pager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
             @Override
@@ -541,15 +973,16 @@ final class ReaderOverlay extends FrameLayout {
             image.setDoubleTapZoomScale(2.5f);
             image.setMaxScale(6f);
             image.setOrientation(SubsamplingScaleImageView.ORIENTATION_USE_EXIF);
-            image.setBackgroundColor(Color.BLACK);
+            image.setBackgroundColor(BG_COLORS[bg]);
             GestureDetector taps = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
                 @Override
                 public boolean onSingleTapConfirmed(MotionEvent e) {
-                    tapPaged(e.getX() / Math.max(1, image.getWidth()));
+                    onTap(e.getX() / Math.max(1, image.getWidth()), e.getY() / Math.max(1, image.getHeight()));
                     return true;
                 }
             });
             image.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN && autoRunning) stopAuto();
                 taps.onTouchEvent(e);
                 return false;
             });
@@ -566,17 +999,12 @@ final class ReaderOverlay extends FrameLayout {
             holder.key = key;
             holder.image.recycle();
             holder.spinner.setVisibility(VISIBLE);
-            if (s.length == 1) {
-                cache.fetch(pages.get(s[0] - 1), file -> {
-                    if (!key.equals(holder.key)) return;
-                    show(holder, file);
-                });
-            } else {
-                loadSpread(s, file -> {
-                    if (!key.equals(holder.key)) return;
-                    show(holder, file);
-                });
-            }
+            PageCache.Callback shown = file -> {
+                if (!key.equals(holder.key)) return;
+                show(holder, file);
+            };
+            if (s.length == 1) prepared(pages.get(s[0] - 1), shown);
+            else loadSpread(s, shown);
         }
 
         private void show(PagedHolder holder, File file) {
@@ -586,7 +1014,15 @@ final class ReaderOverlay extends FrameLayout {
                 host.toast("有一页没加载出来");
                 return;
             }
-            holder.image.setImage(ImageSource.uri(Uri.fromFile(file)));
+            SubsamplingScaleImageView image = holder.image;
+            image.setMinimumScaleType(SubsamplingScaleImageView.SCALE_TYPE_CENTER_INSIDE);
+            image.setOnImageEventListener(new SubsamplingScaleImageView.DefaultOnImageEventListener() {
+                @Override
+                public void onReady() {
+                    applyScale(image);
+                }
+            });
+            image.setImage(ImageSource.uri(Uri.fromFile(file)));
         }
 
         @Override
@@ -601,16 +1037,91 @@ final class ReaderOverlay extends FrameLayout {
         }
     }
 
+    /** 适应宽度 / 高度 / 原始大小：图片准备好后设缩放和起始位置（从阅读方向的开头看起） */
+    private void applyScale(SubsamplingScaleImageView image) {
+        if (scaleType == 0) return;
+        int vw = image.getWidth();
+        int vh = image.getHeight();
+        int sw = image.getSWidth();
+        int sh = image.getSHeight();
+        int o = image.getAppliedOrientation();
+        if (o == 90 || o == 270) {
+            int t = sw;
+            sw = sh;
+            sh = t;
+        }
+        if (vw <= 0 || vh <= 0 || sw <= 0 || sh <= 0) return;
+        float fit = Math.min(vw / (float) sw, vh / (float) sh);
+        float s = scaleType == 1 ? vw / (float) sw : scaleType == 2 ? vh / (float) sh : 1f;
+        float halfW = vw / 2f / s;
+        float halfH = vh / 2f / s;
+        float cx = halfW * 2 >= sw ? sw / 2f : (rtl ? sw - halfW : halfW);
+        float cy = halfH * 2 >= sh ? sh / 2f : halfH;
+        image.setMinimumScaleType(SubsamplingScaleImageView.SCALE_TYPE_CUSTOM);
+        image.setMinScale(Math.min(fit, s));
+        image.setMaxScale(Math.max(6f, s * 3));
+        image.setScaleAndCenter(s, new PointF(cx, cy));
+    }
+
+    private SubsamplingScaleImageView currentImage() {
+        if (pager == null || !(pager.getChildAt(0) instanceof RecyclerView)) return null;
+        RecyclerView.ViewHolder h = ((RecyclerView) pager.getChildAt(0)).findViewHolderForAdapterPosition(pager.getCurrentItem());
+        return h instanceof PagedHolder ? ((PagedHolder) h).image : null;
+    }
+
+    /** 放大着看时：先在这一页里往阅读方向挪一屏，挪到头了才翻页。返回 true 表示挪了。 */
+    private boolean panPaged(int dir) {
+        SubsamplingScaleImageView image = currentImage();
+        if (image == null || !image.isReady()) return false;
+        PointF center = image.getCenter();
+        if (center == null) return false;
+        float s = image.getScale();
+        int sw = image.getSWidth();
+        int sh = image.getSHeight();
+        int o = image.getAppliedOrientation();
+        if (o == 90 || o == 270) {
+            int t = sw;
+            sw = sh;
+            sh = t;
+        }
+        float halfW = image.getWidth() / 2f / s;
+        float halfH = image.getHeight() / 2f / s;
+        float step = 0.85f;
+        PointF target = null;
+        if (dir > 0 && center.y + halfH < sh - 2) {
+            target = new PointF(center.x, Math.min(sh - halfH, center.y + halfH * 2 * step));
+        } else if (dir < 0 && center.y - halfH > 2) {
+            target = new PointF(center.x, Math.max(halfH, center.y - halfH * 2 * step));
+        } else {
+            // 横向：从右往左看时往左挪是往前
+            int forward = rtl ? -1 : 1;
+            int h = dir * forward;
+            if (h > 0 && center.x + halfW < sw - 2) {
+                target = new PointF(Math.min(sw - halfW, center.x + halfW * 2 * step), dir > 0 ? halfH : sh - halfH);
+            } else if (h < 0 && center.x - halfW > 2) {
+                target = new PointF(Math.max(halfW, center.x - halfW * 2 * step), dir > 0 ? halfH : sh - halfH);
+            }
+        }
+        if (target == null) return false;
+        if (animate) {
+            SubsamplingScaleImageView.AnimationBuilder a = image.animateCenter(target);
+            if (a != null) a.withDuration(220).start();
+        } else {
+            image.setScaleAndCenter(s, target);
+        }
+        return true;
+    }
+
     /** 两页拼成一张图（顺序按翻页方向），再交给分块解码 */
     private void loadSpread(int[] s, PageCache.Callback done) {
         String a = pages.get(s[0] - 1);
         String b = pages.get(s[1] - 1);
-        File out = new File(spreadDir, PageCache.hash(a + "|" + b + "|" + rtl) + ".jpg");
+        File out = new File(spreadDir, PageCache.hash(a + "|" + b + "|" + rtl + "|" + crop) + ".jpg");
         if (out.length() > 0) {
             done.done(out);
             return;
         }
-        cache.fetch(a, fa -> cache.fetch(b, fb -> {
+        prepared(a, fa -> prepared(b, fb -> {
             if (fa == null || fb == null) {
                 done.done(null);
                 return;
@@ -663,36 +1174,84 @@ final class ReaderOverlay extends FrameLayout {
         return BitmapFactory.decodeFile(file.getPath(), opts);
     }
 
-    private void tapPaged(float x) {
+    // ---------------------------------------------------------------- 点按 / 翻页
+
+    /** 点在 (fx, fy)（0..1）：-1 上一页、0 菜单、1 下一页 */
+    private int zoneAt(float fx, float fy) {
+        float x = rtl && !scrollMode ? 1 - fx : fx;
+        int r;
+        switch (tapLayout) {
+            case 1: // L 形：左上是上一页，右下是下一页
+                if ((x < 0.33f && fy < 0.66f) || (fy < 0.33f && x < 0.66f)) r = -1;
+                else if ((x > 0.66f && fy > 0.33f) || (fy > 0.66f && x > 0.33f)) r = 1;
+                else r = 0;
+                break;
+            case 2: // Kindle：顶上一条菜单，左边一窄条上一页，其余下一页
+                r = fy < 0.15f ? 0 : x < 0.3f ? -1 : 1;
+                break;
+            case 3: // 边缘：两边都是下一页，底部中间上一页
+                r = x < 0.2f || x > 0.8f ? 1 : fy > 0.8f ? -1 : 0;
+                break;
+            case 4:
+                r = 0;
+                break;
+            default: // 左右
+                r = x < 0.3f ? -1 : x > 0.7f ? 1 : 0;
+        }
+        return tapInvert ? -r : r;
+    }
+
+    private void onTap(float fx, float fy) {
         if (menu.getVisibility() == VISIBLE) {
-            menu.setVisibility(GONE);
+            hideMenu();
             return;
         }
-        boolean right = x > 0.7f;
-        boolean left = x < 0.3f;
-        if (!left && !right) {
-            showMenu();
+        if (autoRunning) {
+            stopAuto();
             return;
         }
-        // 从右往左看时，点左边是下一页
-        boolean forward = rtl ? left : right;
-        if (pager == null) return;
-        int target = pager.getCurrentItem() + (forward ? 1 : -1);
-        if (target >= 0 && target < spreads.size()) pager.setCurrentItem(target, true);
+        int zone = zoneAt(fx, fy);
+        if (zone == 0) showMenu();
+        else turn(zone);
+    }
+
+    /** 往阅读方向翻（dir = 1 下一页，-1 上一页） */
+    private void turn(int dir) {
+        if (pager != null) {
+            if (panPaged(dir)) return;
+            int target = pager.getCurrentItem() + dir;
+            if (target >= 0 && target < spreads.size()) {
+                pager.setCurrentItem(target, animate);
+            } else {
+                host.toast(dir > 0 ? "已经是最后一页" : "已经是第一页");
+            }
+        } else {
+            scrollScreen(dir);
+        }
     }
 
     // ---------------------------------------------------------------- 条漫
 
     private void buildStrip(int keep) {
-        strip = new RecyclerView(getContext());
-        stripLayout = new LinearLayoutManager(getContext());
+        Context c = getContext();
+        strip = new RecyclerView(c);
+        stripLayout = new LinearLayoutManager(c);
         strip.setLayoutManager(stripLayout);
         strip.setItemViewCacheSize(4);
-        stripAdapter = new StripAdapter();
-        strip.setAdapter(stripAdapter);
-        zoom = new ZoomFrame(getContext(), strip, (x, y) -> tapStrip(x / Math.max(1, getWidth())));
+        strip.setVerticalScrollBarEnabled(false);
+        strip.setAdapter(new StripAdapter());
+        zoom = new ZoomFrame(c, strip, (x, y) -> onTap(x / Math.max(1, getWidth()), y / Math.max(1, getHeight())));
         content.addView(zoom, match());
+        int pad = Math.round(getWidth() * side / 100f);
+        strip.setPadding(pad, 0, pad, 0);
         stripLayout.scrollToPositionWithOffset(keep - 1, 0);
+        strip.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
+            @Override
+            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN && autoRunning) stopAuto();
+                return false;
+            }
+        });
         strip.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
@@ -705,21 +1264,21 @@ final class ReaderOverlay extends FrameLayout {
         });
     }
 
-    private void tapStrip(float x) {
-        if (menu.getVisibility() == VISIBLE) {
-            menu.setVisibility(GONE);
-            return;
-        }
-        if (x > 0.3f && x < 0.7f) {
-            showMenu();
-            return;
-        }
-        scrollScreen(x >= 0.7f ? 1 : -1);
-    }
-
     private void scrollScreen(int direction) {
         if (strip == null) return;
-        strip.smoothScrollBy(0, Math.round(direction * strip.getHeight() * 0.85f));
+        if (direction > 0 && !strip.canScrollVertically(1)) {
+            host.toast("已经到底了");
+            return;
+        }
+        int distance = Math.round(direction * strip.getHeight() * 0.85f);
+        if (animate) strip.smoothScrollBy(0, distance);
+        else strip.scrollBy(0, distance);
+    }
+
+    private int stripWidth() {
+        int width = strip != null && strip.getWidth() > 0 ? strip.getWidth() : getWidth();
+        int pad = strip != null ? strip.getPaddingLeft() + strip.getPaddingRight() : 0;
+        return Math.max(1, width - pad);
     }
 
     private static final class StripHolder extends RecyclerView.ViewHolder {
@@ -738,24 +1297,26 @@ final class ReaderOverlay extends FrameLayout {
         public StripHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             ImageView image = new ImageView(parent.getContext());
             image.setScaleType(ImageView.ScaleType.FIT_XY);
-            image.setBackgroundColor(0xFF111111);
-            image.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100));
+            image.setBackgroundColor(bg == 2 ? 0xFFE6E6E6 : 0xFF111111);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100);
+            lp.bottomMargin = Ui.dp(parent.getContext(), gap);
+            image.setLayoutParams(lp);
             return new StripHolder(image);
         }
 
         @Override
         public void onBindViewHolder(@NonNull StripHolder holder, int position) {
-            int width = strip != null && strip.getWidth() > 0 ? strip.getWidth() : getWidth();
+            int width = stripWidth();
             String url = pages.get(position);
             holder.url = url;
             Bitmap hit = stripBitmaps.get(url);
             setHeight(holder.image, width, hit != null ? hit.getHeight() / (float) hit.getWidth() : ratioOf(position + 1));
             holder.image.setImageBitmap(hit);
             if (hit != null) return;
-            cache.fetch(url, file -> {
+            prepared(url, file -> {
                 if (file == null || !url.equals(holder.url)) return;
                 work.execute(() -> {
-                    Bitmap bitmap = decodeForWidth(file, Math.max(1, width));
+                    Bitmap bitmap = decodeForWidth(file, width);
                     ui.post(() -> {
                         if (bitmap == null || closed) return;
                         stripBitmaps.put(url, bitmap);
@@ -805,6 +1366,58 @@ final class ReaderOverlay extends FrameLayout {
         return BitmapFactory.decodeFile(file.getPath(), opts);
     }
 
+    // ---------------------------------------------------------------- 自动翻页 / 滚动
+
+    private static long autoInterval(int speed) {
+        return (11 - speed) * 1500L;
+    }
+
+    private final Runnable autoTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!autoRunning || closed) return;
+            if (strip != null) {
+                if (!strip.canScrollVertically(1)) {
+                    stopAuto();
+                    host.toast("已经到底了");
+                    return;
+                }
+                // 速度 1..10 = 每秒 24..240 dp
+                autoCarry += Ui.dp(getContext(), autoSpeed * 24) / 60f;
+                int px = (int) autoCarry;
+                autoCarry -= px;
+                if (px > 0) strip.scrollBy(0, px);
+                ui.postDelayed(this, 16);
+            } else if (pager != null) {
+                if (pager.getCurrentItem() >= spreads.size() - 1) {
+                    stopAuto();
+                    host.toast("已经是最后一页");
+                    return;
+                }
+                pager.setCurrentItem(pager.getCurrentItem() + 1, animate);
+                ui.postDelayed(this, autoInterval(autoSpeed));
+            }
+        }
+    };
+
+    private void startAuto() {
+        if (pages.isEmpty()) return;
+        autoRunning = true;
+        autoCarry = 0;
+        host.activity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        hideMenu();
+        host.toast(scrollMode ? "自动滚动，点一下屏幕停止" : "自动翻页，点一下屏幕停止");
+        ui.removeCallbacks(autoTick);
+        ui.postDelayed(autoTick, scrollMode ? 16 : autoInterval(autoSpeed));
+    }
+
+    private void stopAuto() {
+        if (!autoRunning) return;
+        autoRunning = false;
+        ui.removeCallbacks(autoTick);
+        refreshChips();
+    }
+
     // ================================================================ 当前页 / 菜单
 
     private void pageChanged(int number) {
@@ -818,6 +1431,7 @@ final class ReaderOverlay extends FrameLayout {
     private void jump(int number) {
         int target = Math.max(1, Math.min(pages.size(), number));
         page = target;
+        stopAuto();
         if (pager != null) {
             pager.setCurrentItem(spreadIndexOf(target), false);
         } else if (stripLayout != null) {
@@ -828,80 +1442,382 @@ final class ReaderOverlay extends FrameLayout {
         ui.postDelayed(saveSoon, 1500);
     }
 
-    private void refreshPageLabel() {
-        String label = page + " / " + pages.size();
+    private int chapterIndex() {
+        int current = -1;
+        for (int i = 0; i < chapters.size(); i++) if (chapters.get(i) <= page) current = i;
+        return current;
+    }
+
+    private void stepChapter(int dir) {
+        if (chapters.isEmpty()) return;
+        int i = chapterIndex();
+        int target = i + dir;
+        if (dir < 0 && i >= 0 && page > chapters.get(i)) target = i; // 先回到本章开头
+        if (target < 0 || target >= chapters.size()) {
+            host.toast(dir > 0 ? "已经是最后一章" : "已经是第一章");
+            return;
+        }
+        jump(chapters.get(target));
+    }
+
+    private String pageLabel() {
         if (pager != null && pager.getCurrentItem() < spreads.size()) {
             int[] s = spreads.get(pager.getCurrentItem());
-            if (s.length == 2) label = s[0] + "-" + s[1] + " / " + pages.size();
+            if (s.length == 2) return s[0] + "-" + s[1];
         }
-        pageView.setText(label);
+        return String.valueOf(page);
+    }
+
+    private void refreshPageLabel() {
+        pageView.setText(pageLabel());
+        totalView.setText(String.valueOf(pages.size()));
         seekBar.setMax(Math.max(0, pages.size() - 1));
         seekBar.setProgress(page - 1);
+        int ci = chapterIndex();
+        String chapter = ci >= 0 ? (chapterTitles.get(ci).isEmpty() ? "第 " + (ci + 1) + " 章" : chapterTitles.get(ci)) : "";
+        int percent = pages.isEmpty() ? 0 : Math.round(page * 100f / pages.size());
+        subtitleView.setText((chapter.isEmpty() ? "" : chapter + " · ") + "第 " + pageLabel() + " / " + pages.size() + " 页 · " + percent + "%");
+        if (menu.getVisibility() == VISIBLE) thumbAdapter.notifyDataSetChanged();
+        refreshInfo();
     }
+
+    /** 右下角：页码 · 时间 · 电量 */
+    private void refreshInfo() {
+        boolean show = pageInfo && !pages.isEmpty() && menu.getVisibility() != VISIBLE;
+        infoView.setVisibility(show ? VISIBLE : GONE);
+        if (!show) return;
+        String time = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+        String battery = "";
+        try {
+            Intent b = getContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (b != null) {
+                int level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                if (level >= 0 && scale > 0) battery = "  " + Math.round(level * 100f / scale) + "%";
+            }
+        } catch (Exception ignored) {
+        }
+        infoView.setText(pageLabel() + " / " + pages.size() + "   " + time + battery);
+    }
+
+    private final Runnable clockTick = new Runnable() {
+        @Override
+        public void run() {
+            if (closed) return;
+            refreshInfo();
+            ui.postDelayed(this, 30_000);
+        }
+    };
 
     private void refreshMenu() {
         titleView.setText(title);
-        modeChip.setText(scrollMode ? "条漫" : "翻页");
-        spreadChip.setText(spreadAuto ? "横屏双页：开" : "横屏双页：关");
-        spreadChip.setVisibility(scrollMode ? GONE : VISIBLE);
-        dirChip.setText(rtl ? "从右往左" : "从左往右");
-        dirChip.setVisibility(scrollMode ? GONE : VISIBLE);
-        coverChip.setText(coverAlone ? "封面单独：开" : "封面单独：关");
-        coverChip.setVisibility(!scrollMode && spreadAuto ? VISIBLE : GONE);
-        volumeChip.setText(volumeKeys ? "音量键翻页：开" : "音量键翻页：关");
-        chapterChip.setText("章节");
-        chapterChip.setVisibility(chapters.isEmpty() ? GONE : VISIBLE);
+        boolean hasChapters = chapters.size() > 1;
+        prevChapterButton.setVisibility(hasChapters ? VISIBLE : GONE);
+        nextChapterButton.setVisibility(hasChapters ? VISIBLE : GONE);
         seekBar.setLayoutDirection(rtl && !scrollMode ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
+        thumbs.setVisibility(pages.isEmpty() ? GONE : VISIBLE);
+        refreshChips();
         refreshPageLabel();
+    }
+
+    private void addChip(String label, boolean on, View.OnClickListener click) {
+        Context c = getContext();
+        TextView chip = Ui.chip(c, label, click);
+        if (on) {
+            chip.setBackground(Ui.round(Ui.ACCENT, Ui.dp(c, 20)));
+            chip.setTextColor(Color.BLACK);
+        }
+        LinearLayout.LayoutParams lp = Ui.wrap();
+        lp.setMargins(Ui.dp(c, 4), 0, Ui.dp(c, 4), 0);
+        chips.addView(chip, lp);
+    }
+
+    /** 菜单底部的常用开关：点一下就切换，全部选项在设置里 */
+    private void refreshChips() {
+        chips.removeAllViews();
+        addChip(scrollMode ? "条漫" : "翻页", false, v -> setScrollMode(!scrollMode));
+        if (!scrollMode) {
+            addChip(rtl ? "从右往左" : "从左往右", false, v -> {
+                rtl = !rtl;
+                saveMode();
+                rebuild();
+            });
+            addChip("双页：" + SPREAD_NAMES[spreadMode], false, v -> {
+                spreadMode = (spreadMode + 1) % 3;
+                prefs.edit().putString("spread", spreadMode == 1 ? "always" : spreadMode == 2 ? "off" : "auto").apply();
+                rebuild();
+            });
+            if (spreadOn() && hasPairs()) addChip("移位一页", shift, v -> setShift(!shift));
+            addChip(SCALE_NAMES[scaleType], false, v -> {
+                scaleType = (scaleType + 1) % SCALE_NAMES.length;
+                prefs.edit().putInt("scale", scaleType).apply();
+                rebuild();
+            });
+        }
+        addChip(ORIENT_NAMES[orient], orient != 0, v -> {
+            orient = (orient + 1) % 3;
+            prefs.edit().putInt("orient", orient).apply();
+            applyLook();
+            refreshChips();
+        });
+        addChip(autoRunning ? "停止自动" : (scrollMode ? "自动滚动" : "自动翻页"), autoRunning, v -> {
+            if (autoRunning) stopAuto();
+            else startAuto();
+        });
+        addChip("设置", false, v -> showSettings());
+    }
+
+    private void setShift(boolean on) {
+        shift = on;
+        prefs.edit().putBoolean("shift@" + comicId, on).apply();
+        rebuild();
     }
 
     private void showMenu() {
         refreshMenu();
         menu.setVisibility(VISIBLE);
+        menu.setAlpha(0f);
+        menu.animate().alpha(1f).setDuration(120).start();
+        infoView.setVisibility(GONE);
+        thumbAdapter.notifyDataSetChanged();
+        thumbs.post(() -> thumbLayout.scrollToPositionWithOffset(page - 1,
+                Math.max(0, thumbs.getWidth() / 2 - Ui.dp(getContext(), 36))));
+    }
+
+    private void hideMenu() {
+        menu.setVisibility(GONE);
+        refreshInfo();
     }
 
     private void setScrollMode(boolean on) {
         scrollMode = on;
-        prefs.edit().putString("mode", on ? "scroll" : "paged").apply();
+        saveMode();
         rebuild();
     }
 
     private void showChapters() {
+        if (chapters.isEmpty()) {
+            host.toast("这本漫画没有分章节");
+            return;
+        }
         List<Ui.Option> options = new ArrayList<>();
-        int current = -1;
-        for (int i = 0; i < chapters.size(); i++) if (chapters.get(i)[0] <= page) current = i;
+        int current = chapterIndex();
         for (int i = 0; i < chapters.size(); i++) {
-            int start = chapters.get(i)[0];
+            int start = chapters.get(i);
+            int end = i + 1 < chapters.size() ? chapters.get(i + 1) - 1 : pages.size();
             String name = chapterTitles.get(i);
-            options.add(new Ui.Option(name.isEmpty() ? "第 " + (i + 1) + " 章" : name, "第 " + start + " 页起", i == current,
-                    () -> jump(start)));
+            options.add(new Ui.Option(name.isEmpty() ? "第 " + (i + 1) + " 章" : name,
+                    "第 " + start + (end > start ? "-" + end : "") + " 页", i == current, () -> jump(start)));
         }
         if (sheet != null) removeView(sheet);
         sheet = Ui.sheet(this, "章节", options, () -> sheet = null);
     }
 
+    // ---------------------------------------------------------------- 缩略图条
+
+    private static final class ThumbHolder extends RecyclerView.ViewHolder {
+        final ImageView image;
+        final TextView number;
+        String url = "";
+
+        ThumbHolder(FrameLayout root, ImageView image, TextView number) {
+            super(root);
+            this.image = image;
+            this.number = number;
+        }
+    }
+
+    private final class ThumbAdapter extends RecyclerView.Adapter<ThumbHolder> {
+        @NonNull
+        @Override
+        public ThumbHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            Context c = parent.getContext();
+            FrameLayout root = new FrameLayout(c);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(Ui.dp(c, 72), ViewGroup.LayoutParams.MATCH_PARENT);
+            lp.setMargins(Ui.dp(c, 3), 0, Ui.dp(c, 3), 0);
+            root.setLayoutParams(lp);
+            int border = Ui.dp(c, 2);
+            root.setPadding(border, border, border, border);
+            ImageView image = new ImageView(c);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackgroundColor(0xFF2A2A2C);
+            root.addView(image, match());
+            TextView number = Ui.text(c, "", 11, Color.WHITE, true);
+            number.setPadding(Ui.dp(c, 5), Ui.dp(c, 1), Ui.dp(c, 5), Ui.dp(c, 1));
+            number.setBackground(Ui.round(0xB3000000, Ui.dp(c, 6)));
+            FrameLayout.LayoutParams nlp = Ui.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            nlp.bottomMargin = Ui.dp(c, 4);
+            root.addView(number, nlp);
+            return new ThumbHolder(root, image, number);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull ThumbHolder holder, int position) {
+            Context c = holder.itemView.getContext();
+            int number = position + 1;
+            boolean current = number == page || (pager != null && pager.getCurrentItem() < spreads.size()
+                    && contains(spreads.get(pager.getCurrentItem()), number));
+            holder.itemView.setBackground(Ui.round(current ? Ui.ACCENT : 0x00000000, Ui.dp(c, 6)));
+            holder.number.setText(String.valueOf(number));
+            holder.itemView.setOnClickListener(v -> jump(number));
+            String url = thumbUrl(pages.get(position));
+            holder.url = url;
+            Bitmap hit = thumbBitmaps.get(url);
+            holder.image.setImageBitmap(hit);
+            if (hit != null) return;
+            cache.fetch(url, file -> {
+                if (file == null || !url.equals(holder.url)) return;
+                work.execute(() -> {
+                    Bitmap bitmap = decodeLimited(file, 240);
+                    ui.post(() -> {
+                        if (bitmap == null || closed) return;
+                        thumbBitmaps.put(url, bitmap);
+                        if (url.equals(holder.url)) holder.image.setImageBitmap(bitmap);
+                    });
+                });
+            });
+        }
+
+        @Override
+        public void onViewRecycled(@NonNull ThumbHolder holder) {
+            holder.url = "";
+            holder.image.setImageBitmap(null);
+        }
+
+        @Override
+        public int getItemCount() {
+            return pages.size();
+        }
+    }
+
+    private static boolean contains(int[] values, int value) {
+        for (int v : values) if (v == value) return true;
+        return false;
+    }
+
+    /** 电脑端的页面图接口带 thumb=1 时给小图 */
+    private static String thumbUrl(String url) {
+        return url + (url.contains("?") ? "&" : "?") + "thumb=1";
+    }
+
+    // ---------------------------------------------------------------- 点按区域示意
+
+    private void showZones(long millis) {
+        if (closed) return;
+        if (zoneHint != null) removeView(zoneHint);
+        zoneHint = new TapZoneView(getContext());
+        addView(zoneHint, indexOfChild(menu), match());
+        TapZoneView shown = zoneHint;
+        shown.setAlpha(0f);
+        shown.animate().alpha(1f).setDuration(150).start();
+        ui.postDelayed(() -> shown.animate().alpha(0f).setDuration(250).withEndAction(() -> {
+            removeView(shown);
+            if (zoneHint == shown) zoneHint = null;
+        }).start(), millis);
+    }
+
+    /** 按 zoneAt 画出各个区域：蓝色上一页、绿色下一页、灰色菜单 */
+    private final class TapZoneView extends View {
+        private final Paint fill = new Paint();
+        private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        TapZoneView(Context c) {
+            super(c);
+            label.setColor(Color.WHITE);
+            label.setTextSize(Ui.dp(c, 20));
+            label.setTextAlign(Paint.Align.CENTER);
+            label.setFakeBoldText(true);
+            label.setShadowLayer(Ui.dp(c, 3), 0, 0, Color.BLACK);
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            int n = 30;
+            float cw = getWidth() / (float) n;
+            float ch = getHeight() / (float) n;
+            float[][] sums = new float[3][3]; // x 合计、y 合计、个数
+            for (int i = 0; i < n; i++) {
+                for (int j = 0; j < n; j++) {
+                    int z = zoneAt((i + 0.5f) / n, (j + 0.5f) / n);
+                    fill.setColor(z < 0 ? 0x804CC2FF : z > 0 ? 0x8045D483 : 0x40FFFFFF);
+                    canvas.drawRect(i * cw, j * ch, (i + 1) * cw, (j + 1) * ch, fill);
+                    float[] s = sums[z + 1];
+                    s[0] += (i + 0.5f) * cw;
+                    s[1] += (j + 0.5f) * ch;
+                    s[2] += 1;
+                }
+            }
+            String[] names = {"上一页", "菜单", "下一页"};
+            for (int k = 0; k < 3; k++) {
+                if (sums[k][2] == 0) continue;
+                canvas.drawText(names[k], sums[k][0] / sums[k][2], sums[k][1] / sums[k][2], label);
+            }
+        }
+    }
+
     // ================================================================ 按键 / 返回 / 保存
 
-    /** 音量键翻页（MainActivity 转过来）；返回 true 表示用掉了 */
+    /** 音量键（可关）、键盘方向键 / 空格 / 翻页键（MainActivity 转过来）；返回 true 表示用掉了 */
     boolean onKey(KeyEvent event) {
+        if (settings != null && settings.isOpen()) return false;
         int key = event.getKeyCode();
-        if (!volumeKeys || (key != KeyEvent.KEYCODE_VOLUME_DOWN && key != KeyEvent.KEYCODE_VOLUME_UP)) return false;
-        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-            int dir = key == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1;
-            if (pager != null) {
-                int target = pager.getCurrentItem() + dir;
-                if (target >= 0 && target < spreads.size()) pager.setCurrentItem(target, true);
-            } else {
-                scrollScreen(dir);
-            }
+        int dir;
+        switch (key) {
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+                if (!volumeKeys) return false;
+                dir = 1;
+                break;
+            case KeyEvent.KEYCODE_VOLUME_UP:
+                if (!volumeKeys) return false;
+                dir = -1;
+                break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                dir = rtl && !scrollMode ? -1 : 1;
+                break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                dir = rtl && !scrollMode ? 1 : -1;
+                break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+            case KeyEvent.KEYCODE_SPACE:
+                dir = event.isShiftPressed() ? -1 : 1;
+                break;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_PAGE_UP:
+                dir = -1;
+                break;
+            case KeyEvent.KEYCODE_MENU:
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    if (menu.getVisibility() == VISIBLE) hideMenu();
+                    else showMenu();
+                }
+                return true;
+            default:
+                return false;
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN && (event.getRepeatCount() == 0 || key != KeyEvent.KEYCODE_VOLUME_DOWN && key != KeyEvent.KEYCODE_VOLUME_UP)) {
+            stopAuto();
+            turn(dir);
         }
         return true;
     }
 
     boolean onBack() {
+        if (settings != null && settings.isOpen()) {
+            settings.close();
+            return true;
+        }
         if (sheet != null) {
             removeView(sheet);
             sheet = null;
+            return true;
+        }
+        if (autoRunning) {
+            stopAuto();
+            return true;
+        }
+        if (menu.getVisibility() == VISIBLE && !pages.isEmpty()) {
+            hideMenu();
             return true;
         }
         if (zoom != null && zoom.scale() > 1f) {
@@ -926,11 +1842,21 @@ final class ReaderOverlay extends FrameLayout {
         Http.send(host, "PUT", preview ? "/v1/recommendation/progress" : "/v1/comic/progress", body);
     }
 
+    /** 亮度交还系统（方向由 closeOverlay 恢复） */
+    private void resetWindow() {
+        Window w = host.activity().getWindow();
+        WindowManager.LayoutParams a = w.getAttributes();
+        a.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        w.setAttributes(a);
+    }
+
     void close() {
         if (closed) return;
         ui.removeCallbacks(saveSoon);
         save();
         closed = true;
+        autoRunning = false;
+        resetWindow();
         long seconds = (SystemClock.elapsedRealtime() - openedAt) / 1000;
         if (seconds >= 3 && !preview && !pages.isEmpty()) {
             JSONObject body = new JSONObject();
@@ -953,6 +1879,7 @@ final class ReaderOverlay extends FrameLayout {
         work.shutdownNow();
         cache.shutdown();
         stripBitmaps.evictAll();
+        thumbBitmaps.evictAll();
         host.closeOverlay(this);
     }
 }

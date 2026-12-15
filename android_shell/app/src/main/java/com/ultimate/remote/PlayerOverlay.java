@@ -103,6 +103,17 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     Object sleepMode = "off";
     long sleepEndsAt;
 
+    // ---- A-B 循环（只在这一集里有效，换集清掉）
+    double abA = -1;
+    double abB = -1;
+    /** 循环几遍，0 = 一直循环 */
+    int abTimes;
+    int abDone;
+    /** 每次回到 A 之前停顿多少毫秒（跟练时留口气） */
+    int abPauseMs;
+    private boolean abWaiting;
+    private TextView abBtn;
+
     // ---- 网页给的字幕
     JSONArray subList = new JSONArray();
     String activeSub = "";
@@ -357,6 +368,13 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         main.addView(center);
         LinearLayout mEnd = group(c);
         mEnd.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        // A-B：按一次定 A，再按一次定 B 开始循环，第三次取消；长按打开 A-B 面板
+        abBtn = Vp.textBtn(c, "A-B", v -> abQuick());
+        abBtn.setOnLongClickListener(v -> {
+            openPanel("abloop", false);
+            return true;
+        });
+        mEnd.addView(abBtn);
         qualityBtn = Vp.textBtn(c, "画质", v -> openPanel("quality", false));
         mEnd.addView(qualityBtn);
         playlistBtn = btn(R.drawable.vp_playlist, v -> openPanel("playlist", false));
@@ -514,6 +532,10 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         triedFallback = false;
         rotation = 0;
         mirror = false;
+        abA = -1;
+        abB = -1;
+        abDone = 0;
+        abWaiting = false;
         clearSubtitleState();
         int w = info.optInt("width");
         int h = info.optInt("height");
@@ -626,6 +648,11 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     @Override
     public void onEnded() {
+        // B 点设在片尾时可能先播完：照样回到 A
+        if (abActive() && kernel != null) {
+            loopBack();
+            if (abActive() || abWaiting) return;
+        }
         emitTime(true);
         host.emit("player.ended", new JSONObject());
         setIdle(false);
@@ -904,6 +931,136 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         progress.setMarks(on ? skip.optDouble("intro", 0) : 0, on ? skip.optDouble("outro", 0) : 0);
     }
 
+    // ---- A-B 循环
+
+    boolean abActive() {
+        return abA >= 0 && abB > abA;
+    }
+
+    /** 底部 A-B 按钮：定 A → 定 B（开始循环）→ 取消 */
+    void abQuick() {
+        if (abA < 0) abMarkA();
+        else if (abB < 0) abMarkB();
+        else abClear();
+    }
+
+    void abMarkA() {
+        abA = Math.max(0, position());
+        if (abB >= 0 && abB <= abA + 0.3) abB = -1;
+        abDone = 0;
+        flash(abB < 0 ? "A 点 " + Ui.time(abA) + "，再按一次定 B 点" : "A 点 " + Ui.time(abA));
+        refreshAb();
+    }
+
+    void abMarkB() {
+        double pos = position();
+        if (abA < 0) abA = 0;
+        if (pos <= abA + 0.3) {
+            flash("B 点要在 A 点之后");
+            return;
+        }
+        abB = pos;
+        abDone = 0;
+        flash("A-B 循环 " + Ui.time(abA) + " - " + Ui.time(abB));
+        refreshAb();
+        // 刚定完 B 就回到 A 开始第一遍
+        loopBack();
+    }
+
+    /** 微调 A 或 B 点（秒） */
+    void abNudge(boolean a, double delta) {
+        double dur = duration();
+        if (a) {
+            double next = Math.max(0, (abA < 0 ? position() : abA) + delta);
+            if (abB >= 0) next = Math.min(next, abB - 0.3);
+            abA = next;
+            flash("A 点 " + Ui.timePrecise(abA));
+        } else {
+            double base = abB < 0 ? position() : abB;
+            double next = base + delta;
+            if (dur > 0) next = Math.min(next, dur);
+            if (abA >= 0) next = Math.max(next, abA + 0.3);
+            abB = next;
+            flash("B 点 " + Ui.timePrecise(abB));
+        }
+        refreshAb();
+    }
+
+    void abClear() {
+        abA = -1;
+        abB = -1;
+        abDone = 0;
+        abWaiting = false;
+        flash("A-B 循环已取消");
+        refreshAb();
+    }
+
+    void setAbTimes(int times) {
+        abTimes = times;
+        abDone = 0;
+        refreshAb();
+    }
+
+    void setAbPause(int millis) {
+        abPauseMs = millis;
+        refreshAb();
+    }
+
+    void abJumpToA() {
+        if (abA < 0 || kernel == null) return;
+        kernel.seek(abA);
+        kernel.play();
+    }
+
+    String abSummary() {
+        if (abA < 0) return "";
+        if (abB < 0) return "A " + Ui.timePrecise(abA);
+        String times = abTimes > 0 ? " · " + Math.min(abDone + 1, abTimes) + "/" + abTimes : "";
+        return Ui.timePrecise(abA) + " - " + Ui.timePrecise(abB) + times;
+    }
+
+    private void checkAbLoop(double pos) {
+        if (!abActive() || abWaiting || scrubbing || kernel == null || !kernel.isPlaying()) return;
+        if (pos >= abB - 0.05) loopBack();
+    }
+
+    /** 到了 B 点：数一遍，回到 A（按设置先停一下）；遍数够了就结束循环接着往下放 */
+    private void loopBack() {
+        if (!abActive() || kernel == null) return;
+        abDone++;
+        if (abTimes > 0 && abDone >= abTimes) {
+            abA = -1;
+            abB = -1;
+            abDone = 0;
+            flash("A-B 循环播完 " + abTimes + " 遍");
+            refreshAb();
+            return;
+        }
+        if (abPauseMs > 0) {
+            abWaiting = true;
+            kernel.pause();
+            kernel.seek(abA);
+            ui.postDelayed(() -> {
+                abWaiting = false;
+                if (closed || kernel == null || !abActive()) return;
+                kernel.play();
+            }, abPauseMs);
+        } else {
+            kernel.seek(abA);
+            kernel.play();
+        }
+        refreshAb();
+    }
+
+    private void refreshAb() {
+        progress.setLoop(abA, abActive() ? abB : -1);
+        if (abBtn != null) {
+            abBtn.setText(abActive() ? "A-B ✓" : abA >= 0 ? "A→?" : "A-B");
+            abBtn.setTextColor(abA >= 0 ? Vp.accent : Vp.WHITE);
+        }
+        if ("abloop".equals(panel.page()) || "more".equals(panel.page())) panel.refresh();
+    }
+
     void setSleep(Object value) {
         sleepMode = value;
         sleepEndsAt = value instanceof Number ? System.currentTimeMillis() + ((Number) value).longValue() * 60_000 : 0;
@@ -1124,6 +1281,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
                 progress.setTimes(dur, pos, kernel.bufferedEnd());
                 updateCue(pos);
                 if (now - lastEmitAt >= 1000) emitTime(false);
+                checkAbLoop(pos);
             }
             if (now - clockAt >= 1000) {
                 clockAt = now;
@@ -1131,7 +1289,8 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
                 if ("sleep".equals(panel.page()) && sleepMode instanceof Number) panel.refresh();
             }
             lastTickAt = now;
-            ui.postDelayed(this, 200);
+            // A-B 循环时查得勤一点，B 点误差在 0.05 秒内
+            ui.postDelayed(this, abActive() ? 50 : 200);
         }
     };
 

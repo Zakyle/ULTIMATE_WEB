@@ -1,0 +1,38 @@
+/* 桌面布局 + 触屏（安卓平板）：html.ui-touch。
+   点按目标至少 40px；只有鼠标悬停才看得到的东西改成常显或去掉；键盘快捷键提示不显示。 */
+
+/* 键盘提示 */
+html.ui-touch .tb-kbd,
+html.ui-touch .f-menu__shortcut { display: none; }
+
+/* 顶栏：竖屏时宽度不够，内容类型切换不换行 */
+html.ui-touch .tb-mode-btn { white-space: nowrap; }
+html.ui-touch .tb-btn,
+html.ui-touch .tb-mode-btn { min-height: 40px; }
+
+/* 侧边导航、按钮、菜单项、列表行加高 */
+html.ui-touch .nav-item { min-height: 48px; }
+html.ui-touch .f-btn { min-height: 40px; }
+html.ui-touch .f-btn--compact { min-height: 36px; }
+html.ui-touch .f-menu__item { min-height: 44px; }
+html.ui-touch .f-pivot__item { min-height: 44px; }
+html.ui-touch .tib { min-width: 44px; min-height: 44px; }
+
+/* 封面悬停层：触屏点一下就进详情，卡片下方本来就有「开始阅读」按钮，不需要；
+   粘住的 :hover 也不要让封面一直浮起 */
+html.ui-touch .cover-hover { display: none; }
+html.ui-touch .media-card:hover .cover-tools { opacity: 1; }
+html.ui-touch .media-card:not(.list-mode-card):hover .media-cover { transform: none; }
+
+/* 长按出菜单：不要系统的图片 / 文字选择菜单抢先 */
+html.ui-touch .media-card,
+html.ui-touch .nav-item,
+html.ui-touch .f-btn,
+html.ui-touch img {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 细滚动条在触屏上没用，交给系统的滚动指示 */
+html.ui-touch ::-webkit-scrollbar { width: 0; height: 0; }

@@ -56,6 +56,8 @@ final class VpProgress extends View {
     private double buffered;
     private double introMark;
     private double outroMark;
+    private double loopA = -1;
+    private double loopB = -1;
     private boolean dragging;
     private double previewTime = -1;
     private boolean previewEnabled = true;
@@ -85,6 +87,13 @@ final class VpProgress extends View {
     void setMarks(double intro, double outro) {
         introMark = intro;
         outroMark = outro;
+        invalidate();
+    }
+
+    /** A-B 循环区间：a < 0 不画；b < 0 只画 A 点 */
+    void setLoop(double a, double b) {
+        loopA = a;
+        loopB = b;
         invalidate();
     }
 
@@ -143,6 +152,21 @@ final class VpProgress extends View {
         if (outroMark > 0 && duration > 0) {
             float x = xAt(duration - outroMark);
             canvas.drawRoundRect(new RectF(x - markW, rail.top - Vp.dp(c, 1), x + markW, rail.bottom + Vp.dp(c, 1)), markW, markW, paint);
+        }
+        // A-B 循环：区间画成绿色粗条，两端竖线
+        if (loopA >= 0 && duration > 0) {
+            paint.setColor(0xFF4ADE80);
+            float ax = xAt(loopA);
+            float tick = Vp.dp(c, 2);
+            float extra = Vp.dp(c, 4);
+            if (loopB > loopA) {
+                float bx = xAt(loopB);
+                paint.setAlpha(150);
+                canvas.drawRoundRect(new RectF(ax, rail.top - Vp.dp(c, 1), bx, rail.bottom + Vp.dp(c, 1)), half, half, paint);
+                paint.setAlpha(255);
+                canvas.drawRoundRect(new RectF(bx - tick / 2, rail.top - extra, bx + tick / 2, rail.bottom + extra), tick, tick, paint);
+            }
+            canvas.drawRoundRect(new RectF(ax - tick / 2, rail.top - extra, ax + tick / 2, rail.bottom + extra), tick, tick, paint);
         }
         // 圆点：触屏平时 0.8 倍，拖动时 1 倍
         float scale = dragging ? 1f : 0.8f;

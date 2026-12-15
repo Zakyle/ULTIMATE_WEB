@@ -1,5 +1,31 @@
 // 返回（浏览器后退 / iPhone 侧滑 / 安卓返回键）时先关掉打开的弹层，没有弹层才离开页面。
 
+// 桌面布局（安卓平板也用）的弹层：下拉菜单、对话框、看图层、随机流大图。它们都按 Esc 关，返回键就当按了一次 Esc。
+const FLUENT_OVERLAYS = '.f-menu-catcher, .f-dialog-smoke, .ui-preview, .rf-viewer'
+
+function isShown(el) {
+  if (el.__ulwClosing || /leave-(active|to)/.test(el.className)) return false
+  const style = getComputedStyle(el)
+  return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0
+}
+
+function closeFluentOverlay() {
+  const shown = Array.from(document.querySelectorAll(FLUENT_OVERLAYS)).filter(isShown)
+  if (!shown.length) return false
+  // 后打开的在 DOM 里靠后、盖在上面
+  const top = shown[shown.length - 1]
+  top.__ulwClosing = true
+  setTimeout(() => { top.__ulwClosing = false }, 800)
+  if (top.classList.contains('f-menu-catcher')) {
+    // 菜单的遮挡层：点一下就关
+    top.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    return true
+  }
+  const target = top.querySelector('.f-dialog, .ui-modal') || top
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))
+  return true
+}
+
 /** 关掉最上面的弹层，返回 true 表示这次返回已经处理。 */
 export function closeTopOverlay() {
   // iPhone 的播放器页内全屏
@@ -8,6 +34,7 @@ export function closeTopOverlay() {
     exitFullscreen.click()
     return true
   }
+  if (closeFluentOverlay()) return true
   const overlays = Array.from(document.querySelectorAll('.van-overlay, .reader-panel-mask')).filter((el) => {
     // 正在淡出（已经在关）的不算，连按返回时直接交给下一层
     if (el.__ulwClosing || el.className.includes('leave-active')) return false

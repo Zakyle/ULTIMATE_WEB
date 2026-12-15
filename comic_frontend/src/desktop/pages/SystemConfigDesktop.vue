@@ -109,8 +109,17 @@
             </div>
           </template>
         </FSettingsCard>
+        <FSettingsCard
+          v-if="tabletLayoutSelectable"
+          glyph="&#xE70A;"
+          title="平板使用桌面布局"
+          description="宽屏、侧边导航，和电脑上一样；关掉换回手机布局。切换后页面会重新载入，只保存在这台设备"
+        >
+          <FToggle :model-value="tabletDesktop" @update:model-value="onTabletLayout">{{ tabletDesktop ? '开' : '关' }}</FToggle>
+        </FSettingsCard>
         <!-- 桌面端能力是页面渲染后才报上来的：用 key 让卡片在可用时重建，默认展开才会生效 -->
         <FSettingsCard
+          v-if="!isAndroidShell"
           :key="backdropAvailable ? 'material-on' : 'material-off'"
           glyph="&#xE81E;"
           title="窗口材质"
@@ -402,6 +411,8 @@ import FSettingsCard from '@/desktop/ui/FSettingsCard.vue'
 import FSpinner from '@/desktop/ui/FSpinner.vue'
 import FTextBox from '@/desktop/ui/FTextBox.vue'
 import FToggle from '@/desktop/ui/FToggle.vue'
+import { setTabletLayout, tabletLayoutSelectable, tabletWantsDesktop } from '@/desktop/tabletLayout'
+import { isAndroidShell } from '@/runtime/androidShell'
 import { confirmDialog, toast, vTip } from '@/desktop/ui/overlays'
 
 defineOptions({ name: 'SystemConfigDesktop' })
@@ -470,6 +481,13 @@ const appIconUrl = `${import.meta.env.BASE_URL || '/'}app-icon-192.png`
 const backdropLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === backdropKind.value)?.label || '亚克力')
 const transparencyLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === transparencyKind.value)?.label || '')
 const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
+
+// 平板布局：换了要重新载入，路由按当前布局选页面组件
+const tabletDesktop = tabletWantsDesktop()
+function onTabletLayout(on) {
+  setTabletLayout(on ? 'desktop' : 'mobile')
+  window.location.reload()
+}
 </script>
 
 <style scoped>
