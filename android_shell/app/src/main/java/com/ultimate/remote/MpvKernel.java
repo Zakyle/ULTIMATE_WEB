@@ -83,6 +83,8 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
         mpv.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
         mpv.setOptionString("ao", "audiotrack,opensles");
         mpv.setOptionString("tls-verify", "no");
+        // 断网时 LocalProxy 会重试一阵子，mpv 要比它更有耐心
+        mpv.setOptionString("network-timeout", "90");
         mpv.setOptionString("cache", "yes");
         mpv.setOptionString("demuxer-max-bytes", "150MiB");
         mpv.setOptionString("demuxer-max-back-bytes", "50MiB");
@@ -108,7 +110,9 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
         mpv.setOptionString("sid", "no");
         mpv.setOptionString("sub-auto", "no");
         mpv.init();
-        proxy = new LocalProxy(pin);
+        proxy = new LocalProxy(pin, () -> ui.post(() -> {
+            if (!released) listener.onNetworkWait();
+        }));
         this.context = context.getApplicationContext();
         try {
             defaultScale = mpv.getPropertyString("scale");
@@ -140,17 +144,35 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
         return surface;
     }
 
+    private String currentUrl;
+    private boolean background;
+
     @Override
     public void load(String url, double startSeconds) {
+        currentUrl = url;
         pendingUrl = url;
         pendingStart = startSeconds;
-        if (surfaceReady) startPending();
+        position = Math.max(0, startSeconds);
+        if (surfaceReady || background) startPending();
+    }
+
+    @Override
+    public void reconnect() {
+        if (currentUrl != null) load(currentUrl, position);
+    }
+
+    @Override
+    public void setBackground(boolean on) {
+        background = on;
+        if (on) startPending();
     }
 
     private void startPending() {
         if (pendingUrl == null || released) return;
         String url = pendingUrl;
         pendingUrl = null;
+        // 在后台换集：没有画面可画，先只放声音，回到前台 surfaceCreated 会接上
+        if (!surfaceReady) mpv.setPropertyString("vo", "null");
         scrubbing = false;
         scrubTarget = -1;
         ui.removeCallbacks(scrubNext);
@@ -177,6 +199,7 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
     @Override
     public void pause() {
         scrubResume = false;
+        paused = true; // 马上算暂停，不等 mpv 回报
         mpv.setPropertyBoolean("pause", true);
     }
 
@@ -596,8 +619,12 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
             case "eof-reached":
                 if (value && loaded && !ended) {
                     ended = true;
+                    // 断网时数据突然没了，mpv 也当成放完；离片尾还远就不是真的播完
+                    boolean lost = proxy.failed() && (duration <= 0 || position < duration - 3);
                     ui.post(() -> {
-                        if (!released) listener.onEnded();
+                        if (released) return;
+                        if (lost) listener.onDisconnected("网络断了");
+                        else listener.onEnded();
                     });
                 } else if (!value) {
                     ended = false;
@@ -626,8 +653,11 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
                 if (!released) listener.onReady();
             });
         } else if (eventId == MPVLib.MpvEvent.MPV_EVENT_END_FILE && started && !loaded) {
+            boolean lost = proxy.failed();
             ui.post(() -> {
-                if (!released) listener.onFailed("mpv 也打不开这个视频", false);
+                if (released) return;
+                if (lost) listener.onDisconnected("网络断了");
+                else listener.onFailed("mpv 也打不开这个视频", false);
             });
         }
     }

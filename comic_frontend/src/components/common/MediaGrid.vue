@@ -123,8 +123,8 @@
               v-else
               type="button"
               class="cover-tool read-now-btn"
-              :title="hasProgress(item) ? '继续阅读' : '开始阅读'"
-              :aria-label="hasProgress(item) ? '继续阅读' : '开始阅读'"
+              :title="READING_ACTION_LABELS[readingAction(item)]"
+              :aria-label="READING_ACTION_LABELS[readingAction(item)]"
               @click.stop="$emit('direct-read', item)"
             >
               <AppIcon name="play" :size="14" />
@@ -140,7 +140,7 @@
                 class="cover-hover__main"
                 @click.stop="isVideoItem(item) ? $emit('play', item) : $emit('direct-read', item)"
               >
-                <span class="f-glyph" aria-hidden="true">&#xE768;</span>{{ isVideoItem(item) ? '播放' : (hasProgress(item) ? '继续阅读' : '阅读') }}
+                <span class="f-glyph" aria-hidden="true">&#xE768;</span>{{ isVideoItem(item) ? '播放' : READING_ACTION_LABELS[readingAction(item)] }}
               </button>
               <button
                 v-if="showFavorite"
@@ -274,7 +274,7 @@
               @click.stop="$emit('direct-read', item)"
             >
               <AppIcon name="play" :size="11" />
-              <span class="card-action__label">{{ hasProgress(item) ? `继续阅读 ${item.current_page}/${item.total_page}` : '开始阅读' }}</span>
+              <span class="card-action__label">{{ readButtonText(item) }}</span>
             </button>
           </div>
         </div>
@@ -358,6 +358,8 @@ import {
   resolvePlatformBadgeLabel,
   shouldShowPlatformBadge,
   comicReadingStatus,
+  readingAction,
+  READING_ACTION_LABELS,
   READING_STATUS_LABELS,
 } from '@/utils'
 
@@ -715,6 +717,12 @@ function magnetButtonLabel(item) {
   if (!magnet) return '暂无磁力'
   const size = formatMagnetSize(magnet)
   return size ? `磁力 · ${size}` : '复制磁力'
+}
+
+function readButtonText(item) {
+  const action = readingAction(item)
+  const label = READING_ACTION_LABELS[action]
+  return action === 'continue' ? `${label} ${item.current_page}/${item.total_page}` : label
 }
 
 function hasProgress(item) {

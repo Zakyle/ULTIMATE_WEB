@@ -27,8 +27,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
+from concurrent.futures import Future, ThreadPoolExecutor
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -41,7 +43,7 @@ import desktop_titlebar  # noqa: E402
 APP_NAME = "Ultimate"
 APP_USER_MODEL_ID = "com.ultimateweb.desktop"
 STARTUP_TIMEOUT_SECONDS = 90
-HEALTH_POLL_SECONDS = 0.4
+HEALTH_POLL_SECONDS = 0.15
 MAX_AUTO_RESTARTS = 3
 AUTO_RESTART_WINDOW_SECONDS = 300
 SERVICE_LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -188,9 +190,27 @@ class SingleInstance:
 
 # ---------------------------------------------------------------- 服务托管
 
+def _local_port_closed(url: str) -> bool:
+    """本机端口上没有程序在听。
+
+    Windows 连本机没开的端口不会马上报错，要重试约 2 秒；有程序在听的话几毫秒就能连上（哪怕它正忙）。
+    先这样看一眼，启动时就不用为「服务还没开」白等好几个超时。"""
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        with socket.create_connection((parts.hostname, port), timeout=0.2):
+            return False
+    except (OSError, ValueError):
+        return True
+
+
 def _probe(url: Optional[str], timeout: float = 1.5) -> bool:
     if not url:
         return True
+    if _local_port_closed(url):
+        return False
     try:
         context = ssl._create_unverified_context() if url.startswith("https://") else None  # 本机自签证书
         request = urllib.request.Request(url, headers={"User-Agent": "UltimateDesktop/1.0"})
@@ -266,6 +286,12 @@ class ServiceManager:
     def all_healthy(self) -> bool:
         return all(_probe(url) for url in self.health_urls())
 
+    def window_ready(self) -> bool:
+        """桌面窗口能打开了。直连后端时不用等前端服务，它只给手机和浏览器用，晚一点好没关系。"""
+        if self.direct:
+            return _probe(f"http://127.0.0.1:{self.direct_port}/health")
+        return self.all_healthy()
+
     # ---- 启停
     def ensure_started(self) -> None:
         if self.attach_url:
@@ -290,9 +316,12 @@ class ServiceManager:
             self.direct = True
             self.app_url = f"http://127.0.0.1:{self.direct_port}/"
             log.info("桌面窗口直连后端: %s", self.app_url)
-        self.owned = True
-        for spec in self.specs:
-            self._start(spec)
+        with self._lock:
+            if self.stopping:
+                return  # 还没启动完用户就退出了，别再把服务拉起来
+            self.owned = True
+            for spec in self.specs:
+                self._start(spec)
         threading.Thread(target=self._watch, name="service-watch", daemon=True).start()
 
     def _open_log(self, key: str):
@@ -386,7 +415,7 @@ class ServiceManager:
                 if self.owned and process is not None and process.poll() is not None:
                     log.error("%s 启动后立即退出，退出码 %s", spec.title, process.returncode)
                     return False
-            if self.all_healthy():
+            if self.window_ready():
                 return True
             time.sleep(HEALTH_POLL_SECONDS)
         return False
@@ -1208,6 +1237,7 @@ class DesktopApp:
         self.app_loaded = False
         self.preferred_dark: Optional[bool] = None
         self._boot_thread: Optional[threading.Thread] = None
+        self._early_start: Optional[Future] = None
         self.hwnd = 0
         self.mini_window = None
         self._activity_thread: Optional[threading.Thread] = None
@@ -1335,7 +1365,12 @@ class DesktopApp:
     def _boot(self) -> None:
         try:
             self._set_status("正在启动服务…")
-            self.services.ensure_started()
+            # 第一次启动时，建窗口的同时服务已经在启动了（见 run），这里等它；之后的重试、重启就地启动
+            early, self._early_start = self._early_start, None
+            if early is not None:
+                early.result()
+            else:
+                self.services.ensure_started()
             self._set_status("正在加载资料库…")
             if not self.services.wait_ready(lambda: self.exiting):
                 if not self.exiting:
@@ -1769,6 +1804,19 @@ class DesktopApp:
         except (AttributeError, OSError):
             pass
 
+        # 建窗口要一秒左右，服务启动也要几秒，两边同时进行
+        starter = ThreadPoolExecutor(max_workers=1, thread_name_prefix="service-start")
+        self._early_start = starting = starter.submit(self.services.ensure_started)
+        starter.shutdown(wait=False)
+        try:
+            return self._run_window(webview)
+        except BaseException:
+            # 窗口没建起来（比如没装 WebView2）：别把服务留在后台
+            starting.exception()
+            self.services.stop()
+            raise
+
+    def _run_window(self, webview) -> int:
         install_webview_patches(self)
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         webview.settings["ALLOW_DOWNLOADS"] = True

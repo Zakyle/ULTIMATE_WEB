@@ -77,6 +77,8 @@ function openSyncTab() {
 <style scoped>
 .ic-page { padding-bottom: 40px; }
 .ic-pivot { display: flex; gap: 4px; margin-bottom: 16px; }
+/* 文件夹同步：单独成页时居中，放进这里要和标题、其他分栏左对齐 */
+.ic-panel :deep(.local-sync-page.embedded .sync-shell) { margin: 0; padding: 0; }
 .ic-pivot__item {
   position: relative;
   display: inline-flex;

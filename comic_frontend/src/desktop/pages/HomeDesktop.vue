@@ -231,7 +231,7 @@ import { videoApi } from '@/api/video'
 import { listApi } from '@/api/list'
 import { tagApi } from '@/api/tag'
 import { useModeStore } from '@/stores'
-import { getCoverUrl } from '@/utils'
+import { getCoverUrl, READING_ACTION_LABELS, readingAction } from '@/utils'
 import { formatClock } from '@/utils/videoKind'
 import LibraryRow from '@/desktop/LibraryRow.vue'
 import FButton from '@/desktop/ui/FButton.vue'
@@ -592,7 +592,7 @@ function metaParts(item) {
 
 function resumeLabel(item) {
   if (isVideo.value) return progressOf(item) > 0 ? '继续播放' : '播放'
-  return Number(item?.current_page) > 1 ? '继续阅读' : '开始阅读'
+  return READING_ACTION_LABELS[readingAction(item)]
 }
 </script>
 

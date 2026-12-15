@@ -726,6 +726,7 @@ final class PlayerPanel {
     private void settings() {
         add(switchRow("进度条预览图", "拖动进度条时显示画面", p.hoverPreview, v -> p.toggleSwitch("hoverPreview")));
         add(switchRow("拖动时画面跟手", "松手前主画面就跳到那里；Wi-Fi 慢、拖起来卡可以关掉", p.followEnabled(), v -> p.toggleFollow()));
+        add(switchRow("后台继续播放", "锁屏后继续出声，用耳机、锁屏画面或通知栏控制；不开的话一离开就暂停", p.backgroundEnabled(), v -> p.toggleBackground()));
         add(switchRow("显示视频参数", "全屏时左下角显示编码、分辨率、帧率、码率", p.showInfo, v -> p.toggleSwitch("showInfo")));
         add(switchRow("滑动手势", "左侧调亮度、右侧调音量，左右滑拖进度", p.gesturesOn, v -> p.toggleSwitch("gestures")));
         add(Vp.sectionLabel(c, "长按倍速（默认倍数）"));

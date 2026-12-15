@@ -154,10 +154,23 @@ public class MainActivity extends Activity implements NativeHost {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (player != null) player.onHostResume();
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
-        // 退到后台（或关掉了小窗）：原生播放器暂停
-        if (player != null) player.onHostPause();
+        if (player != null) player.onHostPause(pipDismissed());
+    }
+
+    private long pipLeftAt;
+
+    /** 是用户把小窗关掉了，不是锁屏。各版本系统「退出小窗」和 onStop 的先后不一样，两种都认 */
+    private boolean pipDismissed() {
+        if (!((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) return false;
+        return isInPictureInPictureMode() || android.os.SystemClock.elapsedRealtime() - pipLeftAt < 800;
     }
 
     @Override
@@ -832,6 +845,7 @@ public class MainActivity extends Activity implements NativeHost {
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
+        if (!inPip) pipLeftAt = android.os.SystemClock.elapsedRealtime();
         if (player != null) player.setPictureInPicture(inPip);
         if (web != null) {
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('ulw-pip',{detail:" + inPip + "}))", null);

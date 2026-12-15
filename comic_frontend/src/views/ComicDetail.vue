@@ -152,7 +152,7 @@
               <UiButton type="primary" class="read-button" @click="startReading">
                 <span class="read-button__inner">
                   <AppIcon name="play" :size="14" />
-                  {{ comic.current_page > 1 ? `继续阅读 · 第 ${comic.current_page} 页` : '开始阅读' }}
+                  {{ readButtonText }}
                 </span>
               </UiButton>
               <div class="detail-action-strip">
@@ -537,7 +537,7 @@ import { buildCoverUrl, buildImageUrl } from '@/api/image'
 import {  comicApi,  semanticApi } from '@/api'
 import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { desktopCaps, openLocalItem } from '@/runtime/desktopShell'
-import {   comicReadingStatus, READING_STATUS_LABELS, formatDateTime, formatRelativeTime } from '@/utils'
+import {   comicReadingStatus, READING_STATUS_LABELS, READING_ACTION_LABELS, readingAction, formatDateTime, formatRelativeTime } from '@/utils'
 import { copyTextToClipboard } from '@/runtime/browser'
 import { desktopUi } from '@/desktop/desktopUi'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
@@ -771,6 +771,11 @@ function showAllPreviews() {
   previewLimit.value = previewImages.value.length
 }
 
+const readButtonText = computed(() => {
+  const action = readingAction(comic.value)
+  const label = READING_ACTION_LABELS[action]
+  return action === 'continue' ? `${label} · 第 ${comic.value.current_page} 页` : label
+})
 const readingStatus = computed(() => (comic.value ? comicReadingStatus(comic.value) : 'unread'))
 
 const comicStoragePath = computed(() => {
@@ -1089,7 +1094,9 @@ async function handleThirdPartyImport() {
 }
 
 function startReading() {
-  router.push(`/reader/${comic.value.id}`)
+  // 已经读到底的从第 1 页重新读，不然一打开就是最后一页
+  const query = readingAction(comic.value) === 'restart' ? { page: '1' } : {}
+  router.push({ path: `/reader/${comic.value.id}`, query })
 }
 
 function startThirdPartyReading() {

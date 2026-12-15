@@ -23,6 +23,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
@@ -112,6 +113,17 @@ final class Media3Kernel implements Kernel, Player.Listener {
         player.setMediaItem(MediaItem.fromUri(url), Math.max(0, Math.round(startSeconds * 1000)));
         player.prepare();
         player.setPlayWhenReady(true);
+    }
+
+    @Override
+    public void reconnect() {
+        player.prepare();
+        player.setPlayWhenReady(true);
+    }
+
+    @Override
+    public void setBackground(boolean on) {
+        // 画面没了 ExoPlayer 自己会停掉视频解码，只放声音
     }
 
     @Override
@@ -436,6 +448,11 @@ final class Media3Kernel implements Kernel, Player.Listener {
     @Override
     public void onPlayerError(@NonNull PlaybackException error) {
         int code = error.errorCode;
+        if (isNetwork(error)) {
+            ready = false; // 接上以后再报一次 onReady
+            listener.onDisconnected("网络出错：" + error.getErrorCodeName());
+            return;
+        }
         boolean unsupported = code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                 || code == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
                 || code == PlaybackException.ERROR_CODE_DECODING_FAILED
@@ -446,6 +463,25 @@ final class Media3Kernel implements Kernel, Player.Listener {
                 || code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
                 || code == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED;
         listener.onFailed("系统播放器出错：" + error.getErrorCodeName(), unsupported);
+    }
+
+    /** 连不上、断开、超时，或者电脑那边正在重启（5xx）；404 这类再试也没用的不算 */
+    private static boolean isNetwork(PlaybackException error) {
+        switch (error.errorCode) {
+            case PlaybackException.ERROR_CODE_IO_UNSPECIFIED:
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
+                return true;
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
+                for (Throwable t = error; t != null; t = t.getCause()) {
+                    if (t instanceof HttpDataSource.InvalidResponseCodeException) {
+                        return ((HttpDataSource.InvalidResponseCodeException) t).responseCode >= 500;
+                    }
+                }
+                return false;
+            default:
+                return false;
+        }
     }
 
     @Override

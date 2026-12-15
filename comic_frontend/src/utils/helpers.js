@@ -284,6 +284,19 @@ export function comicReadingStatus(item) {
   return current > 1 ? 'reading' : 'unread'
 }
 
+/**
+ * 点「阅读」会做什么：start 从头读 / continue 接着读 / restart 已经读到底，从第 1 页重新读。
+ * 已读但后面还剩好几页的（总页数的 95% 就算已读）仍然接着读；双页模式停在倒数第二页也算读到底。
+ */
+export function readingAction(item) {
+  const current = Math.floor(normalizeReadPage(item?.current_page ?? item?.current_unit))
+  const total = Math.floor(Number(item?.total_page ?? item?.total_units) || 0)
+  if (comicReadingStatus(item) === 'read' && current >= total - 1) return 'restart'
+  return current > 1 ? 'continue' : 'start'
+}
+
+export const READING_ACTION_LABELS = { start: '开始阅读', continue: '继续阅读', restart: '重新阅读' }
+
 // 兼容旧调用：传页码时只能按「是否还在第 1 页」判断；传整条记录时按上面的三态规则
 export function isUnreadByProgress(itemOrPage) {
   if (itemOrPage && typeof itemOrPage === 'object') return comicReadingStatus(itemOrPage) === 'unread'

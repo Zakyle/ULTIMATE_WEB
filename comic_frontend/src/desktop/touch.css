@@ -17,6 +17,35 @@ html.ui-touch .f-btn--compact { min-height: 36px; }
 html.ui-touch .f-menu__item { min-height: 44px; }
 html.ui-touch .f-pivot__item { min-height: 44px; }
 html.ui-touch .tib { min-width: 44px; min-height: 44px; }
+html.ui-touch .media-actions { height: 40px; }
+html.ui-touch .actor-chip,
+html.ui-touch .preview-jump-btn,
+html.ui-touch .sub-filter__item,
+html.ui-touch .home-tag,
+html.ui-touch .ic-panel .mode-btn,
+html.ui-touch .ic-panel .mark-mode-btn { min-height: 40px; }
+
+/* 文字链接和小图标：样子不变，只把能点到的范围往外扩到 40px 左右 */
+html.ui-touch :is(.pn-head__more, .lib-row__more, .my-score__clear, .info-copy, .tag-tool) { position: relative; }
+html.ui-touch :is(.pn-head__more, .lib-row__more, .my-score__clear, .info-copy, .tag-tool, .cover-tool)::after {
+  content: '';
+  position: absolute;
+  inset: -12px -10px;
+}
+html.ui-touch .info-copy::after { inset: -9px; }
+/* 加、删标签两个按钮挨着：本身画大一点，范围只扩到两个的正中间 */
+html.ui-touch .tag-tool { width: 36px; height: 34px; }
+html.ui-touch .tag-tool::after { inset: -4px; }
+html.ui-touch .cover-tool::after { inset: -6px; }
+
+/* 首页大图的翻页圆点 */
+html.ui-touch .lib-hero__dots { gap: 18px; }
+html.ui-touch .lib-hero__dots button { position: relative; }
+html.ui-touch .lib-hero__dots button::after { content: ''; position: absolute; inset: -17px -9px; }
+
+/* 关注卡片上的按钮原来要鼠标悬停才显示，触屏上看不见却点得到 */
+html.ui-touch .sub-card__tools { opacity: 1; }
+html.ui-touch .sub-card__tool { width: 40px; height: 40px; }
 
 /* 封面悬停层：触屏点一下就进详情，卡片下方本来就有「开始阅读」按钮，不需要；
    粘住的 :hover 也不要让封面一直浮起 */

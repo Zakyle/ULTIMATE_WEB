@@ -112,7 +112,7 @@
             <UiButton type="primary" class="read-button" @click="startReading">
               <span class="read-button__inner">
                 <AppIcon name="play" :size="14" />
-                {{ recommendation.current_page > 1 ? `继续阅读 · 第 ${recommendation.current_page} 页` : '开始阅读' }}
+                {{ readButtonText }}
               </span>
             </UiButton>
             <div class="detail-action-strip">
@@ -362,7 +362,7 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRecommendationStore, useTagStore, useListStore } from '@/stores'
 import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
-import { getCoverUrl, comicReadingStatus, READING_STATUS_LABELS, formatDateTime, formatRelativeTime } from '@/utils'
+import { getCoverUrl, comicReadingStatus, READING_STATUS_LABELS, READING_ACTION_LABELS, readingAction, formatDateTime, formatRelativeTime } from '@/utils'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
 
 const route = useRoute()
@@ -453,6 +453,11 @@ const recommendationCoverUrl = computed(() => {
   return getCoverUrl(recommendation.value.cover_url || recommendation.value.cover_path)
 })
 
+const readButtonText = computed(() => {
+  const action = readingAction(recommendation.value)
+  const label = READING_ACTION_LABELS[action]
+  return action === 'continue' ? `${label} · 第 ${recommendation.value.current_page} 页` : label
+})
 const readingStatus = computed(() => (recommendation.value ? comicReadingStatus(recommendation.value) : 'unread'))
 
 const platformLabel = computed(() => String(recommendation.value?.plugin_name || recommendation.value?.platform || '').trim())
@@ -544,7 +549,9 @@ async function fetchDetail() {
  * 开始阅读
  */
 function startReading() {
-  router.push(`/recommendation-reader/${recommendation.value.id}`)
+  // 已经读到底的从第 1 页重新读，不然一打开就是最后一页
+  const query = readingAction(recommendation.value) === 'restart' ? { page: '1' } : {}
+  router.push({ path: `/recommendation-reader/${recommendation.value.id}`, query })
 }
 
 /**

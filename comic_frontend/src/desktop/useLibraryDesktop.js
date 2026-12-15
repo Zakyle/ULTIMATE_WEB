@@ -6,6 +6,7 @@ import { useMarqueeSelect } from './useMarqueeSelect'
 import { dialogState, menuState, showMenu } from './ui/overlays'
 import { desktopReady, openLocalItem } from '@/runtime/desktopShell'
 import { isTypingTarget } from '@/composables/useAppNav'
+import { READING_ACTION_LABELS, readingAction } from '@/utils'
 
 const G = {
   open: '',
@@ -91,7 +92,7 @@ export function useLibraryDesktop({ browse, rootEl, isLocal, emit }) {
       { label: '打开详情', glyph: G.open, onClick: () => (isManageMode.value ? exitAndOpen(item) : onItemClick(item)) },
       video
         ? { label: '播放', glyph: G.play, onClick: () => emit('play', item) }
-        : { label: '继续阅读', glyph: G.read, onClick: () => emit('direct-read', item) },
+        : { label: READING_ACTION_LABELS[readingAction(item)], glyph: G.read, onClick: () => emit('direct-read', item) },
       localDesktop && video ? { label: '用外部播放器播放', glyph: G.external, onClick: () => reveal(item, 'play') } : null,
       { divider: true },
       { label: favorited ? '取消收藏' : '收藏', glyph: favorited ? G.heartOff : G.heart, onClick: () => toggleFavorite(item) },

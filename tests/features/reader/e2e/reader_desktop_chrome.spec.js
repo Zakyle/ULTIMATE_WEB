@@ -10,12 +10,14 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  *   4. 旧的手机控制栏不出现。
  * - 历史变更:
  *   - 2026-12-10: 新增桌面版阅读器工具栏。
+ *   - 2026-12-16: 读完的漫画按钮变成「重新阅读」，从第 1 页打开；继续阅读改用中间页验证。
  */
 test.use({ viewport: { width: 1280, height: 800 } });
 
 const BACKEND_BASE_URL = process.env.E2E_BACKEND_BASE_URL || "http://127.0.0.1:5010";
 const COMIC_ID = "CA100003";
 const TOTAL_PAGE = 5;
+const MIDDLE_PAGE = 3;
 
 async function setComicProgress(page, comicId, currentPage) {
   const response = await page.request.put(`${BACKEND_BASE_URL}/api/v1/comic/progress`, {
@@ -37,19 +39,35 @@ async function currentPageNo(page) {
 }
 
 test("comic detail continue reading opens reader at saved progress", async ({ page }) => {
+  // 测试图片每页只有 400 像素高，窗口太高的话正中间会落到下一页，页码就不是停的那一页
+  await page.setViewportSize({ width: 1280, height: 600 });
   // 上一轮用例关闭阅读器时可能还有一次进度保存在路上，会把进度改回去；等按钮显示保存的页码再点
   const readButton = page.locator(".read-button");
   await expect(async () => {
-    await setComicProgress(page, COMIC_ID, TOTAL_PAGE);
+    await setComicProgress(page, COMIC_ID, MIDDLE_PAGE);
     await page.goto(`/comic/${COMIC_ID}`);
-    await expect(readButton).toContainText(`第 ${TOTAL_PAGE} 页`, { timeout: 2000 });
+    await expect(readButton).toContainText(`继续阅读 · 第 ${MIDDLE_PAGE} 页`, { timeout: 2000 });
   }).toPass({ timeout: 15000 });
   await readButton.click();
 
   await expect(page).toHaveURL(new RegExp(`/reader/${COMIC_ID}$`));
   await showToolbar(page);
-  await expect.poll(() => currentPageNo(page)).toBe(TOTAL_PAGE);
+  await expect.poll(() => currentPageNo(page)).toBe(MIDDLE_PAGE);
   await expect(page.locator(".rdc-bottom .rdc-page").last()).toHaveText(String(TOTAL_PAGE));
+});
+
+test("finished comic offers reading again from page one", async ({ page }) => {
+  const readButton = page.locator(".read-button");
+  await expect(async () => {
+    await setComicProgress(page, COMIC_ID, TOTAL_PAGE);
+    await page.goto(`/comic/${COMIC_ID}`);
+    await expect(readButton).toHaveText(/重新阅读/, { timeout: 2000 });
+  }).toPass({ timeout: 15000 });
+  await readButton.click();
+
+  await expect(page).toHaveURL(new RegExp(`/reader/${COMIC_ID}\\?page=1$`));
+  await showToolbar(page);
+  await expect.poll(() => currentPageNo(page)).toBe(1);
 });
 
 test("desktop reader toolbar shows title, chapters and switches page mode", async ({ page }) => {

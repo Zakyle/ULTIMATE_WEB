@@ -56,6 +56,7 @@ import { useRouter } from 'vue-router'
 import { onPageReturn } from '@/composables/useKeptPage'
 import { useHistoryStore, useModeStore } from '@/stores'
 import { buildCoverUrl } from '@/api/image'
+import { readingAction } from '@/utils'
 import FButton from '@/desktop/ui/FButton.vue'
 import FEmpty from '@/desktop/ui/FEmpty.vue'
 import FPageHeader from '@/desktop/ui/FPageHeader.vue'
@@ -133,12 +134,13 @@ function openItem(item) {
 
 function openMenu(event, item) {
   const isComic = item.content_type !== 'video'
+  const restart = isComic && readingAction(item) === 'restart'
   showMenu(event, [
     { label: '查看详情', glyph: '', onClick: () => openItem(item) },
     isComic && {
-      label: '继续阅读',
+      label: restart ? '重新阅读' : '继续阅读',
       glyph: '',
-      onClick: () => router.push({ name: item.source === 'preview' ? 'RecommendationReader' : 'ComicReader', params: { id: item.id } })
+      onClick: () => router.push({ name: item.source === 'preview' ? 'RecommendationReader' : 'ComicReader', params: { id: item.id }, query: restart ? { page: '1' } : {} })
     }
   ])
 }

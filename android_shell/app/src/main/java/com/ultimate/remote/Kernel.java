@@ -19,8 +19,14 @@ interface Kernel {
 
         void onEnded();
 
-        /** unsupported：这个内核解不了（换另一个内核可能行）；否则是网络之类的问题 */
+        /** unsupported：这个内核解不了（换另一个内核可能行）；否则是别的问题 */
         void onFailed(String message, boolean unsupported);
+
+        /** 网络断了，已经停下来；位置还在，调 reconnect() 接着放，接上以后会再报一次 onReady */
+        void onDisconnected(String message);
+
+        /** 网络断了，内核自己在重试，还没停下来 */
+        void onNetworkWait();
 
         void onVideoSize(int width, int height);
 
@@ -45,6 +51,12 @@ interface Kernel {
     View view();
 
     void load(String url, double startSeconds);
+
+    /** 断网之后从原来的位置接着放 */
+    void reconnect();
+
+    /** 应用在后台：没有画面，也要能换下一集接着出声 */
+    void setBackground(boolean on);
 
     void play();
 

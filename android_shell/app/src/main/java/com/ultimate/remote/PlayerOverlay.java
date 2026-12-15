@@ -14,6 +14,8 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -50,6 +52,7 @@ import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.Request;
 import okhttp3.Response;
@@ -494,6 +497,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             case "player.update":
                 merge(data);
                 syncFromInfo(false);
+                syncSessionInfo();
                 refreshChrome();
                 panel.refresh();
                 break;
@@ -507,10 +511,10 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
                 if (kernel != null) kernel.seek(data.optDouble("time", 0));
                 break;
             case "player.play":
-                if (kernel != null) kernel.play();
+                playNow();
                 break;
             case "player.pause":
-                if (kernel != null) kernel.pause();
+                pauseNow();
                 break;
             case "player.flash":
                 flash(data.optString("text"));
@@ -541,6 +545,10 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         abDone = 0;
         abWaiting = false;
         clearSubtitleState();
+        endReconnect();
+        lostAt = -1;
+        if (session == null) session = new PlaybackSession(host.activity(), host.pin(), sessionControls);
+        syncSessionInfo();
         int w = info.optInt("width");
         int h = info.optInt("height");
         if (w > 0 && h > 0) orient(w, h);
@@ -605,6 +613,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     private void useKernel(String name, double start) {
         // 正拖着时换内核：旧内核的拖动状态作废，松手照常跳过去
         liveScrub = false;
+        endReconnect();
         if (kernel != null) {
             videoHost.removeAllViews();
             kernel.release();
@@ -612,6 +621,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         Context c = getContext();
         kernel = "mpv".equals(name) ? new MpvKernel(c, fontsDir, host.pin(), this) : new Media3Kernel(c, host.pin(), this);
         videoHost.addView(kernel.view(), match());
+        if (hidden) kernel.setBackground(true);
         kernel.setAspect(aspect);
         kernel.setTransform(rotation, mirror);
         applyEnhance();
@@ -629,6 +639,10 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     @Override
     public void onReady() {
+        if (reconnecting) {
+            endReconnect();
+            flash("已重新连上");
+        }
         setLoading(false);
         if (kernel == null) return;
         kernel.setRate((float) rate);
@@ -642,9 +656,10 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     public void onStateChanged() {
         if (kernel == null) return;
         // 拖动时每跳一下都会缓冲，别一直闪转圈
-        setLoading(!liveScrub && kernel.isBuffering() && kernel.isPlaying());
+        setLoading(reconnecting || (!liveScrub && kernel.isBuffering() && kernel.isPlaying()));
         refreshPlayState();
         if (liveScrub) return;
+        syncSession();
         if (!kernel.isPlaying()) {
             setIdle(false);
             ui.removeCallbacks(goIdle);
@@ -666,6 +681,214 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         emitTime(true);
         host.emit("player.ended", new JSONObject());
         setIdle(false);
+    }
+
+    // ---- 断网：停在原处重连，不换内核（换了也一样连不上，画质和字幕还会变）
+
+    private static final long RECONNECT_LIMIT_MS = 120_000;
+    private boolean reconnecting;
+    /** 试了很久没连上，停下来等用户点播放 */
+    private boolean offline;
+    private long reconnectUntil;
+    private int reconnectTries;
+    private int reconnectRun;
+    private double lostAt = -1;
+    /** 电脑明明连得上，这个视频还是断 */
+    private boolean serverSeen;
+    private String lostMessage = "";
+    private ConnectivityManager.NetworkCallback networkWatch;
+    private final Runnable reconnectNow = this::reconnectNow;
+
+    @Override
+    public void onDisconnected(String message) {
+        if (kernel == null || closed) return;
+        double at = position();
+        if (lostAt < 0 || Math.abs(at - lostAt) > 3) {
+            reconnectTries = 0;
+            serverSeen = false;
+        }
+        lostAt = at;
+        lostMessage = message;
+        if (!reconnecting) startReconnect();
+        reconnectRun++;
+        setLoading(true);
+        onNetworkWait();
+        syncSession();
+        if (reconnectTries >= 2) probeServer();
+        else scheduleReconnect();
+    }
+
+    @Override
+    public void onNetworkWait() {
+        flash("网络断了，正在重连…");
+    }
+
+    private void startReconnect() {
+        reconnecting = true;
+        offline = false;
+        reconnectUntil = SystemClock.elapsedRealtime() + RECONNECT_LIMIT_MS;
+        if (networkWatch != null) return;
+        // Wi-Fi 一回来马上接，不用等下一次重试
+        networkWatch = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                ui.post(reconnectNow);
+            }
+        };
+        try {
+            ((ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE)).registerDefaultNetworkCallback(networkWatch);
+        } catch (Exception e) {
+            networkWatch = null;
+        }
+    }
+
+    private void endReconnect() {
+        reconnecting = false;
+        offline = false;
+        reconnectRun++;
+        ui.removeCallbacks(reconnectNow);
+        if (networkWatch == null) return;
+        try {
+            ((ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(networkWatch);
+        } catch (Exception ignored) {
+        }
+        networkWatch = null;
+    }
+
+    private void scheduleReconnect() {
+        if (SystemClock.elapsedRealtime() > reconnectUntil) {
+            stopReconnect();
+            flash("连不上电脑，点播放再试");
+            return;
+        }
+        ui.removeCallbacks(reconnectNow);
+        ui.postDelayed(reconnectNow, Math.min(8000, 1000L << Math.min(reconnectTries, 3)));
+        reconnectTries++;
+    }
+
+    private void reconnectNow() {
+        ui.removeCallbacks(reconnectNow);
+        if (!reconnecting || kernel == null || closed) return;
+        reconnectRun++;
+        kernel.reconnect();
+    }
+
+    /** 不再自动重试，停在原处 */
+    private void stopReconnect() {
+        endReconnect();
+        offline = true;
+        setLoading(false);
+        setIdle(false);
+        syncSession();
+    }
+
+    /** 试了几次都不行：看看是电脑连不上（继续等），还是这个视频本身有问题（走换内核那条路） */
+    private void probeServer() {
+        int run = reconnectRun;
+        String origin = host.origin();
+        String pin = host.pin();
+        new Thread(() -> {
+            boolean alive = false;
+            try (Response response = Http.client(pin).newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+                    .newCall(new Request.Builder().url(origin + "/").head().build()).execute()) {
+                alive = response.code() < 500;
+            } catch (Exception ignored) {
+            }
+            boolean ok = alive;
+            ui.post(() -> {
+                if (closed || !reconnecting || run != reconnectRun) return;
+                if (!ok) {
+                    scheduleReconnect();
+                } else if (!serverSeen) {
+                    serverSeen = true;
+                    reconnectNow();
+                } else {
+                    endReconnect();
+                    onFailed(lostMessage, false);
+                }
+            });
+        }, "ulw-probe").start();
+    }
+
+    // ---- 系统媒体控制（耳机按键、锁屏、通知栏）
+
+    private PlaybackSession session;
+    /** 应用不在屏幕上 */
+    private boolean hidden;
+
+    private final PlaybackSession.Controls sessionControls = new PlaybackSession.Controls() {
+        @Override
+        public void play() {
+            playNow();
+        }
+
+        @Override
+        public void pause() {
+            pauseNow();
+        }
+
+        @Override
+        public void next() {
+            host.emit("player.next", new JSONObject());
+        }
+
+        @Override
+        public void previous() {
+            host.emit("player.prev", new JSONObject());
+        }
+
+        @Override
+        public void seekTo(double seconds) {
+            if (kernel == null) return;
+            kernel.seek(seconds);
+            wake();
+        }
+
+        @Override
+        public void seekBy(int direction) {
+            PlayerOverlay.this.seekBy(direction * seekStep);
+        }
+    };
+
+    private void playNow() {
+        if (kernel == null || reconnecting) return;
+        if (offline) {
+            reconnectTries = 0;
+            startReconnect();
+            setLoading(true);
+            reconnectNow();
+            syncSession();
+        } else {
+            kernel.play();
+        }
+    }
+
+    private void pauseNow() {
+        if (kernel == null) return;
+        if (reconnecting) stopReconnect();
+        kernel.pause();
+    }
+
+    private void syncSessionInfo() {
+        if (session == null) return;
+        session.setInfo(info.optString("title"), info.optString("artist"), info.optString("artwork"),
+                info.optBoolean("hasPrev"), info.optBoolean("hasNext"));
+    }
+
+    private void syncSession() {
+        if (session == null || kernel == null || liveScrub) return;
+        // 重连、A-B 循环的停顿都算还在放，别让系统以为停了
+        session.setState(reconnecting || abWaiting || kernel.isPlaying(), kernel.position(), duration(), rate,
+                "mpv".equals(kernel.name()));
+    }
+
+    boolean backgroundEnabled() {
+        return prefs.getBoolean("backgroundPlay", false);
+    }
+
+    void toggleBackground() {
+        prefs.edit().putBoolean("backgroundPlay", !backgroundEnabled()).apply();
+        panel.refresh();
     }
 
     @Override
@@ -771,8 +994,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     void togglePlay() {
         if (kernel == null) return;
-        if (kernel.isPlaying()) kernel.pause();
-        else kernel.play();
+        if (reconnecting) reconnectNow();
+        else if (kernel.isPlaying()) kernel.pause();
+        else playNow();
         wake();
     }
 
@@ -1337,6 +1561,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             }
             if (now - clockAt >= 1000) {
                 clockAt = now;
+                syncSession();
                 updateStatus();
                 if ("sleep".equals(panel.page()) && sleepMode instanceof Number) panel.refresh();
             }
@@ -2051,16 +2276,32 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         if (!on) wake();
     }
 
-    /** 应用退到后台（没进小窗）：暂停 */
-    void onHostPause() {
-        if (kernel != null && kernel.isPlaying()) kernel.pause();
+    /** 应用退到后台（没进小窗）。没开「后台继续播放」，或者小窗是用户关掉的：暂停 */
+    void onHostPause(boolean dismissed) {
+        hidden = true;
+        if (dismissed || !backgroundEnabled()) {
+            if (reconnecting || (kernel != null && kernel.isPlaying())) pauseNow();
+        }
+        if (kernel != null) kernel.setBackground(true);
+        if (session != null) session.setBackground(true);
+    }
+
+    void onHostResume() {
+        hidden = false;
+        if (kernel != null) kernel.setBackground(false);
+        if (session != null) session.setBackground(false);
     }
 
     /** byUser：在这边点了返回，要告诉网页；网页自己关的不用回 */
     void close(boolean byUser) {
         if (closed) return;
         closed = true;
+        endReconnect();
         ui.removeCallbacksAndMessages(null);
+        if (session != null) {
+            session.release();
+            session = null;
+        }
         double at = settledPosition();
         JSONObject out = new JSONObject();
         try {
