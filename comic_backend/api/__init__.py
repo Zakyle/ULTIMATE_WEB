@@ -22,6 +22,7 @@ from .v1 import (
     semantic_search_bp,
     local_library_bp,
     desktop_bp,
+    android_app_bp,
 )
 
 
@@ -29,6 +30,7 @@ def register_blueprints(app):
     app.register_blueprint(comic_bp, url_prefix='/api/v1/comic')
     app.register_blueprint(local_library_bp, url_prefix='/api/v1/local-library')
     app.register_blueprint(desktop_bp, url_prefix='/api/v1/desktop')
+    app.register_blueprint(android_app_bp, url_prefix='/api/v1/android-app')
     app.register_blueprint(tag_bp, url_prefix='/api/v1/tag')
     app.register_blueprint(list_bp, url_prefix='/api/v1/list')
     app.register_blueprint(organize_bp, url_prefix='/api/v1/organize')

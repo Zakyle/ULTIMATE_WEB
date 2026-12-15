@@ -198,6 +198,14 @@
       <section class="f-settings-group">
         <h2 class="f-settings-group__title">服务与数据</h2>
         <FSettingsCard
+          v-if="isAndroidShell"
+          glyph="&#xE896;"
+          title="App 更新"
+          :description="androidUpdateReady ? `现在是 ${androidUpdate.current}，电脑上有 ${androidUpdate.latest}` : `当前版本 ${androidUpdate.current}`"
+        >
+          <FButton :variant="androidUpdateReady ? 'accent' : 'standard'" :disabled="androidUpdate.downloading" @click="checkAndroidUpdateNow">{{ androidUpdate.downloading ? '正在下载…' : androidUpdateReady ? '更新' : '检查更新' }}</FButton>
+        </FSettingsCard>
+        <FSettingsCard
           glyph="&#xE72E;"
           title="项目密码"
           :description="canChangeProjectPassword ? '修改登录密码，保存后立即生效' : '只有正常空间可以修改'"
@@ -413,6 +421,7 @@ import FTextBox from '@/desktop/ui/FTextBox.vue'
 import FToggle from '@/desktop/ui/FToggle.vue'
 import { setTabletLayout, tabletLayoutSelectable, tabletWantsDesktop } from '@/desktop/tabletLayout'
 import { isAndroidShell } from '@/runtime/androidShell'
+import { androidUpdate, androidUpdateReady, checkAndroidUpdateNow } from '@/runtime/androidUpdate'
 import { confirmDialog, toast, vTip } from '@/desktop/ui/overlays'
 
 defineOptions({ name: 'SystemConfigDesktop' })

@@ -5,7 +5,7 @@
       "type": "pyinstaller",
       "binary_name": "ultimate_backend_windows",
       "entry": "comic_backend/app.py",
-      "mode": "onefile",
+      "mode": "onedir",
       "frontend_dist_dir": "comic_frontend_dist",
       "frontend_serve_path": "/",
       "frontend_binary_name": "ultimate_frontend_windows",

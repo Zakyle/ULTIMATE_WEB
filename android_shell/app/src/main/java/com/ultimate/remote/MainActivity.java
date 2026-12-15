@@ -695,6 +695,14 @@ public class MainActivity extends Activity implements NativeHost {
             ui.post(MainActivity.this::enterPip);
         }
 
+        /** 从当前连接的电脑下载新版安装包并调起系统安装；只接受本机接口路径，进度用 app.update 通知网页 */
+        @JavascriptInterface
+        public void installUpdate(String path) {
+            String origin = server;
+            if (origin == null || path == null || !path.startsWith("/api/")) return;
+            io.execute(() -> AppUpdater.run(MainActivity.this, origin + path, store.pin(origin)));
+        }
+
         /** 外壳带的原生能力：player = 原生播放器，reader = 原生漫画查看器 */
         @JavascriptInterface
         public String features() {

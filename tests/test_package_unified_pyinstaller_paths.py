@@ -760,3 +760,32 @@ def test_copy_ffmpeg_runtime_tools_auto_provisions_windows_when_missing(monkeypa
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
+
+def test_windows_packages_as_folder_and_linux_as_single_file():
+    package_unified = _load_package_unified_module()
+    packagers = json.loads((ROOT_DIR / "build" / "packagers.json").read_text(encoding="utf-8"))["packagers"]
+    assert packagers["windows"]["mode"] == "onedir"
+    assert packagers["linux"]["mode"] == "onefile"
+    assert package_unified.pyinstaller_layout_args(False, "x") == ["--onefile"]
+    assert package_unified.pyinstaller_layout_args(True, "x") == ["--onedir", "--contents-directory", "x"]
+
+
+def test_copy_pyinstaller_output_keeps_exe_path_and_replaces_old_runtime(tmp_path):
+    package_unified = _load_package_unified_module()
+    dist, destination = tmp_path / "dist", tmp_path / "bin"
+    built = dist / "svc"
+    (built / "svc_runtime" / "lib").mkdir(parents=True)
+    (built / "svc.exe").write_bytes(b"new")
+    (built / "svc_runtime" / "lib" / "a.dll").write_bytes(b"a")
+    (destination / "svc_runtime").mkdir(parents=True)
+    (destination / "svc_runtime" / "stale.dll").write_bytes(b"old")
+
+    assert package_unified.copy_pyinstaller_output(dist, "svc", "windows", destination, True, "svc_runtime") is True
+    assert (destination / "svc.exe").read_bytes() == b"new"
+    assert (destination / "svc_runtime" / "lib" / "a.dll").read_bytes() == b"a"
+    assert not (destination / "svc_runtime" / "stale.dll").exists()
+    assert package_unified.copy_pyinstaller_output(dist, "missing", "windows", destination, True, "x") is False
+
+    (dist / "single").write_bytes(b"linux")
+    assert package_unified.copy_pyinstaller_output(dist, "single", "linux", destination, False, "x") is True
+    assert (destination / "single").read_bytes() == b"linux"

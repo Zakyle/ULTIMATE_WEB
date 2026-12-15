@@ -156,7 +156,7 @@ class VisionMetadataService:
 
             meipass = getattr(sys, "_MEIPASS", "") or ""
             if meipass:
-                bases.append(str(meipass))  # PyInstaller onefile 解包目录
+                bases.append(str(meipass))  # PyInstaller 的依赖目录
             from core.config_paths import BACKEND_ROOT, PROJECT_ROOT
 
             bases.extend([BACKEND_ROOT, os.path.join(PROJECT_ROOT, "comic_backend"), PROJECT_ROOT])

@@ -19,3 +19,4 @@ from .library_sync import library_sync_bp
 from .semantic_search import semantic_search_bp
 from .local_library import local_library_bp
 from .desktop import desktop_bp
+from .android_app import android_app_bp

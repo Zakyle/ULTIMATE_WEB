@@ -23,6 +23,7 @@ import { vTip } from './desktop/ui/overlays'
 import { installTouchPress } from './desktop/touchPress'
 import { vCoverCrop } from '@/utils/coverCrop'
 import '@/runtime/androidShell'
+import { setupAndroidUpdate } from '@/runtime/androidUpdate'
 import { setupIosFeel } from '@/runtime/iosFeel'
 import { setupHomeScreen } from '@/runtime/homeScreen'
 
@@ -95,5 +96,6 @@ app.use(Lazyload)
 app.directive('cover-crop', vCoverCrop)
 app.directive('tip', vTip)
 app.mount('#app')
+setupAndroidUpdate()
 
-// 启动时不再自动检查版本更新（也不再访问 GitHub API），需要时在「管理」页手动检查。
+// 启动时不访问 GitHub 检查更新；安卓 App 只向自己连接的电脑查询配套的安装包（androidUpdate.js）。

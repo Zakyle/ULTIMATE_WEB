@@ -4028,6 +4028,38 @@ def collect_pyinstaller_plugin_metadata(staged_backend: Path) -> Dict[str, List[
     }
 
 
+# 文件夹方式打包（onedir）：exe 的位置和单文件时一样，依赖放在旁边各自的文件夹里，启动时不用先解压。
+# 后端和前端都在 bin/ 下，依赖文件夹要分开，同名的库版本可能不同。
+BACKEND_RUNTIME_DIR_NAME = "backend_runtime"
+FRONTEND_RUNTIME_DIR_NAME = "frontend_runtime"
+DESKTOP_RUNTIME_DIR_NAME = "_internal"
+
+
+def pyinstaller_layout_args(onedir: bool, runtime_dir_name: str) -> List[str]:
+    return ["--onedir", "--contents-directory", runtime_dir_name] if onedir else ["--onefile"]
+
+
+def copy_pyinstaller_output(
+    dist_dir: Path, binary_name: str, target: str, destination: Path, onedir: bool, runtime_dir_name: str
+) -> bool:
+    """把打好的程序放进发布目录；没有产物时返回 False。"""
+    file_name = f"{binary_name}.exe" if target == "windows" else binary_name
+    source_dir = dist_dir / binary_name if onedir else dist_dir
+    if not (source_dir / file_name).is_file():
+        return False
+    destination.mkdir(parents=True, exist_ok=True)
+    if onedir:
+        runtime_source = source_dir / runtime_dir_name
+        if not runtime_source.is_dir():
+            return False
+        runtime_target = destination / runtime_dir_name
+        if runtime_target.exists():
+            shutil.rmtree(runtime_target)
+        shutil.copytree(runtime_source, runtime_target)
+    shutil.copy2(source_dir / file_name, destination / file_name)
+    return True
+
+
 def write_pyinstaller_scripts(
     out_dir: Path,
     staged_target_dir: Path,
@@ -4036,6 +4068,7 @@ def write_pyinstaller_scripts(
     entry: str,
     runtime_env: Dict[str, str],
     plugin_package_mode: str = DEFAULT_PLUGIN_PACKAGE_MODE,
+    onedir: bool = False,
 ) -> List[str]:
     plugin_mode = normalize_plugin_package_mode(plugin_package_mode)
     dist_dir = out_dir / "dist"
@@ -4055,7 +4088,7 @@ def write_pyinstaller_scripts(
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
+        *pyinstaller_layout_args(onedir, BACKEND_RUNTIME_DIR_NAME),
         "--name",
         binary_name,
         "--distpath",
@@ -4146,6 +4179,8 @@ def package_pyinstaller(
     launcher_binary_name = str(packager_cfg.get("launcher_binary_name", "")).strip() if target == "windows" else ""
     desktop_binary_name = str(packager_cfg.get("desktop_binary_name", "")).strip() if target == "windows" else ""
 
+    onedir = str(packager_cfg.get("mode", "onefile")).strip().lower() == "onedir"
+
     cmd = write_pyinstaller_scripts(
         out_dir=target_out_dir,
         staged_target_dir=staged_target_dir,
@@ -4154,6 +4189,7 @@ def package_pyinstaller(
         entry=entry,
         runtime_env=runtime_env,
         plugin_package_mode=plugin_mode,
+        onedir=onedir,
     )
     bundle_dir = prepare_desktop_release_bundle(
         target=target,
@@ -4225,12 +4261,9 @@ def package_pyinstaller(
             output_dir=str(target_out_dir),
             command=cmd,
         )
-    dist_dir = target_out_dir / "dist"
-    built_binary = dist_dir / binary_name
-    if target == "windows":
-        built_binary = built_binary.with_suffix(".exe")
-    if built_binary.exists():
-        shutil.copy2(built_binary, bundle_dir / "bin" / built_binary.name)
+    copy_pyinstaller_output(
+        target_out_dir / "dist", binary_name, target, bundle_dir / "bin", onedir, BACKEND_RUNTIME_DIR_NAME
+    )
 
     # ---- build frontend server binary (if configured) ----
     frontend_built = False
@@ -4243,6 +4276,7 @@ def package_pyinstaller(
             binary_name=frontend_binary_name,
             entry=frontend_entry,
             runtime_env=runtime_env,
+            onedir=onedir,
         )
         fe_code, fe_output = run_cmd(fe_cmd, cwd=staged_target_dir, env=runtime_env)
         fe_build_log = target_out_dir / "pyinstaller_frontend.log"
@@ -4255,13 +4289,9 @@ def package_pyinstaller(
                 output_dir=str(target_out_dir),
                 command=fe_cmd,
             )
-        fe_dist_dir = fe_out_dir / "dist"
-        fe_built_binary = fe_dist_dir / frontend_binary_name
-        if target == "windows":
-            fe_built_binary = fe_built_binary.with_suffix(".exe")
-        if fe_built_binary.exists():
-            shutil.copy2(fe_built_binary, bundle_dir / "bin" / fe_built_binary.name)
-            frontend_built = True
+        frontend_built = copy_pyinstaller_output(
+            fe_out_dir / "dist", frontend_binary_name, target, bundle_dir / "bin", onedir, FRONTEND_RUNTIME_DIR_NAME
+        )
 
     # The Windows control center is intentionally separate from the backend
     # and frontend binaries so Linux and Android keep their existing launchers.
@@ -4300,13 +4330,14 @@ def package_pyinstaller(
             out_dir=desktop_out_dir,
             target=target,
             binary_name=desktop_binary_name,
+            onedir=onedir,
         )
         desktop_code, desktop_output = run_cmd(desktop_cmd, cwd=ROOT_DIR, env=runtime_env)
         write_text(target_out_dir / "pyinstaller_desktop.log", desktop_output)
-        desktop_binary = (desktop_out_dir / "dist" / desktop_binary_name).with_suffix(".exe")
-        if desktop_code == 0 and desktop_binary.exists():
-            # 桌面端是用户直接双击的入口，放在包根目录
-            shutil.copy2(desktop_binary, bundle_dir / desktop_binary.name)
+        # 桌面端是用户直接双击的入口，放在包根目录
+        if desktop_code == 0 and copy_pyinstaller_output(
+            desktop_out_dir / "dist", desktop_binary_name, target, bundle_dir, onedir, DESKTOP_RUNTIME_DIR_NAME
+        ):
             desktop_built = True
         elif not launcher_binary_name:
             # 没有控制中心兜底，桌面端打不出来就没有入口
@@ -4401,6 +4432,7 @@ def _write_desktop_pyinstaller_script(
     out_dir: Path,
     target: str,
     binary_name: str,
+    onedir: bool = False,
 ) -> List[str]:
     """Windows 桌面端：pywebview（WebView2）窗口 + 托盘，复用控制中心的服务启动逻辑。"""
     dist_dir = out_dir / "dist"
@@ -4416,7 +4448,7 @@ def _write_desktop_pyinstaller_script(
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
+        *pyinstaller_layout_args(onedir, DESKTOP_RUNTIME_DIR_NAME),
         "--windowed",
         "--icon",
         str(app_icon),
@@ -4473,6 +4505,7 @@ def _write_frontend_pyinstaller_script(
     binary_name: str,
     entry: str,
     runtime_env: Dict[str, str],
+    onedir: bool = False,
 ) -> List[str]:
     """Generate PyInstaller command for the frontend server."""
     dist_dir = out_dir / "dist"
@@ -4489,7 +4522,7 @@ def _write_frontend_pyinstaller_script(
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
+        *pyinstaller_layout_args(onedir, FRONTEND_RUNTIME_DIR_NAME),
         "--name",
         binary_name,
         "--distpath",

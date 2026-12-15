@@ -363,7 +363,7 @@ class ServiceManager:
         process = self.processes.pop(key, None)
         if process is None or process.poll() is not None:
             return
-        # PyInstaller 单文件程序会再派生子进程，按进程树结束
+        # 服务可能自己派生子进程（ffmpeg 等），按进程树结束
         subprocess.run(
             ["taskkill", "/PID", str(process.pid), "/T", "/F"],
             stdout=subprocess.DEVNULL,

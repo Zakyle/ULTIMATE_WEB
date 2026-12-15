@@ -60,6 +60,14 @@
         :label="connectedServer"
         @click="switchServer"
       />
+      <van-cell
+        v-if="isAndroidShell"
+        title="App 更新"
+        icon="upgrade"
+        is-link
+        :label="androidUpdateReady ? `现在是 ${androidUpdate.current}，电脑上有 ${androidUpdate.latest}` : `当前版本 ${androidUpdate.current}`"
+        @click="checkAndroidUpdateNow"
+      />
     </van-cell-group>
 
     <van-cell-group v-if="authEnabled" class="mine-menu" inset>
@@ -87,6 +95,7 @@
 <script setup>
 import { showFailToast, showConfirmDialog, showSuccessToast } from '@/composables/vantFeedback'
 import { useMinePage } from '@/composables/useMinePage'
+import { androidUpdate, androidUpdateReady, checkAndroidUpdateNow } from '@/runtime/androidUpdate'
 
 defineOptions({ name: 'MineMobile' })
 
