@@ -25,7 +25,7 @@ const emit = defineEmits(['clear'])
 <style>
 .f-cmdbar {
   position: fixed;
-  left: calc(var(--pane, 0px) + (100vw - var(--pane, 0px)) / 2);
+  left: calc(50vw + var(--f-pane-w, 0px) / 2);
   bottom: 24px;
   z-index: 40;
   display: flex;
@@ -38,6 +38,7 @@ const emit = defineEmits(['clear'])
   box-shadow: var(--f-shadow-flyout);
   transform: translateX(-50%);
 }
+.pane-compact .f-cmdbar { left: calc(50vw + var(--f-pane-compact-w, 0px) / 2); }
 .f-cmdbar__count {
   margin-right: 8px;
   color: var(--f-text-1);

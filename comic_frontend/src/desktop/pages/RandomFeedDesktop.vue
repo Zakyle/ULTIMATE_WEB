@@ -278,7 +278,7 @@ function currentColumnCount() {
   return width ? columnCountFor(width - 48) : 0
 }
 
-// 宽度停下来再决定要不要换列数：收起侧栏、从详情页返回时内容区宽度有一段过渡动画，
+// 宽度停下来再决定要不要换列数：拖动窗口边框时宽度连续变化，
 // 中途可能短暂少一列，跟着重排的话所有卡片会换位置，回来就找不到刚才看的那张
 function onResize() {
   window.clearTimeout(resizeTimer)
@@ -289,7 +289,7 @@ function onResize() {
     if (!settled || settled === lastColumnCount) return
     lastColumnCount = settled
     relayoutInPlace()
-  }, 200)
+  }, 80)
 }
 
 // 列数真的变了：重排后让视野里最上面那张图留在原来的高度

@@ -386,7 +386,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .cr-cmd {
   position: fixed;
-  left: calc(var(--pane, 0px) + (100vw - var(--pane, 0px)) / 2);
+  left: calc(50vw + var(--f-pane-w, 0px) / 2);
   bottom: 24px;
   z-index: 40;
   display: flex;
@@ -399,6 +399,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   box-shadow: var(--f-shadow-flyout);
   transform: translateX(-50%);
 }
+.pane-compact .cr-cmd { left: calc(50vw + var(--f-pane-compact-w, 0px) / 2); }
 .cr-cmd__count {
   margin-right: 8px;
   color: var(--f-text-1);

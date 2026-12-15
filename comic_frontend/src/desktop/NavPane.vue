@@ -3,13 +3,14 @@
     桌面布局的导航侧栏，两种形态：
     - 展开（宽屏默认）：顶部漫画 / 视频切换，主入口带数量，「我的」一组放收藏、浏览历史和清单
     - 窄栏（窄屏、竖着的平板，或手动收起）：图标下面带两字标签，选中项是图标外的胶囊
-    窄屏时点标题栏的菜单键或在窄栏上往右滑，展开的侧栏浮在内容上（overlay）。
+    窄屏时点标题栏的菜单键或在窄栏上往右滑，展开的侧栏浮在内容上（overlay），左滑收回。
   -->
   <nav
+    ref="rootRef"
     class="f-pane"
     :class="{ 'is-rail': rail, 'is-overlay': overlay }"
     aria-label="主导航"
-    @pointerdown="onSwipeStart"
+    @pointerdown="startDrag"
   >
     <div class="pn-mode" role="group" aria-label="内容类型">
       <button
@@ -124,7 +125,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { comicApi, videoApi, listApi } from '@/api'
 import { useListStore, useModeStore } from '@/stores'
@@ -135,9 +136,11 @@ const props = defineProps({
   activePath: { type: String, default: '' },
   rail: { type: Boolean, default: false },
   overlay: { type: Boolean, default: false },
+  /** 窄屏：滑动拉出的是浮层抽屉；宽屏则是直接展开 / 收起 */
+  drawer: { type: Boolean, default: false },
   onNavClick: { type: Function, required: true }
 })
-const emit = defineEmits(['navigate', 'swipe-open'])
+const emit = defineEmits(['navigate', 'swipe-open', 'swipe-close'])
 
 const MODES = [
   { value: 'comic', label: '漫画', glyph: '', key: '1' },
@@ -278,30 +281,160 @@ function hueOf(id) {
   return hash % 360
 }
 
-// ---------- 窄栏上往右滑：展开成浮层（不从屏幕最边上开始，避开安卓的返回手势）
-let swipe = null
-function onSwipeStart(event) {
-  if (!props.rail || event.pointerType !== 'touch') return
-  swipe = { x: event.clientX, y: event.clientY, id: event.pointerId }
-  window.addEventListener('pointermove', onSwipeMove, { passive: true })
-  window.addEventListener('pointerup', onSwipeEnd, { passive: true })
-  window.addEventListener('pointercancel', onSwipeEnd, { passive: true })
+// ---------- 动画：只动 transform / clip-path / opacity，不逐帧改宽度（那样整页封面每帧都要重新排版）
+const rootRef = ref(null)
+const EASE = 'cubic-bezier(0.1, 0.9, 0.2, 1)'
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+let drawerAnim = null
+
+// 抽屉收起时只露出窄栏那么宽，正好盖在窄栏原来的位置上
+function hiddenX() {
+  const el = rootRef.value
+  const rail = parseFloat(getComputedStyle(el).getPropertyValue('--f-pane-compact-w')) || 80
+  return Math.min(0, rail - el.offsetWidth)
 }
-function onSwipeMove(event) {
-  if (!swipe || event.pointerId !== swipe.id) return
-  const dx = event.clientX - swipe.x
-  const dy = Math.abs(event.clientY - swipe.y)
-  if (dx > 36 && dx > dy * 1.5) {
-    onSwipeEnd()
-    emit('swipe-open')
+function currentX() {
+  const value = getComputedStyle(rootRef.value).transform
+  return value === 'none' ? 0 : new DOMMatrixReadOnly(value).m41
+}
+function dropAnim() {
+  drawerAnim?.cancel()
+  drawerAnim = null
+}
+
+async function slideTo(x) {
+  const el = rootRef.value
+  if (!el) return
+  const from = currentX()
+  dropAnim()
+  el.style.transform = x ? `translateX(${x}px)` : ''
+  const distance = Math.abs(x - from)
+  if (distance < 1 || reducedMotion()) return
+  const anim = el.animate(
+    [{ transform: `translateX(${from}px)` }, { transform: `translateX(${x}px)` }],
+    { duration: Math.min(260, 120 + distance * 0.7), easing: EASE }
+  )
+  drawerAnim = anim
+  await anim.finished.catch(() => {})
+  if (drawerAnim === anim) drawerAnim = null
+}
+
+// 收起抽屉：滑回去之后外壳再换成窄栏
+function slideOut() {
+  return slideTo(hiddenX())
+}
+function slideIn() {
+  return slideTo(0)
+}
+
+// 宽屏展开 / 收起：新宽度已经生效，这里只补上过渡效果
+function playResize(before, after) {
+  const el = rootRef.value
+  if (!el || reducedMotion()) return
+  if (after > before) {
+    el.animate(
+      [{ clipPath: `inset(0 ${after - before}px 0 0)` }, { clipPath: 'inset(0)' }],
+      { duration: 240, easing: EASE }
+    )
+  }
+  for (const child of el.children) {
+    child.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
   }
 }
-function onSwipeEnd() {
-  swipe = null
-  window.removeEventListener('pointermove', onSwipeMove)
-  window.removeEventListener('pointerup', onSwipeEnd)
-  window.removeEventListener('pointercancel', onSwipeEnd)
+
+watch(() => props.overlay, (open) => {
+  const el = rootRef.value
+  if (!el) return
+  dropAnim()
+  if (!open) {
+    el.style.transform = ''
+    return
+  }
+  el.style.transform = `translateX(${hiddenX()}px)`
+  if (drag?.active) followDrag()
+  else slideTo(0)
+}, { flush: 'post' })
+
+// ---------- 手势：窄屏拉出 / 推回抽屉（跟手）；宽屏在窄栏上右滑展开、在侧栏上左滑收起
+let drag = null
+
+function startDrag(event) {
+  if (event.pointerType !== 'touch' || !event.isPrimary) return
+  endDrag()
+  drag = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    dx: 0,
+    speed: 0,
+    lastX: event.clientX,
+    lastT: event.timeStamp,
+    opening: props.rail, // 从窄栏开始是拉出，否则是推回
+    active: false
+  }
+  window.addEventListener('pointermove', onDragMove, { passive: true })
+  window.addEventListener('pointerup', onDragEnd, { passive: true })
+  window.addEventListener('pointercancel', onDragEnd, { passive: true })
 }
+
+function onDragMove(event) {
+  if (!drag || event.pointerId !== drag.id) return
+  drag.dx = event.clientX - drag.x
+  if (!drag.active) {
+    const dy = Math.abs(event.clientY - drag.y)
+    if (Math.hypot(drag.dx, dy) < 10) return
+    // 竖着滑是滚动列表；方向反了也不管
+    if (dy > Math.abs(drag.dx) || (drag.dx > 0) !== drag.opening) {
+      endDrag()
+      return
+    }
+    if (!props.drawer) {
+      const opening = drag.opening
+      endDrag()
+      emit(opening ? 'swipe-open' : 'swipe-close')
+      return
+    }
+    drag.active = true
+    // 抓住这根手指：松手时不会误点到下面的导航项
+    try { rootRef.value?.setPointerCapture(event.pointerId) } catch (_) { /* 手指已经抬起 */ }
+    if (drag.opening) emit('swipe-open')
+  }
+  const elapsed = event.timeStamp - drag.lastT
+  if (elapsed > 0) {
+    drag.speed = (event.clientX - drag.lastX) / elapsed
+    drag.lastX = event.clientX
+    drag.lastT = event.timeStamp
+  }
+  if (props.overlay) followDrag()
+}
+
+function followDrag() {
+  const min = hiddenX()
+  const x = Math.max(min, Math.min(0, (drag.opening ? min : 0) + drag.dx))
+  dropAnim()
+  rootRef.value.style.transform = `translateX(${x}px)`
+}
+
+function onDragEnd(event) {
+  if (!drag || event.pointerId !== drag.id) return
+  const { active, speed } = drag
+  endDrag()
+  if (!active || !props.overlay) return
+  // 甩得快看方向，慢慢拖看过没过一半
+  const open = Math.abs(speed) > 0.35 ? speed > 0 : currentX() > hiddenX() / 2
+  if (open) slideTo(0)
+  else emit('swipe-close')
+}
+
+function endDrag() {
+  drag = null
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', onDragEnd)
+  window.removeEventListener('pointercancel', onDragEnd)
+}
+onUnmounted(endDrag)
+
+defineExpose({ startDrag, slideIn, slideOut, playResize })
 
 // ---------- 刷新时机：切换漫画 / 视频、别的页面改了清单、离开导入和清单相关页面
 watch(isVideo, () => {
@@ -334,11 +467,11 @@ onMounted(() => {
   z-index: 250;
   display: flex;
   flex-direction: column;
-  width: var(--pane);
+  width: var(--f-pane-w);
   padding: 10px 8px 10px;
   background: var(--f-shell-bg);
   overflow: hidden;
-  transition: width var(--f-normal) var(--f-ease);
+  touch-action: pan-y; /* 横向手势留给滑动展开 / 收回，竖向照常滚动 */
 }
 
 /* ---------- 漫画 / 视频 ---------- */
@@ -384,6 +517,7 @@ onMounted(() => {
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: none;
+  touch-action: pan-y; /* 它自己是滚动容器，touch-action 不会从外层继承过来 */
 }
 .pn-scroll::-webkit-scrollbar { display: none; }
 .pn-group {
@@ -484,9 +618,10 @@ onMounted(() => {
 :root[data-theme='dark'] .pn-mono { color: hsl(var(--h) 70% 74%); background: hsl(var(--h) 60% 50% / 0.22); }
 
 /* ---------- 窄栏：图标下面带两字标签，选中项是图标外的胶囊 ---------- */
-/* 横向手势留给「右滑展开」，竖向照常滚动 */
-.f-pane.is-rail { padding: 10px 6px; touch-action: pan-y; }
-.is-rail .pn-scroll { touch-action: pan-y; } /* 它自己是滚动容器，touch-action 不会从外层继承过来 */
+.f-pane.is-rail {
+  width: var(--f-pane-compact-w);
+  padding: 10px 6px;
+}
 .is-rail .pn-mode {
   flex-direction: column;
   margin: 0 4px 12px;
@@ -532,7 +667,7 @@ onMounted(() => {
 .is-rail .nav-item.active .nav-label { color: var(--f-text-1); }
 .is-rail .pn-footer { border-top: 0; }
 
-/* ---------- 浮层（窄屏点菜单键）：盖在内容上，带阴影，从左边滑进来 ---------- */
+/* ---------- 浮层（窄屏点菜单键）：盖在内容上，带阴影；滑入滑出在脚本里 ---------- */
 .f-pane.is-overlay {
   z-index: 320;
   width: min(300px, 86vw);
@@ -540,15 +675,10 @@ onMounted(() => {
   border-radius: 0 12px 12px 0;
   background: var(--f-shell-solid, var(--f-shell-bg));
   box-shadow: 0 16px 48px rgb(0 0 0 / 0.22), 0 2px 8px rgb(0 0 0 / 0.12);
-  animation: pn-slide-in 260ms cubic-bezier(0.1, 0.9, 0.2, 1);
-}
-@keyframes pn-slide-in {
-  from { transform: translateX(-24px); opacity: 0.4; }
-  to { transform: none; opacity: 1; }
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .f-pane.is-overlay { animation: none; }
   .nav-glyph { transition: none; }
 }
 </style>

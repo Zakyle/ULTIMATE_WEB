@@ -184,6 +184,7 @@ html.ui-desktop .media-card:not(.list-mode-card):hover {
 }
 html.ui-desktop .media-card:not(.list-mode-card) .media-cover {
   border-radius: 6px;
+  transform: none; /* 不让每张封面单独成层（MediaGrid 里的 translateZ）：几十个图层拖慢滚动和侧栏伸缩 */
   box-shadow: 0 0 0 1px var(--f-card-stroke);
   transition:
     transform var(--f-normal) var(--f-ease),
@@ -331,8 +332,14 @@ html.ui-desktop .media-card :is(.media-platform, .media-code) {
 html.ui-desktop .media-card .cover-topleft { top: 6px; left: 6px; gap: 3px; }
 html.ui-desktop .media-card .cover-badges { left: 6px; bottom: 7px; gap: 3px; }
 html.ui-desktop .media-card .cover-scores { right: 6px; bottom: 7px; gap: 3px; }
+/* 封面小标签不用毛玻璃：这么小看不出来，每个却都要单独算一次模糊 */
+html.ui-desktop .media-card :is(.media-platform, .media-code, .media-cover .media-score, .cover-tool) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 html.ui-desktop .media-card .media-cover .media-score {
   height: 18px;
+  background: rgb(10 10 14 / 0.7);
   padding: 0 6px;
   font-size: 11px;
 }

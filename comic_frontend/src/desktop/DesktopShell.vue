@@ -111,17 +111,26 @@
 
     <!-- 导航侧栏：宽屏展开，窄屏是带字的窄栏，点菜单键时浮在内容上展开 -->
     <transition name="f-scrim">
-      <div v-if="overlayOpen" class="f-pane-scrim" aria-hidden="true" @click="closeOverlay" />
+      <div
+        v-if="overlayOpen"
+        class="f-pane-scrim"
+        aria-hidden="true"
+        @click="closeOverlay"
+        @pointerdown="paneRef?.startDrag($event)"
+      />
     </transition>
     <NavPane
       v-if="!immersive"
+      ref="paneRef"
       :items="visibleNavItems"
       :active-path="activeNavPath"
-      :rail="paneRail && !overlayOpen"
-      :overlay="overlayOpen"
+      :rail="paneRail && !overlayShown"
+      :overlay="overlayShown"
+      :drawer="narrow"
       :on-nav-click="onNavClick"
       @navigate="closeOverlay"
-      @swipe-open="overlayOpen = true"
+      @swipe-open="onSwipeOpen"
+      @swipe-close="onSwipeClose"
     />
 
     <!-- 内容层：Mica 底上的一块圆角面板 -->
@@ -198,6 +207,9 @@ const NARROW_WIDTH = 1100
 const paneCompactChoice = ref(readPaneChoice())
 const narrow = ref(window.innerWidth < NARROW_WIDTH)
 const overlayOpen = ref(false)
+// 收起时先滑走再换回窄栏，所以「还在显示」比「打开着」晚一点结束
+const overlayShown = ref(false)
+const paneRef = ref(null)
 const paneRail = computed(() => paneCompactChoice.value || narrow.value)
 const paneExpanded = computed(() => overlayOpen.value || !paneRail.value)
 
@@ -214,17 +226,59 @@ function togglePane() {
     overlayOpen.value = !overlayOpen.value
     return
   }
-  paneCompactChoice.value = !paneCompactChoice.value
+  setPaneCompact(!paneCompactChoice.value)
+}
+
+// 宽屏展开 / 收起：排版一次到位，内容区再用 transform 从旧位置滑过来
+async function setPaneCompact(compact) {
+  if (paneCompactChoice.value === compact) return
+  const main = mainRef.value
+  const widthBefore = paneRef.value?.$el?.offsetWidth || 0
+  paneCompactChoice.value = compact
   try {
     window.localStorage.setItem(PANE_KEY, paneCompactChoice.value ? '1' : '0')
   } catch (_) {
     // 写不进去就只在本次生效
   }
+  await nextTick()
+  const widthAfter = paneRef.value?.$el?.offsetWidth || 0
+  paneRef.value?.playResize(widthBefore, widthAfter)
+  const shift = widthBefore - widthAfter
+  if (!main || !shift) return
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  // 页内有固定在底部的操作栏时不平移：transform 会让它脱离窗口底部
+  if (main.querySelector('.f-cmdbar, .cr-cmd')) return
+  main.animate(
+    [{ transform: `translateX(${shift}px)` }, { transform: 'none' }],
+    { duration: 240, easing: 'cubic-bezier(0.1, 0.9, 0.2, 1)' }
+  )
 }
 
 function closeOverlay() {
   overlayOpen.value = false
 }
+
+// 手势：窄屏拉出 / 推回浮层，宽屏直接展开 / 收起
+function onSwipeOpen() {
+  if (narrow.value) overlayOpen.value = true
+  else setPaneCompact(false)
+}
+function onSwipeClose() {
+  if (narrow.value) closeOverlay()
+  else setPaneCompact(true)
+}
+
+watch(overlayOpen, async (open) => {
+  if (open) {
+    // 收回到一半又打开：侧栏还在，直接滑回来
+    if (overlayShown.value) paneRef.value?.slideIn?.()
+    overlayShown.value = true
+    return
+  }
+  // 变宽时侧栏直接换成展开的样子，不用滑
+  if (narrow.value) await paneRef.value?.slideOut?.()
+  if (!overlayOpen.value) overlayShown.value = false
+})
 
 watch(() => route.fullPath, closeOverlay)
 watch(narrow, (value) => { if (!value) closeOverlay() })
@@ -342,21 +396,14 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* 侧栏宽度不放进自定义属性再往下传：自定义属性会继承，一变整页（几百张卡片）都要重算样式。
+   用到宽度的元素各自按 .pane-compact 写一条规则 */
 .f-shell {
-  --pane: var(--f-pane-w);
   min-height: 100vh;
   color: var(--f-text-1);
 }
-.f-shell.pane-compact,
-.f-shell.is-immersive {
-  --pane: var(--f-pane-compact-w);
-}
-.f-shell.is-immersive .f-pane {
-  display: none;
-}
-.f-shell.is-immersive {
-  --pane: 0px;
-}
+/* 侧栏伸缩时内容区从旁边滑过来，别让页面冒出横向滚动 */
+.f-shell { overflow-x: clip; }
 
 /* ============================== 外框底色 ==============================
    标题栏、导航窗格、内容区是同一块底色（不再是系统设置那种灰框 + 白色内嵌面板），
@@ -581,6 +628,8 @@ onUnmounted(() => {
   inset: var(--f-titlebar-h) 0 0 0;
   z-index: 310;
   background: rgb(0 0 0 / 0.28);
+  /* 在遮罩上滑是推回侧栏：不让浏览器拿去滚后面的页面（还会吞掉紧接着的一次点击） */
+  touch-action: none;
 }
 .f-scrim-enter-active,
 .f-scrim-leave-active { transition: opacity 200ms var(--f-ease); }
@@ -593,13 +642,14 @@ onUnmounted(() => {
   top: var(--f-titlebar-h);
   right: 0;
   bottom: 0;
-  left: var(--pane);
+  left: var(--f-pane-w);
   z-index: 0;
   background: var(--f-shell-bg);
   pointer-events: none;
-  transition: left var(--f-normal) var(--f-ease);
 }
-.is-immersive .f-layer {
+.pane-compact > .f-layer { left: var(--f-pane-compact-w); }
+.f-shell.is-immersive > .f-layer {
+  left: 0;
   border-left: 0;
   border-top-left-radius: 0;
 }
@@ -609,17 +659,18 @@ onUnmounted(() => {
   position: relative;
   z-index: 1;
   min-height: 100vh;
-  padding: calc(var(--f-titlebar-h) + var(--layout-pad)) var(--layout-pad) 0 calc(var(--pane) + var(--layout-pad));
-  transition: padding-left var(--f-normal) var(--f-ease);
+  padding: calc(var(--f-titlebar-h) + var(--layout-pad)) var(--layout-pad) 0 calc(var(--f-pane-w) + var(--layout-pad));
 }
+.pane-compact > .f-content { padding-left: calc(var(--f-pane-compact-w) + var(--layout-pad)); }
 /* 随机流自己铺满一屏、自己滚动 */
 .f-content.is-feed {
   height: 100vh;
   min-height: 0;
-  padding: var(--f-titlebar-h) 0 0 var(--pane);
+  padding: var(--f-titlebar-h) 0 0 var(--f-pane-w);
   overflow: hidden;
 }
-.f-content.is-reader {
+.pane-compact > .f-content.is-feed { padding-left: var(--f-pane-compact-w); }
+.f-shell > .f-content.is-reader {
   padding: var(--f-titlebar-h) 0 0;
 }
 
