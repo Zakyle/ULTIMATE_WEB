@@ -136,6 +136,14 @@ export default defineConfig({
       }
     }
   },
+  build: {
+    modulePreload: {
+      // 首页不预加载脚本：电脑用自签名证书，浏览器对每条新连接都先报一次证书错误再重试，
+      // 十几个预加载一起发时，错误全算在最先请求的主样式头上，重试次数用完它就丢了，页面没有排版。
+      // 切换页面时的预加载不受影响
+      resolveDependencies: (_filename, deps, { hostType }) => (hostType === 'html' ? [] : deps)
+    }
+  },
   define: {
     'import.meta.env.VITE_BACKEND_PORT': JSON.stringify(backendPort),
     'import.meta.env.VITE_BACKEND_SSL_ENABLED': JSON.stringify(backendSslEnabled),

@@ -394,7 +394,7 @@ router.afterEach((to, from, failure) => {
 
 // 升级后旧页面引用的分块已被删除：动态 import 失败时整页刷新一次到目标地址
 const CHUNK_RELOAD_KEY = 'ULTIMATE_CHUNK_RELOAD_AT'
-const CHUNK_ERROR_PATTERN = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk .* failed/i
+const CHUNK_ERROR_PATTERN = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk .* failed|Unable to preload CSS/i
 
 router.onError((error, to) => {
   if (!CHUNK_ERROR_PATTERN.test(String(error?.message || ''))) return

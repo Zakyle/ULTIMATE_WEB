@@ -32,6 +32,35 @@
         root.style.colorScheme = theme === 'dark' ? 'dark' : 'light'
       })()
     </script>
+    <!-- 样式或入口脚本没加载到（局域网抖动、自签名证书下连接重试用完）时自动补救：样式重新请求，脚本整页刷新。
+         要放在它们前面（构建时插到 head 末尾），次数有限，免得电脑关着时反复刷新 -->
+    <script>
+      (function () {
+        var KEY = 'ulw.boot.reloads'
+        addEventListener('error', function (event) {
+          var el = event.target
+          if (!el || !el.tagName) return
+          if (el.tagName === 'LINK' && el.rel === 'stylesheet') {
+            var tries = Number(el.getAttribute('data-retry') || 0) + 1
+            if (tries > 5) return
+            setTimeout(function () {
+              var next = el.cloneNode()
+              next.setAttribute('data-retry', tries)
+              el.replaceWith(next)
+            }, 100 * tries)
+          } else if (el.tagName === 'SCRIPT' && el.type === 'module') {
+            try {
+              var recent = JSON.parse(sessionStorage.getItem(KEY) || '[]').filter(function (t) { return Date.now() - t < 30000 })
+              if (recent.length >= 3) return
+              sessionStorage.setItem(KEY, JSON.stringify(recent.concat(Date.now())))
+            } catch (_) {
+              return
+            }
+            setTimeout(function () { location.reload() }, 300)
+          }
+        }, true)
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>
