@@ -147,7 +147,7 @@
             <span class="lib-card__rank">{{ index + 1 }}</span>
           </span>
           <span class="lib-card__title">{{ item.title }}</span>
-          <span class="lib-card__sub"><span class="is-star">★ {{ scoreOf(item).toFixed(1) }}</span> · {{ subline(item) }}</span>
+          <span class="lib-card__sub"><span class="is-star">★ {{ compositeOf(item).toFixed(2) }}</span> · {{ subline(item) }}</span>
         </button>
       </LibraryRow>
     </div>
@@ -285,7 +285,7 @@ async function load() {
   const results = await Promise.allSettled([
     historyApi.list(type),
     fetchItems(video, listParams({ sort_type: 'create_time', sort_order: 'desc' })),
-    fetchItems(video, listParams({ sort_type: 'score', sort_order: 'desc' })),
+    fetchItems(video, listParams({ sort_type: 'composite', sort_order: 'desc' })),
     fetchItems(video, listParams({ sort_type: 'random' })),
     listApi.getListAll(type),
     tagApi.list(type)
@@ -320,7 +320,7 @@ const continueItems = computed(() => (
   history.value.filter((item) => usable(item) && item.source !== 'preview').slice(0, ROW_LIMIT)
 ))
 const recentItems = computed(() => recent.value.filter(usable))
-const topItems = computed(() => top.value.filter((item) => usable(item) && scoreOf(item) > 0))
+const topItems = computed(() => top.value.filter((item) => usable(item) && compositeOf(item) > 0))
 const randomItems = computed(() => random.value.filter(usable))
 const lists = computed(() => allLists.value.filter((list) => list.is_default || listCount(list) > 0))
 const tags = computed(() => (
@@ -565,6 +565,11 @@ function isNew(item) {
 function heroEyebrow(item) {
   if (!continueItems.value.length) return '最近添加'
   return `${isVideo.value ? '继续看' : '继续读'} · ${continueText(item)}`
+}
+
+// 综合评分，「评分最高」那一排用
+function compositeOf(item) {
+  return Number(item?.composite_score?.score) || 0
 }
 
 function scoreOf(item) {

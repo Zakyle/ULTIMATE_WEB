@@ -157,7 +157,8 @@ export function useListDetail({ notify, confirm }) {
   const sortLabel = computed(() => {
     const labels = {
       'create_time': '按添加时间',
-      'score': '按评分',
+      'composite': '按综合评分',
+      'score': '按我的评分',
       'read_time': '按阅读时间',
       'read_status': '已读/未读'
     }
@@ -245,6 +246,9 @@ export function useListDetail({ notify, confirm }) {
         case 'create_time':
           result.sort((a, b) => (b.create_time || '').localeCompare(a.create_time || ''))
           break
+        case 'composite':
+          result.sort((a, b) => (b.composite_score?.score || 0) - (a.composite_score?.score || 0))
+          break
         case 'score':
           result.sort((a, b) => (b.score || 0) - (a.score || 0))
           break
@@ -295,6 +299,9 @@ export function useListDetail({ notify, confirm }) {
       switch (currentSortType.value) {
         case 'create_time':
           result.sort((a, b) => (b.create_time || '').localeCompare(a.create_time || ''))
+          break
+        case 'composite':
+          result.sort((a, b) => (b.composite_score?.score || 0) - (a.composite_score?.score || 0))
           break
         case 'score':
           result.sort((a, b) => (b.score || 0) - (a.score || 0))

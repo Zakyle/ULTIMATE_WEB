@@ -528,6 +528,7 @@ import CoverCropEditor from '@/components/common/CoverCropEditor.vue'
 import { cardCoverAspect, patchItemDisplay } from '@/utils/coverCrop'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
+import { myScoreNote } from '@/components/video/videoStats'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
 import { useSegmentedList } from '@/composables/useSegmentedList'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
@@ -892,10 +893,11 @@ const infoRows = computed(() => {
       label: '综合评分',
       value: `${Number(composite.score).toFixed(2)} / 5`,
       hint: [
+        myScoreNote(composite),
         composite.source_rating ? `${sourceSiteLabel.value} ${Number(composite.source_rating).toFixed(2)}` : `暂无${sourceSiteLabel.value}评分`,
         `点开 ${composite.view_count || 0} 次`,
         `阅读 ${formatReadDuration(composite.watch_seconds)}`
-      ].join(' · ')
+      ].filter(Boolean).join(' · ')
     })
   }
   push({
@@ -1141,8 +1143,10 @@ function onPreviewChange(index) {
 
 async function handleScoreChange(value) {
   try {
-    await comicStore.updateScore(comic.value.id, value)
+    const result = await comicStore.updateScore(comic.value.id, value)
+    if (!result.success) throw new Error(result.message)
     comic.value.score = value
+    comic.value.composite_score = result.data?.composite_score ?? null
     showSuccessToast(value ? '评分已保存' : '已清除评分')
   } catch (error) {
     console.error('保存评分失败:', error)

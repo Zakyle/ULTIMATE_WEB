@@ -1192,7 +1192,10 @@ class VideoAppService(BaseContentAppService):
             return ServiceResult.error("搜索失败")
     
     def update_video_score(self, video_id: str, score: float) -> ServiceResult:
-        return self._update_score_impl(self._video_repo, video_id, score)
+        result = self._update_score_impl(self._video_repo, video_id, score)
+        if result.success:
+            result.data["composite_score"] = build_composite_score(self._video_repo.get_by_id(video_id))
+        return result
     
     def update_video_progress(self, video_id: str, unit: int) -> ServiceResult:
         return self._update_progress_impl(self._video_repo, video_id, unit)

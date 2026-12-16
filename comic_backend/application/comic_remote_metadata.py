@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from application.comic_reading_status import comic_reading_status
 from application.comic_name_badges import auto_comic_badges, comic_name_badges, normalize_comic_version_badges
 from application.comic_title_parts import is_chinese_marker, normalize_for_match, parse_comic_title
-from application.composite_score import COMIC_READ_SCALE_MINUTES, build_composite_score
+from application.composite_score import build_composite_score
 
 
 def sanitize_source_page_url(value: Any) -> str:
@@ -47,7 +47,7 @@ def effective_comic_series(item: Any) -> str:
 
 
 def comic_composite_score(item: Any) -> Optional[Dict[str, Any]]:
-    return build_composite_score(item, time_key="read_seconds", time_scale_minutes=COMIC_READ_SCALE_MINUTES)
+    return build_composite_score(item, "comic")
 
 
 def decorate_comic_payload(payload: Dict[str, Any]) -> Dict[str, Any]:

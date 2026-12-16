@@ -29,6 +29,7 @@ SUPPORTED_SORT_TYPES = {
     "random",
     "create_time",
     "score",
+    "composite",
     "page_count",
     "total_page",
     "pages",
@@ -683,6 +684,12 @@ class CatalogIndex:
             return "RANDOM()"
         if normalized_sort_type == "score":
             return f"COALESCE(i.score, 0) {direction}, i.title {direction}, i.item_id {direction}"
+        if normalized_sort_type == "composite":
+            # 没有综合评分的不论正序倒序都排最后
+            return (
+                f"ulw_composite_score(i.media_type, i.payload_json) {direction} NULLS LAST, "
+                "i.title_sort_key ASC, i.item_id ASC"
+            )
         if normalized_sort_type == "create_time":
             return f"i.create_time {direction}, i.title {direction}, i.item_id {direction}"
         if normalized_sort_type in {"access_time", "read_time"}:

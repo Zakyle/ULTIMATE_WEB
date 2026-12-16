@@ -281,8 +281,10 @@ export function useVideoDetail({
   }
 
   async function updateScore(value) {
-    const success = await store.updateScore(mediaId.value, value)
-    if (success) {
+    const response = await store.updateScore(mediaId.value, value)
+    if (response) {
+      // 清掉唯一的评分后可能就没有综合评分了，这里要能变回空
+      if (media.value) media.value.composite_score = response.data?.composite_score ?? null
       showSuccessToast('评分已更新')
     } else {
       showFailToast('评分失败')

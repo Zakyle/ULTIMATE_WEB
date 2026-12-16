@@ -140,11 +140,12 @@ export const useVideoRecommendationStore = defineStore('videoRecommendation', ()
         const index = recommendations.value.findIndex(v => v.id === videoId)
         if (index !== -1) {
           recommendations.value[index].score = score
+          recommendations.value[index].composite_score = res.data?.composite_score ?? null
         }
         if (currentRecommendation.value && currentRecommendation.value.id === videoId) {
           currentRecommendation.value.score = score
         }
-        return true
+        return res
       }
       return false
     } catch (e) {

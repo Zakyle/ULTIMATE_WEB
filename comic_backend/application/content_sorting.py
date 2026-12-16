@@ -4,6 +4,8 @@ import random
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from application.composite_score import composite_score_value
+
 
 _NATURAL_TOKEN_RE = re.compile(r"(\d+)")
 
@@ -155,6 +157,15 @@ def sort_content_items(
             key=lambda item: (_score_key(item), _title_key(item), _id_key(item)),
             reverse=reverse,
         )
+
+    if normalized_sort_type == "composite":
+        # 没有综合评分的不论正序倒序都排最后；不是视频就是漫画（两边的实体 / 记录没有统一的类型字段）
+        def composite_key(item: Any) -> Tuple[bool, float]:
+            is_comic = _read_value(item, "total_page") is not None
+            value = composite_score_value(item, "comic" if is_comic else "video")
+            return value is None, 0.0 if value is None else (-value if reverse else value)
+
+        return sorted(safe_items, key=lambda item: (composite_key(item), _title_key(item), _id_key(item)))
 
     if normalized_sort_type in {"duration", "resolution"}:
         def media_value(item: Any) -> int:

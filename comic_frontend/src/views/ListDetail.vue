@@ -307,8 +307,17 @@
               <van-icon v-if="currentSortType === 'create_time'" name="success" color="var(--brand-600)" />
             </template>
           </van-cell>
+          <van-cell
+            title="按综合评分从高到低"
+            clickable
+            @click="setSortType('composite')"
+          >
+            <template #right-icon>
+              <van-icon v-if="currentSortType === 'composite'" name="success" color="var(--brand-600)" />
+            </template>
+          </van-cell>
           <van-cell 
-            title="按评分从高到低" 
+            title="按我的评分从高到低" 
             clickable 
             @click="setSortType('score')"
           >

@@ -26,9 +26,9 @@ test("desktop library sort opens a menu and applies on click", async ({ page }) 
   await openComicLibrary(page);
   await page.getByRole("button", { name: "排序" }).click();
   const menu = page.getByRole("menu");
-  await expect(menu.getByRole("menuitem", { name: "评分最高" })).toBeVisible();
-  const request = page.waitForRequest((req) => req.url().includes("sort_type=score"));
-  await menu.getByRole("menuitem", { name: "评分最高" }).click();
+  await expect(menu.getByRole("menuitem", { name: "我的评分最高" })).toBeVisible();
+  const request = page.waitForRequest((req) => req.url().includes("sort_type=composite"));
+  await menu.getByRole("menuitem", { name: "综合评分最高" }).click();
   await request;
   await expect(page.locator(".van-popup .sort-panel")).toHaveCount(0);
 

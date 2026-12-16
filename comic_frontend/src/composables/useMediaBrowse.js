@@ -145,7 +145,7 @@ export function useMediaBrowse(config) {
     if (normalized === 'duration' || normalized === 'resolution') {
       return isGeneral.value
     }
-    return normalized === 'create_time' || normalized === 'score'
+    return normalized === 'create_time' || normalized === 'score' || normalized === 'composite'
   }
 
   /** 当前这一类的搜索、筛选和排序 */

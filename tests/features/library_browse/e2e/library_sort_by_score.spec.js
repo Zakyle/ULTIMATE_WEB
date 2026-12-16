@@ -14,7 +14,7 @@ test.use({ viewport: { width: 820, height: 1000 } });
  * - 用例目的: 强看护漫画库"按评分排序"主链路，确保前端操作会触发正确后端参数，且页面结果顺序与评分降序一致。
  * - 测试步骤:
  *   1. 打开 `/library` 并确认测试数据已渲染。
- *   2. 点击排序按钮，在排序面板选择"评分最高"并确认。
+ *   2. 点击排序按钮，在排序面板选择"我的评分最高"并确认。
  *   3. 记录并校验 `/api/v1/comic/list?sort_type=score&sort_order=desc` 请求。
  *   4. 获取页面卡片评分，校验顺序为降序。
  * - 预期结果:
@@ -140,7 +140,7 @@ test("library sort by score keeps UI order consistent with backend sorting", asy
 
   await page.locator(".toolbar .toolbar-action-btn").first().click();
   // 桌面端是点选即生效的排序面板，移动端仍是滚轮选择器
-  const scoreOption = page.locator(".sort-option, .van-picker-column__item", { hasText: "评分最高" });
+  const scoreOption = page.locator(".sort-option, .van-picker-column__item", { hasText: "我的评分最高" });
   await expect(scoreOption.first()).toBeVisible();
   await scoreOption.first().click();
   if (await page.locator(".van-picker__confirm").first().isVisible()) {

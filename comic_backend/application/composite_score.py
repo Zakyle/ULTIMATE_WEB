@@ -1,33 +1,37 @@
-"""首页卡片上的「综合评分」（0~5 分，与 JavDB 同一刻度）。
+"""「综合评分」（0~5 分）：卡片、详情页显示，列表可按它排序。
 
-由三部分加权得到：
-
-1. JavDB 评分，先做贝叶斯修正：评分人数少时往全站平均值 PRIOR_RATING 拉，
-   避免「3 个人打了 5 分」排到「两万人打了 4.6 分」前面。
-   没有 JavDB 评分的视频用 NEUTRAL_RATING 作为底分。
-2. 我的点击次数（点开详情页的次数），用饱和曲线换算到 0~1：点得越多越接近 1，但边际递减。
-3. 我的观看时长（实际播放的秒数），同样换算到 0~1。
-
-点击和观看合成「我的偏好度」engagement（0~1，观看权重更大），
-最终分 = JavDB 修正分 × (1 - w) + 5 × w，其中 w = MAX_ENGAGEMENT_WEIGHT × engagement。
-也就是没看过的作品就是 JavDB 修正分；看得越多，分数越往满分靠，
-最多把和满分之间的差距补上 MAX_ENGAGEMENT_WEIGHT 这么多。
+1. 来源评分（JavDB / E-Hentai）先换算再用：两边的原始分都挤在 4.5 上下，直接用看不出差别，
+   所以按各站的实际分布用分段直线拉开，普通水平落在 3 分多，拔尖的才到 4 分以上。
+   JavDB 换算前先按评分人数修正，人数少的往平均值 PRIOR_RATING 拉。
+2. 我看了多少（liking，0~1）在此基础上加分，最多补上和满分之间差距的一半：
+   漫画主要看读到哪，视频主要看播放时长。只点开一次不算，再次点开才算。
+3. 我打了分就以我的为准，占 MY_SCORE_WEIGHT，其余由上面两项决定。
 """
 from __future__ import annotations
 
+import json
 import math
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence, Tuple
 
-PRIOR_RATING = 3.8
-PRIOR_VOTES = 10
-NEUTRAL_RATING = 3.0
+from application.comic_reading_status import is_comic_finished
 
-CLICK_SCALE = 5.0  # 点开 5 次 ≈ 0.63
-WATCH_SCALE_MINUTES = 45.0  # 累计看 45 分钟 ≈ 0.63
-CLICK_WEIGHT = 0.35
-WATCH_WEIGHT = 0.65
-MAX_ENGAGEMENT_WEIGHT = 0.6
 MAX_SCORE = 5.0
+NEUTRAL_SCORE = 3.0  # 没有来源评分时的底分
+MY_SCORE_WEIGHT = 0.85
+
+# JavDB：按人数修正
+PRIOR_RATING = 4.3
+PRIOR_VOTES = 50
+
+# (来源评分, 换算后)，按资料库里的实际分布定；E-Hentai 普遍给得更高，单独一套
+VIDEO_RATING_CURVE = ((3.0, 1.0), (4.0, 2.0), (4.3, 2.8), (4.5, 3.4), (4.6, 3.8), (4.7, 4.3), (5.0, 4.8))
+COMIC_RATING_CURVE = ((2.5, 1.0), (4.0, 2.0), (4.4, 2.8), (4.6, 3.3), (4.75, 3.8), (4.85, 4.3), (5.0, 4.8))
+
+WATCH_SCALE_MINUTES = 40.0  # 累计看 40 分钟 ≈ 0.63；比这短的视频按自身时长，看完一遍 ≈ 0.63
+READ_SCALE_MINUTES = 12.0  # 漫画一本通常十几分钟读完
+REOPEN_SCALE = 4.0
+MAX_LIKING_GAIN = 0.5
+MIN_LIKING = 0.08  # 没有来源评分时，看得比这还少就不显示综合评分
 
 
 def _number(value: Any) -> float:
@@ -38,59 +42,85 @@ def _number(value: Any) -> float:
     return number if math.isfinite(number) and number > 0 else 0.0
 
 
+def _interpolate(value: float, curve: Sequence[Tuple[float, float]]) -> float:
+    if value <= curve[0][0]:
+        return curve[0][1]
+    for (x0, y0), (x1, y1) in zip(curve, curve[1:]):
+        if value <= x1:
+            return y0 + (y1 - y0) * (value - x0) / (x1 - x0)
+    return curve[-1][1]
+
+
+def _saturate(value: float, scale: float) -> float:
+    return 1 - math.exp(-value / scale)
+
+
 def adjusted_source_rating(rating: Any, votes: Any) -> float:
-    rating_value = _number(rating)
-    if not 0 < rating_value <= MAX_SCORE:
+    """按评分人数修正；人数未知（None，如 E-Hentai 只给平均分）时原样返回。没有有效评分返回 0。"""
+    value = _number(rating)
+    if not 0 < value <= MAX_SCORE:
         return 0.0
-    vote_count = _number(votes)
-    return (vote_count * rating_value + PRIOR_VOTES * PRIOR_RATING) / (vote_count + PRIOR_VOTES)
+    if votes in (None, ""):
+        return value
+    count = _number(votes)
+    return (count * value + PRIOR_VOTES * PRIOR_RATING) / (count + PRIOR_VOTES)
 
 
-def engagement_level(view_count: Any, watch_seconds: Any, watch_scale_minutes: float = WATCH_SCALE_MINUTES) -> float:
-    clicks = 1 - math.exp(-_number(view_count) / CLICK_SCALE)
-    watch = 1 - math.exp(-(_number(watch_seconds) / 60.0) / max(1.0, float(watch_scale_minutes)))
-    return CLICK_WEIGHT * clicks + WATCH_WEIGHT * watch
-
-
-# 漫画一本读完通常十几分钟，阅读时长的饱和刻度比视频短
-COMIC_READ_SCALE_MINUTES = 15.0
-
-
-def build_composite_score(
-    item: Any,
-    *,
-    time_key: str = "watch_seconds",
-    time_scale_minutes: float = WATCH_SCALE_MINUTES,
-) -> Optional[Dict[str, Any]]:
-    """item 可以是实体或 dict；没有来源评分、也没点开 / 看过时返回 None（不显示）。
-
-    评分人数未知（None，如 E-Hentai 只给平均分）时直接用原始评分，不做贝叶斯修正；
-    time_key / time_scale_minutes：视频用观看秒数，漫画用阅读秒数（read_seconds）和更短的刻度。
-    """
+def build_composite_score(item: Any, media_type: str = "video") -> Optional[Dict[str, Any]]:
+    """item 可以是实体或 dict；没打过分、没有来源评分、也没怎么看过时返回 None（不显示）。"""
     def get(key: str) -> Any:
         return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
 
-    rating = _number(get("source_rating"))
-    raw_votes = get("source_rating_count")
-    votes = int(_number(raw_votes))
+    is_comic = media_type == "comic"
+    adjusted = adjusted_source_rating(get("source_rating"), get("source_rating_count"))
     views = int(_number(get("view_count")))
-    watched = int(_number(get(time_key)))
-    if not rating and not views and not watched:
-        return None
+    seconds = int(_number(get("read_seconds" if is_comic else "watch_seconds")))
+    my_score = min(_number(get("score")), MAX_SCORE)
 
-    if rating and raw_votes in (None, "") and 0 < rating <= MAX_SCORE:
-        base = rating
+    reopened = _saturate(max(0, views - 1), REOPEN_SCALE)
+    if is_comic:
+        page, total = _number(get("current_page")), _number(get("total_page"))
+        if is_comic_finished(item):
+            progress = 1.0
+        else:
+            progress = min(1.0, page / total) if page > 1 and total else 0.0
+        liking = 0.5 * progress + 0.35 * _saturate(seconds / 60, READ_SCALE_MINUTES) + 0.15 * reopened
     else:
-        base = adjusted_source_rating(rating, votes) or NEUTRAL_RATING
-    engagement = engagement_level(views, watched, time_scale_minutes)
-    weight = MAX_ENGAGEMENT_WEIGHT * engagement
-    score = base * (1 - weight) + MAX_SCORE * weight
+        length = _number(get("media_duration")) / 60
+        scale = min(WATCH_SCALE_MINUTES, max(1.0, length)) if length else WATCH_SCALE_MINUTES
+        liking = 0.8 * _saturate(seconds / 60, scale) + 0.2 * reopened
+
+    scaled = _interpolate(adjusted, COMIC_RATING_CURVE if is_comic else VIDEO_RATING_CURVE) if adjusted else 0.0
+    score = None
+    if scaled or liking >= MIN_LIKING:
+        base = scaled or NEUTRAL_SCORE
+        score = base + (MAX_SCORE - base) * MAX_LIKING_GAIN * liking
+    if my_score:
+        score = my_score if score is None else MY_SCORE_WEIGHT * my_score + (1 - MY_SCORE_WEIGHT) * score
+    if score is None:
+        return None
     return {
-        "score": round(min(score, MAX_SCORE), 2),
-        "source_rating": round(rating, 2),
-        "source_rating_count": votes,
-        "source_adjusted": round(base, 2) if rating else 0.0,
+        "score": round(score, 2),
+        "my_score": my_score,
+        "source_rating": round(_number(get("source_rating")), 2) if adjusted else 0.0,
+        "source_rating_count": int(_number(get("source_rating_count"))),
+        "source_scaled": round(scaled, 2),
         "view_count": views,
-        "watch_seconds": watched,
-        "engagement": round(engagement, 3),
+        "watch_seconds": seconds,
+        "liking": round(liking, 3),
     }
+
+
+def composite_score_value(item: Any, media_type: str = "video") -> Optional[float]:
+    """排序用：只要分数，没有返回 None。"""
+    composite = build_composite_score(item, media_type)
+    return composite["score"] if composite else None
+
+
+def sql_composite_score(media_type: Any, payload_json: Any) -> Optional[float]:
+    """目录索引排序用的 SQL 函数。"""
+    try:
+        payload = json.loads(payload_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    return composite_score_value(payload, str(media_type or "")) if isinstance(payload, dict) else None

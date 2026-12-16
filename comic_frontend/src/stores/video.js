@@ -155,7 +155,7 @@ export const useVideoStore = defineStore('video', () => {
   async function updateScore(videoId, score) {
     try {
       const res = await videoApi.updateScore(videoId, score)
-      return res.code === 200
+      return res.code === 200 ? res : null
     } catch (e) {
       return false
     }

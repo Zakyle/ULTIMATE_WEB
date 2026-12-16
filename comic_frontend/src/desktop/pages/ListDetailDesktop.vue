@@ -142,7 +142,8 @@ defineOptions({ name: 'ListDetailDesktop' })
 const SORT_OPTIONS = [
   { value: '', label: '默认顺序' },
   { value: 'create_time', label: '按添加时间' },
-  { value: 'score', label: '按评分从高到低' },
+  { value: 'composite', label: '按综合评分从高到低' },
+  { value: 'score', label: '按我的评分从高到低' },
   { value: 'read_time', label: '按最后阅读时间' },
   { value: 'read_status', label: '未读优先' }
 ]

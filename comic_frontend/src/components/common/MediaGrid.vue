@@ -74,7 +74,7 @@
             >{{ badge }}</span>
           </div>
 
-          <div v-if="(getCompositeScore(item) && !isGeneralVideo(item)) || (item.score && !isVideoItem(item))" class="cover-scores">
+          <div v-if="getCompositeScore(item) || (item.score && !isVideoItem(item))" class="cover-scores" :class="{ 'is-raised': isGeneralVideo(item) }">
             <!-- 封面只放综合评分，自评不上封面；没有综合评分的旧数据仍显示评分 -->
             <div
               v-if="item.score && !isVideoItem(item) && !getCompositeScore(item)"
@@ -350,6 +350,7 @@ import { copyTextToClipboard } from '@/runtime/browser'
 import { useModeStore } from '@/stores'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { getCoverCrop } from '@/utils/coverCrop'
+import { myScoreNote } from '@/components/video/videoStats'
 import { folderName, formatClock, formatSize, isGeneralVideo, isPortraitVideo, resolutionLabel } from '@/utils/videoKind'
 import {
   buildDisplayCoverStyle,
@@ -677,7 +678,7 @@ function nameBadgeTitle(item, badge) {
   return manual ? `版本标签（手动设置）：${badge}` : `标题标记：${badge}`
 }
 
-// 综合评分由后端按「来源评分（JavDB 按人数修正 / E-Hentai 原样）+ 我的点开次数 + 观看 / 阅读时长」算好，
+// 综合评分由后端按「我的评分（占大头）+ 换算后的来源评分 + 看了多少」算好，
 // 见 application/composite_score.py
 function getCompositeScore(item) {
   const composite = item?.composite_score
@@ -697,15 +698,14 @@ function compositeScoreTitle(item) {
   const composite = getCompositeScore(item)
   if (!composite) return ''
   const lines = [`综合评分 ${Number(composite.score).toFixed(2)} / 5`]
+  const note = myScoreNote(composite)
+  if (note) lines.push(note)
   const site = sourceSiteLabel(item)
   if (composite.source_rating) {
     const votes = composite.source_rating_count ? `，${composite.source_rating_count} 人评价` : ''
-    const adjusted = composite.source_rating_count
-      ? `（按人数修正后 ${Number(composite.source_adjusted).toFixed(2)}）`
-      : ''
-    lines.push(`${site} ${Number(composite.source_rating).toFixed(2)}${votes}${adjusted}`)
-  } else {
-    lines.push(`暂无 ${site} 评分，按 3.0 计`)
+    lines.push(`${site} ${Number(composite.source_rating).toFixed(2)}${votes}，换算后 ${Number(composite.source_scaled).toFixed(2)}`)
+  } else if (!isGeneralVideo(item)) {
+    lines.push(`暂无 ${site} 评分`)
   }
   const timeLabel = isVideoItem(item) ? '观看' : '阅读'
   lines.push(`点开 ${composite.view_count || 0} 次 · ${timeLabel} ${formatWatchDuration(composite.watch_seconds)}`)
@@ -1143,7 +1143,9 @@ watch(
   right: 4px;
 }
 
-.media-cover .cover-badges.is-raised {
+/* 普通视频的封面底边放时长和大小，标签和评分往上让一行 */
+.media-cover .cover-badges.is-raised,
+.media-cover .cover-scores.is-raised {
   bottom: 24px;
 }
 

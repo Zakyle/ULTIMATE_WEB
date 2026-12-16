@@ -119,8 +119,10 @@ export function buildSortOptions(isVideoMode = false, isGeneral = false) {
     { text: '最早导入', value: encodeSortSelection('create_time', SORT_ORDER.ASC) },
     { text: '名称 A-Z', value: encodeSortSelection('name', SORT_ORDER.ASC) },
     { text: '名称 Z-A', value: encodeSortSelection('name', SORT_ORDER.DESC) },
-    { text: '评分最高', value: encodeSortSelection('score', SORT_ORDER.DESC) },
-    { text: '评分最低', value: encodeSortSelection('score', SORT_ORDER.ASC) },
+    { text: '综合评分最高', value: encodeSortSelection('composite', SORT_ORDER.DESC) },
+    { text: '综合评分最低', value: encodeSortSelection('composite', SORT_ORDER.ASC) },
+    { text: '我的评分最高', value: encodeSortSelection('score', SORT_ORDER.DESC) },
+    { text: '我的评分最低', value: encodeSortSelection('score', SORT_ORDER.ASC) },
     { text: '随机排序', value: encodeSortSelection('random', DEFAULT_SORT_ORDER) },
     { text: '自定义顺序', value: encodeSortSelection('custom', SORT_ORDER.ASC) },
   ]

@@ -268,10 +268,12 @@ export const useComicStore = defineStore('comic', () => {
       const comic = comics.value.find(c => c.id === id)
       if (comic) {
         comic.score = score
+        comic.composite_score = response.data?.composite_score ?? null
       }
       
       if (currentComic.value && currentComic.value.id === id) {
         currentComic.value.score = score
+        currentComic.value.composite_score = response.data?.composite_score ?? null
       }
       
       // 更新缓存

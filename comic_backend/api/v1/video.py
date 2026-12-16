@@ -3920,7 +3920,7 @@ def update_video_recommendation_score():
         db_data = document_repo.read_document()
         videos = db_data.get('video_recommendations', [])
         
-        found = False
+        target = None
         from core.utils import validate_score
         from core.score_scale import stamp_score
 
@@ -3929,16 +3929,16 @@ def update_video_recommendation_score():
         for video in videos:
             if video.get('id') == video_id:
                 stamp_score(video, score)
-                found = True
+                target = video
                 break
         
-        if not found:
+        if target is None:
             return error_response(404, "视频不存在")
         
         if not document_repo.write_document(db_data):
             return error_response(500, "数据写入失败")
         
-        return success_response({"message": "评分更新成功"})
+        return success_response({"message": "评分更新成功", "composite_score": build_composite_score(target)})
     except Exception as e:
         error_logger.error(f"更新推荐视频评分失败: {e}")
         return error_response(500, "服务器内部错误")

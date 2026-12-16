@@ -300,7 +300,7 @@
             <dd class="value">{{ video.library_folder.split('/').join(' / ') }}</dd>
           </div>
 
-          <div v-if="compositeScore && !isGeneral" class="info-row">
+          <div v-if="compositeScore" class="info-row">
             <dt class="label">综合</dt>
             <dd class="value">
               {{ Number(compositeScore.score).toFixed(2) }} / 5

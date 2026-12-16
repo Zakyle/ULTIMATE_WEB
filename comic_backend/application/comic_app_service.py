@@ -16,6 +16,7 @@ from application.cover_thumbnail_service import warm_cover_thumbnails_for_items
 from application.cover_versioning import annotate_cover_url
 from application.comic_remote_metadata import (
     apply_remote_album,
+    comic_composite_score,
     decorate_comic_payload,
     pick_best_remote_album,
 )
@@ -527,7 +528,11 @@ class ComicAppService:
                 return ServiceResult.error("保存评分失败")
             
             app_logger.info(f"更新漫画评分成功: {comic_id}, 评分: {score}")
-            return ServiceResult.ok({"comic_id": comic_id, "score": score}, "评分保存成功")
+            return ServiceResult.ok({
+                "comic_id": comic_id,
+                "score": score,
+                "composite_score": comic_composite_score(comic),
+            }, "评分保存成功")
         except Exception as e:
             error_logger.error(f"更新漫画评分失败: {e}")
             return ServiceResult.error("更新评分失败")
@@ -2317,7 +2322,7 @@ class ComicAppService:
                 if not self._comic_repo.save(comic):
                     return ServiceResult.error("保存阅读记录失败")
             payload = {"comic_id": target_id, "recorded": True, "view_count": comic.view_count, "read_seconds": comic.read_seconds}
-            payload["composite_score"] = decorate_comic_payload(comic.to_dict()).get("composite_score")
+            payload["composite_score"] = comic_composite_score(comic)
             return ServiceResult.ok(payload)
         except Exception as e:
             error_logger.error(f"record comic activity failed: {comic_id}, {e}")

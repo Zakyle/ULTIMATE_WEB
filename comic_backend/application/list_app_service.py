@@ -1,6 +1,7 @@
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List as ListType, Optional
+from application.composite_score import build_composite_score
 from domain.list import List, ListRepository
 from domain.comic import ComicRepository
 from domain.video import VideoRepository, Video
@@ -105,6 +106,7 @@ class ListAppService:
                     "total_page": item.get("total_page", 0),
                     "current_page": item.get("current_page", 1),
                     "score": item.get("score"),
+                    "composite_score": build_composite_score(item, "comic"),
                     "tag_ids": item.get("tag_ids", []),
                     "last_read_time": item.get("last_read_time") or item.get("last_access_time", ""),
                     "create_time": item.get("create_time", ""),
@@ -117,6 +119,7 @@ class ListAppService:
                     "title": item.get("title", ""),
                     "cover_path": item.get("cover_path", ""),
                     "score": item.get("score"),
+                    "composite_score": build_composite_score(item),
                     "tag_ids": item.get("tag_ids", []),
                     "last_read_time": item.get("last_access_time", ""),
                     "create_time": item.get("create_time", ""),
@@ -703,6 +706,7 @@ class ListAppService:
                     "total_page": c.total_page,
                     "current_page": c.current_page,
                     "score": c.score,
+                    "composite_score": build_composite_score(c, "comic"),
                     "tag_ids": c.tag_ids,
                     "last_read_time": c.last_access_time,
                     "create_time": c.create_time,
@@ -718,6 +722,7 @@ class ListAppService:
                     "total_page": r.total_page,
                     "current_page": r.current_page,
                     "score": r.score,
+                    "composite_score": build_composite_score(r, "comic"),
                     "tag_ids": r.tag_ids,
                     "last_read_time": r.last_read_time,
                     "create_time": r.create_time,
@@ -732,6 +737,7 @@ class ListAppService:
                     "title": v.title,
                     "cover_path": v.cover_path,
                     "score": v.score,
+                    "composite_score": build_composite_score(v),
                     "tag_ids": v.tag_ids,
                     "last_read_time": v.last_access_time,
                     "create_time": v.create_time,
@@ -747,6 +753,7 @@ class ListAppService:
                     "title": vr.title,
                     "cover_path": vr.cover_path,
                     "score": vr.score,
+                    "composite_score": build_composite_score(vr),
                     "tag_ids": vr.tag_ids,
                     "last_read_time": vr.last_access_time,
                     "create_time": vr.create_time,

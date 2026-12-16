@@ -41,18 +41,20 @@ def _configure_connection(conn: sqlite3.Connection) -> None:
 
 
 def _register_functions(conn: sqlite3.Connection) -> None:
-    """高级筛选里按派生字段（版本标签 / 阅读状态 / 生效系列）筛选用的 SQL 函数。"""
+    """按派生字段筛选（版本标签 / 阅读状态 / 生效系列）和排序（综合评分）用的 SQL 函数。"""
     from application.catalog_filters import (
         sql_effective_series,
         sql_has_badge,
         sql_reading_status,
         sql_video_kind_match,
     )
+    from application.composite_score import sql_composite_score
 
     conn.create_function("ulw_has_badge", 3, sql_has_badge, deterministic=True)
     conn.create_function("ulw_reading_status", 2, sql_reading_status, deterministic=True)
     conn.create_function("ulw_video_kind_match", 2, sql_video_kind_match, deterministic=True)
     conn.create_function("ulw_series", 2, sql_effective_series, deterministic=True)
+    conn.create_function("ulw_composite_score", 2, sql_composite_score, deterministic=True)
 
 
 def _ensure_schema_once(conn: sqlite3.Connection, path: str, existed: bool) -> None:
