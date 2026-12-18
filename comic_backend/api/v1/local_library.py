@@ -95,6 +95,44 @@ def sync_watch_folder(folder_id):
     return _handle(lambda: _service().sync_folder(folder_id), "同步监视文件夹")
 
 
+@local_library_bp.route("/watch/folders/<folder_id>/comic-layout", methods=["GET"])
+def open_comic_layout(folder_id):
+    return _handle(lambda: _service().open_comic_layout(folder_id), "读取漫画文件夹分组")
+
+
+@local_library_bp.route("/watch/folders/<folder_id>/comic-layout", methods=["POST"])
+def save_comic_layout(folder_id):
+    data = request.json or {}
+    return _handle(
+        lambda: _service().save_comic_layout(
+            folder_id,
+            str(data.get("session_id") or ""),
+            data.get("assignments") or {},
+            data.get("tag_assignments") or {},
+        ),
+        "保存漫画文件夹分组",
+    )
+
+
+@local_library_bp.route("/watch/folders/<folder_id>/comic-layout/preview", methods=["POST"])
+def preview_comic_layout(folder_id):
+    data = request.json or {}
+    return _handle(
+        lambda: _service().preview_comic_layout(
+            folder_id,
+            str(data.get("session_id") or ""),
+            data.get("assignments") or {},
+            data.get("tag_assignments") or {},
+        ),
+        "预览漫画文件夹分组",
+    )
+
+
+@local_library_bp.route("/watch/folders/<folder_id>/comic-layout", methods=["DELETE"])
+def reset_comic_layout(folder_id):
+    return _handle(lambda: _service().reset_comic_layout(folder_id), "恢复漫画文件夹自动分组")
+
+
 @local_library_bp.route("/watch/sync", methods=["POST"])
 def sync_all_watch_folders():
     return _handle(lambda: _service().sync_all(), "同步全部监视文件夹")

@@ -21,7 +21,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import re
 import threading
 import time
 import uuid
@@ -30,6 +29,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from application import video_kind as kinds
+from application.comic_import_layers import build_saved_layer_marks, merge_saved_layers
 from core.constants import META_DIR
 from core.storage_layout import get_current_space_mode, set_current_space_mode
 from infrastructure.logger import app_logger, error_logger
@@ -46,13 +46,6 @@ MISSING_CACHE_SECONDS = 20
 PROCESS_BATCH_SIZE = 20
 PROCESS_BATCH_SECONDS = 5
 
-_CHAPTER_BASIC = re.compile(r"^(?:\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})$")
-_CHAPTER_WORD = re.compile(
-    r"^(?:第)?(?:\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})(?:话|章|回|节|卷|集|部)?$"
-)
-_CHAPTER_EN = re.compile(r"^(?:ch|chap|chapter|ep|episode|vol|volume)[\divxlcdm\-_.]{1,8}$")
-
-
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
@@ -65,125 +58,6 @@ def _normalize_path(raw: str) -> str:
         return os.path.abspath(os.path.expandvars(os.path.expanduser(text)))
     except Exception:
         return text
-
-
-# ---------------------------------------------------------------------------
-# 漫画导入：自动判定「作者层 / 作品层」（与前端导入页的默认标记规则一致）
-# ---------------------------------------------------------------------------
-
-def _is_chapter_like_name(name: str) -> bool:
-    compact = re.sub(r"[【】\[\]（）()]", "", str(name or "").strip())
-    compact = re.sub(r"[_\-\s]", "", compact).lower()
-    if not compact:
-        return False
-    return bool(_CHAPTER_BASIC.match(compact) or _CHAPTER_WORD.match(compact) or _CHAPTER_EN.match(compact))
-
-
-def _flatten_tree(tree: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    node_map: Dict[str, Dict[str, Any]] = {}
-
-    def walk(node: Dict[str, Any], parent_id: Optional[str]) -> None:
-        node_id = str(node.get("id") or "")
-        children = [child for child in (node.get("children") or []) if isinstance(child, dict)]
-        node_map[node_id] = {
-            "id": node_id,
-            "real_name": str(node.get("real_name") or node.get("name") or ""),
-            "direct_images": int(node.get("direct_images") or 0),
-            "parent_id": parent_id,
-            "child_ids": [str(child.get("id") or "") for child in children],
-        }
-        for child in children:
-            walk(child, node_id)
-
-    if isinstance(tree, dict):
-        walk(tree, None)
-    return node_map
-
-
-def build_default_comic_assignments(tree: Dict[str, Any]) -> Dict[str, str]:
-    node_map = _flatten_tree(tree)
-    root = node_map.get(".")
-    if not root:
-        return {}
-
-    def depth(node_id: str) -> int:
-        count = 0
-        current = node_map.get(node_id)
-        while current and current.get("parent_id") is not None:
-            count += 1
-            current = node_map.get(current["parent_id"])
-        return count
-
-    def is_ancestor_or_same(ancestor_id: str, node_id: str) -> bool:
-        current = node_id
-        while current is not None:
-            if current == ancestor_id:
-                return True
-            node = node_map.get(current)
-            if not node:
-                return False
-            current = node.get("parent_id")
-        return False
-
-    def layer(parent_id: str) -> List[str]:
-        return list((node_map.get(parent_id) or {}).get("child_ids") or [])
-
-    def has_conflict(a: str, b: str) -> bool:
-        return any(
-            is_ancestor_or_same(x, y) or is_ancestor_or_same(y, x)
-            for x in layer(a)
-            for y in layer(b)
-        )
-
-    def order(existing: str, target: str) -> tuple:
-        above = below = False
-        for x in layer(existing):
-            for y in layer(target):
-                if is_ancestor_or_same(x, y):
-                    above = True
-                if is_ancestor_or_same(y, x):
-                    below = True
-        return above, below
-
-    def should_remove(existing_role: str, new_role: str, existing_id: str, target_id: str) -> bool:
-        if not has_conflict(existing_id, target_id):
-            return False
-        if existing_role == new_role:
-            return True
-        existing_above, target_above = order(existing_id, target_id)
-        if existing_role == "author" and new_role == "work":
-            return not existing_above
-        if existing_role == "work" and new_role == "author":
-            return not target_above
-        return True
-
-    def apply(target_id: str, role: str, base: Dict[str, str]) -> Dict[str, str]:
-        result = dict(base)
-        for existing_id, existing_role in list(result.items()):
-            if existing_id != target_id and should_remove(existing_role, role, existing_id, target_id):
-                del result[existing_id]
-        result[target_id] = role
-        return result
-
-    root_has_images = root["direct_images"] > 0
-    if root_has_images and not root["child_ids"]:
-        return {".": "work"}
-
-    defaults: Dict[str, str] = {".": "author"}
-    image_nodes = sorted(
-        (node for node_id, node in node_map.items() if node_id != "." and node["direct_images"] > 0),
-        key=lambda node: depth(node["id"]),
-        reverse=True,
-    )
-    for node in image_nodes:
-        work = node
-        if _is_chapter_like_name(node["real_name"]) and node.get("parent_id") in node_map:
-            work = node_map[node["parent_id"]]
-        target = work["id"] if work.get("parent_id") is None else work["parent_id"]
-        defaults = apply(target, "work", defaults)
-    if root_has_images:
-        defaults = apply(".", "work", defaults)
-    return defaults
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +145,8 @@ class LocalLibraryWatchService:
     def _present_folder(folder: Dict[str, Any]) -> Dict[str, Any]:
         result = dict(folder)
         result["exists"] = os.path.isdir(str(folder.get("path") or ""))
+        # 手动调整过的分组标记只在后端用，列表里只给个有没有
+        result["custom_layout"] = bool(result.pop("layer_marks", None))
         return result
 
     def update_settings(
@@ -424,7 +300,7 @@ class LocalLibraryWatchService:
                     self._nested_video_folders(path),
                 )
             else:
-                imported, message = self._sync_comic_folder(path)
+                imported, message = self._sync_comic_folder(path, folder.get("layer_marks"))
             status = "ok"
         except Exception as exc:
             imported, message, status = 0, str(exc) or "同步失败", "error"
@@ -472,16 +348,16 @@ class LocalLibraryWatchService:
         return imported, "，".join(parts)
 
     @staticmethod
-    def _sync_comic_folder(path: str) -> tuple:
+    def _sync_comic_folder(path: str, layer_marks: Optional[Dict[str, Any]] = None) -> tuple:
         from application.local_comic_import_service import local_comic_import_service
 
         session = local_comic_import_service.create_session_from_path(path, import_mode="softlink_ref")
         session_id = str(session.get("session_id") or "")
         try:
-            assignments = build_default_comic_assignments(session.get("tree") or {})
+            assignments, tag_assignments = merge_saved_layers(session.get("tree") or {}, layer_marks)
             if not assignments:
                 return 0, "没有可导入的漫画"
-            result = local_comic_import_service.commit_session_import(session_id, assignments, {})
+            result = local_comic_import_service.commit_session_import(session_id, assignments, tag_assignments)
         except ValueError as exc:
             # 例如目录里一张图片都没有
             return 0, str(exc)
@@ -496,6 +372,148 @@ class LocalLibraryWatchService:
         if failed:
             message += f"，{failed} 部导入失败"
         return imported, message
+
+    # ---------- 漫画文件夹：手动调整分组 ----------
+
+    def _comic_folder(self, folder_id: str) -> Dict[str, Any]:
+        with self._state_lock:
+            folder = next((dict(item) for item in self._read_state()["folders"] if item.get("id") == folder_id), None)
+        if folder is None:
+            raise ValueError("监视文件夹不存在")
+        if folder.get("content_type") != "comic":
+            raise ValueError("只有漫画文件夹可以调整分组")
+        if not os.path.isdir(str(folder.get("path") or "")):
+            raise ValueError("文件夹不存在或当前无法访问")
+        return folder
+
+    def open_comic_layout(self, folder_id: str) -> Dict[str, Any]:
+        """扫一遍文件夹，返回目录树和现在生效的标记（手动调整过的 + 新目录按默认规则），供导入页编辑"""
+        from application.local_comic_import_service import local_comic_import_service
+
+        folder = self._comic_folder(folder_id)
+        session = local_comic_import_service.create_session_from_path(folder["path"], import_mode="softlink_ref")
+        session_id = str(session.get("session_id") or "")
+        assignments, tag_assignments = merge_saved_layers(session.get("tree") or {}, folder.get("layer_marks"))
+        local_comic_import_service._save_assignments_to_meta(session_id, assignments, tag_assignments)
+        session["saved_assignments"] = assignments
+        session["saved_tag_assignments"] = tag_assignments
+        session["watch_folder"] = self._present_folder(folder)
+        return session
+
+    def save_comic_layout(
+        self,
+        folder_id: str,
+        session_id: str,
+        assignments: Dict[str, Any],
+        tag_assignments: Any,
+    ) -> Dict[str, Any]:
+        """保存手动标记并按它导入一遍；返回按新标记已经不算作品的旧条目，由用户决定要不要移除"""
+        from application.local_comic_import_service import local_comic_import_service as importer
+
+        folder = self._comic_folder(folder_id)
+        tree, _node_map = importer._load_session_tree_and_node_map(session_id)
+        marks = build_saved_layer_marks(tree, assignments, tag_assignments)
+        if not marks["assignments"]:
+            raise ValueError("请至少标记一层作品或作者")
+        tags = {node_id: True for node_id in marks["tags"]}
+        if not self._sync_lock.acquire(timeout=1):
+            raise RuntimeError("已有同步任务在进行，请稍后再试")
+        self._running_folder_id = folder_id
+        try:
+            items, _tree, _map = importer._build_session_export_payload(session_id, marks["assignments"], tags)
+            result = importer.commit_session_import(session_id, marks["assignments"], tags)
+        finally:
+            self._running_folder_id = ""
+            self._sync_lock.release()
+            try:
+                importer.clear_session(session_id)
+            except Exception:
+                pass
+        imported = int(result.get("imported_count") or 0)
+        failed = int(result.get("failed_count") or 0)
+        message = f"已按调整后的分组同步，新增 {imported} 部漫画" if imported else "已按调整后的分组同步，没有新漫画"
+        if failed:
+            message += f"，{failed} 部导入失败"
+        self._update_folder(
+            folder_id,
+            {
+                "layer_marks": {**marks, "updated_at": _now()},
+                "last_sync_at": _now(),
+                "last_status": "ok",
+                "last_message": message,
+                "last_imported": imported,
+            },
+        )
+        self._missing_cache.clear()
+        works = {os.path.normcase(os.path.abspath(str(item.get("作品文件地址") or ""))) for item in items}
+        app_logger.info(f"调整漫画文件夹分组: path={folder['path']}, works={len(works)}, imported={imported}")
+        return {
+            "imported": imported,
+            "failed": failed,
+            "message": message,
+            "stale": self._stale_comics(folder["path"], works),
+        }
+
+    def preview_comic_layout(self, folder_id: str, session_id: str, assignments: Dict[str, Any], tag_assignments: Any) -> Dict[str, Any]:
+        """按当前标记会得到哪些作品（不导入）"""
+        from application.local_comic_import_service import local_comic_import_service as importer
+
+        folder = self._comic_folder(folder_id)
+        tree, _node_map = importer._load_session_tree_and_node_map(session_id)
+        marks = build_saved_layer_marks(tree, assignments, tag_assignments)
+        tags = {node_id: True for node_id in marks["tags"]}
+        items, _tree, _map = importer._build_session_export_payload(session_id, marks["assignments"], tags)
+        works = [
+            {
+                "source": os.path.relpath(str(item.get("作品文件地址") or ""), folder["path"]),
+                "author": str(item.get("作者名称") or ""),
+                "tags": list(item.get("标签名称列表") or []),
+                "images": int(item.get("图片数量") or 0),
+            }
+            for item in items
+        ]
+        works.sort(key=lambda item: item["source"])
+        return {"items": works}
+
+    def reset_comic_layout(self, folder_id: str) -> Dict[str, Any]:
+        """丢掉手动标记，之后同步重新按默认规则判断"""
+        self._comic_folder(folder_id)
+        with self._state_lock:
+            state = self._read_state()
+            for folder in state["folders"]:
+                if folder.get("id") == folder_id:
+                    folder.pop("layer_marks", None)
+                    self._write_state(state)
+                    return self._present_folder(folder)
+        raise ValueError("监视文件夹不存在")
+
+    def _stale_comics(self, folder_path: str, works: set) -> List[Dict[str, Any]]:
+        """这个文件夹里引用导入、文件还在、但按现在的分组已经不是作品的条目（比如被当成作品的分类文件夹）"""
+        from application.local_comic_import_service import local_comic_import_service as importer
+
+        root = os.path.normcase(os.path.abspath(folder_path)).rstrip("\\/") + os.sep
+        stale: List[Dict[str, Any]] = []
+        for comic in importer._db_storage.read_document().get("comics", []) or []:
+            if not isinstance(comic, dict) or comic.get("is_deleted"):
+                continue
+            source = str(comic.get("import_source") or "").strip()
+            if not source or source.startswith("softref://"):
+                continue
+            key = os.path.normcase(os.path.abspath(source))
+            if not key.startswith(root) or key in works or not os.path.isdir(source):
+                continue
+            stale.append(
+                {
+                    "id": str(comic.get("id") or ""),
+                    "title": str(comic.get("title") or ""),
+                    "author": str(comic.get("author") or ""),
+                    "source": os.path.relpath(source, folder_path),
+                    "current_page": int(comic.get("current_page") or 0),
+                    "total_page": int(comic.get("total_page") or 0),
+                }
+            )
+        stale.sort(key=lambda item: item["source"])
+        return stale
 
     # ---------- 导入后自动处理（视频） ----------
 

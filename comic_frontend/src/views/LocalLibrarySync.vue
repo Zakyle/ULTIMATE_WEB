@@ -172,6 +172,16 @@
                 <option value="per_file">每个视频单独</option>
                 <option value="leaf_dir">按目录合并</option>
               </select>
+              <UiButton
+                v-if="section.type === 'comic'"
+                size="small"
+                plain
+                :title="folder.custom_layout ? '已手动调整过分组' : '手动改正作者 / 作品 / 标签的识别'"
+                :disabled="!folder.exists"
+                @click="openComicLayout(folder)"
+              >
+                {{ folder.custom_layout ? '调整分组 · 已手动' : '调整分组' }}
+              </UiButton>
               <UiSwitch
                 :model-value="folder.enabled"
                 size="18px"
@@ -213,6 +223,7 @@ import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from '@
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
 import { localLibraryApi } from '@/api/localLibrary'
+import { useRouter } from 'vue-router'
 import { useComicStore, useVideoStore } from '@/stores'
 
 const props = defineProps({
@@ -435,6 +446,12 @@ async function afterImport(types) {
   await refreshMissingCounts()
   if (types.has('comic')) void comicStore.fetchList?.()
   if (types.has('video')) void videoStore.fetchList?.()
+}
+
+const router = useRouter()
+
+function openComicLayout(folder) {
+  router.push({ name: 'ComicLocalImport', query: { watch_folder: folder.id } })
 }
 
 async function syncFolder(folder) {

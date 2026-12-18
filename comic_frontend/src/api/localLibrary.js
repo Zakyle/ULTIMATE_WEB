@@ -49,6 +49,33 @@ export const localLibraryApi = {
     return request.post('/v1/local-library/watch/sync', null, { timeout: 60 * 60 * 1000 })
   },
 
+  /** 漫画文件夹「调整分组」：扫一遍文件夹，返回目录树和现在生效的标记 */
+  openComicLayout(folderId) {
+    return request.get(`/v1/local-library/watch/folders/${folderId}/comic-layout`, { timeout: 10 * 60 * 1000 })
+  },
+
+  previewComicLayout(folderId, { sessionId, assignments, tagAssignments }) {
+    return request.post(`/v1/local-library/watch/folders/${folderId}/comic-layout/preview`, {
+      session_id: sessionId,
+      assignments,
+      tag_assignments: tagAssignments
+    }, { timeout: 5 * 60 * 1000 })
+  },
+
+  /** 保存标记并按它同步一遍，返回按新分组已经不算作品的旧条目 */
+  saveComicLayout(folderId, { sessionId, assignments, tagAssignments }) {
+    return request.post(`/v1/local-library/watch/folders/${folderId}/comic-layout`, {
+      session_id: sessionId,
+      assignments,
+      tag_assignments: tagAssignments
+    }, { timeout: 30 * 60 * 1000 })
+  },
+
+  /** 丢掉手动标记，恢复自动判断 */
+  resetComicLayout(folderId) {
+    return request.delete(`/v1/local-library/watch/folders/${folderId}/comic-layout`)
+  },
+
   listMissing(contentType, { refresh = false } = {}) {
     return request.get('/v1/local-library/missing', {
       params: { content_type: contentType, refresh: refresh ? 1 : undefined },

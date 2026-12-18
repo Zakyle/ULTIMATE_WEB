@@ -6,12 +6,25 @@
   >
     <UiNavBar
       v-if="!embedded"
-      title="本地漫画导入"
+      :title="watchMode ? '调整同步分组' : '本地漫画导入'"
       left-arrow
       @click-left="$router.back()"
     />
 
-    <section class="hero card-surface">
+    <section v-if="watchMode" class="hero card-surface">
+      <h2>调整同步分组</h2>
+      <p class="mono">{{ watchFolder?.path || '' }}</p>
+      <p>
+        点目录树里的目录，按上面选的模式标记它所在的那一层：作者层、作品层，或标签层（这一层的文件夹名记成作品标签，可以和作者层 / 作品层并存）。
+        保存后以后同步都按这里的标记；之后新出现的文件夹仍会自动判断。
+      </p>
+      <div class="watch-layout-actions">
+        <UiButton plain size="small" @click="leaveWatchMode">返回</UiButton>
+        <UiButton v-if="watchFolder?.custom_layout" plain size="small" @click="resetWatchLayout">恢复自动判断</UiButton>
+      </div>
+    </section>
+
+    <section v-else class="hero card-surface">
       <h2>两阶段导入</h2>
       <p>
         先解析目录结构，再标记作者层/作品层，最后提交导入。系统会在导入完成后自动清理缓冲目录；若中断，可继续当前会话。
@@ -23,7 +36,7 @@
       </div>
     </section>
 
-    <section class="card-surface source-card">
+    <section v-if="!watchMode" class="card-surface source-card">
       <div class="section-title">
         <h3>导入源</h3>
         <span class="hint">压缩包支持 `.zip/.rar/.7z`，支持单层压缩包</span>
@@ -136,7 +149,7 @@
     </section>
 
     <!-- 桌面版还没有会话时不显示一排「-」 -->
-    <section v-if="!desktopUi || sessionId" class="card-surface session-card">
+    <section v-if="!watchMode && (!desktopUi || sessionId)" class="card-surface session-card">
       <div class="session-grid">
         <div>
           <div class="label">会话 ID</div>
@@ -178,7 +191,8 @@
           </button>
         </div>
 
-        <div v-if="!treeRows.length" class="empty-block">尚未导入可解析目录。</div>
+        <div v-if="layoutLoading" class="empty-block">正在扫描文件夹…</div>
+        <div v-else-if="!treeRows.length" class="empty-block">尚未导入可解析目录。</div>
         <div v-else-if="!hasImportableImages" class="empty-block">
           未识别到可导入图片，请先查看右侧「导入警告」并检查压缩包支持能力。
         </div>
@@ -259,7 +273,47 @@
       </div>
     </section>
 
-    <section class="card-surface result-card">
+    <section v-if="watchMode" class="card-surface result-card">
+      <div class="section-title">
+        <h3>保存并同步</h3>
+        <span class="hint">保存后会按新的标记导入一遍；已导入的作品不会重复导入</span>
+      </div>
+      <div class="result-actions">
+        <UiButton plain :loading="previewing" :disabled="!sessionId" @click="previewWatchLayout">预览作品</UiButton>
+        <UiButton type="success" :loading="committing" :disabled="!sessionId" @click="saveWatchLayout">保存并同步</UiButton>
+      </div>
+      <div v-if="layoutPreview" class="layout-preview">
+        <div class="hint">按当前标记共 {{ layoutPreview.items.length }} 部作品</div>
+        <div class="layout-list">
+          <div v-for="item in layoutPreview.items" :key="item.source" class="layout-item">
+            <span class="mono">{{ item.source }}</span>
+            <span class="hint">{{ item.author || '无作者' }}{{ item.tags.length ? ` · ${item.tags.join('、')}` : '' }} · {{ item.images }} 张</span>
+          </div>
+        </div>
+      </div>
+      <div v-if="layoutResult" class="commit-summary">
+        <div>{{ layoutResult.message }}</div>
+        <template v-if="layoutResult.stale.length">
+          <div class="hint">
+            下面这些已导入的条目按新的分组不再是作品（比如之前被当成作品的分类文件夹）。可以移到回收站，不会删除磁盘上的文件。
+          </div>
+          <div class="layout-list">
+            <label v-for="item in layoutResult.stale" :key="item.id" class="layout-item stale-item">
+              <input type="checkbox" :checked="staleSelected.has(item.id)" @change="toggleStale(item.id)">
+              <span class="mono">{{ item.source }}</span>
+              <span class="hint">读到 {{ item.current_page }} / {{ item.total_page }} 页</span>
+            </label>
+          </div>
+          <div class="result-actions">
+            <UiButton type="danger" plain size="small" :loading="removingStale" :disabled="!staleSelected.size" @click="removeStale">
+              移到回收站（{{ staleSelected.size }}）
+            </UiButton>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <section v-else class="card-surface result-card">
       <div class="section-title">
         <h3>提交导入</h3>
       </div>
@@ -288,10 +342,11 @@ import { UiButton, UiField, UiNavBar, UiSwitch, UiTag } from '@/components/ui'
 import { desktopUi } from '@/desktop/desktopUi'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onDesktopDrop } from '@/runtime/desktopShell'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import { comicApi } from '@/api'
+import { localLibraryApi } from '@/api/localLibrary'
 import { useComicStore, useTagStore } from '@/stores'
 import { offerWatchFolder } from '@/utils/watchFolderOffer'
 
@@ -308,6 +363,21 @@ const emit = defineEmits(['watch-folder'])
 const comicStore = useComicStore()
 const tagStore = useTagStore()
 const route = useRoute()
+const router = useRouter()
+
+// 从「文件夹同步」点「调整分组」进来：编辑这个同步文件夹的作者 / 作品 / 标签标记
+const watchFolderId = computed(() => {
+  const value = Array.isArray(route.query.watch_folder) ? route.query.watch_folder[0] : route.query.watch_folder
+  return String(value || '')
+})
+const watchMode = computed(() => Boolean(watchFolderId.value))
+const watchFolder = ref(null)
+const layoutLoading = ref(false)
+const previewing = ref(false)
+const layoutPreview = ref(null)
+const layoutResult = ref(null)
+const staleSelected = ref(new Set())
+const removingStale = ref(false)
 
 const sourceMode = ref('path')
 
@@ -506,43 +576,6 @@ function layerStateText(role, isTag) {
   return roleText(role)
 }
 
-function getNodeDepth(nodeId) {
-  let depth = 0
-  let currentId = nodeId
-  while (currentId && currentId !== '.') {
-    const node = nodeMap.value[currentId]
-    if (!node || node.parentId === null || node.parentId === undefined) {
-      break
-    }
-    depth += 1
-    currentId = node.parentId
-  }
-  return depth
-}
-
-function isChapterLikeName(name) {
-  const raw = String(name || '').trim()
-  if (!raw) return false
-
-  const compact = raw
-    .replace(/[【】\[\]（）()]/g, '')
-    .replace(/[_\-\s]/g, '')
-    .toLowerCase()
-
-  if (!compact) return false
-
-  const basicTokenPattern = /^(?:\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})$/
-  if (basicTokenPattern.test(compact)) return true
-
-  const chapterPattern = /^(?:第)?(?:\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})(?:话|章|回|节|卷|集|部)?$/
-  if (chapterPattern.test(compact)) return true
-
-  const englishChapterPattern = /^(?:ch|chap|chapter|ep|episode|vol|volume)[\divxlcdm\-_.]{1,8}$/
-  if (englishChapterPattern.test(compact)) return true
-
-  return false
-}
-
 function rebuildNodeMap(treePayload) {
   const map = {}
   const walk = (node, parentId = null) => {
@@ -559,39 +592,8 @@ function rebuildNodeMap(treePayload) {
   nodeMap.value = map
 }
 
-function buildDefaultAssignments() {
-  const rootNode = nodeMap.value['.']
-  if (!rootNode) return {}
-
-  const rootHasDirectImages = Number(rootNode.direct_images || 0) > 0
-  const rootHasChildren = Array.isArray(rootNode.childIds) && rootNode.childIds.length > 0
-
-  // 深度很短：根目录下就是直图，默认根目录为作品层（无作者）
-  if (rootHasDirectImages && !rootHasChildren) {
-    return { '.': 'work' }
-  }
-
-  let defaults = { '.': 'author' }
-  const directImageNodes = Object.values(nodeMap.value)
-    .filter((node) => node.id !== '.' && Number(node.direct_images || 0) > 0)
-    .sort((a, b) => getNodeDepth(b.id) - getNodeDepth(a.id))
-
-  for (const imageParentNode of directImageNodes) {
-    let workNode = imageParentNode
-    if (isChapterLikeName(imageParentNode.real_name) && imageParentNode.parentId && nodeMap.value[imageParentNode.parentId]) {
-      workNode = nodeMap.value[imageParentNode.parentId]
-    }
-
-    const targetParentId = workNode.parentId === null ? workNode.id : workNode.parentId
-    defaults = applyLayerMarkWithConstraints(targetParentId, 'work', defaults)
-  }
-
-  if (rootHasDirectImages) {
-    defaults = applyLayerMarkWithConstraints('.', 'work', defaults)
-  }
-
-  return defaults
-}
+// 默认标记由后端按和文件夹同步同一套规则算好（分类 / 年份文件夹当作透明层，并记成标签）
+const defaultLayers = ref({ assignments: {}, tags: {} })
 
 function setImportedPayload(payload) {
   sessionId.value = payload.session_id || ''
@@ -603,22 +605,24 @@ function setImportedPayload(payload) {
 
   if (tree.value) {
     rebuildNodeMap(tree.value)
+    defaultLayers.value = {
+      assignments: { ...(payload?.default_assignments || {}) },
+      tags: { ...(payload?.default_tag_assignments || {}) }
+    }
     const providedAssignments = payload?.saved_assignments
     const providedTagAssignments = payload?.saved_tag_assignments
     if (providedAssignments && typeof providedAssignments === 'object' && Object.keys(providedAssignments).length) {
       assignments.value = { ...providedAssignments }
+      tagAssignments.value = providedTagAssignments && typeof providedTagAssignments === 'object' ? { ...providedTagAssignments } : {}
     } else {
-      assignments.value = buildDefaultAssignments()
-    }
-    if (providedTagAssignments && typeof providedTagAssignments === 'object') {
-      tagAssignments.value = { ...providedTagAssignments }
-    } else {
-      tagAssignments.value = {}
+      assignments.value = { ...defaultLayers.value.assignments }
+      tagAssignments.value = { ...defaultLayers.value.tags }
     }
     const firstChild = Array.isArray(tree.value.children) && tree.value.children[0]
     selectedNodeId.value = firstChild ? firstChild.id : tree.value.id
   } else {
     nodeMap.value = {}
+    defaultLayers.value = { assignments: {}, tags: {} }
     assignments.value = {}
     tagAssignments.value = {}
     selectedNodeId.value = ''
@@ -626,6 +630,8 @@ function setImportedPayload(payload) {
 }
 
 function persistSessionDraft() {
+  // 调整同步分组用的是临时会话，不能覆盖普通导入的草稿
+  if (watchMode.value) return
   if (!sessionId.value) {
     localStorage.removeItem(STORAGE_KEY)
     return
@@ -702,7 +708,7 @@ function onArchiveFilesSelected(event) {
   archiveFiles.value = Array.from(event?.target?.files || [])
 }
 
-function clearRuntimeState() {
+function clearRuntimeState({ keepDraft = false } = {}) {
   sessionId.value = ''
   cleanRoot.value = ''
   warnings.value = []
@@ -716,7 +722,121 @@ function clearRuntimeState() {
   markMode.value = 'work'
   pathImportMode.value = 'softlink_ref'
   pathArchivePassword.value = ''
-  localStorage.removeItem(STORAGE_KEY)
+  if (!keepDraft) localStorage.removeItem(STORAGE_KEY)
+}
+
+function layoutPayload() {
+  return { sessionId: sessionId.value, assignments: assignments.value, tagAssignments: tagAssignments.value }
+}
+
+async function loadWatchLayout({ keepResult = false } = {}) {
+  const folderId = watchFolderId.value
+  if (!folderId) return
+  layoutLoading.value = true
+  layoutPreview.value = null
+  if (!keepResult) layoutResult.value = null
+  clearRuntimeState({ keepDraft: true })
+  try {
+    const payload = (await localLibraryApi.openComicLayout(folderId)).data
+    if (folderId !== watchFolderId.value) {
+      void comicApi.localImportClearSession(payload.session_id).catch(() => {})
+      return
+    }
+    watchFolder.value = payload.watch_folder || null
+    setImportedPayload(payload)
+    // 整个同步文件夹的目录树很长，先只展开到作者下面一层
+    const collapsed = new Set()
+    const walk = (node, depth) => {
+      const children = Array.isArray(node.children) ? node.children : []
+      if (children.length && depth >= 2) collapsed.add(node.id)
+      children.forEach(child => walk(child, depth + 1))
+    }
+    if (tree.value) walk(tree.value, 0)
+    collapsedIds.value = collapsed
+  } catch (error) {
+    showFailToast(error?.message || '读取文件夹失败')
+  } finally {
+    layoutLoading.value = false
+  }
+}
+
+async function previewWatchLayout() {
+  previewing.value = true
+  try {
+    layoutPreview.value = (await localLibraryApi.previewComicLayout(watchFolderId.value, layoutPayload())).data
+  } catch (error) {
+    showFailToast(error?.message || '预览失败')
+  } finally {
+    previewing.value = false
+  }
+}
+
+async function saveWatchLayout() {
+  committing.value = true
+  try {
+    const result = (await localLibraryApi.saveComicLayout(watchFolderId.value, layoutPayload())).data
+    // 服务端已经清掉了这次的会话
+    sessionId.value = ''
+    layoutResult.value = { ...result, stale: Array.isArray(result.stale) ? result.stale : [] }
+    staleSelected.value = new Set(layoutResult.value.stale.map(item => item.id))
+    showSuccessToast(result.message || '已保存')
+    comicStore.clearCache('list')
+    comicStore.clearCache('detail')
+    void tagStore.fetchTags('comic', true)
+    await loadWatchLayout({ keepResult: true })
+  } catch (error) {
+    showFailToast(error?.message || '保存失败')
+  } finally {
+    committing.value = false
+  }
+}
+
+function toggleStale(id) {
+  const next = new Set(staleSelected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  staleSelected.value = next
+}
+
+async function removeStale() {
+  const ids = [...staleSelected.value]
+  if (!ids.length) return
+  removingStale.value = true
+  try {
+    await comicApi.batchMoveToTrash(ids)
+    layoutResult.value = { ...layoutResult.value, stale: layoutResult.value.stale.filter(item => !staleSelected.value.has(item.id)) }
+    staleSelected.value = new Set()
+    comicStore.clearCache('list')
+    comicStore.clearCache('detail')
+    showSuccessToast(`已移到回收站：${ids.length} 部`)
+  } catch (error) {
+    showFailToast(error?.message || '移到回收站失败')
+  } finally {
+    removingStale.value = false
+  }
+}
+
+async function resetWatchLayout() {
+  try {
+    await showConfirmDialog({ title: '恢复自动判断', message: '丢掉这个文件夹手动调整过的标记，之后同步重新按默认规则判断。已导入的作品不受影响。' })
+  } catch (_error) {
+    return
+  }
+  try {
+    await localLibraryApi.resetComicLayout(watchFolderId.value)
+    if (sessionId.value) void comicApi.localImportClearSession(sessionId.value).catch(() => {})
+    showSuccessToast('已恢复自动判断')
+    await loadWatchLayout()
+  } catch (error) {
+    showFailToast(error?.message || '操作失败')
+  }
+}
+
+function leaveWatchMode() {
+  // 桌面版在「导入」页里：回到「文件夹同步」分栏；单独页面直接返回
+  if (route.name === 'ImportCenter') router.replace({ query: { ...route.query, watch_folder: undefined, tab: 'sync' } })
+  else if (window.history.state?.back) router.back()
+  else router.replace({ query: { ...route.query, watch_folder: undefined } })
 }
 
 async function startPathParse() {
@@ -945,8 +1065,8 @@ function clearAllLayers() {
 }
 
 function restoreDefaultLayers() {
-  assignments.value = buildDefaultAssignments()
-  tagAssignments.value = {}
+  assignments.value = { ...defaultLayers.value.assignments }
+  tagAssignments.value = { ...defaultLayers.value.tags }
   commitSummary.value = null
   showSuccessToast('已恢复默认标记')
 }
@@ -1015,9 +1135,32 @@ watch([sessionId, assignments, tagAssignments, selectedNodeId, markMode], () => 
 }, { deep: true })
 
 onMounted(async () => {
+  if (watchMode.value) {
+    await loadWatchLayout()
+    return
+  }
   await restoreSessionDraft()
   await loadRecoverableSessions()
   consumeIncomingArchivePath()
+})
+
+// 离开「调整分组」时丢掉临时会话，换回普通导入
+watch(watchFolderId, async (next, previous) => {
+  if (previous && sessionId.value) void comicApi.localImportClearSession(sessionId.value).catch(() => {})
+  if (next) {
+    await loadWatchLayout()
+    return
+  }
+  watchFolder.value = null
+  layoutPreview.value = null
+  layoutResult.value = null
+  clearRuntimeState({ keepDraft: true })
+  await restoreSessionDraft()
+  await loadRecoverableSessions()
+})
+
+onBeforeUnmount(() => {
+  if (watchMode.value && sessionId.value) void comicApi.localImportClearSession(sessionId.value).catch(() => {})
 })
 
 watch(
@@ -1034,6 +1177,36 @@ watch(
   min-height: 95dvh;
   background: transparent;
   padding-bottom: 80px;
+}
+
+.watch-layout-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.layout-preview {
+  margin-top: 12px;
+}
+
+.layout-list {
+  max-height: 320px;
+  overflow: auto;
+  margin: 8px 0;
+  display: grid;
+  gap: 4px;
+}
+
+.layout-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13px;
+}
+
+.stale-item {
+  cursor: pointer;
 }
 
 .comic-local-import-page.is-embedded {

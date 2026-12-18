@@ -1437,6 +1437,12 @@ class LocalComicImportService:
         data = dict(payload or {})
         data["saved_assignments"] = self._normalize_assignments(meta.get("saved_assignments", {}))
         data["saved_tag_assignments"] = self._normalize_tag_assignments(meta.get("saved_tag_assignments", {}))
+        # 导入页没有保存过标记时用的默认标记，和文件夹同步同一套规则
+        from application.comic_import_layers import build_default_comic_layers
+
+        default_assignments, default_tag_assignments = build_default_comic_layers(data.get("tree") or {})
+        data["default_assignments"] = default_assignments
+        data["default_tag_assignments"] = default_tag_assignments
         data["import_mode"] = str(meta.get("import_mode", IMPORT_MODE_COPY_SAFE))
         data["effective_mode"] = str(meta.get("effective_mode", IMPORT_MODE_COPY_SAFE))
         data["phase"] = str(meta.get("phase", ""))
