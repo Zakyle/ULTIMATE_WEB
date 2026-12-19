@@ -1,6 +1,6 @@
 <template>
   <div class="ic-page">
-    <FPageHeader title="导入" :subtitle="SUBTITLES[activeTab]">
+    <FPageHeader title="导入" :subtitle="SUBTITLES[shownTab]">
       <FButton glyph="&#xE9F5;" @click="router.push({ name: 'ImportTasks' })">任务中心</FButton>
     </FPageHeader>
 
@@ -11,9 +11,9 @@
         type="button"
         role="tab"
         class="ic-pivot__item"
-        :class="{ 'is-active': activeTab === tab.name }"
-        :aria-selected="activeTab === tab.name"
-        @click="activeTab = tab.name"
+        :class="{ 'is-active': shownTab === tab.name }"
+        :aria-selected="shownTab === tab.name"
+        @click="selectTab(tab.name)"
       ><i class="f-glyph" aria-hidden="true">{{ tab.glyph }}</i>{{ tab.label }}</button>
     </nav>
 
@@ -33,6 +33,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useModeStore } from '@/stores'
+import { IMPORT_TAB_LABELS, importTabFromQuery } from '@/utils/importTabs'
 import ComicLocalImport from '@/views/ComicLocalImport.vue'
 import VideoLocalImport from '@/views/VideoLocalImport.vue'
 import OnlineImportPanel from '@/components/import/OnlineImportPanel.vue'
@@ -43,14 +44,14 @@ import FPageHeader from '@/desktop/ui/FPageHeader.vue'
 defineOptions({ name: 'ImportCenterDesktop' })
 
 const TABS = [
-  { name: 'local', label: '本地导入', glyph: '' },
-  { name: 'sync', label: '文件夹同步', glyph: '' },
-  { name: 'id', label: 'ID 导入', glyph: '' }
+  { name: 'sync', label: IMPORT_TAB_LABELS.sync, glyph: '' },
+  { name: 'id', label: IMPORT_TAB_LABELS.id, glyph: '' },
+  { name: 'local', label: IMPORT_TAB_LABELS.local, glyph: '' }
 ]
 const SUBTITLES = {
-  local: '从电脑上的文件夹或压缩包导入到本地库',
   sync: '登记文件夹后自动把新增内容同步进来',
-  id: '按平台编号从第三方平台导入'
+  id: '按平台编号从第三方平台导入',
+  local: '只导一次：不想一直同步的文件夹、带密码的压缩包，或把文件移进库目录'
 }
 
 const route = useRoute()
@@ -58,19 +59,25 @@ const router = useRouter()
 const modeStore = useModeStore()
 const isVideoMode = computed(() => modeStore.isVideoMode)
 
-const TAB_NAMES = TABS.map((tab) => tab.name)
-const activeTab = ref(TAB_NAMES.includes(String(route.query.tab || '')) ? String(route.query.tab) : 'local')
+const activeTab = ref(importTabFromQuery(route.query))
+// 「调整分组」借用导入页的目录树，但它属于文件夹同步
+const shownTab = computed(() => (route.query.watch_folder ? 'sync' : activeTab.value))
 
-// 从别处带 ?tab= 进来时切到对应分栏（页面被缓存时也生效）
-watch(() => route.query.tab, (tab) => {
-  if (route.name === 'ImportCenter' && TAB_NAMES.includes(String(tab || ''))) activeTab.value = String(tab)
+// 分栏跟着网址走（页面被缓存、浏览器前进后退时也对得上）
+watch(() => route.query, (query) => {
+  if (route.name === 'ImportCenter') activeTab.value = importTabFromQuery(query)
 })
+
+function selectTab(name) {
+  activeTab.value = name
+  router.replace({ query: { tab: name } })
+}
 
 // 手动导入完成后可以把同一目录登记为同步文件夹，登记成功后切到「文件夹同步」看结果
 const syncKey = ref(0)
 function openSyncTab() {
   syncKey.value += 1
-  activeTab.value = 'sync'
+  selectTab('sync')
 }
 </script>
 

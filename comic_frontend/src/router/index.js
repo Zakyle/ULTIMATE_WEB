@@ -181,14 +181,14 @@ const routes = [
         component: () => import('@/views/ComicLocalImport.vue'),
         // 桌面版本地导入在「导入」页的选项卡里，独立页面（手机版布局）不再单独打开
         beforeEnter: (to) => desktopLocalImportRedirect(to, 'comic'),
-        meta: { title: '本地漫画导入' }
+        meta: { title: '一次性导入漫画' }
       },
       {
         path: 'video-local-import',
         name: 'VideoLocalImport',
         component: () => import('@/views/VideoLocalImport.vue'),
         beforeEnter: (to) => desktopLocalImportRedirect(to, 'video'),
-        meta: { title: '本地视频导入' }
+        meta: { title: '一次性导入视频' }
       },
       {
         path: 'local-sync',

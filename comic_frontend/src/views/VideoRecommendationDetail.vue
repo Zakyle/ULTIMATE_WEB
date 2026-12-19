@@ -623,7 +623,7 @@ const canPlayPrimary = computed(() => {
 })
 const unavailablePlayHint = computed(() => (
   Array.isArray(recommendation.value?.magnets) && recommendation.value.magnets.length
-    ? '可先导入本地库，再用下方磁力下载并通过本地导入把文件挂上来'
+    ? '可先导入本地库，再用下方磁力下载，放进同步文件夹或用一次性导入把文件挂上来'
     : '这里只有信息和预览片段，需要导入视频文件后才能播放正片'
 ))
 

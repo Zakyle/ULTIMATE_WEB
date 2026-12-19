@@ -14,7 +14,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.constants import CACHE_ROOT_DIR, JSON_FILE, SUPPORTED_FORMATS
-from infrastructure.archive import ensure_rar_backend_configured
+from infrastructure.archive import ARCHIVE_EXTENSIONS, detect_archive_suffix, ensure_rar_backend_configured
+from infrastructure.logger import app_logger
 from application.softref_reader_protocol import register_softref_reader
 from infrastructure.persistence.repositories import JsonDocumentRepository
 
@@ -29,7 +30,6 @@ except Exception:  # pragma: no cover
     rarfile = None
 
 
-ARCHIVE_EXTENSIONS = {".zip", ".rar", ".7z"}
 IMAGE_EXTENSIONS = {str(ext).lower() for ext in SUPPORTED_FORMATS}
 MAX_NESTED_DEPTH = 30
 SOFTREF_NESTED_ARCHIVE_CACHE_MAX_BYTES = 256 * 1024 * 1024
@@ -476,8 +476,12 @@ class SoftRefComicReader:
                 raise SoftRefSourceMissingError("源文件不存在或不可访问")
             if source.is_dir():
                 entries: List[Dict[str, Any]] = []
+                archives: List[Path] = []
                 for path in source.rglob("*"):
                     if not path.is_file():
+                        continue
+                    if path.suffix.lower() in ARCHIVE_EXTENSIONS:
+                        archives.append(path)
                         continue
                     if path.suffix.lower() not in IMAGE_EXTENSIONS:
                         continue
@@ -488,6 +492,7 @@ class SoftRefComicReader:
                             "sort_path": str(path.relative_to(source)).replace("\\", "/"),
                         }
                     )
+                entries.extend(self._folder_archive_entries(source, archives))
                 entries.sort(key=lambda item: self._natural_sort_key(str(item.get("sort_path", ""))))
                 return entries
             if source.is_file() and source.suffix.lower() in IMAGE_EXTENSIONS:
@@ -524,6 +529,53 @@ class SoftRefComicReader:
         )
         entries.sort(key=lambda item: self._natural_sort_key(str(item.get("sort_path", ""))))
         return entries
+
+    def _folder_archive_entries(self, source: Path, archives: List[Path]) -> List[Dict[str, Any]]:
+        """作品文件夹里的压缩包：每个当成一个同名子文件夹（一章）。
+
+        读不了的（损坏、有密码但没存过密码）整个跳过，不影响其他页；导入时按同样的规则算页数。
+        """
+        entries: List[Dict[str, Any]] = []
+        stems = [os.path.normcase(str(path.with_suffix(""))) for path in archives]
+        for path, stem in zip(archives, stems):
+            top_archive_path = str(path.resolve())
+            try:
+                members = self._list_archive_members(
+                    archive_source_kind="path",
+                    archive_source=top_archive_path,
+                    archive_suffix=path.suffix.lower(),
+                    top_archive_path=top_archive_path,
+                    archive_prefix_chain=[],
+                )
+            except Exception as exc:
+                app_logger.info(f"作品文件夹里的压缩包读不了，已跳过: {path}, {exc}")
+                continue
+            images = [
+                member
+                for member in members
+                if not member.get("is_dir") and self._looks_like_image_name(str(member.get("name", "")))
+            ]
+            if any(member.get("encrypted") for member in images) and not self._get_password_for_archive(top_archive_path, []):
+                continue
+            # 去掉后缀当章节名；和旁边的文件夹或另一个压缩包重名时保留后缀，免得页面混在一起
+            same_name = stems.count(stem) > 1 or path.with_suffix("").is_dir()
+            chapter = str((path if same_name else path.with_suffix("")).relative_to(source)).replace("\\", "/")
+            for member in images:
+                member_name = str(member.get("name", "")).replace("\\", "/")
+                entries.append(
+                    {
+                        "kind": "archive_member",
+                        "top_archive_path": top_archive_path,
+                        "archive_chain": [],
+                        "member_name": member_name,
+                        "source_path": str(source),
+                        "sort_path": f"{chapter}/{member_name}",
+                    }
+                )
+        return entries
+
+    def forget_page_index(self, comic_id: str) -> None:
+        self._index_cache.pop(str(comic_id), None)
 
     def _collect_archive_images_recursive(
         self,
@@ -677,7 +729,7 @@ class SoftRefComicReader:
         top_archive_path: str,
         archive_prefix_chain: List[str],
     ) -> List[Dict[str, Any]]:
-        suffix = str(archive_suffix or "").lower()
+        suffix = detect_archive_suffix(archive_source, archive_suffix)
         password = self._get_password_for_archive(top_archive_path, archive_prefix_chain)
 
         if suffix == ".zip":
@@ -727,7 +779,7 @@ class SoftRefComicReader:
                             is_dir = bool(info.isdir())
                         if hasattr(info, "is_symlink") and info.is_symlink():
                             continue
-                        result.append({"name": member_name, "is_dir": is_dir, "encrypted": False})
+                        result.append({"name": member_name, "is_dir": is_dir, "encrypted": bool(info.needs_password())})
                     return result
             except SoftRefPasswordRequiredError:
                 raise
@@ -750,12 +802,12 @@ class SoftRefComicReader:
             try:
                 if archive_source_kind == "path":
                     with py7zr.SevenZipFile(str(archive_source), "r", password=(password or None)) as archive:
-                        names = archive.getnames()
+                        names, encrypted = archive.getnames(), archive.needs_password()
                 else:
                     with py7zr.SevenZipFile(io.BytesIO(archive_source), "r", password=(password or None)) as archive:
-                        names = archive.getnames()
+                        names, encrypted = archive.getnames(), archive.needs_password()
                 return [
-                    {"name": str(name or ""), "is_dir": str(name or "").endswith("/"), "encrypted": False}
+                    {"name": str(name or ""), "is_dir": str(name or "").endswith("/"), "encrypted": bool(encrypted)}
                     for name in names
                     if self._is_safe_member_name(str(name or ""))
                 ]
@@ -776,7 +828,7 @@ class SoftRefComicReader:
         archive_prefix_chain: List[str],
         member_name: str,
     ) -> bytes:
-        suffix = str(archive_suffix or "").lower()
+        suffix = detect_archive_suffix(archive_source, archive_suffix)
         if not self._is_safe_member_name(member_name):
             raise RuntimeError(f"压缩包内路径不安全: {member_name}")
 

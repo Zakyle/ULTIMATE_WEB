@@ -112,3 +112,58 @@ def test_saved_marks_ignore_folders_that_are_gone():
     assert "不存在" not in saved["assignments"] and saved["tags"] == []
     assert _works(spec, saved) == {"[作者A]/作品1": ("作者A", [])}
     assert _works(spec, {}) == _works(spec)
+
+class _Storage:
+    def __init__(self, comics):
+        self.data = {"comics": comics}
+        self.writes = 0
+
+    def read_document(self):
+        return self.data
+
+    def atomic_update_document(self, updater):
+        self.data = updater(self.data)
+        self.writes += 1
+        return True
+
+
+def _item(path, author, alias=""):
+    return {"作品文件地址": path, "作者名称": author, "作者别名": alias}
+
+
+def test_imported_authors_are_filled_but_manual_ones_kept():
+    service = object.__new__(LocalComicImportService)
+    service._db_storage = _Storage([
+        {"id": "空", "import_source": "C:/库/a", "author": ""},
+        {"id": "自动", "import_source": "C:/库/b", "author": "旧作者", "author_alias": "旧别名"},
+        {"id": "手动", "import_source": "C:/库/c", "author": "我填的"},
+        {"id": "无关", "import_source": "C:/别处/d", "author": ""},
+    ])
+    items = [_item("C:/库/a", "新作者", "别名"), _item("C:/库/b", "新作者"), _item("C:/库/c", "新作者")]
+    authors = lambda: [(c["author"], c.get("author_alias")) for c in service._db_storage.data["comics"]]
+
+    # 平时同步只补空的
+    assert service.update_imported_authors(items) == 1
+    assert authors() == [("新作者", "别名"), ("旧作者", "旧别名"), ("我填的", None), ("", None)]
+    # 调整分组：原来自动识别的跟着改
+    previous = [_item("C:/库/b", "旧作者"), _item("C:/库/c", "旧作者")]
+    assert service.update_imported_authors(items, previous) == 1
+    assert authors()[1:3] == [("新作者", ""), ("我填的", None)]
+    # 没有要改的就不写库；识别不出作者时不会清掉已有的
+    assert service.update_imported_authors(items, previous) == 0
+    assert service.update_imported_authors([_item("C:/库/a", "")], [_item("C:/库/a", "新作者")]) == 0
+    assert service._db_storage.writes == 2
+
+
+def test_importing_author_folder_directly_uses_its_name():
+    service = object.__new__(LocalComicImportService)
+
+    def authors(root_path):
+        tree = _tree({"1. 同人志": {"作品1": 3}, "2. 画集": {"画集1": 4}})
+        tree["abs_path"] = root_path
+        assignments, tags = build_default_comic_layers(tree)
+        node_map = service._build_node_map_from_tree(tree)
+        return {i["作者名称"] for i in service._build_export_payload_from_tree(tree, node_map, assignments, tags)}
+
+    assert authors("G:/comic/[作者A (别名)]") == {"作者A"}
+    assert authors("G:/comic/漫画合集") == {""}

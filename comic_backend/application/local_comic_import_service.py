@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from application.persisted_content_metadata import normalize_data_relative_path
 from core.constants import CACHE_ROOT_DIR, JSON_FILE, LOCAL_PICTURES_DIR, SUPPORTED_FORMATS, TAGS_JSON_FILE
 from core.name_parsing import split_author_alias, strip_tag_order_prefix
-from infrastructure.archive import ensure_rar_backend_configured
+from infrastructure.archive import ARCHIVE_EXTENSIONS, detect_archive_suffix, ensure_rar_backend_configured
 from infrastructure.logger import app_logger
 from infrastructure.persistence.repositories import JsonDocumentRepository
 from protocol.platform_meta import build_platform_root_dir, resolve_manifest_host_prefix, split_prefixed_id
@@ -37,7 +37,6 @@ except Exception:  # pragma: no cover
     rarfile = None
 
 
-ARCHIVE_EXTENSIONS = {".zip", ".rar", ".7z"}
 IMAGE_EXTENSIONS = {str(ext).lower() for ext in SUPPORTED_FORMATS}
 MAX_NESTED_DEPTH = 30
 LOCAL_IMPORT_TAG_NAME = "本地"
@@ -240,10 +239,34 @@ class LocalComicImportService:
         password_file.parent.mkdir(parents=True, exist_ok=True)
         password_file.write_text(json.dumps(normalized, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def _remember_softref_archive_password(self, locator: str, archive_password: Optional[str]) -> bool:
+    def _stored_softref_archive_password(self, archive_path: Path) -> Optional[str]:
+        archives = self._load_softref_password_store().get("archives") or {}
+        item = archives.get(self._softref_archive_fingerprint(str(archive_path.resolve()), []))
+        return str((item or {}).get("password", "")).strip() or None
+
+    def _remember_softref_archive_password(
+        self,
+        locator: str,
+        archive_password: Optional[str],
+        unlocked_archives: Optional[List[str]] = None,
+    ) -> bool:
         password = str(archive_password or "").strip()
         if not password:
             return False
+        if locator and not self._is_softref_locator(locator):
+            # 作品是文件夹：记住里面用这个密码解开的每个压缩包
+            base = os.path.normcase(os.path.abspath(locator)) + os.sep
+            inside = [path for path in unlocked_archives or [] if os.path.normcase(os.path.abspath(path)).startswith(base)]
+            if not inside:
+                return False
+            store = self._load_softref_password_store()
+            for path in inside:
+                store.setdefault("archives", {})[self._softref_archive_fingerprint(path, [])] = {
+                    "password": password,
+                    "updated_at": self._timestamp(),
+                }
+            self._save_softref_password_store(store)
+            return True
         try:
             payload = self._decode_softref_locator(locator)
         except Exception:
@@ -448,15 +471,19 @@ class LocalComicImportService:
 
             child_ids: List[str] = []
             total_images = int(node.get("direct_images", 0) or 0)
+            locked_images = 0
             finalized_children: List[Dict[str, Any]] = []
             for child in children:
                 finalized = walk(child)
                 finalized_children.append(finalized)
                 child_ids.append(str(finalized.get("id") or ""))
                 total_images += int(finalized.get("total_images", 0) or 0)
+                locked_images += int(finalized.get("locked_images", 0) or 0)
 
             node["children"] = finalized_children
             node["total_images"] = total_images
+            # 有密码、现在读不出来的图片数：作品是文件夹时不算进页数
+            node["locked_images"] = total_images if node.pop("_locked", False) else locked_images
             node.pop("_child_index", None)
             parent_id = node.pop("_parent_id", None)
 
@@ -469,6 +496,7 @@ class LocalComicImportService:
                 "rel_path": str(node.get("rel_path") or "."),
                 "direct_images": int(node.get("direct_images", 0) or 0),
                 "total_images": int(node.get("total_images", 0) or 0),
+                "locked_images": int(node.get("locked_images", 0) or 0),
                 "parent_id": parent_id,
                 "child_ids": child_ids,
             }
@@ -550,11 +578,14 @@ class LocalComicImportService:
 
             if self._looks_like_image_name(leaf_name):
                 leaf_parent["direct_images"] = int(leaf_parent.get("direct_images", 0) or 0) + 1
+                if member.get("encrypted"):
+                    archive_node.setdefault("_encrypted_member", str(member.get("name") or ""))
                 continue
 
             if not self._looks_like_archive_name(leaf_name):
                 continue
 
+            archive_node["_has_nested"] = True
             warnings.append(f"检测到内层压缩包，按导入规则已跳过: {member_name}")
             continue
 
@@ -570,14 +601,17 @@ class LocalComicImportService:
         archive_password: Optional[str],
         warnings: List[str],
     ) -> None:
-        suffix = archive_path.suffix.lower()
+        suffix = detect_archive_suffix(archive_path, archive_path.suffix)
         if suffix == ".zip":
             pwd_bytes = archive_password.encode("utf-8") if archive_password else None
             with zipfile.ZipFile(archive_path, "r") as zf:
                 if pwd_bytes:
                     zf.setpassword(pwd_bytes)
                 infos = [info for info in zf.infolist() if not stat.S_ISLNK(info.external_attr >> 16)]
-                members = [{"name": str(info.filename or ""), "is_dir": bool(info.is_dir())} for info in infos]
+                members = [
+                    {"name": str(info.filename or ""), "is_dir": bool(info.is_dir()), "encrypted": bool(info.flag_bits & 0x1)}
+                    for info in infos
+                ]
                 info_map = {str(info.filename or ""): info for info in infos}
 
                 def read_member_bytes(name: str) -> bytes:
@@ -609,6 +643,8 @@ class LocalComicImportService:
                 if archive_password and hasattr(rf, "setpassword"):
                     rf.setpassword(archive_password)
                 infos = list(rf.infolist())
+                if not infos and rf.needs_password():
+                    archive_node["_header_locked"] = True
                 if not infos and archive_password:
                     warnings.append(
                         f"未能读取加密 RAR 目录结构，已跳过: {archive_path.name}。"
@@ -628,7 +664,7 @@ class LocalComicImportService:
                         is_dir = bool(info.isdir())
                     if hasattr(info, "is_symlink") and info.is_symlink():
                         continue
-                    members.append({"name": member_name, "is_dir": is_dir})
+                    members.append({"name": member_name, "is_dir": is_dir, "encrypted": bool(info.needs_password())})
                     info_map[member_name] = info
 
                 before_children = len(list(archive_node.get("children") or []))
@@ -671,7 +707,11 @@ class LocalComicImportService:
                 warnings.append(f"缺少 py7zr 依赖，无法解析: {archive_path.name}")
                 return
             with py7zr.SevenZipFile(archive_path, "r", password=(archive_password or None)) as archive:
-                members = [{"name": str(name or ""), "is_dir": str(name or "").endswith("/")} for name in archive.getnames()]
+                encrypted = bool(archive.needs_password())
+                members = [
+                    {"name": str(name or ""), "is_dir": str(name or "").endswith("/"), "encrypted": encrypted}
+                    for name in archive.getnames()
+                ]
                 self._populate_virtual_archive_node(
                     archive_node=archive_node,
                     members=members,
@@ -687,12 +727,46 @@ class LocalComicImportService:
 
         warnings.append(f"不支持的压缩格式，已跳过: {archive_path.name}")
 
+    def _check_archive_password(self, archive_path: Path, member_name: str, password: str) -> str:
+        """用密码真读一张图；能读返回空串，否则返回原因"""
+        suffix = detect_archive_suffix(archive_path, archive_path.suffix)
+        try:
+            if suffix == ".zip":
+                with zipfile.ZipFile(archive_path, "r") as zf:
+                    zf.read(member_name, pwd=password.encode("utf-8"))
+            elif suffix == ".rar":
+                with rarfile.RarFile(archive_path) as rf:  # type: ignore[union-attr]
+                    rf.setpassword(password)
+                    rf.read(member_name, pwd=password)
+            else:
+                with tempfile.TemporaryDirectory(prefix="softref_7z_") as temp_dir:
+                    with py7zr.SevenZipFile(archive_path, "r", password=password) as archive:  # type: ignore[union-attr]
+                        archive.extract(path=temp_dir, targets=[member_name])
+                    self._ensure_extract_tree_readable(Path(temp_dir))
+            return ""
+        except Exception as exc:
+            return self._describe_archive_error(exc, has_password=True)
+
+    @staticmethod
+    def _describe_archive_error(exc: Exception, *, has_password: bool) -> str:
+        text = f"{type(exc).__name__} {exc}".lower()
+        if "does not support passwords" in text:
+            return "有密码的 rar 需要先安装 7-Zip 或 WinRAR 才能读"
+        if has_password:
+            return "密码不对，或者这种加密方式读不了"
+        if "password" in text or "encrypted" in text:
+            return "有密码"
+        return "文件损坏，或者不是有效的压缩包"
+
     def _build_softref_tree(
         self,
         source: Path,
         archive_password: Optional[str] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], List[str]]:
         warnings: List[str] = []
+        # 没能导入的压缩包和原因；locked=True 表示看得到内容但要密码
+        archive_issues: List[Dict[str, Any]] = []
+        unlocked_archives: List[str] = []
         source_abs = str(source.resolve())
         root = self._new_virtual_node(
             node_id=".",
@@ -704,10 +778,12 @@ class LocalComicImportService:
 
         def add_archive_from_path(parent: Dict[str, Any], archive_path: Path, *, depth: int) -> None:
             archive_name = archive_path.name
+            top_archive_path = str(archive_path.resolve())
+            password = archive_password or self._stored_softref_archive_password(archive_path)
             display_name = self._strip_archive_suffix(archive_name) or archive_name
             archive_locator = self._make_archive_softref_locator(
                 source_path=source_abs,
-                top_archive_path=str(archive_path.resolve()),
+                top_archive_path=top_archive_path,
                 archive_chain=[],
                 inner_path=".",
             )
@@ -722,14 +798,50 @@ class LocalComicImportService:
                     archive_node=archive_node,
                     archive_path=archive_path,
                     source_path=source_abs,
-                    top_archive_path=str(archive_path.resolve()),
+                    top_archive_path=top_archive_path,
                     archive_chain=[],
                     depth=depth,
-                    archive_password=archive_password,
+                    archive_password=password,
                     warnings=warnings,
                 )
+                reason = ""
             except Exception as exc:
                 warnings.append(f"解析压缩包失败，已跳过 {archive_name}: {exc}")
+                reason = self._describe_archive_error(exc, has_password=bool(password))
+                if type(exc).__name__ == "NeedFirstVolume":
+                    reason = None  # 分卷的后几卷，内容由第一卷带出来，不用提
+
+            encrypted_member = archive_node.pop("_encrypted_member", "")
+            header_locked = archive_node.pop("_header_locked", False)
+            has_nested = archive_node.pop("_has_nested", False)
+
+            def count_images(node: Dict[str, Any]) -> int:
+                return int(node.get("direct_images", 0) or 0) + sum(count_images(child) for child in node.get("children") or [])
+
+            if reason == "" and count_images(archive_node) > 0:
+                if encrypted_member:
+                    if not password:
+                        reason = "有密码"
+                    elif archive_password:
+                        reason = self._check_archive_password(archive_path, encrypted_member, archive_password)
+                if encrypted_member and not reason and archive_password:
+                    unlocked_archives.append(top_archive_path)
+                if reason:
+                    archive_node["_locked"] = True
+                    archive_issues.append({"path": top_archive_path, "reason": reason, "locked": True})
+                return
+
+            # 一张图都没拿到：记下原因，目录树里也不留这个空节点
+            if reason == "":
+                if header_locked:
+                    reason = "密码不对，或者这种加密方式读不了" if password else "有密码"
+                else:
+                    reason = "里面还是压缩包，不支持再套一层" if has_nested else "里面没有图片"
+            if reason:
+                archive_issues.append({"path": top_archive_path, "reason": reason, "locked": False})
+            if source.is_dir():
+                parent["children"].remove(archive_node)
+                parent["_child_index"].pop(str(archive_node.get("real_name") or ""), None)
 
         def walk_fs_dir(parent: Dict[str, Any], folder: Path, *, depth: int) -> None:
             if depth > MAX_NESTED_DEPTH:
@@ -760,9 +872,11 @@ class LocalComicImportService:
             raise ValueError("给定路径不可读取")
 
         tree, node_map = self._finalize_virtual_tree(root)
+        tree["archive_issues"] = archive_issues
+        tree["unlocked_archives"] = unlocked_archives
         total_images = int(tree.get("total_images", 0) or 0)
         if total_images <= 0:
-            if source.is_file() and source.suffix.lower() == ".rar":
+            if source.is_file() and detect_archive_suffix(source, source.suffix) == ".rar":
                 warnings.append(
                     "未在当前 RAR 中识别到可导入图片。"
                     "请确认压缩包内容和密码是否正确，或安装支持加密 RAR 的解包后端（unrar/7z）。"
@@ -850,7 +964,7 @@ class LocalComicImportService:
                 continue
 
     def _extract_archive(self, archive_path: Path, dest_dir: Path, archive_password: Optional[str] = None) -> None:
-        suffix = archive_path.suffix.lower()
+        suffix = detect_archive_suffix(archive_path, archive_path.suffix)
         if suffix == ".zip":
             self._extract_zip(archive_path, dest_dir, archive_password=archive_password)
             return
@@ -1191,6 +1305,7 @@ class LocalComicImportService:
                 "rel_path": str(node.get("rel_path") or "."),
                 "direct_images": int(node.get("direct_images", 0) or 0),
                 "total_images": int(node.get("total_images", 0) or 0),
+                "locked_images": int(node.get("locked_images", 0) or 0),
                 "parent_id": parent_id,
                 "child_ids": child_ids,
             }
@@ -1309,19 +1424,25 @@ class LocalComicImportService:
             key=lambda node_id: str(node_map[node_id].get("abs_path", "")),
         )
 
+        # 直接导入「[作者名]」文件夹时它是目录树的根，上面没有作者层，就用它的名字当作者
+        root_name = os.path.basename(str((node_map.get(".") or {}).get("abs_path") or "").rstrip("\\/"))
+        root_author = root_name if re.fullmatch(r"\[[^\[\]]+\]", root_name) else ""
+
         payload: List[Dict[str, Any]] = []
         for node_id in deepest_work_nodes:
             node = node_map[node_id]
             author_name, author_alias = split_author_alias(
-                self._nearest_author_name(node_id, node_map, assignments)
+                self._nearest_author_name(node_id, node_map, assignments) or (root_author if node_id != "." else "")
             )
+            # 作品是文件夹时，里面有密码的压缩包读不出来，不算页数；作品本身就是压缩包的，打开时会问密码
+            locked_images = 0 if self._is_softref_locator(node["abs_path"]) else int(node.get("locked_images", 0) or 0)
             payload.append(
                 {
                     "作者名称": author_name,
                     "作者别名": author_alias,
                     "作品名称": node["real_name"],
                     "作品文件地址": node["abs_path"],
-                    "图片数量": int(node.get("total_images", 0) or 0),
+                    "图片数量": int(node.get("total_images", 0) or 0) - locked_images,
                     "标签名称列表": self._collect_parent_tag_names(node_id, node_map, normalized_tag_assignments),
                 }
             )
@@ -1941,6 +2062,94 @@ class LocalComicImportService:
                 raise RuntimeError(f"创建/查询漫画标签失败: {name}")
         return result
 
+    def _refresh_softref_page_counts(self, page_counts: Dict[str, int]) -> int:
+        """引用的文件夹里图片多了 / 少了（例如后来放进新的一话），把已导入作品的总页数改成现在的"""
+
+        def pending(comic: Any) -> int:
+            if not isinstance(comic, dict) or str(comic.get("storage_mode") or "") != "soft_ref":
+                return 0
+            count = page_counts.get(str(comic.get("id") or ""), 0)
+            return count if count > 0 and count != int(comic.get("total_page") or 0) else 0
+
+        changed = [
+            str(comic.get("id"))
+            for comic in self._db_storage.read_document().get("comics", []) or []
+            if pending(comic)
+        ]
+        if not changed:
+            return 0
+
+        def updater(data: Dict[str, Any]) -> Dict[str, Any]:
+            for comic in data.get("comics", []) or []:
+                count = pending(comic)
+                if count:
+                    comic["total_page"] = count
+                    comic["current_page"] = min(int(comic.get("current_page") or 1), count)
+            return data
+
+        if not self._db_storage.atomic_update_document(updater):
+            return 0
+        from application.softref_comic_reader import softref_comic_reader
+
+        for comic_id in changed:
+            softref_comic_reader.forget_page_index(comic_id)
+        app_logger.info(f"引用漫画页数变化，已更新: {len(changed)} 部")
+        return len(changed)
+
+    def update_imported_authors(
+        self,
+        items: List[Dict[str, Any]],
+        previous_items: Optional[List[Dict[str, Any]]] = None,
+    ) -> int:
+        """按来源路径更新已导入作品的作者，返回改了几部。
+
+        作者为空的补上；给了 previous_items（调整分组之前的识别结果）时，作者还是当时自动识别的
+        那个也跟着改。手动填过的作者不动。
+        """
+
+        def authors_by_source(entries: Optional[List[Dict[str, Any]]]) -> Dict[str, Tuple[str, str]]:
+            return {
+                self._normalize_existing_source(str(entry.get("作品文件地址") or "")): (
+                    str(entry.get("作者名称") or "").strip(),
+                    str(entry.get("作者别名") or "").strip(),
+                )
+                for entry in entries or []
+                if str(entry.get("作品文件地址") or "").strip()
+            }
+
+        wanted = authors_by_source(items)
+        previous = authors_by_source(previous_items)
+
+        def pending(comic: Any) -> Optional[Tuple[str, str]]:
+            source = str(comic.get("import_source") or "").strip() if isinstance(comic, dict) else ""
+            if not source:
+                return None
+            key = self._normalize_existing_source(source)
+            author, alias = wanted.get(key, ("", ""))
+            current = str(comic.get("author") or "").strip()
+            if not author or current == author:
+                return None
+            if current and current != previous.get(key, ("", ""))[0]:
+                return None
+            return author, alias
+
+        if not any(pending(comic) for comic in self._db_storage.read_document().get("comics", []) or []):
+            return 0
+        changed = 0
+
+        def updater(data: Dict[str, Any]) -> Dict[str, Any]:
+            nonlocal changed
+            changed = 0
+            for comic in data.get("comics", []) or []:
+                target = pending(comic)
+                if target:
+                    comic["author"], comic["author_alias"] = target
+                    changed += 1
+            data["last_updated"] = time.strftime("%Y-%m-%d")
+            return data
+
+        return changed if self._db_storage.atomic_update_document(updater) else 0
+
     def _ensure_comic_has_tags(self, comic_id: str, raw_tag_ids: List[str]) -> bool:
         normalized_tag_ids: List[str] = []
         seen: set[str] = set()
@@ -2259,7 +2468,8 @@ class LocalComicImportService:
         self._save_assignments_to_meta(session_id, assignments, tag_assignments)
 
         existing_result_items = self._read_json(self._result_path(session_id), default=None)
-        computed_items, _tree, _node_map = self._build_session_export_payload(session_id, assignments, tag_assignments)
+        computed_items, tree, _node_map = self._build_session_export_payload(session_id, assignments, tag_assignments)
+        unlocked_archives = list(tree.get("unlocked_archives") or [])
         items = computed_items
         if (
             effective_mode == IMPORT_MODE_MOVE_HUGE
@@ -2315,6 +2525,7 @@ class LocalComicImportService:
 
         records = state.setdefault("records", {})
         softref_cover_candidates: set[str] = set()
+        existing_page_counts: Dict[str, int] = {}
         pending_comic_records: List[Dict[str, Any]] = []
         pending_record_keys_by_comic_id: Dict[str, str] = {}
         state_save_counter = 0
@@ -2366,8 +2577,9 @@ class LocalComicImportService:
 
             try:
                 if key in existing_source_map:
-                    if effective_mode == IMPORT_MODE_SOFTLINK_REF and archive_password and self._is_softref_locator(work_path):
-                        self._remember_softref_archive_password(work_path, archive_password)
+                    if effective_mode == IMPORT_MODE_SOFTLINK_REF:
+                        self._remember_softref_archive_password(work_path, archive_password, unlocked_archives)
+                        existing_page_counts[existing_source_map[key]] = int(entry.get("图片数量", 0) or 0)
                     record["status"] = "skipped"
                     record["comic_id"] = existing_source_map[key]
                     if target_tag_ids:
@@ -2478,8 +2690,8 @@ class LocalComicImportService:
                     comic_record["storage_path_kind"] = "local_dir"
 
                 inserted = True
-                if effective_mode == IMPORT_MODE_SOFTLINK_REF and archive_password and self._is_softref_locator(work_path):
-                    self._remember_softref_archive_password(work_path, archive_password)
+                if effective_mode == IMPORT_MODE_SOFTLINK_REF:
+                    self._remember_softref_archive_password(work_path, archive_password, unlocked_archives)
                 if not inserted and target_tag_ids:
                     self._ensure_comic_has_tags(comic_id, target_tag_ids)
                 if effective_mode == IMPORT_MODE_SOFTLINK_REF:
@@ -2547,6 +2759,10 @@ class LocalComicImportService:
                 except Exception as marker_error:
                     app_logger.warning(f"本地漫画标题标记转标签失败: {marker_error}")
 
+        # 以前导入时没认出作者的，这次认出来了就补上
+        authors_updated = self.update_imported_authors(items)
+        self._refresh_softref_page_counts(existing_page_counts)
+
         summary = self._summarize_state(state)
         has_failed = summary["failed_count"] > 0
         state["status"] = "failed" if has_failed else "completed"
@@ -2578,6 +2794,7 @@ class LocalComicImportService:
 
         return {
             "session_id": session_id,
+            "authors_updated": authors_updated,
             "status": state["status"],
             "total_count": len(items),
             "session_removed": session_removed,

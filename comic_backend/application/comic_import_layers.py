@@ -45,7 +45,9 @@ _PLATFORM_EXTRAS = {"png", "jpg", "jpeg", "psd", "原图", "原圖", "高清", "
 
 
 def is_chapter_like_name(name: str) -> bool:
-    compact = re.sub(r"[【】\[\]（）()]", "", str(name or "").strip())
+    # 「第1话」文件夹和「第1话.zip」并存时，后一个会叫「第1话__2」
+    compact = re.sub(r"__\d+$", "", str(name or "").strip())
+    compact = re.sub(r"[【】\[\]（）()]", "", compact)
     compact = re.sub(r"[_\-\s]", "", compact).lower()
     if not compact:
         return False

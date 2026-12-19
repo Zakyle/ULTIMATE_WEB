@@ -3,15 +3,15 @@
     <van-nav-bar title="导入" left-text="返回" left-arrow @click-left="goBack" />
 
     <van-tabs ref="tabsRef" v-model:active="activeTab" class="import-tabs">
-      <van-tab title="本地导入" name="local">
-        <ComicLocalImport v-if="!isVideoMode" embedded @watch-folder="openSyncTab" />
-        <VideoLocalImport v-else embedded @watch-folder="openSyncTab" />
-      </van-tab>
-      <van-tab title="文件夹同步" name="sync">
+      <van-tab :title="IMPORT_TAB_LABELS.sync" name="sync">
         <LocalLibrarySync :key="syncKey" embedded :content-type="isVideoMode ? 'video' : 'comic'" />
       </van-tab>
-      <van-tab title="ID 导入" name="id">
+      <van-tab :title="IMPORT_TAB_LABELS.id" name="id">
         <OnlineImportPanel />
+      </van-tab>
+      <van-tab :title="IMPORT_TAB_LABELS.local" name="local">
+        <ComicLocalImport v-if="!isVideoMode" embedded @watch-folder="openSyncTab" />
+        <VideoLocalImport v-else embedded @watch-folder="openSyncTab" />
       </van-tab>
     </van-tabs>
   </div>
@@ -22,6 +22,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useModeStore } from '@/stores'
+import { IMPORT_TAB_LABELS, importTabFromQuery } from '@/utils/importTabs'
 import { useTabsResize } from '@/composables/useTabsResize'
 import ComicLocalImport from '@/views/ComicLocalImport.vue'
 import VideoLocalImport from '@/views/VideoLocalImport.vue'
@@ -33,8 +34,7 @@ const router = useRouter()
 const modeStore = useModeStore()
 
 const isVideoMode = computed(() => modeStore.isVideoMode)
-const TAB_NAMES = ['local', 'sync', 'id']
-const activeTab = ref(TAB_NAMES.includes(String(route.query.tab || '')) ? String(route.query.tab) : 'local')
+const activeTab = ref(importTabFromQuery(route.query))
 
 // 手动导入完成后可以把同一目录登记为同步文件夹，登记成功后切到「文件夹同步」看结果
 const syncKey = ref(0)

@@ -23,7 +23,7 @@
 
     <section class="f-settings-group">
       <h2 class="f-settings-group__title">内容</h2>
-      <FSettingsCard glyph="&#xE8B5;" title="导入" description="本地导入、文件夹自动同步、按 ID 导入" to="/import" />
+      <FSettingsCard glyph="&#xE8B5;" title="导入" description="文件夹自动同步、按 ID 导入、一次性导入" to="/import" />
       <FSettingsCard glyph="&#xE9F5;" title="任务中心" description="导入、下载、识图补全等后台任务的进度" to="/import-tasks">
         <span v-if="activeTaskCount > 0" class="mg-badge">{{ activeTaskCount }} 个进行中</span>
       </FSettingsCard>

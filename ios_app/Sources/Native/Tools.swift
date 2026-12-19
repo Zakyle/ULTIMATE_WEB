@@ -357,19 +357,19 @@ private func moduleColor(_ text: String) -> Color {
     text.hasPrefix("#") && text.count == 7 ? Color(hex: text) : .gray
 }
 
-// ---------- 导入：本地导入、文件夹同步、ID 导入
+// ---------- 导入：文件夹同步、ID 导入、一次性导入
 
 struct ImportCenterPage: View {
     let model: NativeModel
     let content: ContentKind
-    @State private var tab = 0
+    @State private var tab = 1
 
     var body: some View {
         VStack(spacing: 0) {
             Picker("导入方式", selection: $tab) {
-                Text("本地导入").tag(0)
                 Text("文件夹同步").tag(1)
                 Text("ID 导入").tag(2)
+                Text("一次性导入").tag(0)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
@@ -482,7 +482,7 @@ private struct ComicImportPanel: View {
             } header: {
                 Text("1. 导入源")
             } footer: {
-                Text(reference ? "引用：文件留在原位置，库里只记录路径。支持文件夹和单层 .zip / .rar / .7z。"
+                Text(reference ? "引用：文件留在原位置，库里只记录路径。支持文件夹和单层 zip / rar / 7z / cbz / cbr。"
                      : "托管：把文件移进库目录。中断或断电可能损坏数据，请先备份。")
             }
 

@@ -1,3 +1,4 @@
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
@@ -49,14 +50,29 @@ test("watch folder comic layout can be corrected by hand", async ({ page, reques
   const folder = await api(request, "POST", "/local-library/watch/folders", { content_type: "comic", path: SOURCE_ROOT });
   let trashed = [];
   try {
+    // 先直接导入一部、故意不标作者层：作者是空的，之后同步整个文件夹时应该补上
+    const session = await api(request, "GET", `/local-library/watch/folders/${folder.id}/comic-layout`);
+    await api(request, "POST", `/local-library/watch/folders/${folder.id}/comic-layout`, {
+      session_id: session.session_id,
+      assignments: { "[作者A]/2. 画集": "work" },
+      tag_assignments: {},
+    });
+    await api(request, "DELETE", `/local-library/watch/folders/${folder.id}/comic-layout`);
     const synced = await api(request, "POST", `/local-library/watch/folders/${folder.id}/sync`);
-    expect(synced.imported).toBe(3);
+    expect(synced.imported).toBe(2);
+    expect(synced.message).toContain("更新 1 部的作者");
 
     await page.goto("/import?tab=sync");
     const row = page.locator("li", { hasText: "watch-layout-e2e" });
     await row.getByRole("button", { name: "调整分组" }).click();
 
     const editor = page.locator(".comic-local-import-page");
+    // 中途切回「文件夹同步」，再点同一个文件夹的「调整分组」还能进来
+    await expect(editor.getByRole("heading", { name: "调整同步分组" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /文件夹同步/ })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: /文件夹同步/ }).click();
+    await expect(editor).toHaveCount(0);
+    await row.getByRole("button", { name: "调整分组" }).click();
     await expect(editor.getByRole("heading", { name: "调整同步分组" })).toBeVisible();
     const tagRow = editor.locator(".tree-row", { hasText: "1. 同人志" });
     // 自动判断：分类文件夹记成标签，里面的子目录才是作品
@@ -80,6 +96,9 @@ test("watch folder comic layout can be corrected by hand", async ({ page, reques
       "[作者A]/2. 画集/画集1",
     ]);
     trashed = result.stale.map((item) => item.id);
+    expect(result.stale.map((item) => item.author)).toEqual(["作者A", "作者A", "作者A"]);
+    const detail = await api(request, "GET", `/comic/detail?comic_id=${trashed[2]}`);
+    expect(detail.author).toBe("作者A");
 
     await expect(editor.locator(".stale-item")).toHaveCount(3);
     await editor.getByRole("button", { name: "移到回收站（3）" }).click();
@@ -105,3 +124,82 @@ test("watch folder comic layout can be corrected by hand", async ({ page, reques
     if (ids.length) await api(request, "POST", "/local-library/missing/cleanup", { content_type: "comic", ids });
   }
 });
+
+test("archives inside a work folder are readable and unreadable ones are listed", async ({ page, request }) => {
+  const root = path.join(path.dirname(SOURCE_ROOT), "watch-archives-e2e");
+  const work = path.join(root, "[作者C]", "作品X");
+  fs.rmSync(root, { recursive: true, force: true });
+  writePng(path.join(work, "第1话", "001.png"));
+  const image = path.join(work, "第1话", "001.png");
+  // 第2话是 zip，第3话是 cbz
+  for (const name of ["第2话.zip", "第3话.cbz"]) {
+    execFileSync("python", ["-m", "zipfile", "-c", path.join(work, name), image]);
+  }
+  fs.writeFileSync(path.join(work, "坏的.zip"), "not a zip");
+  const folder = await api(request, "POST", "/local-library/watch/folders", { content_type: "comic", path: root });
+  try {
+    const synced = await api(request, "POST", `/local-library/watch/folders/${folder.id}/sync`);
+    expect(synced.imported).toBe(1);
+    expect(synced.message).toContain("1 个压缩包没有导入");
+
+    await page.goto("/import?tab=sync");
+    const row = page.locator("li.folder-item", { hasText: "watch-archives-e2e" });
+    await row.getByText("查看没有导入的 1 个压缩包").click();
+    await expect(row.locator(".skipped-archives li")).toContainText(["坏的.zip"]);
+    await expect(row.locator(".skipped-archives li")).toContainText(["文件损坏"]);
+
+    const comics = await api(request, "GET", "/comic/list");
+    const comic = (Array.isArray(comics) ? comics : comics.items || comics.comics).find((item) => item.title === "作品X");
+    const images = await api(request, "GET", `/comic/images?comic_id=${comic.id}`);
+    expect(images).toHaveLength(3);
+    for (const url of images) {
+      const response = await request.get(`${BACKEND_BASE_URL}${url}`);
+      expect(response.status()).toBe(200);
+      expect((await response.body()).equals(Buffer.from(PNG_1X1_BASE64, "base64"))).toBe(true);
+    }
+    // 后来又放进一话：再同步一次，已导入作品的页数跟着变
+    execFileSync("python", ["-m", "zipfile", "-c", path.join(work, "第4话.zip"), image]);
+    await api(request, "POST", `/local-library/watch/folders/${folder.id}/sync`);
+    expect((await api(request, "GET", `/comic/detail?comic_id=${comic.id}`)).total_page).toBe(4);
+    expect(await api(request, "GET", `/comic/images?comic_id=${comic.id}`)).toHaveLength(4);
+  } finally {
+    await api(request, "DELETE", `/local-library/watch/folders/${folder.id}`);
+    fs.rmSync(root, { recursive: true, force: true });
+    const missing = await api(request, "GET", "/local-library/missing?content_type=comic&refresh=1");
+    const ids = missing.items.filter((item) => item.location.includes("watch-archives-e2e")).map((item) => item.id);
+    if (ids.length) await api(request, "POST", "/local-library/missing/cleanup", { content_type: "comic", ids });
+  }
+});
+
+for (const contentType of ["comic", "video"]) {
+  test(`one-off ${contentType} import points to folder sync when the path is already synced`, async ({ page, request }) => {
+    const root = path.join(path.dirname(SOURCE_ROOT), `synced-${contentType}-e2e`);
+    const inner = path.join(root, "[作者B]");
+    fs.mkdirSync(inner, { recursive: true });
+    const folder = await api(request, "POST", "/local-library/watch/folders", { content_type: contentType, path: root });
+    try {
+      let imports = 0;
+      page.on("request", (req) => {
+        if (req.method() === "POST" && /session\/from-path|local-import\/from-path/.test(req.url())) imports += 1;
+      });
+      await page.goto(`/${contentType}-local-import`);
+      const panel = page.locator(`.${contentType}-local-import-page`);
+      await panel.getByPlaceholder(/^例如/).fill(inner);
+      const start = panel.getByRole("button", { name: contentType === "comic" ? "从路径解析" : "开始导入" });
+
+      // 取消：留在原页，什么都不导入
+      await start.click();
+      await expect(page.getByText("已经在文件夹同步里")).toBeVisible();
+      await page.getByRole("button", { name: "取消", exact: true }).click();
+      await expect(panel).toBeVisible();
+
+      await start.click();
+      await page.getByRole("button", { name: "去文件夹同步" }).click();
+      await expect(page.locator("li", { hasText: `synced-${contentType}-e2e` })).toBeVisible();
+      expect(imports).toBe(0);
+    } finally {
+      await api(request, "DELETE", `/local-library/watch/folders/${folder.id}`);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

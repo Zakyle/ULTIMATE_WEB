@@ -986,8 +986,8 @@ const hasLocalPlayableSource = computed(() => {
 const canPlayPrimary = computed(() => hasLocalPlayableSource.value)
 const unavailablePlayHint = computed(() => (
   Array.isArray(video.value?.magnets) && video.value.magnets.length
-    ? '可用下方磁力下载，再通过本地导入把文件导进来，会自动挂到这条记录上'
-    : '把视频文件通过本地导入导进来（文件名带番号），会自动挂到这条记录上'
+    ? '可用下方磁力下载，再把文件放进同步文件夹或用一次性导入导进来，会自动挂到这条记录上'
+    : '把视频文件（文件名带番号）放进同步文件夹或用一次性导入导进来，会自动挂到这条记录上'
 ))
 
 const videoStoragePath = computed(() => {

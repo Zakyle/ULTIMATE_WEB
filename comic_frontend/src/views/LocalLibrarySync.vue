@@ -64,7 +64,7 @@
           <div>
             <h3>导入后自动补全视频</h3>
             <p>
-              本地导入或文件夹同步进来的视频会在后台逐个处理：能识别番号的先按番号补全标题、封面、演员等信息
+              一次性导入或文件夹同步进来的视频会在后台逐个处理：能识别番号的先按番号补全标题、封面、演员等信息
               （远端结果的番号对不上、或像登录页 / 错误页的会被丢弃）；仍然没有封面的再用 ffmpeg 截图生成封面。
             </p>
           </div>
@@ -147,6 +147,21 @@
                 </template>
                 <template v-else>尚未同步</template>
               </div>
+              <details v-if="folder.skipped_archive_count" class="skipped-archives">
+                <summary>查看没有导入的 {{ folder.skipped_archive_count }} 个压缩包</summary>
+                <ul>
+                  <li v-for="item in folder.skipped_archives" :key="item.path">
+                    <span class="skipped-reason">{{ item.reason }}</span>
+                    <span class="skipped-path">{{ item.path }}</span>
+                  </li>
+                </ul>
+                <p v-if="folder.skipped_archive_count > folder.skipped_archives.length">
+                  只列出前 {{ folder.skipped_archives.length }} 个
+                </p>
+                <p v-if="folder.skipped_archives.some((item) => item.reason.includes('密码'))">
+                  有密码的，先用解压软件解压到原来的位置，下次同步就会算进来。
+                </p>
+              </details>
             </div>
 
             <div class="folder-actions">
@@ -223,6 +238,7 @@ import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from '@
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import MissingFilesDialog from '@/components/library/MissingFilesDialog.vue'
 import { localLibraryApi } from '@/api/localLibrary'
+import { onDesktopDrop } from '@/runtime/desktopShell'
 import { useRouter } from 'vue-router'
 import { useComicStore, useVideoStore } from '@/stores'
 
@@ -272,6 +288,14 @@ const overview = ref({
 })
 const drafts = reactive({ comic: '', video: '' })
 const draftKind = ref('')
+
+// 桌面端：把文件夹拖进窗口直接填进「添加文件夹」
+if (props.contentType) {
+  onBeforeUnmount(onDesktopDrop((paths) => {
+    drafts[props.contentType] = paths[0]
+    showSuccessToast('已填入拖入的路径，点「添加文件夹」开始同步')
+  }))
+}
 const adding = ref('')
 const kindSelectKey = ref(0)
 const syncingId = ref('')
@@ -749,6 +773,45 @@ onBeforeUnmount(() => {
 
 .status-ok {
   color: var(--success, var(--success-500));
+}
+
+.skipped-archives {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.skipped-archives summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.skipped-archives ul {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.skipped-archives li {
+  display: flex;
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.skipped-archives p {
+  margin: 4px 0 0;
+}
+
+.skipped-reason {
+  flex-shrink: 0;
+  color: var(--text-primary);
+}
+
+.skipped-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .status-error {

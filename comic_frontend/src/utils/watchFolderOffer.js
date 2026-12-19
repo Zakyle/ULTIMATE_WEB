@@ -2,11 +2,42 @@ import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composable
 import { localLibraryApi } from '@/api/localLibrary'
 
 function normalizePath(value) {
-  return String(value || '').trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
+  return String(value || '').trim().replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
 }
 
 /**
- * 手动「本地导入」成功后，询问是否把同一目录登记为同步文件夹。
+ * 一次性导入前检查：路径已经在某个同步文件夹里（或就是它）时不再重复导入，提示去同步。
+ * 返回 'none'（不在同步范围，继续导入）/ 'sync'（去文件夹同步）/ 'cancel'（什么都不做）。
+ */
+export async function checkSyncedFolder({ contentType, path }) {
+  const target = normalizePath(path)
+  if (!target) return 'none'
+  let folder = null
+  try {
+    const overview = (await localLibraryApi.getWatchOverview())?.data || {}
+    folder = (overview.folders || []).find((item) => {
+      const root = normalizePath(item.path)
+      return item.content_type === contentType && root && (target === root || target.startsWith(`${root}/`))
+    })
+  } catch {
+    return 'none'
+  }
+  if (!folder) return 'none'
+  try {
+    await showConfirmDialog({
+      title: '已经在文件夹同步里',
+      message: `「${folder.path}」是同步文件夹，里面的新内容直接同步就行，不用再导入一遍。${contentType === 'comic' ? '作者、作品认得不对，可以在那里点「调整分组」。' : ''}`,
+      confirmButtonText: '去文件夹同步',
+      cancelButtonText: '取消'
+    })
+    return 'sync'
+  } catch {
+    return 'cancel'
+  }
+}
+
+/**
+ * 「一次性导入」成功后，询问是否把同一目录登记为同步文件夹。
  * 只在引用导入时调用（同步文件夹只支持引用导入）；目录已在同步列表里则不打扰。
  * 返回 true 表示已登记。
  */

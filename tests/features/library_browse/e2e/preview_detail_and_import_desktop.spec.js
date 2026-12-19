@@ -6,11 +6,12 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  * - 测试步骤:
  *   1. 预览漫画详情：和本地漫画详情同一套布局（大标题、数字行、详细信息侧栏），不显示手机顶栏。
  *   2. 预览视频详情：带 f-detail 外观，不显示手机顶栏。
- *   3. 本地导入：还没有导入会话时不显示一排「-」；主按钮不横跨整行。
+ *   3. 「导入」默认打开文件夹同步，一次性导入排在最后；一次性导入还没有导入会话时不显示一排「-」；主按钮不横跨整行。
  *   4. TeleDrive：用桌面版页面标题，旧的标题块不出现。
  *   5. 独立的本地视频导入地址转到「导入」页，并切到视频。
  * - 历史变更:
  *   - 2026-12-14: 新增。
+ *   - 2026-12-19: 默认分栏改为文件夹同步，本地导入改名为一次性导入并放到最后。
  */
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -85,6 +86,11 @@ test("preview video detail uses the desktop detail look", async ({ page }) => {
 
 test("local import hides the empty session card and keeps the parse button compact", async ({ page }) => {
   await page.goto("/import");
+  await expect(page.locator(".local-sync-page")).toBeVisible();
+  const tabs = page.locator(".ic-pivot").getByRole("tab");
+  await expect(tabs).toHaveText([/文件夹同步$/, /ID 导入$/, /一次性导入$/]);
+  await tabs.last().click();
+  await expect(page).toHaveURL(/\/import\?tab=local$/);
   const panel = page.locator(".comic-local-import-page");
   await expect(panel.locator(".source-card")).toBeVisible();
   await expect(panel.locator(".session-card")).toHaveCount(0);

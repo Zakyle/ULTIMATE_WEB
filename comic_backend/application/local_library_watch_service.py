@@ -45,6 +45,8 @@ MISSING_CACHE_SECONDS = 20
 # 导入后处理的结果攒够这么多条 / 这么久写一次库
 PROCESS_BATCH_SIZE = 20
 PROCESS_BATCH_SECONDS = 5
+# 没导入的压缩包最多列这么多个
+MAX_LISTED_ARCHIVES = 200
 
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
@@ -289,6 +291,7 @@ class LocalLibraryWatchService:
         content_type = str(folder.get("content_type") or "")
         self._running_folder_id = folder_id
         started = time.perf_counter()
+        skipped: List[Dict[str, str]] = []
         try:
             if not os.path.isdir(path):
                 raise FileNotFoundError("文件夹不存在或当前无法访问")
@@ -300,7 +303,7 @@ class LocalLibraryWatchService:
                     self._nested_video_folders(path),
                 )
             else:
-                imported, message = self._sync_comic_folder(path, folder.get("layer_marks"))
+                imported, message, skipped = self._sync_comic_folder(path, folder.get("layer_marks"))
             status = "ok"
         except Exception as exc:
             imported, message, status = 0, str(exc) or "同步失败", "error"
@@ -315,6 +318,8 @@ class LocalLibraryWatchService:
                 "last_status": status,
                 "last_message": message,
                 "last_imported": imported,
+                "skipped_archives": skipped[:MAX_LISTED_ARCHIVES],
+                "skipped_archive_count": len(skipped),
             },
         )
         self._missing_cache.clear()
@@ -347,20 +352,41 @@ class LocalLibraryWatchService:
         parts.append(f"共 {appended} 个文件")
         return imported, "，".join(parts)
 
-    @staticmethod
-    def _sync_comic_folder(path: str, layer_marks: Optional[Dict[str, Any]] = None) -> tuple:
+    @classmethod
+    def _skipped_archives(cls, root: str, tree: Dict[str, Any], items: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+        """没导入的压缩包和原因，路径写成相对监视文件夹的。
+
+        本身就是一部作品的加密压缩包已经导入了（打开时会问密码），不算。
+        """
+        works = {
+            os.path.normcase(str(cls._decode_softref(str(item["作品文件地址"])).get("top_archive_path") or ""))
+            for item in items
+            if str(item.get("作品文件地址") or "").startswith("softref://")
+        }
+        return [
+            {"path": os.path.relpath(issue["path"], os.path.realpath(root)), "reason": issue["reason"]}
+            for issue in tree.get("archive_issues") or []
+            if not (issue.get("locked") and os.path.normcase(issue["path"]) in works)
+        ]
+
+    @classmethod
+    def _sync_comic_folder(cls, path: str, layer_marks: Optional[Dict[str, Any]] = None) -> tuple:
         from application.local_comic_import_service import local_comic_import_service
 
         session = local_comic_import_service.create_session_from_path(path, import_mode="softlink_ref")
         session_id = str(session.get("session_id") or "")
+        tree = session.get("tree") or {}
+        skipped = cls._skipped_archives(path, tree, [])
         try:
-            assignments, tag_assignments = merge_saved_layers(session.get("tree") or {}, layer_marks)
+            assignments, tag_assignments = merge_saved_layers(tree, layer_marks)
             if not assignments:
-                return 0, "没有可导入的漫画"
+                return 0, "没有可导入的漫画" + cls._skipped_text(skipped), skipped
+            items, _tree, _map = local_comic_import_service._build_session_export_payload(session_id, assignments, tag_assignments)
+            skipped = cls._skipped_archives(path, tree, items)
             result = local_comic_import_service.commit_session_import(session_id, assignments, tag_assignments)
         except ValueError as exc:
             # 例如目录里一张图片都没有
-            return 0, str(exc)
+            return 0, str(exc), skipped
         finally:
             try:
                 local_comic_import_service.clear_session(session_id)
@@ -369,9 +395,15 @@ class LocalLibraryWatchService:
         imported = int(result.get("imported_count") or 0)
         failed = int(result.get("failed_count") or 0)
         message = f"新增 {imported} 部漫画" if imported else "没有新漫画"
+        if result.get("authors_updated"):
+            message += f"，更新 {result['authors_updated']} 部的作者"
         if failed:
             message += f"，{failed} 部导入失败"
-        return imported, message
+        return imported, message + cls._skipped_text(skipped), skipped
+
+    @staticmethod
+    def _skipped_text(skipped: List[Dict[str, str]]) -> str:
+        return f"，{len(skipped)} 个压缩包没有导入" if skipped else ""
 
     # ---------- 漫画文件夹：手动调整分组 ----------
 
@@ -420,7 +452,10 @@ class LocalLibraryWatchService:
             raise RuntimeError("已有同步任务在进行，请稍后再试")
         self._running_folder_id = folder_id
         try:
+            old_roles, old_tags = merge_saved_layers(tree, folder.get("layer_marks"))
+            old_items, _tree, _map = importer._build_session_export_payload(session_id, old_roles, old_tags)
             items, _tree, _map = importer._build_session_export_payload(session_id, marks["assignments"], tags)
+            authors_updated = importer.update_imported_authors(items, old_items)
             result = importer.commit_session_import(session_id, marks["assignments"], tags)
         finally:
             self._running_folder_id = ""
@@ -432,8 +467,12 @@ class LocalLibraryWatchService:
         imported = int(result.get("imported_count") or 0)
         failed = int(result.get("failed_count") or 0)
         message = f"已按调整后的分组同步，新增 {imported} 部漫画" if imported else "已按调整后的分组同步，没有新漫画"
+        if authors_updated:
+            message += f"，更新 {authors_updated} 部的作者"
         if failed:
             message += f"，{failed} 部导入失败"
+        skipped = self._skipped_archives(folder["path"], tree, items)
+        message += self._skipped_text(skipped)
         self._update_folder(
             folder_id,
             {
@@ -442,6 +481,8 @@ class LocalLibraryWatchService:
                 "last_status": "ok",
                 "last_message": message,
                 "last_imported": imported,
+                "skipped_archives": skipped[:MAX_LISTED_ARCHIVES],
+                "skipped_archive_count": len(skipped),
             },
         )
         self._missing_cache.clear()

@@ -6,7 +6,7 @@
   >
     <UiNavBar
       v-if="!embedded"
-      title="本地视频导入"
+      title="一次性导入视频"
       left-arrow
       @click-left="$router.back()"
     />
@@ -180,17 +180,19 @@
 <script setup>
 import { UiButton, UiCell, UiCellGroup, UiField, UiNavBar, UiSwitch } from '@/components/ui'
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { desktopReady, onDesktopDrop } from '@/runtime/desktopShell'
-import { offerWatchFolder } from '@/utils/watchFolderOffer'
+import { checkSyncedFolder, offerWatchFolder } from '@/utils/watchFolderOffer'
 import { closeToast, showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from '@/composables/vantFeedback'
 import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import { videoApi } from '@/api'
 import { useVideoStore } from '@/stores'
 
 const videoStore = useVideoStore()
+const router = useRouter()
 
 // 嵌入「导入」页的选项卡时隐藏自带导航栏
-defineProps({
+const props = defineProps({
   embedded: { type: Boolean, default: false }
 })
 // watch-folder：导入后把目录登记成了同步文件夹，由「导入」页切到同步选项卡
@@ -237,6 +239,17 @@ async function runImport() {
   if (!path) {
     showFailToast('请输入服务端目录路径')
     return
+  }
+
+  if (importMode.value === 'softlink_ref') {
+    importing.value = true
+    const synced = await checkSyncedFolder({ contentType: 'video', path })
+    importing.value = false
+    if (synced === 'sync') {
+      if (props.embedded) emit('watch-folder')
+      else router.push({ name: 'ImportCenter', query: { tab: 'sync' } })
+    }
+    if (synced !== 'none') return
   }
 
   if (importMode.value === 'hardlink_move') {

@@ -61,7 +61,7 @@ private struct MineHome: View {
             }
             Section {
                 NavigationLink(value: NativeRoute.page(.imports(content))) {
-                    row("导入\(content.noun)", "square.and.arrow.down", detail: "本地导入 · 文件夹同步 · ID 导入", chevron: false)
+                    row("导入\(content.noun)", "square.and.arrow.down", detail: "文件夹同步 · ID 导入 · 一次性导入", chevron: false)
                 }
                 NavigationLink(value: NativeRoute.page(.tasks)) {
                     LabeledContent {

@@ -6,7 +6,7 @@
   >
     <UiNavBar
       v-if="!embedded"
-      :title="watchMode ? '调整同步分组' : '本地漫画导入'"
+      :title="watchMode ? '调整同步分组' : '一次性导入漫画'"
       left-arrow
       @click-left="$router.back()"
     />
@@ -39,7 +39,7 @@
     <section v-if="!watchMode" class="card-surface source-card">
       <div class="section-title">
         <h3>导入源</h3>
-        <span class="hint">压缩包支持 `.zip/.rar/.7z`，支持单层压缩包</span>
+        <span class="hint">压缩包支持 zip / rar / 7z / cbz / cbr，支持单层压缩包</span>
       </div>
 
       <div class="mode-toggle" role="tablist" aria-label="导入源切换">
@@ -75,7 +75,7 @@
           ref="archiveInputRef"
           type="file"
           multiple
-          accept=".zip,.rar,.7z"
+          accept=".zip,.rar,.7z,.cbz,.cbr,.cb7"
           class="hidden-input"
           @change="onArchiveFilesSelected"
         >
@@ -348,13 +348,13 @@ import DirectoryPicker from '@/components/common/DirectoryPicker.vue'
 import { comicApi } from '@/api'
 import { localLibraryApi } from '@/api/localLibrary'
 import { useComicStore, useTagStore } from '@/stores'
-import { offerWatchFolder } from '@/utils/watchFolderOffer'
+import { checkSyncedFolder, offerWatchFolder } from '@/utils/watchFolderOffer'
 
 const STORAGE_KEY = 'comic_local_import_session_v1'
 const ARCHIVE_INTENT_SESSION_KEY = 'ultimate_android_open_archive_path'
 
 // 嵌入「导入」页的选项卡时隐藏自带导航栏
-defineProps({
+const props = defineProps({
   embedded: { type: Boolean, default: false }
 })
 // watch-folder：导入后把目录登记成了同步文件夹，由「导入」页切到同步选项卡
@@ -859,6 +859,15 @@ async function startPathParse() {
 
   parsing.value = true
   try {
+    // 托管和带密码的压缩包是文件夹同步做不到的，不拦
+    if (pathImportMode.value === 'softlink_ref' && !pathArchivePassword.value.trim()) {
+      const synced = await checkSyncedFolder({ contentType: 'comic', path })
+      if (synced === 'sync') {
+        if (props.embedded) emit('watch-folder')
+        else router.push({ name: 'ImportCenter', query: { tab: 'sync' } })
+      }
+      if (synced !== 'none') return
+    }
     const options = {
       importMode: pathImportMode.value
     }
