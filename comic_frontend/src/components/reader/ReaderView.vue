@@ -68,7 +68,7 @@
               decoding="async"
               :loading="getImageLoading(pageNum)"
               draggable="false"
-              @load="handlePageImageLoad(pageNum)"
+              @load="handlePageImageLoad(pageNum, $event)"
               @mousedown="startDrag($event, index)"
             />
           </div>
@@ -105,7 +105,7 @@
               decoding="async"
               :loading="getImageLoading(pageNum)"
               draggable="false"
-              @load="handlePageImageLoad(pageNum)"
+              @load="handlePageImageLoad(pageNum, $event)"
               @mousedown="startDrag($event, index)"
             />
           </div>

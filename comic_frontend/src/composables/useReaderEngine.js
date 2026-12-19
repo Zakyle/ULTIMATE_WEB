@@ -1124,7 +1124,10 @@ export function useReaderEngine(hooks) {
     }
   }
 
-  const handlePageImageLoad = (pageNum) => {
+  const handlePageImageLoad = (pageNum, event) => {
+    // 左右留白按原来的显示大小收窄，样式里要用到图片的真实宽度（引用导入的漫画没有预先给出宽高）
+    const img = event?.target
+    if (img?.naturalWidth) img.style.setProperty('--img-w', img.naturalWidth)
     renderedPages.value.add(getRenderKey(pageNum))
     probeMissingPageDims()
     const pendingPage = pendingRestorePage.value

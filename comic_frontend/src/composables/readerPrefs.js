@@ -44,7 +44,7 @@ export const READER_SCHEMA = [
     items: [
       { key: 'fit', label: '上下模式图片大小', desc: '适应屏幕保证整页可见；适应宽度更适合条漫', type: 'select', options: [opt('screen', '适应屏幕'), opt('width', '适应宽度')] },
       { key: 'stretch', label: '放大小图', desc: '图片比屏幕小时放大铺满', type: 'switch' },
-      { key: 'sidePadding', label: '左右留白', desc: '宽屏看条漫时收窄画面，仅上下模式', type: 'range', min: 0, max: 35, step: 5, unit: '%' },
+      { key: 'sidePadding', label: '左右留白', desc: '按比例收窄画面，两侧留出空白，仅上下模式', type: 'range', min: 0, max: 35, step: 5, unit: '%' },
       { key: 'pageGap', label: '页间距', desc: '多页浏览时页与页之间的间隔', type: 'select', options: [opt(0, '无'), opt(8, '小'), opt(16, '中'), opt(32, '大')] },
       { key: 'background', label: '阅读背景色', type: 'select', options: [opt('black', '黑'), opt('gray', '灰'), opt('white', '白'), opt('sepia', '护眼')] },
       { key: 'showPageNumber', label: '显示页码', desc: '菜单收起时在底部显示当前页码', type: 'switch' }
@@ -160,7 +160,7 @@ export function readerStyleVars(p = readerPrefs) {
     '--reader-bg': BACKGROUNDS[p.background] || '#000',
     '--reader-filter': filters.join(' ') || 'none',
     '--reader-gap': `${p.pageGap}px`,
-    '--reader-page-width': `${100 - p.sidePadding * 2}%`
+    '--reader-page-scale': (100 - p.sidePadding * 2) / 100
   }
 }
 

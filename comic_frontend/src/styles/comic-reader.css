@@ -237,13 +237,27 @@
   object-fit: contain;
 }
 
-/* ---- 阅读设置：适应宽度 / 放大小图 / 左右留白 / 页间距。占位与加载后走同一套规则，图片加载前后尺寸一致 ---- */
+/* ---- 阅读设置：适应宽度 / 放大小图 / 左右留白 / 页间距。占位与加载后走同一套规则，图片加载前后尺寸一致 ----
+   左右留白（--reader-page-scale）把没有留白时的显示大小等比缩小：宽和高的上限一起乘，
+   只限制宽度的话，竖版页在宽屏上由高度决定大小，调了没有变化。--img-w 是图片真实宽度，加载后才有 */
 .up-down-mode .comic-image {
-  max-width: var(--reader-page-width, 100%);
+  max-width: calc(min(100%, var(--img-w, 99999) * 1px) * var(--reader-page-scale, 1));
+  max-height: calc(var(--reader-vh, 100dvh) * var(--reader-page-scale, 1));
 }
 
 .up-down-mode.single-page-mode .comic-image {
-  max-width: var(--reader-page-width, 100%);
+  max-width: calc(min(100%, var(--img-w, 99999) * 1px) * var(--reader-page-scale, 1));
+  max-height: calc(100% * var(--reader-page-scale, 1));
+}
+
+.up-down-mode .comic-image.is-placeholder {
+  width: calc(
+    min(
+      var(--page-w) * 1px,
+      100%,
+      var(--reader-vh, 100dvh) * var(--page-w) / var(--page-h)
+    ) * var(--reader-page-scale, 1)
+  );
 }
 
 .fit-width .up-down-mode:not(.single-page-mode) .comic-image,
@@ -252,25 +266,24 @@
 }
 
 .fit-width .up-down-mode:not(.single-page-mode) .comic-image.is-placeholder {
-  width: min(calc(var(--page-w) * 1px), var(--reader-page-width, 100%));
+  width: calc(min(var(--page-w) * 1px, 100%) * var(--reader-page-scale, 1));
+}
+
+/* 放大小图时不受图片真实宽度限制 */
+.fit-stretch .up-down-mode .comic-image {
+  max-width: calc(100% * var(--reader-page-scale, 1));
 }
 
 .fit-width.fit-stretch .up-down-mode:not(.single-page-mode) .comic-image,
 .fit-width.fit-stretch .up-down-mode:not(.single-page-mode) .comic-image.is-placeholder {
-  width: var(--reader-page-width, 100%);
+  width: calc(100% * var(--reader-page-scale, 1));
 }
 
 /* 上下连续 + 适应屏幕 + 放大：按真实宽高直接算出铺满一屏的尺寸 */
 .fit-stretch:not(.fit-width) .up-down-mode:not(.single-page-mode) .comic-image[style*='--page-w'] {
-  width: min(
-    var(--reader-page-width, 100%),
-    calc(var(--reader-vh, 100dvh) * var(--page-w) / var(--page-h))
+  width: calc(
+    min(100%, var(--reader-vh, 100dvh) * var(--page-w) / var(--page-h)) * var(--reader-page-scale, 1)
   );
-}
-
-/* 有左右留白时，适应屏幕的图按收窄后的宽度同比缩小（占位同理） */
-.up-down-mode:not(.single-page-mode) .comic-image.is-placeholder {
-  max-width: var(--reader-page-width, 100%);
 }
 
 .fit-stretch .single-page-mode .comic-image {

@@ -9,6 +9,7 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  *   3. 目录侧栏点第 1 章跳到第 1 页；按 V 切换翻页方式。
  *   4. 旧的手机控制栏不出现。
  *   5. 设置页的翻页区域选项只在起作用时显示，反向后点右侧是上一页；平板上一直显示。
+ *   6. 上下模式的「左右留白」在适应屏幕 / 适应宽度、连续 / 单页下都按比例收窄画面。
  * - 历史变更:
  *   - 2026-12-10: 新增桌面版阅读器工具栏。
  *   - 2026-12-16: 读完的漫画按钮变成「重新阅读」，从第 1 页打开；继续阅读改用中间页验证。
@@ -145,4 +146,39 @@ test("tap zone options only show when they take effect", async ({ page, browser,
   await expect(tablet.locator('[data-pref="tapZone"]')).toBeVisible();
   await expect(tablet.locator('[data-pref="tapInvert"]')).toBeVisible();
   await context.close();
+});
+
+test("side padding narrows pages in every up-down layout", async ({ page }) => {
+  // 换成 1200×1800 的图：比窗口高，宽度又小于窗口，和常见的漫画页一样
+  await page.route("**/api/v1/comic/image?**", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1800"><rect width="1200" height="1800" fill="teal"/></svg>',
+    }),
+  );
+  await page.route("**/api/v1/comic/page_dims?**", (route) => route.fulfill({ json: { code: 200, msg: "", data: { dims: [] } } }));
+
+  const measure = async (singlePage, prefs) => {
+    await page.addInitScript(
+      ([single, value]) => {
+        window.localStorage.setItem("comic_config", JSON.stringify({ defaultPageMode: "up_down", singlePageBrowsing: single }));
+        window.localStorage.setItem("ultimate.reader.prefs", JSON.stringify(value));
+      },
+      [singlePage, prefs],
+    );
+    await page.goto(`/reader/${COMIC_ID}?page=1`);
+    const image = page.locator(".up-down-mode .comic-image").first();
+    await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBe(1200);
+    return image.evaluate((img) => [img.clientWidth, img.clientHeight]);
+  };
+
+  for (const singlePage of [false, true]) {
+    for (const prefs of [{ fit: "screen" }, { fit: "width" }, { fit: "width", stretch: true }]) {
+      const [width, height] = await measure(singlePage, { ...prefs, sidePadding: 0 });
+      const [narrowWidth, narrowHeight] = await measure(singlePage, { ...prefs, sidePadding: 10 });
+      const label = JSON.stringify({ singlePage, ...prefs });
+      expect(Math.abs(narrowWidth - width * 0.8), label).toBeLessThanOrEqual(2);
+      expect(Math.abs(narrowHeight - height * 0.8), label).toBeLessThanOrEqual(2);
+    }
+  }
 });
