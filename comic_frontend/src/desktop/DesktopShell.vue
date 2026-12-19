@@ -109,29 +109,40 @@
       </div>
     </header>
 
-    <!-- 导航侧栏：宽屏展开，窄屏是带字的窄栏，点菜单键时浮在内容上展开 -->
-    <transition name="f-scrim">
-      <div
-        v-if="overlayOpen"
-        class="f-pane-scrim"
-        aria-hidden="true"
-        @click="closeOverlay"
-        @pointerdown="paneRef?.startDrag($event)"
+    <!-- 导航侧栏：窄栏和展开的侧栏都在，开合和手势见 useNavPane.js -->
+    <template v-if="!immersive">
+      <NavPane
+        ref="railRef"
+        rail
+        :hidden="!paneRail"
+        :items="visibleNavItems"
+        :active-path="activeNavPath"
+        :on-nav-click="onNavClick"
+        :data="navData"
+        @navigate="closeDrawer"
+        @pointerdown="startDrag($event, true)"
       />
-    </transition>
-    <NavPane
-      v-if="!immersive"
-      ref="paneRef"
-      :items="visibleNavItems"
-      :active-path="activeNavPath"
-      :rail="paneRail && !overlayShown"
-      :overlay="overlayShown"
-      :drawer="narrow"
-      :on-nav-click="onNavClick"
-      @navigate="closeOverlay"
-      @swipe-open="onSwipeOpen"
-      @swipe-close="onSwipeClose"
-    />
+      <div
+        v-show="drawerShown"
+        ref="scrimRef"
+        class="f-pane-scrim"
+        :class="{ 'is-leave-active': !drawerOpen }"
+        aria-hidden="true"
+        @click="closeDrawer"
+        @pointerdown="startDrag($event, false)"
+      />
+      <NavPane
+        ref="fullRef"
+        :drawer="narrow"
+        :hidden="paneRail && !drawerShown"
+        :items="visibleNavItems"
+        :active-path="activeNavPath"
+        :on-nav-click="onNavClick"
+        :data="navData"
+        @navigate="closeDrawer"
+        @pointerdown="startDrag($event, false)"
+      />
+    </template>
 
     <!-- 内容层：Mica 底上的一块圆角面板 -->
     <div class="f-layer" aria-hidden="true" />
@@ -157,6 +168,8 @@ import FOverlayHost from './ui/FOverlayHost.vue'
 import FPageScrollbar from './ui/FPageScrollbar.vue'
 import { syncTheme } from '@/runtime/androidShell'
 import NavPane from './NavPane.vue'
+import { useNavPane } from './useNavPane'
+import { useNavPaneData } from './useNavPaneData'
 import {
   desktopCaps,
   desktopReady,
@@ -203,88 +216,17 @@ const {
 // 阅读器：收起导航窗格，只留标题栏
 const immersive = computed(() => isReaderRoute.value)
 
-// ---------- 导航侧栏：宽屏展开（可手动收成窄栏，记住选择）；窗口窄时固定是窄栏，
-// 菜单键改成临时浮层展开，不挤内容
-const PANE_KEY = 'ulw.desktop.paneCompact'
-const NARROW_WIDTH = 1100
-const paneCompactChoice = ref(readPaneChoice())
-const narrow = ref(window.innerWidth < NARROW_WIDTH)
-const overlayOpen = ref(false)
-// 收起时先滑走再换回窄栏，所以「还在显示」比「打开着」晚一点结束
-const overlayShown = ref(false)
-const paneRef = ref(null)
-const paneRail = computed(() => paneCompactChoice.value || narrow.value)
-const paneExpanded = computed(() => overlayOpen.value || !paneRail.value)
+// ---------- 导航侧栏
+const mainRef = ref(null)
+const railRef = ref(null)
+const fullRef = ref(null)
+const scrimRef = ref(null)
+const navData = useNavPaneData()
+const {
+  narrow, paneRail, paneExpanded, drawerOpen, drawerShown, toggle: togglePane, closeDrawer, startDrag
+} = useNavPane({ fullRef, railRef, scrimRef, mainRef })
 
-function readPaneChoice() {
-  try {
-    return window.localStorage.getItem(PANE_KEY) === '1'
-  } catch (_) {
-    return false
-  }
-}
-
-function togglePane() {
-  if (narrow.value) {
-    overlayOpen.value = !overlayOpen.value
-    return
-  }
-  setPaneCompact(!paneCompactChoice.value)
-}
-
-// 宽屏展开 / 收起：排版一次到位，内容区再用 transform 从旧位置滑过来
-async function setPaneCompact(compact) {
-  if (paneCompactChoice.value === compact) return
-  const main = mainRef.value
-  const widthBefore = paneRef.value?.$el?.offsetWidth || 0
-  paneCompactChoice.value = compact
-  try {
-    window.localStorage.setItem(PANE_KEY, paneCompactChoice.value ? '1' : '0')
-  } catch (_) {
-    // 写不进去就只在本次生效
-  }
-  await nextTick()
-  const widthAfter = paneRef.value?.$el?.offsetWidth || 0
-  paneRef.value?.playResize(widthBefore, widthAfter)
-  const shift = widthBefore - widthAfter
-  if (!main || !shift) return
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-  // 页内有固定在底部的操作栏时不平移：transform 会让它脱离窗口底部
-  if (main.querySelector('.f-cmdbar, .cr-cmd')) return
-  main.animate(
-    [{ transform: `translateX(${shift}px)` }, { transform: 'none' }],
-    { duration: 240, easing: 'cubic-bezier(0.1, 0.9, 0.2, 1)' }
-  )
-}
-
-function closeOverlay() {
-  overlayOpen.value = false
-}
-
-// 手势：窄屏拉出 / 推回浮层，宽屏直接展开 / 收起
-function onSwipeOpen() {
-  if (narrow.value) overlayOpen.value = true
-  else setPaneCompact(false)
-}
-function onSwipeClose() {
-  if (narrow.value) closeOverlay()
-  else setPaneCompact(true)
-}
-
-watch(overlayOpen, async (open) => {
-  if (open) {
-    // 收回到一半又打开：侧栏还在，直接滑回来
-    if (overlayShown.value) paneRef.value?.slideIn?.()
-    overlayShown.value = true
-    return
-  }
-  // 变宽时侧栏直接换成展开的样子，不用滑
-  if (narrow.value) await paneRef.value?.slideOut?.()
-  if (!overlayOpen.value) overlayShown.value = false
-})
-
-watch(() => route.fullPath, closeOverlay)
-watch(narrow, (value) => { if (!value) closeOverlay() })
+watch(() => route.fullPath, closeDrawer)
 
 // 页面滚动后标题栏换成更实的底色（窗口材质下标题栏半透明，内容滚到它下面会透出来）
 const scrolled = ref(false)
@@ -297,10 +239,6 @@ watch(scrolled, () => {
   clearTimeout(barTimer)
   barTimer = setTimeout(syncTheme, 300)
 })
-
-function onResize() {
-  narrow.value = window.innerWidth < NARROW_WIDTH
-}
 
 // ---------- 返回
 const canGoBack = ref(false)
@@ -359,10 +297,10 @@ let stopWindowState = () => {}
 
 // ---------- 快捷键：Ctrl+1 / Ctrl+2 切漫画 / 视频，Alt+← 返回
 function onKeydown(event) {
-  if (event.key === 'Escape' && overlayOpen.value) {
+  if (event.key === 'Escape' && drawerOpen.value) {
     // 浮层侧栏开着：Esc（安卓返回键也会走到这里）先关它
     event.preventDefault()
-    closeOverlay()
+    closeDrawer()
     return
   }
   if (event.ctrlKey && !event.shiftKey && !event.altKey && (event.key === '1' || event.key === '2')) {
@@ -374,7 +312,6 @@ function onKeydown(event) {
   }
 }
 
-const mainRef = ref(null)
 watch(() => modeStore.currentMode, () => {
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
   mainRef.value?.animate?.([{ opacity: 0.5 }, { opacity: 1 }], { duration: 167, easing: 'ease-out' })
@@ -387,7 +324,6 @@ watch(customTitlebar, async (on) => {
 }, { immediate: true })
 
 onMounted(() => {
-  window.addEventListener('resize', onResize, { passive: true })
   window.addEventListener('scroll', onScroll, { passive: true })
   onScroll()
   window.addEventListener('keydown', onKeydown)
@@ -396,7 +332,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  window.removeEventListener('resize', onResize)
   window.removeEventListener('scroll', onScroll)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('mouseup', onMouseBack)
@@ -641,10 +576,6 @@ onUnmounted(() => {
   /* 在遮罩上滑是推回侧栏：不让浏览器拿去滚后面的页面（还会吞掉紧接着的一次点击） */
   touch-action: none;
 }
-.f-scrim-enter-active,
-.f-scrim-leave-active { transition: opacity 200ms var(--f-ease); }
-.f-scrim-enter-from,
-.f-scrim-leave-to { opacity: 0; }
 
 /* ============================== 内容层 ============================== */
 .f-layer {

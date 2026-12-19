@@ -43,6 +43,7 @@ html.ui-desktop {
   --f-text-2: rgba(0, 0, 0, 0.62);
   --f-text-3: rgba(0, 0, 0, 0.446);
   --f-text-disabled: rgba(0, 0, 0, 0.361);
+  --f-accent-text-disabled: #ffffff; /* 禁用的强调色按钮上的字 */
   --f-control: rgba(255, 255, 255, 0.7);
   --f-control-hover: rgba(249, 249, 249, 0.5);
   --f-control-pressed: rgba(249, 249, 249, 0.3);
@@ -127,6 +128,7 @@ html.ui-desktop[data-theme='dark'] {
   --f-text-2: rgba(255, 255, 255, 0.786);
   --f-text-3: rgba(255, 255, 255, 0.544);
   --f-text-disabled: rgba(255, 255, 255, 0.363);
+  --f-accent-text-disabled: rgba(0, 0, 0, 0.7);
   --f-control: rgba(255, 255, 255, 0.0605);
   --f-control-hover: rgba(255, 255, 255, 0.0837);
   --f-control-pressed: rgba(255, 255, 255, 0.0326);

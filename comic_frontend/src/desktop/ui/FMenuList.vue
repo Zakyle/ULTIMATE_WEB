@@ -198,7 +198,7 @@ onMounted(async () => {
 <style>
 .f-menu {
   position: fixed;
-  z-index: 3001;
+  z-index: 3241;
   min-width: 200px;
   max-width: 360px;
   max-height: calc(100vh - 16px);

@@ -1,16 +1,9 @@
 <template>
-  <!--
-    桌面布局的导航侧栏，两种形态用同一套图标、选中底色和左侧指示条：
-    - 展开（宽屏默认）：顶部漫画 / 视频切换，主入口带数量，「我的」一组放收藏、浏览历史和清单
-    - 窄栏（窄屏、竖着的平板，或手动收起）：图标下面带两字标签；「我的」只留收藏和历史
-    窄屏时点标题栏的菜单键或在窄栏上往右滑，展开的侧栏浮在内容上（overlay），左滑收回。
-  -->
   <nav
-    ref="rootRef"
     class="f-pane"
-    :class="{ 'is-rail': rail, 'is-overlay': overlay }"
+    :class="{ 'is-rail': rail, 'is-drawer': drawer, 'is-hidden': hidden }"
     aria-label="主导航"
-    @pointerdown="startDrag"
+    :aria-hidden="hidden || undefined"
   >
     <div class="pn-mode" role="group" aria-label="内容类型">
       <button
@@ -128,36 +121,38 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+// 桌面布局的导航侧栏，两种形态用同一套图标、选中底色和左侧指示条：
+// - 展开（宽屏默认）：顶部漫画 / 视频切换，主入口带数量，「我的」一组放收藏、浏览历史和清单
+// - 窄栏（窄屏、竖着的平板，或手动收起）：图标下面带两字标签；「我的」只留收藏和历史
+// 两个都一直在页面里，由 useNavPane 决定显示哪个、怎么滑；窄屏时展开的侧栏是盖在上面的抽屉（drawer）。
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { comicApi, videoApi, listApi } from '@/api'
-import { useListStore, useModeStore } from '@/stores'
+import { useModeStore } from '@/stores'
 import { showMenu } from './ui/overlays'
 
 const props = defineProps({
   items: { type: Array, required: true },
   activePath: { type: String, default: '' },
   rail: { type: Boolean, default: false },
-  overlay: { type: Boolean, default: false },
-  /** 窄屏：滑动拉出的是浮层抽屉；宽屏则是直接展开 / 收起 */
+  /** 窄屏：展开的侧栏是盖在内容上的抽屉 */
   drawer: { type: Boolean, default: false },
+  hidden: { type: Boolean, default: false },
+  /** useNavPaneData() 的结果，两个形态共用一份 */
+  data: { type: Object, required: true },
   onNavClick: { type: Function, required: true }
 })
-const emit = defineEmits(['navigate', 'swipe-open', 'swipe-close'])
+const emit = defineEmits(['navigate'])
 
 const MODES = [
   { value: 'comic', label: '漫画', glyph: '', key: '1' },
   { value: 'video', label: '视频', glyph: '', key: '2' }
 ]
-const MAX_LISTS = 6
-const PIN_KEY = 'ulw.nav.pinnedLists'
 
 const route = useRoute()
 const router = useRouter()
 const modeStore = useModeStore()
-const listStore = useListStore()
+const { countOf, favorites, pinned, shownLists, listCount, togglePin } = props.data
 
-const isVideo = computed(() => modeStore.currentMode === 'video')
 const mainItems = computed(() => props.items.filter((item) => !item.pinBottom))
 const bottomItems = computed(() => props.items.filter((item) => item.pinBottom))
 
@@ -168,90 +163,6 @@ function setMode(value) {
 function go(path, navigate, event) {
   props.onNavClick(path, navigate, event)
   emit('navigate')
-}
-
-// ---------- 数量：本地库总数
-const libraryTotal = ref(null)
-let totalLoadedAt = 0
-
-async function loadTotal(force = false) {
-  if (!force && Date.now() - totalLoadedAt < 30000) return
-  totalLoadedAt = Date.now()
-  const video = isVideo.value
-  try {
-    const response = await (video ? videoApi : comicApi).getList({ paginate: true, page: 1, page_size: 1 })
-    if (video !== isVideo.value) return
-    const data = response?.data
-    const total = Array.isArray(data) ? data.length : Number(data?.total)
-    libraryTotal.value = Number.isFinite(total) ? total : null
-  } catch (_) {
-    libraryTotal.value = null
-  }
-}
-
-function countOf(item) {
-  if (item.path === '/library' && libraryTotal.value) return formatCount(libraryTotal.value)
-  return ''
-}
-
-function formatCount(value) {
-  if (value >= 10000) return `${Math.floor(value / 1000) / 10} 万`
-  return String(value)
-}
-
-// ---------- 我的：收藏（默认清单）和自建清单
-const allLists = ref([])
-
-async function loadLists() {
-  try {
-    const response = await listApi.getListAll()
-    if (response?.code === 200) allLists.value = response.data || []
-  } catch (_) {
-    // 读不到就先不显示，下次再试
-  }
-}
-
-const modeLists = computed(() => {
-  const type = isVideo.value ? 'video' : 'comic'
-  return allLists.value.filter((list) => (list.content_type || 'comic') === type)
-})
-const favorites = computed(() => modeLists.value.find((list) => list.is_default))
-
-const pinned = ref(readPinned())
-function readPinned() {
-  try {
-    const value = JSON.parse(window.localStorage.getItem(PIN_KEY) || '[]')
-    return Array.isArray(value) ? value : []
-  } catch (_) {
-    return []
-  }
-}
-function savePinned() {
-  try {
-    window.localStorage.setItem(PIN_KEY, JSON.stringify(pinned.value))
-  } catch (_) {
-    // 写不进去就只在本次生效
-  }
-}
-function togglePin(list) {
-  pinned.value = pinned.value.includes(list.id)
-    ? pinned.value.filter((id) => id !== list.id)
-    : [...pinned.value, list.id]
-  savePinned()
-}
-
-// 固定的排最前（按固定顺序），其余按内容多少，一共最多 6 个；空清单不占位置
-const shownLists = computed(() => {
-  const custom = modeLists.value.filter((list) => !list.is_default)
-  const pinnedLists = pinned.value.map((id) => custom.find((list) => list.id === id)).filter(Boolean)
-  const rest = custom
-    .filter((list) => !pinned.value.includes(list.id) && listCount(list) > 0)
-    .sort((a, b) => listCount(b) - listCount(a))
-  return [...pinnedLists, ...rest].slice(0, Math.max(MAX_LISTS, pinnedLists.length))
-})
-
-function listCount(list) {
-  return Number(isVideo.value ? list.video_count : list.comic_count) || 0
 }
 
 function isListActive(id) {
@@ -283,182 +194,6 @@ function hueOf(id) {
   for (const ch of String(id)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
   return hash % 360
 }
-
-// ---------- 动画：只动 transform / clip-path / opacity，不逐帧改宽度（那样整页封面每帧都要重新排版）
-const rootRef = ref(null)
-const EASE = 'cubic-bezier(0.1, 0.9, 0.2, 1)'
-const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-let drawerAnim = null
-
-// 抽屉收起时只露出窄栏那么宽，正好盖在窄栏原来的位置上
-function hiddenX() {
-  const el = rootRef.value
-  const rail = parseFloat(getComputedStyle(el).getPropertyValue('--f-pane-compact-w')) || 80
-  return Math.min(0, rail - el.offsetWidth)
-}
-function currentX() {
-  const value = getComputedStyle(rootRef.value).transform
-  return value === 'none' ? 0 : new DOMMatrixReadOnly(value).m41
-}
-function dropAnim() {
-  drawerAnim?.cancel()
-  drawerAnim = null
-}
-
-async function slideTo(x) {
-  const el = rootRef.value
-  if (!el) return
-  const from = currentX()
-  dropAnim()
-  el.style.transform = x ? `translateX(${x}px)` : ''
-  const distance = Math.abs(x - from)
-  if (distance < 1 || reducedMotion()) return
-  const anim = el.animate(
-    [{ transform: `translateX(${from}px)` }, { transform: `translateX(${x}px)` }],
-    { duration: Math.min(260, 120 + distance * 0.7), easing: EASE }
-  )
-  drawerAnim = anim
-  await anim.finished.catch(() => {})
-  if (drawerAnim === anim) drawerAnim = null
-}
-
-// 收起抽屉：滑回去之后外壳再换成窄栏
-function slideOut() {
-  return slideTo(hiddenX())
-}
-function slideIn() {
-  return slideTo(0)
-}
-
-// 宽屏展开 / 收起：新宽度已经生效，这里只补上过渡效果
-function playResize(before, after) {
-  const el = rootRef.value
-  if (!el || reducedMotion()) return
-  if (after > before) {
-    el.animate(
-      [{ clipPath: `inset(0 ${after - before}px 0 0)` }, { clipPath: 'inset(0)' }],
-      { duration: 240, easing: EASE }
-    )
-  }
-  for (const child of el.children) {
-    child.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
-  }
-}
-
-watch(() => props.overlay, (open) => {
-  const el = rootRef.value
-  if (!el) return
-  dropAnim()
-  if (!open) {
-    el.style.transform = ''
-    return
-  }
-  el.style.transform = `translateX(${hiddenX()}px)`
-  if (drag?.active) followDrag()
-  else slideTo(0)
-}, { flush: 'post' })
-
-// ---------- 手势：窄屏拉出 / 推回抽屉（跟手）；宽屏在窄栏上右滑展开、在侧栏上左滑收起
-let drag = null
-
-function startDrag(event) {
-  if (event.pointerType !== 'touch' || !event.isPrimary) return
-  endDrag()
-  drag = {
-    id: event.pointerId,
-    x: event.clientX,
-    y: event.clientY,
-    dx: 0,
-    speed: 0,
-    lastX: event.clientX,
-    lastT: event.timeStamp,
-    opening: props.rail, // 从窄栏开始是拉出，否则是推回
-    active: false
-  }
-  window.addEventListener('pointermove', onDragMove, { passive: true })
-  window.addEventListener('pointerup', onDragEnd, { passive: true })
-  window.addEventListener('pointercancel', onDragEnd, { passive: true })
-}
-
-function onDragMove(event) {
-  if (!drag || event.pointerId !== drag.id) return
-  drag.dx = event.clientX - drag.x
-  if (!drag.active) {
-    const dy = Math.abs(event.clientY - drag.y)
-    if (Math.hypot(drag.dx, dy) < 10) return
-    // 竖着滑是滚动列表；方向反了也不管
-    if (dy > Math.abs(drag.dx) || (drag.dx > 0) !== drag.opening) {
-      endDrag()
-      return
-    }
-    if (!props.drawer) {
-      const opening = drag.opening
-      endDrag()
-      emit(opening ? 'swipe-open' : 'swipe-close')
-      return
-    }
-    drag.active = true
-    // 抓住这根手指：松手时不会误点到下面的导航项
-    try { rootRef.value?.setPointerCapture(event.pointerId) } catch (_) { /* 手指已经抬起 */ }
-    if (drag.opening) emit('swipe-open')
-  }
-  const elapsed = event.timeStamp - drag.lastT
-  if (elapsed > 0) {
-    drag.speed = (event.clientX - drag.lastX) / elapsed
-    drag.lastX = event.clientX
-    drag.lastT = event.timeStamp
-  }
-  if (props.overlay) followDrag()
-}
-
-function followDrag() {
-  const min = hiddenX()
-  const x = Math.max(min, Math.min(0, (drag.opening ? min : 0) + drag.dx))
-  dropAnim()
-  rootRef.value.style.transform = `translateX(${x}px)`
-}
-
-function onDragEnd(event) {
-  if (!drag || event.pointerId !== drag.id) return
-  const { active, speed } = drag
-  endDrag()
-  if (!active || !props.overlay) return
-  // 甩得快看方向，慢慢拖看过没过一半
-  const open = Math.abs(speed) > 0.35 ? speed > 0 : currentX() > hiddenX() / 2
-  if (open) slideTo(0)
-  else emit('swipe-close')
-}
-
-function endDrag() {
-  drag = null
-  window.removeEventListener('pointermove', onDragMove)
-  window.removeEventListener('pointerup', onDragEnd)
-  window.removeEventListener('pointercancel', onDragEnd)
-}
-onUnmounted(endDrag)
-
-defineExpose({ startDrag, slideIn, slideOut, playResize })
-
-// ---------- 刷新时机：切换漫画 / 视频、别的页面改了清单、离开导入和清单相关页面
-watch(isVideo, () => {
-  libraryTotal.value = null
-  loadTotal(true)
-})
-watch(() => listStore.lists, () => loadLists(), { deep: false })
-watch(() => route.name, (name, previous) => {
-  const touched = ['ListManage', 'ListDetail', 'ImportCenter', 'ComicLocalImport', 'VideoLocalImport', 'ImportTasks', 'Trash']
-  if (touched.includes(String(previous || ''))) {
-    loadLists()
-    loadTotal(true)
-  } else {
-    loadTotal()
-  }
-})
-
-onMounted(() => {
-  loadTotal(true)
-  loadLists()
-})
 </script>
 
 <style scoped>
@@ -665,14 +400,35 @@ onMounted(() => {
 .is-rail .nav-label { flex: none; width: 100%; }
 .is-rail .nav-item:not(.active) .nav-label { color: var(--f-text-2); }
 
-/* ---------- 浮层（窄屏点菜单键）：和展开的侧栏一个样，只是盖在内容上、底色不透明；滑入滑出在脚本里 ---------- */
-.f-pane.is-overlay {
+.f-pane.is-hidden { visibility: hidden; }
+
+/* ---------- 抽屉（窄屏）：和固定的侧栏一个样，盖在内容上；滑入滑出在 useNavPane.js ---------- */
+.f-pane.is-drawer {
   z-index: 320;
   max-width: 86vw;
-  border-radius: 0 8px 8px 0;
   background: var(--f-shell-solid, var(--f-shell-bg));
-  box-shadow: 0 16px 48px rgb(0 0 0 / 0.22), 0 2px 8px rgb(0 0 0 / 0.12);
   will-change: transform;
+}
+.f-pane.is-drawer:not(.is-hidden) { box-shadow: 0 0 24px rgb(0 0 0 / 0.2); }
+/* 铺了壁纸时侧栏平时是半透明的；抽屉下面是页面内容，不能真的透，
+   所以自己垫一张同样位置的壁纸，再盖同样的底色，看起来和固定的侧栏没有区别 */
+:root.has-wallpaper .f-pane.is-drawer::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--f-titlebar-h) * -1 - var(--f-wallpaper-blur, 0px) * 2);
+  left: calc(var(--f-wallpaper-blur, 0px) * -2);
+  z-index: -2;
+  width: calc(100vw + var(--f-wallpaper-blur, 0px) * 4);
+  height: calc(100vh + var(--f-wallpaper-blur, 0px) * 4);
+  background: var(--f-wallpaper) center / cover no-repeat;
+  filter: blur(var(--f-wallpaper-blur, 0px));
+}
+:root.has-wallpaper .f-pane.is-drawer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--f-shell-bg);
 }
 
 @media (prefers-reduced-motion: reduce) {

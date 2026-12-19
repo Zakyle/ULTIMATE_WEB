@@ -20,7 +20,7 @@
 
     <!-- 对话框 -->
     <transition name="f-dialog">
-      <div v-if="dialogState.open" :key="dialogState.key" class="f-dialog-smoke" @keydown.esc.stop="finishDialog('close')">
+      <div v-if="dialogState.open" :key="dialogState.key" class="f-dialog-smoke is-ask" @keydown.esc.stop="finishDialog('close')">
         <div
           ref="dialogRef"
           class="f-dialog"
@@ -122,10 +122,12 @@ onUnmounted(() => {
 </script>
 
 <style>
+/* 层级：页面自己的弹窗 3100 < 看图层 3200 < 菜单 3240 < 确认框 3250 < 悬停提示 3260 < 提示条 3300。
+   菜单和确认框随时可能从弹窗里弹出来，必须盖在它上面 */
 .f-menu-catcher {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: 3240;
 }
 
 .f-dialog-smoke {
@@ -136,6 +138,7 @@ onUnmounted(() => {
   place-items: center;
   background: var(--f-smoke);
 }
+.f-dialog-smoke.is-ask { z-index: 3250; }
 .f-dialog {
   width: min(548px, calc(100vw - 48px));
   min-width: 320px;
@@ -184,7 +187,7 @@ html[data-theme='dark'] .f-btn--danger { color: #000; }
 
 .f-tip {
   position: fixed;
-  z-index: 3200;
+  z-index: 3260;
   padding: 5px 8px 7px;
   border: 1px solid var(--f-flyout-stroke);
   border-radius: var(--f-radius-control);

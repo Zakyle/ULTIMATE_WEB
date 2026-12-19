@@ -91,7 +91,7 @@ const iconOnly = computed(() => !slots.default)
 .f-btn--accent:disabled {
   border-color: transparent;
   background: var(--f-text-disabled);
-  color: var(--f-mica);
+  color: var(--f-accent-text-disabled);
 }
 
 .f-btn--subtle {

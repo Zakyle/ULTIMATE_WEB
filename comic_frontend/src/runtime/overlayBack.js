@@ -12,8 +12,9 @@ function isShown(el) {
 function closeFluentOverlay() {
   const shown = Array.from(document.querySelectorAll(FLUENT_OVERLAYS)).filter(isShown)
   if (!shown.length) return false
-  // 后打开的在 DOM 里靠后、盖在上面
-  const top = shown[shown.length - 1]
+  // 层级高的在上面；一样高的，DOM 里靠后的盖在上面（排序是稳定的）
+  const level = (el) => Number(getComputedStyle(el).zIndex) || 0
+  const top = shown.sort((a, b) => level(a) - level(b))[shown.length - 1]
   top.__ulwClosing = true
   setTimeout(() => { top.__ulwClosing = false }, 800)
   if (top.classList.contains('f-menu-catcher')) {
