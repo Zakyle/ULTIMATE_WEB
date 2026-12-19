@@ -19,6 +19,10 @@ log = logging.getLogger("ultimate.desktop")
 
 WM_NCCALCSIZE = 0x0083
 WM_NCDESTROY = 0x0082
+WM_STYLECHANGING = 0x007C
+WM_WINDOWPOSCHANGING = 0x0046
+WM_WINDOWPOSCHANGED = 0x0047
+SM_CYCAPTION = 4
 SM_CYFRAME = 33
 SM_CXPADDEDBORDER = 92
 SWP_FRAMECHANGED = 0x0020
@@ -29,6 +33,7 @@ SWP_NOACTIVATE = 0x0010
 GWL_STYLE = -16
 WS_CAPTION = 0x00C00000
 WS_THICKFRAME = 0x00040000
+WS_SYSMENU = 0x00080000
 
 LRESULT = ctypes.c_ssize_t
 SUBCLASSPROC = ctypes.WINFUNCTYPE(
@@ -40,8 +45,20 @@ class NCCALCSIZE_PARAMS(ctypes.Structure):
     _fields_ = [("rgrc", wintypes.RECT * 3), ("lppos", ctypes.c_void_p)]
 
 
+class STYLESTRUCT(ctypes.Structure):
+    _fields_ = [("styleOld", wintypes.DWORD), ("styleNew", wintypes.DWORD)]
+
+
+class WINDOWPOS(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND), ("hwndInsertAfter", wintypes.HWND),
+        ("x", ctypes.c_int), ("y", ctypes.c_int), ("cx", ctypes.c_int), ("cy", ctypes.c_int), ("flags", wintypes.UINT),
+    ]
+
+
 _SUBCLASS_ID = 0x554C5446  # 'ULTF'
 _installed: dict = {}  # hwnd -> 回调（要一直持有引用，否则被回收后窗口过程会崩）
+_no_system_buttons: set = set()  # 开了系统材质、不让系统画窗口按钮的 hwnd
 
 
 def _api():
@@ -56,6 +73,8 @@ def _api():
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.GetDpiForWindow.argtypes = [wintypes.HWND]
     user32.GetSystemMetricsForDpi.argtypes = [ctypes.c_int, wintypes.UINT]
     user32.SetWindowPos.argtypes = [
@@ -79,6 +98,9 @@ def install(hwnd: int) -> bool:
         log.warning("自绘标题栏不可用: %s", exc)
         return False
 
+    # was_normal：上一次位置变化后是不是普通大小；restored_height：正在还原时系统给的正确高度，平时是 0
+    state = {"was_normal": not (user32.IsZoomed(hwnd) or user32.IsIconic(hwnd)), "restored_height": 0}
+
     def proc(h, msg, wparam, lparam, _id, _ref):
         if msg == WM_NCCALCSIZE and wparam:
             style = user32.GetWindowLongPtrW(h, GWL_STYLE)
@@ -92,9 +114,32 @@ def install(hwnd: int) -> bool:
                 return result
             params.rgrc[0].top = top + (_frame_thickness(user32, h) if user32.IsZoomed(h) else 0)
             return 0
+        if msg == WM_STYLECHANGING and h in _no_system_buttons and ctypes.c_int(wparam & 0xFFFFFFFF).value == GWL_STYLE:
+            # 退出全屏等操作会让 WinForms 重写整套样式，把系统按钮带回来，和网页画的按钮叠在一起
+            result = comctl32.DefSubclassProc(h, msg, wparam, lparam)
+            STYLESTRUCT.from_address(lparam).styleNew &= ~WS_SYSMENU & 0xFFFFFFFF
+            return result
+        if msg == WM_WINDOWPOSCHANGED:
+            normal = not (user32.IsZoomed(h) or user32.IsIconic(h))
+            if normal and not state["was_normal"]:
+                rect = wintypes.RECT()
+                user32.GetWindowRect(h, ctypes.byref(rect))
+                state["restored_height"] = rect.bottom - rect.top
+            state["was_normal"] = normal
+            try:
+                return comctl32.DefSubclassProc(h, msg, wparam, lparam)
+            finally:
+                state["restored_height"] = 0
+        if msg == WM_WINDOWPOSCHANGING and state["restored_height"]:
+            # 还原窗口时 WinForms 按「内容区 + 系统标题栏」重设大小，标题栏已经算在内容区里，每还原一次就高一截
+            pos = WINDOWPOS.from_address(lparam)
+            caption = _frame_thickness(user32, h) + user32.GetSystemMetricsForDpi(SM_CYCAPTION, user32.GetDpiForWindow(h) or 96)
+            if not pos.flags & SWP_NOSIZE and pos.cy == state["restored_height"] + caption:
+                pos.cy = state["restored_height"]
         if msg == WM_NCDESTROY:
             comctl32.RemoveWindowSubclass(h, _installed.get(h, callback), _SUBCLASS_ID)
             _installed.pop(h, None)
+            _no_system_buttons.discard(h)
         return comctl32.DefSubclassProc(h, msg, wparam, lparam)
 
     callback = SUBCLASSPROC(proc)
@@ -116,7 +161,6 @@ class MARGINS(ctypes.Structure):
 DWMWA_SYSTEMBACKDROP_TYPE = 38
 # 系统材质：none 不透明；mica 云母（只取壁纸色调，不模糊其它窗口）；acrylic 亚克力（模糊身后的一切）
 BACKDROP_TYPES = {"none": 1, "mica": 2, "acrylic": 3, "mica_alt": 4}
-WS_SYSMENU = 0x00080000
 
 
 def apply_backdrop(hwnd: int, kind: str = "acrylic") -> bool:
@@ -134,6 +178,7 @@ def apply_backdrop(hwnd: int, kind: str = "acrylic") -> bool:
             return False
         user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
         user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        _no_system_buttons.add(hwnd)
         style = user32.GetWindowLongPtrW(hwnd, GWL_STYLE)
         if style & WS_SYSMENU:
             user32.SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~WS_SYSMENU)

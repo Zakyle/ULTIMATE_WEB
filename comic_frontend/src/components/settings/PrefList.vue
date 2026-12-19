@@ -51,7 +51,7 @@ const props = defineProps({
 })
 defineEmits(['change'])
 
-const visibleItems = computed(() => props.items.filter((item) => (!item.androidOnly || isAndroidShell) && (!item.desktopOnly || desktopUi.value)))
+const visibleItems = computed(() => props.items.filter((item) => (!item.androidOnly || isAndroidShell) && (!item.desktopOnly || desktopUi.value) && (!item.visible || item.visible(props.values))))
 </script>
 
 <style scoped>

@@ -212,3 +212,20 @@ export async function copyTextToClipboard(text) {
     throw new Error('Clipboard copy failed.')
   }
 }
+
+/** 手机 / 平板：阅读器按触屏手势处理点击 */
+export function detectMobileDevice() {
+  const nav = getNavigator()
+  if (!getWindow() || !nav) return false
+  const ua = nav.userAgent || ''
+  // iPadOS 的 Safari 默认伪装成 Mac，只能靠多点触控识别
+  if (/Macintosh/i.test(ua) && (nav.maxTouchPoints || 0) > 1) return true
+  if (/Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua)) return true
+  return matchMediaQuery('(pointer: coarse)') && getViewportWidth() <= 1024
+}
+
+export function detectTouchSupport() {
+  const nav = getNavigator()
+  if (!getWindow() || !nav) return false
+  return (nav.maxTouchPoints || 0) > 0 || isOntouchstartSupported()
+}

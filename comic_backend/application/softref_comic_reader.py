@@ -443,6 +443,19 @@ class SoftRefComicReader:
             "message": str(exc),
         }
 
+    def get_image_file(self, comic_id: str, page_num: int) -> Optional[Tuple[str, str]]:
+        """这一页就是磁盘上的图片文件时给 (路径, 类型)，可以直接发文件、不用整个读进内存；在压缩包里时返回 None。"""
+        entries = self._get_or_build_page_index(self._resolve_context(comic_id))
+        if page_num < 1 or page_num > len(entries):
+            raise ValueError("页码超出范围")
+        entry = entries[page_num - 1]
+        if entry.get("kind") != "file":
+            return None
+        path = Path(str(entry.get("path", "")).strip())
+        if not path.is_file():
+            raise SoftRefSourceMissingError("源图片文件不存在")
+        return str(path), self._guess_mimetype_from_name(path.name)
+
     def get_image_stream(self, comic_id: str, page_num: int) -> Tuple[io.BytesIO, str]:
         context = self._resolve_context(comic_id)
         entries = self._get_or_build_page_index(context)

@@ -16,9 +16,13 @@ import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.PointF;
 import android.graphics.Rect;
+import android.graphics.ImageDecoder;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -39,6 +43,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.RequiresApi;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
@@ -54,9 +59,11 @@ import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -69,6 +76,7 @@ import java.util.concurrent.Executors;
  * - 菜单：页面缩略图条、进度条、上下章、常用开关；设置面板（横屏侧边栏 / 竖屏底部）里是全部选项
  * - 点按区域五种布局可反向、自动翻页 / 自动滚动、裁白边、背景色、单独亮度、夜间调暗、护眼暖色、黑白、
  *   锁定方向、常显页码时间电量、音量键 / 键盘翻页、每本漫画单独记住模式和方向
+ * - 动图：先显示第一帧静态图，只给当前页下载原图播放（Android 9 起；8 只有第一帧）
  * 进度、阅读时长和网页阅读器存在同一个地方。
  */
 @SuppressLint("ViewConstructor")
@@ -90,6 +98,7 @@ final class ReaderOverlay extends FrameLayout {
     // 数据
     private String title = "";
     private final List<String> pages = new ArrayList<>();
+    private final Map<String, String> animUrls = new HashMap<>(); // 动图页：第一帧静态图的地址 -> 原动图的地址
     private final List<Float> ratios = new ArrayList<>(); // 高 / 宽，0 表示不知道
     private final List<Integer> chapters = new ArrayList<>(); // 每章第一页
     private final List<String> chapterTitles = new ArrayList<>();
@@ -129,6 +138,7 @@ final class ReaderOverlay extends FrameLayout {
     private final View warmView;
     private final TextView infoView;
     private final ProgressBar loading;
+    private final ProgressBar animLoading;
     private final TextView message;
     private final FrameLayout menu;
     private final TextView titleView;
@@ -205,6 +215,12 @@ final class ReaderOverlay extends FrameLayout {
         FrameLayout.LayoutParams infoLp = Ui.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
         infoLp.setMargins(0, 0, Ui.dp(c, 10), Ui.dp(c, 8));
         addView(infoView, infoLp);
+
+        animLoading = new ProgressBar(c);
+        animLoading.setVisibility(GONE);
+        FrameLayout.LayoutParams animLp = Ui.frame(Ui.dp(c, 26), Ui.dp(c, 26), Gravity.TOP | Gravity.END);
+        animLp.setMargins(0, Ui.dp(c, 14), Ui.dp(c, 14), 0);
+        addView(animLoading, animLp);
 
         loading = new ProgressBar(c);
         addView(loading, Ui.frame(Ui.dp(c, 48), Ui.dp(c, 48), Gravity.CENTER));
@@ -552,7 +568,7 @@ final class ReaderOverlay extends FrameLayout {
 
     private void loadComic() throws Exception {
         Object payload = Http.api(host, "GET", "/v1/comic/images?comic_id=" + Http.encode(comicId), null, 120);
-        int count;
+        JSONArray images;
         if (payload instanceof JSONObject) {
             JSONObject obj = (JSONObject) payload;
             if (obj.optJSONObject("password_required") != null && obj.optJSONObject("password_required").length() > 0) {
@@ -560,17 +576,25 @@ final class ReaderOverlay extends FrameLayout {
                 ui.post(() -> openInWeb("这本漫画的压缩包要密码，改用网页阅读器"));
                 return;
             }
-            count = Http.array(obj.opt("images")).length();
+            images = Http.array(obj.opt("images"));
         } else {
-            count = Http.array(payload).length();
+            images = Http.array(payload);
         }
+        int count = images.length();
         if (count == 0) throw new IllegalStateException("这本漫画没有可以显示的页面");
         JSONObject detail = Http.object(host, "/v1/comic/detail?comic_id=" + Http.encode(comicId));
         JSONArray dims = Http.array(Http.object(host, "/v1/comic/page_dims?comic_id=" + Http.encode(comicId)).opt("dims"));
         List<String> urls = new ArrayList<>();
         List<Float> rs = new ArrayList<>();
+        Map<String, String> anims = new HashMap<>();
         for (int i = 1; i <= count; i++) {
-            urls.add(host.origin() + "/api/v1/comic/image?comic_id=" + Http.encode(comicId) + "&page_num=" + i);
+            String url = host.origin() + "/api/v1/comic/image?comic_id=" + Http.encode(comicId) + "&page_num=" + i;
+            Uri given = Uri.parse(images.optString(i - 1));
+            // v 用来区分图片：中间加减图片后页码会移位，没有它会拿出本机缓存里旧的那张
+            String version = given.isHierarchical() ? given.getQueryParameter("v") : null;
+            if (version != null) url += "&v=" + Http.encode(version);
+            urls.add(url);
+            if (given.isHierarchical() && given.getQueryParameter("anim") != null) anims.put(url, url + "&anim=1");
             rs.add(ratio(dims, i - 1));
         }
         JSONArray chapterList = detail.optJSONArray("chapters");
@@ -586,7 +610,7 @@ final class ReaderOverlay extends FrameLayout {
         }
         int start = requestedPage > 0 ? requestedPage : detail.optInt("current_page", 1);
         String name = detail.optString("title");
-        ui.post(() -> ready(name, urls, rs, ch, chTitles, start));
+        ui.post(() -> ready(name, urls, anims, rs, ch, chTitles, start));
     }
 
     private static float ratio(JSONArray dims, int index) {
@@ -633,7 +657,7 @@ final class ReaderOverlay extends FrameLayout {
         List<Float> rs = new ArrayList<>();
         fillPreview(cached, dims, urls, rs);
         int start = requestedPage > 0 ? requestedPage : detail.optInt("current_page", 1);
-        ui.post(() -> ready(name, urls, rs, new ArrayList<>(), new ArrayList<>(), start));
+        ui.post(() -> ready(name, urls, new HashMap<>(), rs, new ArrayList<>(), new ArrayList<>(), start));
         // 还在下：每秒看看又下好了几页
         while (!closed && note.startsWith("正在")) {
             Thread.sleep(1000);
@@ -684,6 +708,7 @@ final class ReaderOverlay extends FrameLayout {
         } catch (Exception ignored) {
         }
         closed = true;
+        stopAnimated();
         resetWindow();
         work.shutdownNow();
         cache.shutdown();
@@ -691,11 +716,13 @@ final class ReaderOverlay extends FrameLayout {
         host.closeOverlay(this);
     }
 
-    private void ready(String name, List<String> urls, List<Float> rs, List<Integer> ch, List<String> chTitles, int start) {
+    private void ready(String name, List<String> urls, Map<String, String> anims, List<Float> rs, List<Integer> ch, List<String> chTitles, int start) {
         if (closed) return;
         title = name;
         pages.clear();
         pages.addAll(urls);
+        animUrls.clear();
+        animUrls.putAll(anims);
         ratios.clear();
         ratios.addAll(rs);
         chapters.clear();
@@ -772,6 +799,7 @@ final class ReaderOverlay extends FrameLayout {
     private void rebuild() {
         if (pages.isEmpty() || closed) return;
         stopAuto();
+        stopAnimated();
         int keep = page;
         content.removeAllViews();
         pager = null;
@@ -786,6 +814,7 @@ final class ReaderOverlay extends FrameLayout {
         thumbLayout.setReverseLayout(rtl && !scrollMode);
         thumbAdapter.notifyDataSetChanged();
         refreshMenu();
+        queueAnimated();
     }
 
     private int lastWidth;
@@ -812,7 +841,8 @@ final class ReaderOverlay extends FrameLayout {
     /** 取一页的本机文件；开了裁白边时给裁好的版本（裁不出来就用原图） */
     private void prepared(String url, PageCache.Callback done) {
         cache.fetch(url, file -> {
-            if (file == null || !crop) {
+            // 动图不裁：裁了静态图，播放时就对不上了
+            if (file == null || !crop || animUrls.containsKey(url)) {
                 done.done(file);
                 return;
             }
@@ -933,6 +963,7 @@ final class ReaderOverlay extends FrameLayout {
                 int[] s = spreads.get(position);
                 pageChanged(s[s.length - 1] == page ? page : s[0]);
                 preload(position);
+                queueAnimated();
             }
         });
         content.addView(pager, match());
@@ -948,12 +979,14 @@ final class ReaderOverlay extends FrameLayout {
 
     private final class PagedHolder extends RecyclerView.ViewHolder {
         final SubsamplingScaleImageView image;
+        final AnimLayer anim;
         final ProgressBar spinner;
         String key = "";
 
-        PagedHolder(FrameLayout root, SubsamplingScaleImageView image, ProgressBar spinner) {
+        PagedHolder(FrameLayout root, SubsamplingScaleImageView image, AnimLayer anim, ProgressBar spinner) {
             super(root);
             this.image = image;
+            this.anim = anim;
             this.spinner = spinner;
         }
     }
@@ -987,9 +1020,11 @@ final class ReaderOverlay extends FrameLayout {
                 return false;
             });
             root.addView(image, match());
+            AnimLayer anim = new AnimLayer(c, image);
+            root.addView(anim, match());
             ProgressBar spinner = new ProgressBar(c);
             root.addView(spinner, Ui.frame(Ui.dp(c, 40), Ui.dp(c, 40), Gravity.CENTER));
-            return new PagedHolder(root, image, spinner);
+            return new PagedHolder(root, image, anim, spinner);
         }
 
         @Override
@@ -1028,6 +1063,7 @@ final class ReaderOverlay extends FrameLayout {
         @Override
         public void onViewRecycled(@NonNull PagedHolder holder) {
             holder.key = "";
+            holder.anim.clear();
             holder.image.recycle();
         }
 
@@ -1063,10 +1099,15 @@ final class ReaderOverlay extends FrameLayout {
         image.setScaleAndCenter(s, new PointF(cx, cy));
     }
 
-    private SubsamplingScaleImageView currentImage() {
+    private PagedHolder currentHolder() {
         if (pager == null || !(pager.getChildAt(0) instanceof RecyclerView)) return null;
         RecyclerView.ViewHolder h = ((RecyclerView) pager.getChildAt(0)).findViewHolderForAdapterPosition(pager.getCurrentItem());
-        return h instanceof PagedHolder ? ((PagedHolder) h).image : null;
+        return h instanceof PagedHolder ? (PagedHolder) h : null;
+    }
+
+    private SubsamplingScaleImageView currentImage() {
+        PagedHolder holder = currentHolder();
+        return holder != null ? holder.image : null;
     }
 
     /** 放大着看时：先在这一页里往阅读方向挪一屏，挪到头了才翻页。返回 true 表示挪了。 */
@@ -1172,6 +1213,185 @@ final class ReaderOverlay extends FrameLayout {
         opts.inSampleSize = 1;
         while (bounds.outHeight / (opts.inSampleSize * 2) >= maxHeight) opts.inSampleSize *= 2;
         return BitmapFactory.decodeFile(file.getPath(), opts);
+    }
+
+    // ---------------------------------------------------------------- 动图
+
+    /** 动图盖在第一帧静态图上面播放，跟着静态图缩放和移动；双页时左右各放一张 */
+    private static final class AnimLayer extends View {
+        static final int WHOLE = 0;
+        static final int LEFT = 1;
+        static final int RIGHT = 2;
+
+        private final SubsamplingScaleImageView image;
+        private final Drawable[] parts = new Drawable[3];
+
+        AnimLayer(Context c, SubsamplingScaleImageView image) {
+            super(c);
+            this.image = image;
+            image.setOnStateChangedListener(new SubsamplingScaleImageView.OnStateChangedListener() {
+                @Override
+                public void onScaleChanged(float newScale, int origin) {
+                    follow();
+                }
+
+                @Override
+                public void onCenterChanged(PointF newCenter, int origin) {
+                    follow();
+                }
+            });
+        }
+
+        private void follow() {
+            for (Drawable d : parts) if (d != null) postInvalidateOnAnimation();
+        }
+
+        void put(int part, Drawable d) {
+            d.setBounds(0, 0, d.getIntrinsicWidth(), d.getIntrinsicHeight());
+            d.setCallback(this);
+            parts[part] = d;
+            invalidate();
+        }
+
+        void clear() {
+            for (int i = 0; i < parts.length; i++) {
+                if (parts[i] != null) parts[i].setCallback(null);
+                parts[i] = null;
+            }
+            invalidate();
+        }
+
+        @Override
+        protected boolean verifyDrawable(@NonNull Drawable who) {
+            return who == parts[WHOLE] || who == parts[LEFT] || who == parts[RIGHT] || super.verifyDrawable(who);
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            if (!image.isReady()) return;
+            PointF origin = image.sourceToViewCoord(0, 0);
+            if (origin == null) return;
+            float scale = image.getScale();
+            for (int i = 0; i < parts.length; i++) {
+                Drawable d = parts[i];
+                if (d == null || d.getIntrinsicWidth() <= 0 || d.getIntrinsicHeight() <= 0) continue;
+                // 双页拼图时两张高度一样、宽度按各自比例（见 merge）
+                float h = image.getSHeight();
+                float w = i == WHOLE ? image.getSWidth() : h * d.getIntrinsicWidth() / d.getIntrinsicHeight();
+                float left = i == RIGHT ? image.getSWidth() - w : 0;
+                canvas.save();
+                canvas.translate(origin.x + left * scale, origin.y);
+                canvas.scale(w * scale / d.getIntrinsicWidth(), h * scale / d.getIntrinsicHeight());
+                d.draw(canvas);
+                canvas.restore();
+            }
+        }
+    }
+
+    private final Runnable animStart = this::startAnimated;
+    private int animToken;
+    private final List<String> animFetching = new ArrayList<>();
+    private final List<Runnable> animStops = new ArrayList<>();
+
+    /** 换页后停掉旧的，停留一下再播这一页（快速翻过去的不下载） */
+    private void queueAnimated() {
+        if (animUrls.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        stopAnimated();
+        ui.postDelayed(animStart, 250);
+    }
+
+    private void stopAnimated() {
+        animToken++;
+        ui.removeCallbacks(animStart);
+        for (String url : animFetching) cache.cancel(url);
+        animFetching.clear();
+        for (Runnable stop : animStops) stop.run();
+        animStops.clear();
+        animLoading.setVisibility(GONE);
+    }
+
+    private void startAnimated() {
+        if (closed || pages.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        int[] shown = {page};
+        if (pager != null) {
+            if (pager.getCurrentItem() >= spreads.size()) return;
+            shown = spreads.get(pager.getCurrentItem());
+        }
+        int token = animToken;
+        for (int i = 0; i < shown.length; i++) {
+            int number = shown[i];
+            String url = number <= pages.size() ? animUrls.get(pages.get(number - 1)) : null;
+            if (url == null) continue;
+            int part = shown.length == 1 ? AnimLayer.WHOLE : (i == 0) != rtl ? AnimLayer.LEFT : AnimLayer.RIGHT;
+            animFetching.add(url);
+            animLoading.setVisibility(VISIBLE);
+            cache.fetch(url, file -> {
+                if (closed || token != animToken) return;
+                if (file == null) {
+                    animDone(url);
+                    return;
+                }
+                work.execute(() -> {
+                    AnimatedImageDrawable drawable = decodeAnimated(file);
+                    ui.post(() -> {
+                        if (closed || token != animToken) return;
+                        animDone(url);
+                        if (drawable != null) playAnimated(drawable, number, part);
+                    });
+                });
+            });
+        }
+    }
+
+    private void animDone(String url) {
+        animFetching.remove(url);
+        if (animFetching.isEmpty()) animLoading.setVisibility(GONE);
+    }
+
+    /** 不是动图（只有一帧）或者解不开时返回 null，继续显示静态图 */
+    @RequiresApi(Build.VERSION_CODES.P)
+    private static AnimatedImageDrawable decodeAnimated(File file) {
+        try {
+            Drawable d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                if (longest > 2600) decoder.setTargetSampleSize(2);
+            });
+            return d instanceof AnimatedImageDrawable ? (AnimatedImageDrawable) d : null;
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private void playAnimated(AnimatedImageDrawable drawable, int number, int part) {
+        if (pager != null) {
+            PagedHolder holder = currentHolder();
+            if (holder == null) return;
+            holder.anim.put(part, drawable);
+            animStops.add(() -> {
+                drawable.stop();
+                holder.anim.clear();
+            });
+        } else if (strip != null) {
+            RecyclerView.ViewHolder h = strip.findViewHolderForAdapterPosition(number - 1);
+            if (!(h instanceof StripHolder)) return;
+            StripHolder holder = (StripHolder) h;
+            String url = holder.url;
+            RecyclerView list = strip;
+            setHeight(holder.image, stripWidth(), drawable.getIntrinsicHeight() / (float) drawable.getIntrinsicWidth());
+            holder.playing = drawable;
+            holder.image.setImageDrawable(drawable);
+            animStops.add(() -> {
+                drawable.stop();
+                if (holder.playing != drawable) return; // 已经被回收给别的页用了
+                holder.playing = null;
+                holder.image.setImageBitmap(holder.still);
+                // 这里可能正在滚动回调里，不能直接改列表
+                if (holder.still == null && url.equals(holder.url)) list.post(() -> list.getAdapter().notifyItemChanged(number - 1));
+            });
+        }
+        drawable.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+        drawable.start();
     }
 
     // ---------------------------------------------------------------- 点按 / 翻页
@@ -1284,6 +1504,8 @@ final class ReaderOverlay extends FrameLayout {
     private static final class StripHolder extends RecyclerView.ViewHolder {
         final ImageView image;
         String url = "";
+        Bitmap still;      // 这一页的静态图
+        Drawable playing;  // 正在这里播的动图
 
         StripHolder(ImageView image) {
             super(image);
@@ -1311,6 +1533,8 @@ final class ReaderOverlay extends FrameLayout {
             holder.url = url;
             Bitmap hit = stripBitmaps.get(url);
             setHeight(holder.image, width, hit != null ? hit.getHeight() / (float) hit.getWidth() : ratioOf(position + 1));
+            holder.playing = null;
+            holder.still = hit;
             holder.image.setImageBitmap(hit);
             if (hit != null) return;
             prepared(url, file -> {
@@ -1321,6 +1545,8 @@ final class ReaderOverlay extends FrameLayout {
                         if (bitmap == null || closed) return;
                         stripBitmaps.put(url, bitmap);
                         if (!url.equals(holder.url)) return;
+                        holder.still = bitmap;
+                        if (holder.playing != null) return;
                         setHeight(holder.image, width, bitmap.getHeight() / (float) bitmap.getWidth());
                         holder.image.setImageBitmap(bitmap);
                     });
@@ -1333,6 +1559,8 @@ final class ReaderOverlay extends FrameLayout {
         @Override
         public void onViewRecycled(@NonNull StripHolder holder) {
             holder.url = "";
+            holder.still = null;
+            holder.playing = null;
             holder.image.setImageBitmap(null);
         }
 
@@ -1424,6 +1652,7 @@ final class ReaderOverlay extends FrameLayout {
         if (number == page) return;
         page = number;
         refreshPageLabel();
+        if (strip != null) queueAnimated();
         ui.removeCallbacks(saveSoon);
         ui.postDelayed(saveSoon, 1500);
     }
@@ -1436,6 +1665,7 @@ final class ReaderOverlay extends FrameLayout {
             pager.setCurrentItem(spreadIndexOf(target), false);
         } else if (stripLayout != null) {
             stripLayout.scrollToPositionWithOffset(target - 1, 0);
+            queueAnimated();
         }
         refreshPageLabel();
         ui.removeCallbacks(saveSoon);
@@ -1855,6 +2085,7 @@ final class ReaderOverlay extends FrameLayout {
         ui.removeCallbacks(saveSoon);
         save();
         closed = true;
+        stopAnimated();
         autoRunning = false;
         resetWindow();
         long seconds = (SystemClock.elapsedRealtime() - openedAt) / 1000;

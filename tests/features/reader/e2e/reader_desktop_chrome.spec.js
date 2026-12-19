@@ -8,9 +8,11 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  *   2. 按 M 呼出工具栏：顶部有标题和当前章节，底部显示页码。
  *   3. 目录侧栏点第 1 章跳到第 1 页；按 V 切换翻页方式。
  *   4. 旧的手机控制栏不出现。
+ *   5. 设置页的翻页区域选项只在起作用时显示，反向后点右侧是上一页；平板上一直显示。
  * - 历史变更:
  *   - 2026-12-10: 新增桌面版阅读器工具栏。
  *   - 2026-12-16: 读完的漫画按钮变成「重新阅读」，从第 1 页打开；继续阅读改用中间页验证。
+ *   - 2026-12-19: 没开「鼠标单击也按区域翻页」时隐藏翻页区域选项。
  */
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -101,4 +103,46 @@ test("desktop reader toolbar shows title, chapters and switches page mode", asyn
   await expect(page.getByRole("dialog", { name: "页面缩略图" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "页面缩略图" })).toHaveCount(0);
+});
+
+test("tap zone options only show when they take effect", async ({ page, browser, baseURL }) => {
+  await page.goto("/config?tab=comic");
+  const clickTurn = page.locator('[data-pref="clickTurn"]');
+  const tapZone = page.locator('[data-pref="tapZone"]');
+  const tapInvert = page.locator('[data-pref="tapInvert"]');
+  await expect(clickTurn).toBeVisible();
+  await expect(tapZone).toHaveCount(0);
+  await expect(tapInvert).toHaveCount(0);
+
+  await clickTurn.locator(".f-toggle").click();
+  await expect(tapZone).toBeVisible();
+  await tapInvert.locator(".f-toggle").click();
+
+  // 反向后：点左侧是下一页，点右侧是上一页
+  await page.goto(`/reader/${COMIC_ID}?page=1`);
+  await showToolbar(page);
+  await page.keyboard.press("m");
+  await expect(page.locator(".rdc-top")).toBeHidden();
+  const pageNo = page.locator(".reader-page-no");
+  await expect(pageNo).toContainText(`1 / ${TOTAL_PAGE}`);
+  const image = await page.locator(".comic-image").first().boundingBox();
+  const y = image.y + image.height / 2;
+  await page.mouse.click(1280 * 0.28, y);
+  await expect(pageNo).toContainText(`2 / ${TOTAL_PAGE}`);
+  await page.mouse.click(1280 * 0.72, y);
+  await expect(pageNo).toContainText(`1 / ${TOTAL_PAGE}`);
+
+  const context = await browser.newContext({
+    baseURL,
+    viewport: { width: 1280, height: 800 },
+    hasTouch: true,
+    isMobile: true,
+    userAgent: "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 Chrome/130.0 Safari/537.36",
+  });
+  const tablet = await context.newPage();
+  await tablet.goto("/config?tab=comic");
+  await expect(tablet.locator('[data-pref="clickTurn"]')).toBeVisible();
+  await expect(tablet.locator('[data-pref="tapZone"]')).toBeVisible();
+  await expect(tablet.locator('[data-pref="tapInvert"]')).toBeVisible();
+  await context.close();
 });

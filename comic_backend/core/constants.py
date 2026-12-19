@@ -18,7 +18,7 @@ from core.storage_layout import (  # noqa: F401
 
 COVER_WIDTH = 800
 COVER_QUALITY = 95
-SUPPORTED_FORMATS = ['.jpg', '.jpeg', '.png', '.webp']
+SUPPORTED_FORMATS = ['.jpg', '.jpeg', '.png', '.webp', '.gif']
 
 BACKUP_SUFFIX = ".bkp"
 

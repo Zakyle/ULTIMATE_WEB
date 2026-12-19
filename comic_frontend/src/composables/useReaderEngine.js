@@ -33,18 +33,17 @@ import {
   addDocumentListener,
   addWindowListener,
   cancelFrame,
+  detectMobileDevice,
+  detectTouchSupport,
   exitFullscreen,
   getDocument,
   getDocumentElement,
   getFullscreenElement,
-  getNavigator,
   getScrollX,
   getScrollY,
   getViewportHeight,
   getViewportWidth,
   getWindow,
-  isOntouchstartSupported,
-  matchMediaQuery,
   removeDocumentListener,
   removeWindowListener,
   requestFullscreen,
@@ -190,24 +189,6 @@ export function useReaderEngine(hooks) {
   const dragStartScrollX = ref(0)
 
   const dragStartScrollY = ref(0)
-
-  const detectMobileDevice = () => {
-    if (!getWindow() || !getNavigator()) return false
-    const ua = getNavigator()?.userAgent || ''
-    const mobileUa = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua)
-    // iPadOS 的 Safari 默认伪装成 Mac，只能靠多点触控识别
-    const iPadOs = /Macintosh/i.test(ua) && (getNavigator()?.maxTouchPoints || 0) > 1
-    if (iPadOs) return true
-    const coarsePointer =
-      matchMediaQuery('(pointer: coarse)')
-    const narrowViewport = getViewportWidth() <= 1024
-    return mobileUa || (coarsePointer && narrowViewport)
-  }
-
-  const detectTouchSupport = () => {
-    if (!getWindow() || !getNavigator()) return false
-    return (getNavigator()?.maxTouchPoints || 0) > 0 || isOntouchstartSupported()
-  }
 
   const isProgrammaticScroll = ref(false)
 

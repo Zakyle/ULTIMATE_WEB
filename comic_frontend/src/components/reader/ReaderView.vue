@@ -182,6 +182,7 @@
       :auto-playing="autoPlaying"
       :page="Math.round(currentPage)"
       :total="totalPage"
+      :animated-loading="isAnimatedLoading(currentPage)"
       :images="images"
       @jump="(page) => jumpToPage(page, false, { reason: 'thumbs' })"
     />
@@ -264,6 +265,7 @@ const {
   endZoomTouch,
   handleZoomWheel,
   getImageSrc,
+  isAnimatedLoading,
   loadImages
 } = props.reader
 </script>

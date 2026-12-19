@@ -1,4 +1,4 @@
-"""阅读器「缩略图」面板用的小图：按需缩小，不落盘，靠浏览器缓存。"""
+"""阅读器用的图：「缩略图」面板的小图、动图的第一帧。按需生成，不落盘，靠浏览器缓存。"""
 
 import io
 from typing import Optional
@@ -28,6 +28,23 @@ def build_page_thumbnail(source) -> Optional[io.BytesIO]:
             image.save(output, "JPEG", quality=78)
             output.seek(0)
             return output
+    except Exception:
+        if hasattr(source, "seek"):
+            source.seek(0)
+        return None
+
+
+def build_still_frame(source) -> Optional[io.BytesIO]:
+    """动图的第一帧，原尺寸 JPEG；透明的地方垫白底。解不开就返回 None。"""
+    try:
+        with Image.open(source) as image:
+            frame = image.convert("RGBA")
+        flat = Image.new("RGB", frame.size, (255, 255, 255))
+        flat.paste(frame, mask=frame.getchannel("A"))
+        output = io.BytesIO()
+        flat.save(output, "JPEG", quality=92)
+        output.seek(0)
+        return output
     except Exception:
         if hasattr(source, "seek"):
             source.seek(0)

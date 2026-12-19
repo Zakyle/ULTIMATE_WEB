@@ -269,6 +269,7 @@ _STREAM_PROXY_CONTENT_TYPES = (
     "application/vnd.apple.mpegurl",
     "audio/",
     "video/",
+    "image/gif",  # 漫画里的动图一张能有上百 MB
 )
 
 

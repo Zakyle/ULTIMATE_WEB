@@ -3,7 +3,7 @@ from application.comic_app_service import ComicAppService
 from application.database_organize_service import DatabaseOrganizeService
 from application.local_comic_import_service import local_comic_import_service
 from application.page_dimension_service import page_dimension_service
-from application.page_thumbnail import build_page_thumbnail
+from application.page_thumbnail import build_page_thumbnail, build_still_frame
 from application.persisted_content_metadata import build_persisted_annotation, normalize_data_relative_path
 from application.recommendation_app_service import RecommendationAppService
 from application.softref_comic_reader import (
@@ -39,6 +39,7 @@ from application.teledrive_app_service import (
 )
 import os
 import time
+import zlib
 
 comic_bp = Blueprint('comic', __name__)
 comic_service = ComicAppService()
@@ -520,6 +521,39 @@ def third_party_comic_detail():
         return error_response(500, "服务器内部错误")
 
 
+def _comic_page_urls(comic_id, names):
+    """每页的地址。names 是能认出这张图的名字（路径）：
+
+    - v：名字变了地址就变。中间加减图片后页码会移位，客户端按地址缓存，没有它会显示成旧的那张；
+    - anim=1：这一页是动图，这个地址给原图；去掉它给第一帧静态图（动图常有几十上百 MB，只在看到那页时才下）。
+    """
+    urls = []
+    for index, name in enumerate(names):
+        text = str(name or "")
+        url = f"/api/v1/comic/image?comic_id={comic_id}&page_num={index + 1}&v={zlib.crc32(text.encode('utf-8', 'replace')):08x}"
+        if text.lower().endswith(".gif"):
+            url += "&anim=1"
+        urls.append(url)
+    return urls
+
+
+def _send_comic_image(source, mimetype):
+    """source 为文件路径或内存流；thumb=1 给小图，动图没带 anim=1 给第一帧。"""
+    converted = None
+    if request.args.get('thumb'):
+        converted = build_page_thumbnail(source)
+    elif mimetype == 'image/gif' and not request.args.get('anim'):
+        converted = build_still_frame(source)
+    if converted is not None:
+        source, mimetype = converted, 'image/jpeg'
+    if isinstance(source, str):
+        response = send_file(source, mimetype=mimetype, conditional=True, etag=True)
+    else:
+        response = send_file(source, mimetype=mimetype)
+    response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+    return response
+
+
 @comic_bp.route('/images', methods=['GET'])
 def comic_images():
     try:
@@ -538,8 +572,8 @@ def comic_images():
 
         if softref_comic_reader.is_soft_ref_content(comic_id):
             try:
-                page_count = softref_comic_reader.get_page_count(comic_id)
-                if page_count > 0:
+                entries = softref_comic_reader.get_page_entries(comic_id)
+                if entries and softref_comic_reader.get_image_file(comic_id, 1) is None:
                     # Trigger one real read to surface password challenge early.
                     softref_comic_reader.get_image_stream(comic_id, 1)
             except SoftRefPasswordRequiredError as exc:
@@ -551,7 +585,7 @@ def comic_images():
                 return error_response(404, str(exc))
             except ValueError as exc:
                 return error_response(404, str(exc))
-            relative_paths = [f"/api/v1/comic/image?comic_id={comic_id}&page_num={i+1}" for i in range(page_count)]
+            relative_paths = _comic_page_urls(comic_id, [entry.get("sort_path", "") for entry in entries])
             app_logger.info(f"获取引用漫画图片列表成功: {comic_id}, 共 {len(relative_paths)} 张图片")
             return success_response(relative_paths)
         
@@ -559,7 +593,7 @@ def comic_images():
         if not image_paths:
             return error_response(404, "漫画图片不存在")
         
-        relative_paths = [f"/api/v1/comic/image?comic_id={comic_id}&page_num={i+1}" for i in range(len(image_paths))]
+        relative_paths = _comic_page_urls(comic_id, image_paths)
         app_logger.info(f"获取图片列表成功: {comic_id}, 共 {len(relative_paths)} 张图片")
         return success_response(relative_paths)
     except Exception as e:
@@ -608,20 +642,17 @@ def comic_image():
 
         if softref_comic_reader.is_soft_ref_content(comic_id):
             try:
-                stream, mimetype = softref_comic_reader.get_image_stream(comic_id, page_num)
+                source, mimetype = (
+                    softref_comic_reader.get_image_file(comic_id, page_num)
+                    or softref_comic_reader.get_image_stream(comic_id, page_num)
+                )
             except SoftRefPasswordRequiredError:
                 return error_response(428, "该压缩包需要密码，请先在阅读页输入密码")
             except SoftRefSourceMissingError as exc:
                 return error_response(404, str(exc))
             except ValueError as exc:
                 return error_response(404, str(exc))
-            if request.args.get('thumb'):
-                thumbnail = build_page_thumbnail(stream)
-                if thumbnail is not None:
-                    stream, mimetype = thumbnail, 'image/jpeg'
-            response = send_file(stream, mimetype=mimetype or 'image/jpeg')
-            response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
-            return response
+            return _send_comic_image(source, mimetype or 'image/jpeg')
         
         image_paths = file_parser.parse_comic_images(comic_id)
         if page_num < 1 or page_num > len(image_paths):
@@ -637,22 +668,10 @@ def comic_image():
             if not os.path.isfile(image_path):
                 return error_response(404, "图片不存在")
 
-        if request.args.get('thumb'):
-            thumbnail = build_page_thumbnail(image_path)
-            if thumbnail is not None:
-                response = send_file(thumbnail, mimetype='image/jpeg')
-                response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
-                return response
-
         ext = os.path.splitext(image_path)[1].lstrip('.').lower()
-        mimetype = f"image/{ext}" if ext else 'image/jpeg'
-        if ext == 'jpg':
-            mimetype = 'image/jpeg'
-        
+        mimetype = 'image/jpeg' if ext in ('', 'jpg') else f"image/{ext}"
         app_logger.debug(f"获取图片成功: {comic_id}, 第 {page_num} 页")
-        response = send_file(image_path, mimetype=mimetype, conditional=True, etag=True)
-        response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
-        return response
+        return _send_comic_image(image_path, mimetype)
     except Exception as e:
         error_logger.error(f"获取图片失败: {e}")
         return error_response(500, "服务器内部错误")

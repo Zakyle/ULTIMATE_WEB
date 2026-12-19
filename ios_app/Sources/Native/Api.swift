@@ -112,6 +112,18 @@ final class Api {
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return data
     }
+
+    /// 大文件直接下到硬盘，不进内存；任务取消时中断下载
+    func download(_ url: URL, to target: URL) async -> Bool {
+        let request = await authorized(url)
+        guard let (file, response) = try? await Net.session(pin: server.pin).download(for: request) else { return false }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled else { return false }
+        let folder = target.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: target)
+        return (try? FileManager.default.moveItem(at: file, to: target)) != nil
+    }
 }
 
 // ---------- 图片：解码时直接缩到要显示的大小，内存里留最近用过的，硬盘缓存交给 URLCache

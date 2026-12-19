@@ -1,7 +1,7 @@
 <template>
   <div class="reader-extras" @click.stop>
     <div v-if="readerPrefs.showPageNumber && !menuVisible && !panel && total > 0" class="reader-page-no">
-      {{ page }} / {{ total }}<template v-if="autoPlaying"> · 自动</template>
+      {{ page }} / {{ total }}<template v-if="autoPlaying"> · 自动</template><template v-if="animatedLoading"> · 动图加载中</template>
     </div>
 
     <template v-if="panel === 'settings' || panel === 'thumbs'">
@@ -64,6 +64,7 @@ const props = defineProps({
   autoPlaying: Boolean,
   page: { type: Number, default: 1 },
   total: { type: Number, default: 0 },
+  animatedLoading: Boolean,
   images: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['update:panel', 'jump'])

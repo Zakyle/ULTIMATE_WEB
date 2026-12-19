@@ -2345,6 +2345,10 @@ class LocalComicImportService:
 
             reader = require_softref_reader("comic")
             stream, mimetype = reader.get_image_stream(comic_id, 1)
+            if mimetype == "image/gif":
+                from application.page_thumbnail import build_still_frame
+
+                stream, mimetype = build_still_frame(stream) or stream, "image/jpeg"
             image_bytes = stream.read() if stream else b""
             if stream:
                 try:

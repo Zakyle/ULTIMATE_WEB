@@ -1,3 +1,4 @@
+import { onBeforeUnmount, ref, watch } from 'vue'
 import {
   calculateLoadSequence,
   clampPage,
@@ -13,6 +14,7 @@ import { useReaderEngine } from '@/composables/useReaderEngine'
  *
  * - saveProgress(page)    保存进度，没有可保存的对象时什么都不做
  * - pageUrl(page)         预加载用的图片地址
+ * - animatedUrl(page)     这一页是动图时的原图地址；pageUrl 给的是第一帧静态图
  * - canLoadPage(page)     这一页现在能不能加载（预览库只加载已缓存的）
  * - isDirect()            图片地址直接可用、不预加载也不记进度（第三方站点在线看）
  * - loadImages()          加载图片列表
@@ -21,6 +23,7 @@ import { useReaderEngine } from '@/composables/useReaderEngine'
 export function useReaderPage({
   saveProgress,
   pageUrl,
+  animatedUrl = () => '',
   canLoadPage = () => true,
   isDirect = () => false,
   loadImages,
@@ -169,6 +172,87 @@ export function useReaderPage({
     }
   }
 
+  // ---------- 动图：一张常有几十上百 MB，平时都显示第一帧，只有当前页（电脑上加前后各一页）换成原图播放，翻走就换回来
+  const ANIMATED_DELAY_MS = 250
+  const animatedReady = ref(new Map()) // 页码 -> 可以直接显示的地址
+  const animatedLoading = ref(new Set())
+  const animatedJobs = new Map() // 页码 -> { controller, img, objectUrl }
+  let animatedTimer = null
+
+  const dropAnimated = (pageNum) => {
+    const job = animatedJobs.get(pageNum)
+    animatedJobs.delete(pageNum)
+    animatedReady.value.delete(pageNum)
+    animatedLoading.value.delete(pageNum)
+    job?.controller.abort()
+    // 等页面换回静态图之后再释放
+    if (job?.objectUrl) setTimeout(() => URL.revokeObjectURL(job.objectUrl), 1000)
+  }
+
+  const loadAnimated = async (pageNum) => {
+    const url = animatedUrl(pageNum)
+    if (!url || animatedJobs.has(pageNum)) return
+    const job = { controller: new AbortController(), img: null, objectUrl: '' }
+    const dropped = () => animatedJobs.get(pageNum) !== job
+    animatedJobs.set(pageNum, job)
+    animatedLoading.value.add(pageNum)
+    let src = url
+    try {
+      // 先整个下完再显示：直接给地址的话浏览器边下边存成碎块，170 MB 的图光解码就要 8 秒，这样只要 0.1 秒
+      const response = await fetch(url, { signal: job.controller.signal })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      if (dropped()) return
+      job.objectUrl = URL.createObjectURL(blob)
+      src = job.objectUrl
+    } catch {
+      // 翻走了就算了；其它情况（比如跨域取不了）退回直接用地址
+      if (dropped()) return
+    }
+    try {
+      job.img = new Image()
+      job.img.src = src
+      await job.img.decode()
+    } catch {
+      if (!dropped()) dropAnimated(pageNum)
+      return
+    }
+    if (dropped()) return
+    animatedLoading.value.delete(pageNum)
+    animatedReady.value.set(pageNum, src)
+  }
+
+  const refreshAnimated = () => {
+    animatedTimer = null
+    const center = clampPage(Math.round(currentPage.value), totalPage.value)
+    const radius = isMobile.value ? 0 : 1
+    for (const pageNum of [...animatedJobs.keys()]) {
+      if (Math.abs(pageNum - center) > radius) dropAnimated(pageNum)
+    }
+    if (isDirect() || totalPage.value <= 0) return
+    // 当前页先下
+    for (const pageNum of radius ? [center, center + 1, center - 1] : [center]) {
+      if (pageNum >= 1 && pageNum <= totalPage.value) loadAnimated(pageNum)
+    }
+  }
+
+  const clearAnimated = () => {
+    if (animatedTimer) clearTimeout(animatedTimer)
+    animatedTimer = null
+    for (const pageNum of [...animatedJobs.keys()]) dropAnimated(pageNum)
+  }
+
+  // 换了一本：旧的全部丢掉
+  watch(images, clearAnimated, { flush: 'sync' })
+  // 连续快速翻页时不下载路过的动图
+  watch([images, currentPage, totalPage], () => {
+    if (animatedTimer) clearTimeout(animatedTimer)
+    animatedTimer = setTimeout(refreshAnimated, ANIMATED_DELAY_MS)
+  })
+  onBeforeUnmount(clearAnimated)
+
+  const isAnimatedLoading = (pageNum) => animatedLoading.value.has(Math.round(pageNum))
+
   const getImageSrc = (pageNum) => {
     const safePage = clampPage(pageNum, totalPage.value)
     // 直连模式：图片 URL 已全部可用，直接返回
@@ -178,7 +262,7 @@ export function useReaderPage({
     if (!loadedPages.value.has(safePage)) {
       return ''
     }
-    return images.value[safePage - 1] || ''
+    return animatedReady.value.get(safePage) || images.value[safePage - 1] || ''
   }
 
   const flushProgressBeforeLeave = () => {
@@ -189,5 +273,5 @@ export function useReaderPage({
     }
   }
 
-  return { ...engine, loadImages, getImageSrc, processLoadQueue, rebuildLoadQueue, commitReadingPage, flushProgressSave }
+  return { ...engine, loadImages, getImageSrc, isAnimatedLoading, processLoadQueue, rebuildLoadQueue, commitReadingPage, flushProgressSave }
 }

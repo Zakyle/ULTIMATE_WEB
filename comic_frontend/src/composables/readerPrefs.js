@@ -2,6 +2,7 @@
  * 漫画阅读器偏好：只保存在当前设备。阅读器、阅读器内的设置面板、系统设置页共用同一份响应式数据。
  */
 import { reactive, watch } from 'vue'
+import { detectMobileDevice, detectTouchSupport } from '@/runtime/browser'
 
 const KEY = 'ultimate.reader.prefs'
 const MODES_KEY = 'ultimate.reader.modes'
@@ -33,7 +34,10 @@ export const READER_DEFAULTS = Object.freeze({
 
 const opt = (value, label) => ({ value, label })
 
-/** 设置项说明，阅读器面板和系统设置页都按这份清单渲染。 */
+// 手机和平板点屏幕直接按区域翻页；电脑（含触屏电脑）要先开「鼠标单击也按区域翻页」，否则区域设置不起作用
+const tapZoneUsable = (p) => p.clickTurn || (detectMobileDevice() && detectTouchSupport())
+
+/** 设置项说明，阅读器面板和系统设置页都按这份清单渲染。visible(当前设置) 返回假时不显示该项。 */
 export const READER_SCHEMA = [
   {
     title: '画面',
@@ -59,15 +63,16 @@ export const READER_SCHEMA = [
   {
     title: '翻页操作',
     items: [
+      { key: 'clickTurn', label: '鼠标单击也按区域翻页', desc: '关闭时鼠标单击只呼出菜单；打开后可以选翻页区域', type: 'switch' },
       {
         key: 'tapZone',
         label: '点击翻页区域',
         desc: '点屏幕翻页的位置，其余位置呼出菜单',
         type: 'select',
-        options: [opt('sides', '左右两侧'), opt('lshape', 'L 形'), opt('kindle', 'Kindle'), opt('edge', '窄边'), opt('off', '关闭')]
+        options: [opt('sides', '左右两侧'), opt('lshape', 'L 形'), opt('kindle', 'Kindle'), opt('edge', '窄边'), opt('off', '关闭')],
+        visible: tapZoneUsable
       },
-      { key: 'tapInvert', label: '翻页区域反向', desc: '上一页和下一页的位置互换', type: 'switch' },
-      { key: 'clickTurn', label: '鼠标单击也按区域翻页', desc: '关闭时鼠标单击只呼出菜单', type: 'switch' },
+      { key: 'tapInvert', label: '翻页区域反向', desc: '上一页和下一页的位置互换', type: 'switch', visible: (p) => tapZoneUsable(p) && p.tapZone !== 'off' },
       { key: 'volumeKeys', label: '音量键翻页', desc: '阅读时音量减为下一页、音量加为上一页', type: 'switch', androidOnly: true },
       { key: 'doublePage', label: '双页并排', desc: '电脑上左右翻页、窗口够宽时一屏显示两页；横向的跨页图单独一屏', type: 'switch', desktopOnly: true },
       { key: 'doublePageCover', label: '双页时封面单独一屏', desc: '大多数漫画第 1 页是封面，之后 2-3、4-5 成对；关掉则从第 1 页开始成对', type: 'switch', desktopOnly: true },

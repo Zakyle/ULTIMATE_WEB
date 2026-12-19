@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
+import okhttp3.Call;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -31,13 +33,20 @@ final class PageCache {
     }
 
     private static final long LIMIT_BYTES = 600L * 1024 * 1024;
+    private static final long TRIM_EVERY_BYTES = 80L * 1024 * 1024;
 
     private final File dir;
     private final String pin;
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Map<String, List<Callback>> pending = new HashMap<>();
-    private int sinceTrim;
+    private final Map<String, Job> pending = new HashMap<>();
+    private final AtomicLong bytesSinceTrim = new AtomicLong();
+
+    private static final class Job {
+        final List<Callback> callbacks = new ArrayList<>();
+        volatile boolean cancelled;
+        volatile Call call;
+    }
 
     PageCache(Context context, String pin) {
         this.dir = new File(context.getCacheDir(), "reader_pages");
@@ -68,27 +77,40 @@ final class PageCache {
             if (callback != null) callback.done(file);
             return;
         }
-        List<Callback> waiting = pending.get(url);
-        if (waiting != null) {
-            if (callback != null) waiting.add(callback);
+        Job running = pending.get(url);
+        if (running != null) {
+            if (callback != null) running.callbacks.add(callback);
             return;
         }
-        waiting = new ArrayList<>();
-        if (callback != null) waiting.add(callback);
-        pending.put(url, waiting);
+        Job job = new Job();
+        if (callback != null) job.callbacks.add(callback);
+        pending.put(url, job);
         pool.execute(() -> {
-            File result = download(url, file) ? file : null;
+            File result = !job.cancelled && download(url, file, job) ? file : null;
             ui.post(() -> {
-                List<Callback> list = pending.remove(url);
-                if (list != null) for (Callback cb : list) cb.done(result);
+                if (pending.get(url) == job) pending.remove(url);
+                for (Callback cb : job.callbacks) cb.done(result);
             });
         });
     }
 
-    private boolean download(String url, File target) {
+    /** 不要了就中断下载（动图一张能有上百 MB）；已经下完的留着。主线程调用 */
+    void cancel(String url) {
+        Job job = pending.remove(url);
+        if (job == null) return;
+        job.cancelled = true;
+        Call call = job.call;
+        if (call != null) call.cancel();
+    }
+
+    private boolean download(String url, File target, Job job) {
         Request request = new Request.Builder().url(url).build();
-        File tmp = new File(dir, target.getName() + ".part");
-        try (Response response = Http.client(pin).newCall(request).execute()) {
+        // 中断后马上又要同一页时两次下载会同时在，临时文件不能重名
+        File tmp = new File(dir, target.getName() + "." + System.nanoTime() + ".part");
+        Call call = Http.client(pin).newCall(request);
+        job.call = call;
+        if (job.cancelled) return false;
+        try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null) return false;
             try (InputStream in = response.body().byteStream(); OutputStream out = new FileOutputStream(tmp)) {
                 byte[] buf = new byte[64 * 1024];
@@ -98,8 +120,8 @@ final class PageCache {
             if (!tmp.renameTo(target)) return false;
             //noinspection ResultOfMethodCallIgnored
             target.setLastModified(System.currentTimeMillis());
-            if (++sinceTrim >= 40) {
-                sinceTrim = 0;
+            if (bytesSinceTrim.addAndGet(target.length()) >= TRIM_EVERY_BYTES) {
+                bytesSinceTrim.set(0);
                 trim();
             }
             return true;

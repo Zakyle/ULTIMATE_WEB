@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -108,6 +109,8 @@ final class ReaderModel {
     let startPage: Int
     private(set) var title = ""
     private(set) var pages: [URL] = []
+    /// 动图页的原图地址（页码从 1 开始）；pages 里放的是第一帧静态图
+    private(set) var animated: [Int: URL] = [:]
     /// 每页的高 / 宽，0 表示不知道
     private(set) var ratios: [CGFloat] = []
     private(set) var chapters: [Chapter] = []
@@ -200,11 +203,20 @@ final class ReaderModel {
         chapters = detail.list("chapters")
             .map { Chapter(title: $0.str("title"), start: $0.int("start_page")) }
             .filter { $0.start > 0 }
-        // 和网页一样按页码拼地址
+        // 和网页一样按页码拼地址，v（区分图片）和 anim（这页是动图）照抄列表里的
+        animated = [:]
         pages = images.indices.compactMap { index in
+            let given = URLComponents(string: images[index])?.queryItems ?? []
             var parts = URLComponents(string: api.server.origin + "/api/v1/comic/image")
-            parts?.queryItems = [URLQueryItem(name: "comic_id", value: id), URLQueryItem(name: "page_num", value: String(index + 1))]
-            return parts?.url
+            var query = [URLQueryItem(name: "comic_id", value: id), URLQueryItem(name: "page_num", value: String(index + 1))]
+            if let version = given.first(where: { $0.name == "v" }) { query.append(version) }
+            parts?.queryItems = query
+            guard let still = parts?.url else { return nil }
+            if let anim = given.first(where: { $0.name == "anim" }) {
+                parts?.queryItems = query + [anim]
+                animated[index + 1] = parts?.url
+            }
+            return still
         }
         ratios = pages.indices.map { index in
             guard index < dims.count, let pair = dims[index] as? [NSNumber], pair.count == 2, pair[0].doubleValue > 0 else { return 0 }
@@ -441,6 +453,7 @@ final class ReaderModel {
         let seconds = Int(Date.now.timeIntervalSince(openedAt))
         if seconds >= 3, !preview { api.send("/v1/comic/activity", body: ["comic_id": id, "read_seconds": seconds]) }
         UIApplication.shared.isIdleTimerDisabled = false
+        AnimatedPlayer.clearFiles()
         onClose(page)
     }
 
@@ -873,15 +886,94 @@ private struct PagedReader: View {
     }
 }
 
+// ---------- 动图
+
+/// 平时显示第一帧静态图，只给当前页下载原动图来播：一张常有几十上百 MB，
+/// 所以下到硬盘、从文件里一帧一帧解，翻走就停
+@MainActor
+@Observable
+final class AnimatedPlayer {
+    private final class Token {
+        var stopped = false
+    }
+
+    private(set) var frame: UIImage?
+    private(set) var loading = false
+
+    nonisolated private static var folder: URL {
+        FileManager.default.temporaryDirectory.appending(path: "reader_anim", directoryHint: .isDirectory)
+    }
+
+    nonisolated static func clearFiles() {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// 只留最近下的 4 张，免得一本全是动图时占掉几个 GB
+    nonisolated private static func trimFiles() {
+        let keys: Set<URLResourceKey> = [.creationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
+        let dated = files.map { ($0, (try? $0.resourceValues(forKeys: keys))?.creationDate ?? .distantPast) }
+        for (file, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(4) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// 一直播到任务被取消
+    func play(_ url: URL, api: Api) async {
+        // 快速翻过去的不下载
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        let file = Self.folder.appending(path: String(url.absoluteString.hashValue, radix: 16) + ".gif")
+        if !FileManager.default.fileExists(atPath: file.path) {
+            Self.trimFiles()
+            loading = true
+            let done = await api.download(url, to: file)
+            loading = false
+            guard done, !Task.isCancelled else { return }
+        }
+        let token = Token()
+        let options = [kCGImageAnimationLoopCount: kCFNumberPositiveInfinity as Any] as CFDictionary
+        // 回调在主线程
+        let status = CGAnimateImageAtURLWithBlock(file as CFURL, options) { [weak self] _, image, stop in
+            guard let self, !token.stopped else {
+                stop.pointee = true
+                return
+            }
+            let next = UIImage(cgImage: image)
+            MainActor.assumeIsolated { self.frame = next }
+        }
+        guard status == noErr else { return }
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+        token.stopped = true
+        frame = nil
+    }
+}
+
+/// 动图还在下载时右上角的小圈
+private struct AnimatedLoading: View {
+    let player: AnimatedPlayer
+
+    var body: some View {
+        if player.loading {
+            ProgressView()
+                .tint(.white)
+                .padding(8)
+                .background(.black.opacity(0.45), in: .circle)
+                .padding(12)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 private struct ZoomPage: View {
     let model: ReaderModel
     let number: Int
     @State private var image: UIImage?
+    @State private var player = AnimatedPlayer()
 
     var body: some View {
+        let playing = model.page == number ? model.animated[number] : nil
         ZStack {
             if let image {
-                ZoomView(image: image) { x in model.tap(x) }
+                ZoomView(image: image, frame: player.frame) { x in model.tap(x) }
                     .modifier(PageLook(settings: model.settings))
             } else {
                 ProgressView()
@@ -891,13 +983,17 @@ private struct ZoomPage: View {
                     .onTapGesture { model.menu.toggle() }
             }
         }
+        .overlay(alignment: .topTrailing) { AnimatedLoading(player: player) }
         .task(id: number) { image = await model.image(number) }
+        .task(id: playing) { if let playing { await player.play(playing, api: model.api) } }
     }
 }
 
 /// 一页图：双指放大、双击放大 / 还原，单击告诉外面点在哪
 struct ZoomView: UIViewRepresentable {
     let image: UIImage
+    /// 动图现在播到的那一帧，没在播就是 nil
+    var frame: UIImage? = nil
     let onTap: (CGFloat) -> Void
 
     func makeUIView(context: Context) -> ZoomScrollView {
@@ -910,13 +1006,14 @@ struct ZoomView: UIViewRepresentable {
     func updateUIView(_ view: ZoomScrollView, context: Context) {
         view.onTap = onTap
         if view.image !== image { view.show(image) }
+        view.showFrame(frame)
     }
 }
 
 final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
     var onTap: ((CGFloat) -> Void)?
-    var image: UIImage? { imageView.image }
+    private(set) var image: UIImage?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -942,9 +1039,16 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func show(_ image: UIImage) {
+        self.image = image
         imageView.image = image
         zoomScale = 1
         setNeedsLayout()
+    }
+
+    /// 换成动图的一帧（nil 回到静态图），放大到哪、看到哪都不变
+    func showFrame(_ frame: UIImage?) {
+        let next = frame ?? image
+        if imageView.image !== next { imageView.image = next }
     }
 
     override func layoutSubviews() {
@@ -1014,12 +1118,14 @@ private struct StripPage: View {
     let model: ReaderModel
     let number: Int
     @State private var image: UIImage?
+    @State private var player = AnimatedPlayer()
 
     var body: some View {
+        let playing = model.page == number ? model.animated[number] : nil
         let ratio = image.map { $0.size.height / max(1, $0.size.width) } ?? model.ratio(number)
         Group {
             if let image {
-                Image(uiImage: image).resizable().modifier(PageLook(settings: model.settings))
+                Image(uiImage: player.frame ?? image).resizable().modifier(PageLook(settings: model.settings))
             } else {
                 Color.gray.opacity(0.08).overlay {
                     Text("\(number)").font(.title3.monospacedDigit()).foregroundStyle(.gray)
@@ -1027,6 +1133,8 @@ private struct StripPage: View {
             }
         }
         .aspectRatio(1 / ratio, contentMode: .fit)
+        .overlay(alignment: .topTrailing) { AnimatedLoading(player: player) }
         .task(id: number) { image = await model.image(number) }
+        .task(id: playing) { if let playing { await player.play(playing, api: model.api) } }
     }
 }

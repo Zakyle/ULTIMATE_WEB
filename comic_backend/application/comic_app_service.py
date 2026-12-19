@@ -1053,6 +1053,10 @@ class ComicAppService:
         try:
             softref_comic_reader = require_softref_reader("comic")
             stream, mimetype = softref_comic_reader.get_image_stream(comic_id, 1)
+            if mimetype == "image/gif":
+                from application.page_thumbnail import build_still_frame
+
+                stream, mimetype = build_still_frame(stream) or stream, "image/jpeg"
             image_bytes = stream.read() if stream else b""
             if not image_bytes:
                 return ""

@@ -17,12 +17,16 @@ import { getVisibilityState, getWindow } from '@/runtime/browser'
 import { useReaderPage } from '@/composables/useReaderPage'
 import ReaderView from '@/components/reader/ReaderView.vue'
 
+// 动图页的原图地址；images 里放的是第一帧静态图
+const animatedUrls = new Map()
+
 // 阅读引擎（翻页 / 缩放 / 手势 / 预加载 / 进度恢复），与预览库阅读器共用
 const reader = useReaderPage({
   saveProgress: async (page) => {
     if (comicId.value) await comicStore.saveProgress(comicId.value, page)
   },
-  pageUrl: (page) => buildImageUrl(comicId.value, page),
+  pageUrl: (page) => images.value[page - 1] || '',
+  animatedUrl: (page) => animatedUrls.get(page) || '',
   isDirect: () => isThirdPartyMode.value,
   loadImages: (...args) => loadImages(...args),
   onHidden: () => flushReadTime()
@@ -191,7 +195,14 @@ const loadImages = async () => {
         throw new Error('empty images')
       }
 
-      images.value = imageData.map((_, index) => buildImageUrl(comicId.value, index + 1))
+      animatedUrls.clear()
+      images.value = imageData.map((path, index) => {
+        // v 用来区分图片：中间加减图片后页码会移位，没有它浏览器会拿出缓存里旧的那张
+        const version = /[?&]v=(\w+)/.exec(String(path || ''))?.[1]
+        const url = buildImageUrl(comicId.value, index + 1) + (version ? `&v=${version}` : '')
+        if (/[?&]anim=1/.test(String(path || ''))) animatedUrls.set(index + 1, `${url}&anim=1`)
+        return url
+      })
       totalPage.value = images.value.length
 
       // 有宽高时所有页面立即拥有正确尺寸，恢复进度一次即可定位，无需长时间的启动锁
