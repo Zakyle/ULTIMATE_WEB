@@ -122,29 +122,38 @@
           v-if="!isAndroidShell"
           :key="backdropAvailable ? 'material-on' : 'material-off'"
           glyph="&#xE81E;"
-          title="窗口材质"
-          :description="backdropAvailable ? '窗口背景透出桌面的方式和程度；卡片和文字不受影响' : '只在 Windows 11 的 Ultimate 桌面窗口里可用'"
-          :default-expanded="backdropAvailable"
+          title="窗口背景"
+          description="窗口背景透出桌面，或者铺一张自己选的壁纸；卡片和文字不受影响"
+          default-expanded
         >
-          <span class="set-now">{{ backdropAvailable ? backdropLabel : '不可用' }}</span>
-          <template v-if="backdropAvailable" #body>
-            <div class="set-material" role="radiogroup" aria-label="窗口材质">
+          <span class="set-now">{{ backdropLabel }}</span>
+          <template #body>
+            <div class="set-material" role="radiogroup" aria-label="窗口背景">
               <button
-                v-for="item in BACKDROP_OPTIONS"
+                v-for="item in backdropOptions"
                 :key="item.value"
                 type="button"
                 role="radio"
                 class="set-material__item"
                 :class="[`is-${item.value}`, { 'is-active': backdropKind === item.value }]"
                 :aria-checked="backdropKind === item.value"
-                @click="setBackdropKind(item.value)"
+                @click="chooseBackdrop(item.value)"
               >
-                <span class="set-material__swatch" aria-hidden="true" />
+                <span
+                  class="set-material__swatch"
+                  :style="item.value === 'wallpaper' && wallpaperUrl ? { backgroundImage: `url(&quot;${wallpaperUrl}&quot;)` } : null"
+                  aria-hidden="true"
+                />
                 <span class="set-material__copy">
                   <span class="set-material__title">{{ item.label }}</span>
                   <span class="set-material__desc">{{ item.description }}</span>
                 </span>
               </button>
+            </div>
+            <input ref="wallpaperInput" type="file" accept="image/*" hidden aria-label="选择壁纸图片" @change="onWallpaperFile">
+            <div v-if="backdropKind === 'wallpaper'" class="set-wallpaper">
+              <FButton :disabled="savingWallpaper" @click="wallpaperInput.click()">更换图片</FButton>
+              <FButton :disabled="savingWallpaper" @click="onWallpaperRemove">移除壁纸</FButton>
             </div>
             <label class="set-slider" :class="{ 'is-disabled': backdropKind === 'none' }">
               <span class="set-slider__label">{{ transparencyLabel }}透明程度</span>
@@ -163,7 +172,23 @@
               <span class="set-slider__hint">更透</span>
               <span class="set-slider__value">{{ backdropTransparency }}%</span>
             </label>
-            <p class="set-material__note">亚克力和云母各记一份透明程度，切换材质时自动换成对应的值</p>
+            <label v-if="backdropKind === 'wallpaper'" class="set-slider">
+              <span class="set-slider__label">壁纸模糊程度</span>
+              <span class="set-slider__hint">清晰</span>
+              <input
+                type="range"
+                min="0"
+                :max="MAX_BLUR"
+                step="2"
+                aria-label="壁纸模糊程度"
+                :value="wallpaperBlur"
+                :style="{ '--fill': `${wallpaperBlur / MAX_BLUR * 100}%` }"
+                @input="setWallpaperBlur($event.target.value)"
+              >
+              <span class="set-slider__hint">模糊</span>
+              <span class="set-slider__value">{{ wallpaperBlur }}</span>
+            </label>
+            <p class="set-material__note">每种背景各记一份透明程度，切换时自动换成对应的值；壁纸图片只保存在这台设备</p>
           </template>
         </FSettingsCard>
       </section>
@@ -405,13 +430,16 @@
 
 <script setup>
 // 桌面版系统设置：Windows 11 设置页的样式。数据和操作在 useSystemConfig，和手机版共用。
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useSystemConfig } from '@/composables/useSystemConfig'
 import { ACCENT_PRESETS, accentChoice, isCustomAccent, setAccentChoice } from '@/desktop/accent'
 import {
-  BACKDROP_OPTIONS, backdropAvailable, backdropKind, backdropTransparency, setBackdropKind, setBackdropTransparency,
-  transparencyKind
+  BACKDROP_OPTIONS, backdropAvailable, backdropKind, backdropOptions, backdropTransparency, clearWallpaper,
+  setBackdropKind, setBackdropTransparency, transparencyKind
 } from '@/desktop/backdrop'
+import {
+  MAX_BLUR, loadWallpaper, saveWallpaper, setWallpaperBlur, wallpaperBlur, wallpaperUrl
+} from '@/desktop/wallpaper'
 import FButton from '@/desktop/ui/FButton.vue'
 import FComboBox from '@/desktop/ui/FComboBox.vue'
 import FPrefList from '@/desktop/ui/FPrefList.vue'
@@ -487,8 +515,42 @@ const THEME_CARDS = [
 const themeLabel = computed(() => THEME_CARDS.find((item) => item.value === configStore.appTheme)?.label || '跟随系统')
 
 const appIconUrl = `${import.meta.env.BASE_URL || '/'}app-icon-192.png`
-const backdropLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === backdropKind.value)?.label || '亚克力')
+const backdropLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === backdropKind.value)?.label || '')
 const transparencyLabel = computed(() => BACKDROP_OPTIONS.find((item) => item.value === transparencyKind.value)?.label || '')
+
+// 自选壁纸：还没有图片时点卡片直接选图；以前选过的图片留着，切回来不用重选
+const wallpaperInput = ref(null)
+const savingWallpaper = ref(false)
+onMounted(loadWallpaper)
+
+function chooseBackdrop(kind) {
+  if (kind === 'wallpaper' && !wallpaperUrl.value) wallpaperInput.value.click()
+  else setBackdropKind(kind)
+}
+
+async function onWallpaperFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = '' // 再选同一张也能触发
+  if (!file) return
+  savingWallpaper.value = true
+  try {
+    await saveWallpaper(file)
+    await setBackdropKind('wallpaper')
+  } catch (error) {
+    toast(error?.message || '壁纸保存失败')
+  } finally {
+    savingWallpaper.value = false
+  }
+}
+
+async function onWallpaperRemove() {
+  try {
+    await clearWallpaper()
+  } catch (_) {
+    toast('壁纸移除失败，请再试一次')
+  }
+}
+
 const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
 
 // 平板布局：换了要重新载入，路由按当前布局选页面组件
@@ -759,7 +821,7 @@ function onTabletLayout(on) {
 /* 窗口材质 */
 .set-material {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 220px));
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 12px;
 }
 .set-material__item {
@@ -798,6 +860,9 @@ function onTabletLayout(on) {
 .is-mica .set-material__swatch {
   background: linear-gradient(135deg, #e9e4ef, #dfe7ef);
 }
+.is-wallpaper .set-material__swatch {
+  background: linear-gradient(180deg, #8ec5ff 0 45%, #ffd9a8 60%, #5f8f6b 61%) center / cover;
+}
 .is-none .set-material__swatch {
   background: var(--f-card-solid);
 }
@@ -805,6 +870,7 @@ function onTabletLayout(on) {
 .set-material__title { font: 600 14px/20px var(--f-font); }
 .set-material__desc { color: var(--f-text-2); font: 400 12px/16px var(--f-font); }
 
+.set-wallpaper { display: flex; gap: 8px; margin-top: 16px; }
 .set-slider {
   display: flex;
   align-items: center;

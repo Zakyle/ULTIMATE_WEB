@@ -286,3 +286,13 @@ html.ui-desktop.has-backdrop[data-theme='sepia'] {
   --f-layer-solid: color-mix(in srgb, #f4eddf calc(96% - var(--f-backdrop-t, 50) * 0.66%), transparent);
 }
 html.ui-desktop.has-backdrop .f-dialog__footer { background: var(--f-card-solid); }
+/* 自选壁纸（wallpaper.js）：铺在网页最底下。模糊会让边缘变淡，所以四周多铺出两倍模糊半径 */
+html.ui-desktop.has-wallpaper body::before {
+  content: '';
+  position: fixed;
+  inset: calc(var(--f-wallpaper-blur, 0px) * -2);
+  z-index: -1;
+  background: var(--f-wallpaper) center / cover no-repeat;
+  filter: blur(var(--f-wallpaper-blur, 0px));
+  pointer-events: none;
+}
