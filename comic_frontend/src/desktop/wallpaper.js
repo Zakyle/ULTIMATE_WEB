@@ -1,17 +1,21 @@
 // 自己选的壁纸：一张图片铺在界面最底下，网页底色半透明地透出它（样式在 fluent.css 的「窗口材质」）。
 // 图片缩小后存在本机的 IndexedDB，不上传；模糊程度存 localStorage。
 import { ref } from 'vue'
+import { isAndroidShell } from '@/runtime/androidShell'
 
 const DB_NAME = 'ulw-wallpaper'
 const STORE = 'images'
 const IMAGE_KEY = 'current'
 const BLUR_KEY = 'ulw.desktop.wallpaper.blur'
-const MAX_EDGE = 3840
+// 平板屏幕小、显存紧，存小一点
+const MAX_EDGE = isAndroidShell ? 2560 : 3840
 export const MAX_BLUR = 40
 
 /** 壁纸的 blob 地址；没有壁纸时是空串 */
 export const wallpaperUrl = ref('')
 export const wallpaperBlur = ref(readBlur())
+/** 壁纸顶上一条的平均颜色 [r, g, b]：安卓状态栏是纯色，按它来配 */
+export const wallpaperTop = ref(null)
 
 function clampBlur(value) {
   return Math.min(MAX_BLUR, Math.max(0, Math.round(Number(value) || 0)))
@@ -60,9 +64,22 @@ function show(blob) {
   const old = wallpaperUrl.value
   wallpaperUrl.value = blob ? URL.createObjectURL(blob) : ''
   if (old) URL.revokeObjectURL(old)
+  wallpaperTop.value = null
+  if (blob && isAndroidShell) sampleTop(blob).then((color) => { wallpaperTop.value = color }).catch(() => {})
 }
 
-/** 手机拍的、壁纸站下的原图可能上亿像素：缩到 4K 以内再存，滚动和启动都不受影响 */
+async function sampleTop(blob) {
+  const bitmap = await createImageBitmap(blob)
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 1
+  const ctx = canvas.getContext('2d')
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(bitmap, 0, 0, bitmap.width, Math.max(1, bitmap.height * 0.06), 0, 0, 1, 1)
+  bitmap.close()
+  return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3))
+}
+
+/** 手机拍的、壁纸站下的原图可能上亿像素：先缩小再存，滚动和启动都不受影响 */
 async function shrink(file) {
   let bitmap
   try {

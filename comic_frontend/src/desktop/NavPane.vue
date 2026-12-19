@@ -1,8 +1,8 @@
 <template>
   <!--
-    桌面布局的导航侧栏，两种形态：
+    桌面布局的导航侧栏，两种形态用同一套图标、选中底色和左侧指示条：
     - 展开（宽屏默认）：顶部漫画 / 视频切换，主入口带数量，「我的」一组放收藏、浏览历史和清单
-    - 窄栏（窄屏、竖着的平板，或手动收起）：图标下面带两字标签，选中项是图标外的胶囊
+    - 窄栏（窄屏、竖着的平板，或手动收起）：图标下面带两字标签；「我的」只留收藏和历史
     窄屏时点标题栏的菜单键或在窄栏上往右滑，展开的侧栏浮在内容上（overlay），左滑收回。
   -->
   <nav
@@ -52,8 +52,8 @@
         </router-link>
       </div>
 
-      <div v-if="!rail" class="pn-group">
-        <div class="pn-head">
+      <div class="pn-group">
+        <div v-if="!rail" class="pn-head">
           <span>我的</span>
           <router-link class="pn-head__more" to="/lists" @click="emit('navigate')">全部清单</router-link>
         </div>
@@ -62,26 +62,29 @@
           type="button"
           class="nav-item"
           :class="{ active: isListActive(favorites.id) }"
+          :aria-current="isListActive(favorites.id) ? 'page' : undefined"
           @click="openList(favorites)"
           @contextmenu="listMenu($event, favorites)"
         >
           <span class="nav-icon"><i class="f-glyph nav-glyph is-star" aria-hidden="true">&#xE735;</i></span>
           <span class="nav-label">收藏</span>
-          <span v-if="listCount(favorites)" class="nav-count">{{ listCount(favorites) }}</span>
+          <span v-if="!rail && listCount(favorites)" class="nav-count">{{ listCount(favorites) }}</span>
         </button>
         <router-link v-slot="{ href, navigate }" to="/history" custom>
           <a
             :href="href"
             class="nav-item"
             :class="{ active: route.name === 'ReadingHistory' }"
+            :title="rail ? '浏览历史' : undefined"
+            :aria-current="route.name === 'ReadingHistory' ? 'page' : undefined"
             @click="go('/history', navigate, $event)"
           >
             <span class="nav-icon"><i class="f-glyph nav-glyph" aria-hidden="true">&#xE81C;</i></span>
-            <span class="nav-label">浏览历史</span>
+            <span class="nav-label">{{ rail ? '历史' : '浏览历史' }}</span>
           </a>
         </router-link>
         <button
-          v-for="list in shownLists"
+          v-for="list in (rail ? [] : shownLists)"
           :key="list.id"
           type="button"
           class="nav-item"
@@ -467,8 +470,10 @@ onMounted(() => {
   z-index: 250;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   width: var(--f-pane-w);
-  padding: 10px 8px 10px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--f-shell-line);
   background: var(--f-shell-bg);
   overflow: hidden;
   touch-action: pan-y; /* 横向手势留给滑动展开 / 收回，竖向照常滚动 */
@@ -479,9 +484,9 @@ onMounted(() => {
   flex: none;
   display: flex;
   gap: 2px;
-  margin: 0 2px 10px;
+  margin-bottom: 10px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--f-shell-field);
 }
 .pn-mode__btn {
@@ -492,8 +497,9 @@ onMounted(() => {
   gap: 6px;
   min-width: 0;
   height: 30px;
+  padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--f-text-2);
   font: 400 13px/18px var(--f-font);
@@ -501,7 +507,7 @@ onMounted(() => {
   cursor: default;
   transition: background var(--f-fast) var(--f-ease), color var(--f-fast) var(--f-ease), box-shadow var(--f-fast) var(--f-ease);
 }
-.pn-mode__btn .f-glyph { font-size: 13px; }
+.pn-mode__btn .f-glyph { font-size: 14px; }
 .pn-mode__btn:hover:not(.active) { color: var(--f-text-1); background: var(--f-subtle-hover); }
 .pn-mode__btn.active {
   background: var(--f-shell-raised);
@@ -510,7 +516,7 @@ onMounted(() => {
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
 
-/* ---------- 分组 ---------- */
+/* ---------- 分组：两种形态都用一条细线隔开 ---------- */
 .pn-scroll {
   flex: 1;
   min-height: 0;
@@ -525,18 +531,21 @@ onMounted(() => {
   flex-direction: column;
   gap: 2px;
 }
-.pn-group + .pn-group { margin-top: 18px; }
+.pn-group + .pn-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--f-divider);
+}
 .pn-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 0 10px 6px 12px;
-  color: var(--f-text-3);
+  padding: 4px 10px 6px 12px;
+  color: var(--f-text-2);
   font: 600 12px/16px var(--f-font-small);
-  letter-spacing: 0.3px;
 }
 .pn-head__more {
-  color: var(--f-text-3);
+  color: var(--f-text-2);
   font-weight: 400;
   text-decoration: none;
 }
@@ -546,20 +555,22 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--f-divider);
 }
 
-/* ---------- 导航项（展开） ---------- */
+/* ---------- 导航项 ---------- */
 .nav-item {
   position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
   height: 38px;
-  padding: 0 10px 0 8px;
+  padding: 0 12px 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: var(--f-text-1);
   font: 400 14px/20px var(--f-font);
@@ -569,27 +580,40 @@ onMounted(() => {
   cursor: default;
   transition: background var(--f-fast) var(--f-ease), color var(--f-fast) var(--f-ease);
 }
+/* 选中项左边的强调色短条，选中时从中间长出来 */
+.nav-item::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 3px;
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 2px;
+  background: var(--f-accent);
+  transform: scaleY(0);
+  transition: transform var(--f-normal) var(--f-ease);
+}
+.nav-item.active::before { transform: none; }
 .nav-item:hover { background: var(--f-subtle-hover); }
 .nav-item:active { background: var(--f-subtle-pressed); }
 .nav-item.active {
-  background: color-mix(in srgb, var(--f-accent) 13%, transparent);
+  background: color-mix(in srgb, var(--f-accent) 12%, transparent);
   color: var(--f-accent-fg, var(--f-text-1));
   font-weight: 600;
 }
-.nav-item.active:hover { background: color-mix(in srgb, var(--f-accent) 19%, transparent); }
+.nav-item.active:hover { background: color-mix(in srgb, var(--f-accent) 18%, transparent); }
 .nav-icon {
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
 }
-.nav-glyph {
-  font-size: 17px;
-  transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.3);
-}
+.nav-glyph { font-size: 18px; }
 .nav-item.active .nav-glyph { color: var(--f-accent-fg, var(--f-accent)); }
-.nav-glyph.is-star { color: #e69500; }
+.nav-glyph.is-star,
+.nav-item.active .nav-glyph.is-star { color: #e69500; }
 :root[data-theme='dark'] .nav-glyph.is-star { color: #ffc83d; }
 .nav-label {
   flex: 1;
@@ -599,12 +623,12 @@ onMounted(() => {
 }
 .nav-count {
   flex: none;
-  color: var(--f-text-3);
+  color: var(--f-text-2);
   font: 400 12px/16px var(--f-font-small);
   font-variant-numeric: tabular-nums;
 }
-.nav-item.active .nav-count { color: inherit; opacity: 0.75; }
-.pn-pin { flex: none; color: var(--f-text-3); font-size: 11px; }
+.nav-item.active .nav-count { color: inherit; }
+.pn-pin { flex: none; color: var(--f-text-2); font-size: 11px; }
 .pn-mono {
   display: grid;
   place-items: center;
@@ -617,68 +641,41 @@ onMounted(() => {
 }
 :root[data-theme='dark'] .pn-mono { color: hsl(var(--h) 70% 74%); background: hsl(var(--h) 60% 50% / 0.22); }
 
-/* ---------- 窄栏：图标下面带两字标签，选中项是图标外的胶囊 ---------- */
-.f-pane.is-rail {
-  width: var(--f-pane-compact-w);
-  padding: 10px 6px;
-}
-.is-rail .pn-mode {
-  flex-direction: column;
-  margin: 0 4px 12px;
-  padding: 3px;
-  border-radius: 12px;
-}
+/* ---------- 窄栏：同样的底色和指示条，图标下面带两字标签 ---------- */
+.f-pane.is-rail { width: var(--f-pane-compact-w); }
+.is-rail .pn-mode { flex-direction: column; }
 .is-rail .pn-mode__btn {
+  flex: none;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   height: 44px;
-  border-radius: 9px;
   font-size: 11px;
   line-height: 14px;
 }
-.is-rail .pn-mode__btn .f-glyph { font-size: 15px; }
-.is-rail .pn-group { gap: 6px; }
 .is-rail .nav-item {
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
-  height: auto;
-  padding: 4px 0 5px;
-  background: transparent;
+  gap: 2px;
+  height: 52px;
+  padding: 0;
   font-size: 11px;
   line-height: 14px;
   text-align: center;
 }
-.is-rail .nav-item:hover,
-.is-rail .nav-item:active,
-.is-rail .nav-item.active,
-.is-rail .nav-item.active:hover { background: transparent; }
-.is-rail .nav-icon {
-  width: 52px;
-  height: 30px;
-  border-radius: 15px;
-  transition: background var(--f-fast) var(--f-ease);
-}
-.is-rail .nav-item:hover .nav-icon { background: var(--f-subtle-hover); }
-.is-rail .nav-item:active .nav-icon { background: var(--f-subtle-pressed); }
-.is-rail .nav-item.active .nav-icon { background: color-mix(in srgb, var(--f-accent) 16%, transparent); }
-.is-rail .nav-item.active .nav-glyph { transform: scale(1.06); }
-.is-rail .nav-label { flex: none; width: 100%; color: var(--f-text-2); }
-.is-rail .nav-item.active .nav-label { color: var(--f-text-1); }
-.is-rail .pn-footer { border-top: 0; }
+.is-rail .nav-label { flex: none; width: 100%; }
+.is-rail .nav-item:not(.active) .nav-label { color: var(--f-text-2); }
 
-/* ---------- 浮层（窄屏点菜单键）：盖在内容上，带阴影；滑入滑出在脚本里 ---------- */
+/* ---------- 浮层（窄屏点菜单键）：和展开的侧栏一个样，只是盖在内容上、底色不透明；滑入滑出在脚本里 ---------- */
 .f-pane.is-overlay {
   z-index: 320;
-  width: min(300px, 86vw);
-  border-right: 1px solid var(--f-card-stroke);
-  border-radius: 0 12px 12px 0;
+  max-width: 86vw;
+  border-radius: 0 8px 8px 0;
   background: var(--f-shell-solid, var(--f-shell-bg));
   box-shadow: 0 16px 48px rgb(0 0 0 / 0.22), 0 2px 8px rgb(0 0 0 / 0.12);
   will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nav-glyph { transition: none; }
+  .nav-item::before { transition: none; }
 }
 </style>

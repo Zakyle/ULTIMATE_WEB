@@ -119,11 +119,10 @@
         </FSettingsCard>
         <!-- 桌面端能力是页面渲染后才报上来的：用 key 让卡片在可用时重建，默认展开才会生效 -->
         <FSettingsCard
-          v-if="!isAndroidShell"
           :key="backdropAvailable ? 'material-on' : 'material-off'"
           glyph="&#xE81E;"
           title="窗口背景"
-          description="窗口背景透出桌面，或者铺一张自己选的壁纸；卡片和文字不受影响"
+          :description="backdropAvailable ? '窗口背景透出桌面，或者铺一张自己选的壁纸；卡片和文字不受影响' : '铺一张自己选的壁纸；卡片和文字不受影响'"
           default-expanded
         >
           <span class="set-now">{{ backdropLabel }}</span>

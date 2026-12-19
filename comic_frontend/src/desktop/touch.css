@@ -93,9 +93,6 @@ html.ui-touch :is(.f-btn, .tb-btn, .pn-mode__btn, .lib-btn, .tib, .lib-hero__ste
 html.ui-touch :is(.nav-item, .f-menu__item, .f-pivot__item, .f-settings-card, .mg-stat):is(:active, .is-pressed) {
   background-color: var(--f-subtle-pressed);
 }
-/* 窄栏：按下时是图标外的胶囊变深，不是整列 */
-html.ui-touch .f-pane.is-rail .nav-item:is(:active, .is-pressed) { background-color: transparent; }
-html.ui-touch .f-pane.is-rail .nav-item.is-pressed .nav-icon { background: var(--f-subtle-pressed); transform: scale(0.94); }
 
 /* ---------- 进入页面：内容从下方轻轻上滑淡入（Fluent 的入场动画） ---------- */
 html.ui-touch .f-page-enter-active {

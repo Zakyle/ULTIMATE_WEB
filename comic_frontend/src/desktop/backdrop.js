@@ -4,8 +4,9 @@
 // 样式在 fluent.css 的「窗口材质」：html.has-backdrop + --f-backdrop-t。
 import { computed, ref, watch } from 'vue'
 import { desktopCaps, desktopSetBackdrop } from '@/runtime/desktopShell'
+import { isAndroidShell, syncTheme } from '@/runtime/androidShell'
 import { desktopUi } from './desktopUi'
-import { loadWallpaper, removeWallpaper, wallpaperBlur, wallpaperUrl } from './wallpaper'
+import { loadWallpaper, removeWallpaper, wallpaperBlur, wallpaperTop, wallpaperUrl } from './wallpaper'
 
 const WALLPAPER_ON_KEY = 'ulw.desktop.wallpaper.on'
 // 旧版只有一份透明程度，两种系统材质都从它起步
@@ -132,6 +133,7 @@ export function setBackdropTransparency(value) {
   }
 }
 
+let barTimer = 0
 function applyBackdrop() {
   if (typeof document === 'undefined') return
   const root = document.documentElement
@@ -148,9 +150,15 @@ function applyBackdrop() {
     root.style.removeProperty('--f-wallpaper')
     root.style.removeProperty('--f-wallpaper-blur')
   }
+  if (!isAndroidShell) return
+  if (wallpaper && wallpaperTop.value) root.style.setProperty('--f-wallpaper-top', wallpaperTop.value.join(' '))
+  else root.style.removeProperty('--f-wallpaper-top')
+  // 等标题栏换完底色（有过渡动画）再取色
+  clearTimeout(barTimer)
+  barTimer = setTimeout(syncTheme, 300)
 }
 
 if (typeof window !== 'undefined') {
   if (wallpaperOn.value) loadWallpaper()
-  watch([desktopUi, backdropKind, backdropTransparency, wallpaperUrl, wallpaperBlur], applyBackdrop, { immediate: true })
+  watch([desktopUi, backdropKind, backdropTransparency, wallpaperUrl, wallpaperBlur, wallpaperTop], applyBackdrop, { immediate: true })
 }

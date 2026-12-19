@@ -17,10 +17,28 @@ function rgbToHex(value) {
   return '#' + match.slice(1, 4).map((n) => Number(n).toString(16).padStart(2, '0')).join('')
 }
 
+/** 铺了壁纸时网页底色是透明的：用标题栏的半透明底色叠在壁纸顶部的颜色上，和标题栏接得上。 */
+function wallpaperBarColor() {
+  const top = getComputedStyle(document.documentElement).getPropertyValue('--f-wallpaper-top').trim().split(/\s+/).map(Number)
+  const bar = document.querySelector('.f-titlebar')
+  if (top.length !== 3 || !bar) return ''
+  const value = getComputedStyle(bar).backgroundColor
+  const parts = value.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number) || []
+  if (parts.length < 3) return ''
+  // color-mix 算出来的是 color(srgb 0.97 0.97 0.97 / 0.7)，数值是 0–1
+  const scale = value.startsWith('color(') ? 255 : 1
+  const alpha = parts[3] ?? 1
+  return '#' + top.map((back, i) => {
+    const mixed = Math.round(parts[i] * scale * alpha + back * (1 - alpha))
+    return Math.min(255, Math.max(0, mixed)).toString(16).padStart(2, '0')
+  }).join('')
+}
+
 /** 状态栏 / 导航栏区域的颜色取页面背景色。 */
-function syncTheme() {
+export function syncTheme() {
   if (!bridge) return
-  const color = rgbToHex(getComputedStyle(document.body).backgroundColor)
+  const color = wallpaperBarColor()
+    || rgbToHex(getComputedStyle(document.body).backgroundColor)
     || rgbToHex(getComputedStyle(document.documentElement).backgroundColor)
   try {
     bridge.setTheme(lastTheme, color)

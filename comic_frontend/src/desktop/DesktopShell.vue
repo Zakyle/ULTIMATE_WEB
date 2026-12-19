@@ -144,6 +144,7 @@
         </transition>
       </router-view>
     </main>
+    <FPageScrollbar />
     <FOverlayHost />
   </div>
 </template>
@@ -153,6 +154,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useJavdbCookieWatch } from '@/composables/useJavdbCookieWatch'
 import { useAppNav } from '@/composables/useAppNav'
 import FOverlayHost from './ui/FOverlayHost.vue'
+import FPageScrollbar from './ui/FPageScrollbar.vue'
+import { syncTheme } from '@/runtime/androidShell'
 import NavPane from './NavPane.vue'
 import {
   desktopCaps,
@@ -288,6 +291,12 @@ const scrolled = ref(false)
 function onScroll() {
   scrolled.value = window.scrollY > 4
 }
+// 安卓状态栏跟着标题栏的底色走：等过渡动画放完再取色
+let barTimer = 0
+watch(scrolled, () => {
+  clearTimeout(barTimer)
+  barTimer = setTimeout(syncTheme, 300)
+})
 
 function onResize() {
   narrow.value = window.innerWidth < NARROW_WIDTH
@@ -392,6 +401,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('mouseup', onMouseBack)
   stopWindowState()
+  clearTimeout(barTimer)
 })
 </script>
 

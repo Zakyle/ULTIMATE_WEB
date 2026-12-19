@@ -209,17 +209,14 @@ html.ui-desktop::-webkit-scrollbar-thumb:hover {
 }
 html.ui-desktop ::-webkit-scrollbar-track,
 html.ui-desktop ::-webkit-scrollbar-corner,
+html.ui-desktop::-webkit-scrollbar-track,
 html.ui-desktop::-webkit-scrollbar-corner {
   background: transparent;
 }
 html.ui-desktop ::-webkit-scrollbar-button,
 html.ui-desktop::-webkit-scrollbar-button { display: none; }
-/* 整页的滚动条贴着窗口右边、从标题栏一直到底：轨道用和外框一样的底色，不单独成一条灰带；
-   上端让出标题栏的高度 */
-html.ui-desktop::-webkit-scrollbar-track {
-  margin-top: var(--f-titlebar-h);
-  background: var(--f-layer-solid);
-}
+/* 整页的滚动条由 FPageScrollbar 画（浮在内容上，不占宽度），浏览器自带的那条收掉 */
+html.ui-desktop.f-own-scrollbar { scrollbar-width: none; }
 
 /* 键盘焦点：Fluent 的双层焦点框 */
 html.ui-desktop :focus-visible {
@@ -294,5 +291,6 @@ html.ui-desktop.has-wallpaper body::before {
   z-index: -1;
   background: var(--f-wallpaper) center / cover no-repeat;
   filter: blur(var(--f-wallpaper-blur, 0px));
+  will-change: transform; /* 单独一层：滚动时不用重画壁纸 */
   pointer-events: none;
 }
