@@ -460,6 +460,10 @@ final class FFmpegKernel: Kernel {
     func setGravity(_ gravity: AVLayerVideoGravity) { engine.videoGravity = gravity }
     func setNowPlaying(_ info: [String: Any]) { engine.setNowPlayingInfo(info) }
     func selectAudio(_ id: Int) { engine.selectAudioTrack(index: id) }
+    /// 锁屏上的上一集 / 下一集，没有的给 nil；给了一个，快进快退按钮就换成切集
+    func setTracks(previous: (@MainActor () -> Void)?, next: (@MainActor () -> Void)?) {
+        engine.setNowPlayingTrackCommands(next: next, previous: previous)
+    }
     func pictureInPictureChanged(_ active: Bool) { engine.pictureInPictureActive = active }
 
     func makePictureInPicture(_ layer: AVPlayerLayer) -> AVPictureInPictureController? {

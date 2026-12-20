@@ -32,8 +32,38 @@ struct ReaderSettings: Equatable {
         }
     }
 
+    /// 点屏幕哪里翻页，其余地方呼出菜单（规则和网页的 readerPrefs.js 一样）
+    enum TapZone: String, CaseIterable, Identifiable {
+        case sides, lshape, kindle, edge, off
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .sides: "左右两侧"
+            case .lshape: "L 形"
+            case .kindle: "Kindle"
+            case .edge: "窄边"
+            case .off: "关闭"
+            }
+        }
+        var hint: String {
+            switch self {
+            case .sides: "点左右两侧翻页，点中间出菜单。"
+            case .lshape: "点上方、左侧回上一页，点下方、右侧到下一页，点中间出菜单。"
+            case .kindle: "点顶上出菜单，左边三成回上一页，其余都是下一页。"
+            case .edge: "只有左右最边上一条翻页，不容易误触。"
+            case .off: "点哪里都只出菜单，靠滑动翻页。"
+            }
+        }
+    }
+
     var mode = Mode.paged
     var rightToLeft = false
+    var tapZone = TapZone.sides
+    /// 左右翻页、屏幕横着时一屏放两页；封面（第 1 页）单独一屏
+    var doublePage = false
+    var doublePageCover = true
+    /// 每本漫画单独记住左右 / 上下，开着时在阅读器里换只影响这一本
+    var rememberMode = false
     var background = Background.black
     var keepAwake = true
     var showPageNumber = true
@@ -63,6 +93,10 @@ struct ReaderSettings: Equatable {
         value.keepAwake = d.object(forKey: "reader.keepAwake") as? Bool ?? true
         value.showPageNumber = d.object(forKey: "reader.pageNumber") as? Bool ?? true
         value.tapInvert = d.bool(forKey: "reader.tapInvert")
+        value.tapZone = TapZone(rawValue: d.string(forKey: "reader.tapZone") ?? "") ?? .sides
+        value.doublePage = d.bool(forKey: "reader.doublePage")
+        value.doublePageCover = d.object(forKey: "reader.doublePageCover") as? Bool ?? true
+        value.rememberMode = d.bool(forKey: "reader.rememberMode")
         value.pageGap = d.double(forKey: "reader.pageGap")
         value.sidePadding = d.double(forKey: "reader.sidePadding")
         value.brightness = d.object(forKey: "reader.brightness") as? Double ?? 1
@@ -75,9 +109,14 @@ struct ReaderSettings: Equatable {
         return value
     }
 
-    func save() {
+    /// mode 为假时不动默认的翻页方式（只给这一本换的时候）
+    func save(mode saveMode: Bool = true) {
         let d = UserDefaults.standard
-        d.set(mode.rawValue, forKey: "reader.mode")
+        if saveMode { d.set(mode.rawValue, forKey: "reader.mode") }
+        d.set(tapZone.rawValue, forKey: "reader.tapZone")
+        d.set(doublePage, forKey: "reader.doublePage")
+        d.set(doublePageCover, forKey: "reader.doublePageCover")
+        d.set(rememberMode, forKey: "reader.rememberMode")
         d.set(rightToLeft, forKey: "reader.rtl")
         d.set(background.rawValue, forKey: "reader.background")
         d.set(keepAwake, forKey: "reader.keepAwake")
@@ -92,6 +131,42 @@ struct ReaderSettings: Equatable {
         d.set(invert, forKey: "reader.invert")
         d.set(autoInterval, forKey: "reader.autoInterval")
         d.set(autoSpeed, forKey: "reader.autoSpeed")
+    }
+
+    // 每本单独记的翻页方式：[漫画 id, 方式]，最近的在后面，只留 500 本
+
+    private static let modesKey = "reader.modes"
+
+    static func savedMode(_ id: String) -> Mode? {
+        let list = UserDefaults.standard.array(forKey: modesKey) as? [[String]] ?? []
+        return list.last { $0.first == id }.flatMap { Mode(rawValue: $0.last ?? "") }
+    }
+
+    static func remember(_ mode: Mode, for id: String) {
+        var list = UserDefaults.standard.array(forKey: modesKey) as? [[String]] ?? []
+        list.removeAll { $0.first == id }
+        list.append([id, mode.rawValue])
+        UserDefaults.standard.set(Array(list.suffix(500)), forKey: modesKey)
+    }
+
+    static func forgetModes() { UserDefaults.standard.removeObject(forKey: modesKey) }
+
+    /// 点的位置（0～1）：1 下一页，-1 上一页，0 呼出菜单。从右往左看时左右互换。
+    func turn(at point: CGPoint) -> Int {
+        let rtl = mode == .paged && rightToLeft
+        func sides(_ width: CGFloat) -> Int {
+            let left = point.x < width, right = point.x > 1 - width
+            guard left || right else { return 0 }
+            return left != rtl ? -1 : 1
+        }
+        let action = switch tapZone {
+        case .sides: sides(0.3)
+        case .edge: sides(0.15)
+        case .lshape: point.y < 0.25 ? -1 : point.y > 0.75 ? 1 : sides(0.3)
+        case .kindle: point.y < 0.2 ? 0 : (rtl ? point.x > 0.7 : point.x < 0.3) ? -1 : 1
+        case .off: 0
+        }
+        return tapInvert ? -action : action
     }
 }
 
@@ -119,8 +194,13 @@ final class ReaderModel {
     private(set) var failure = ""
     /// 加密压缩包要密码
     var password: PasswordRequest?
-    /// 当前页，从 1 开始
+    /// 当前页，从 1 开始；双页时是这一屏的后一页
     private(set) var page = 1
+    /// 双页时每一屏放哪几页；单页时是空的
+    private(set) var spreads: [[Int]] = []
+    @ObservationIgnored private var spreadOf: [Int] = []
+    /// 阅读区域的大小，横着才排双页
+    @ObservationIgnored private var viewport = CGSize.zero
     /// 左右模式的滚动位置，改它就会跳页
     var position: Int?
     /// 上下模式的滚动位置
@@ -130,11 +210,14 @@ final class ReaderModel {
     }
     var panel: ReaderPanel?
     private(set) var autoReading = false
-    var settings = ReaderSettings.load() {
+    var settings: ReaderSettings {
         didSet {
-            settings.save()
+            let switched = settings.mode != oldValue.mode
+            settings.save(mode: switched && !settings.rememberMode)
+            if switched, settings.rememberMode { ReaderSettings.remember(settings.mode, for: id) }
             UIApplication.shared.isIdleTimerDisabled = settings.keepAwake
-            if settings.mode != oldValue.mode { modeChanged() }
+            if switched { modeChanged() }
+            if switched || settings.doublePage != oldValue.doublePage || settings.doublePageCover != oldValue.doublePageCover { layoutSpreads() }
         }
     }
 
@@ -162,7 +245,11 @@ final class ReaderModel {
         self.startPage = startPage
         self.preview = preview
         self.onClose = onClose
+        var loaded = ReaderSettings.load()
+        if loaded.rememberMode, let mode = ReaderSettings.savedMode(id) { loaded.mode = mode }
+        settings = loaded
         let bounds = UIScreen.main.bounds
+        viewport = bounds.size
         pixels = min(3200, Int(max(bounds.width, bounds.height) * UIScreen.main.scale))
     }
 
@@ -224,9 +311,9 @@ final class ReaderModel {
             return CGFloat(pair[1].doubleValue / pair[0].doubleValue)
         }
         let first = min(max(1, startPage > 0 ? startPage : detail.int("current_page")), max(1, pages.count))
-        savedPage = first
         page = first
-        position = first
+        layoutSpreads()
+        savedPage = page
         strip.scrollTo(id: first, anchor: .top)
         loading = false
         preload()
@@ -251,6 +338,7 @@ final class ReaderModel {
             guard number - 1 < rawDims.count, let pair = rawDims[number - 1] as? [NSNumber], pair.count == 2, pair[0].doubleValue > 0 else { return 0 }
             return CGFloat(pair[1].doubleValue / pair[0].doubleValue)
         }
+        if !loading { layoutSpreads() }
     }
 
     private func loadPreview() async {
@@ -301,13 +389,64 @@ final class ReaderModel {
         rawDims = (try? await api.object("/v1/recommendation/cache/page_dims", [("recommendation_id", id)]))?["dims"] as? [Any] ?? []
         applyPreview(cached)
         let first = min(max(1, startPage > 0 ? startPage : detail.int("current_page")), max(1, pages.count))
-        savedPage = first
         page = first
-        position = first
+        layoutSpreads()
+        savedPage = page
         strip.scrollTo(id: first, anchor: .top)
         loading = false
         preload()
     }
+
+    // ---------- 双页
+
+    func resized(_ size: CGSize) {
+        guard size.width > 0, size.height > 0, size != viewport else { return }
+        viewport = size
+        layoutSpreads()
+    }
+
+    /// 横向的跨页图单独一屏
+    private func wide(_ number: Int) -> Bool {
+        let value = number - 1 < ratios.count ? ratios[number - 1] : 0
+        return value > 0 && value < 1 / 1.1
+    }
+
+    /// 重新排每一屏放哪几页，停在原来那一页
+    private func layoutSpreads() {
+        var list: [[Int]] = []
+        if settings.doublePage, settings.mode == .paged, viewport.width > viewport.height * 1.1, count > 1 {
+            var number = 1
+            if settings.doublePageCover {
+                list.append([1])
+                number = 2
+            }
+            while number <= count {
+                if number == count || wide(number) || wide(number + 1) {
+                    list.append([number])
+                    number += 1
+                } else {
+                    list.append([number, number + 1])
+                    number += 2
+                }
+            }
+        }
+        spreadOf = list.indices.flatMap { index in list[index].map { _ in index } }
+        if spreads != list { spreads = list }
+        if settings.mode == .paged { page = last(page) }
+        position = first(page)
+    }
+
+    /// 这一页所在的那一屏
+    func spread(_ number: Int) -> [Int] {
+        guard number >= 1, number <= spreadOf.count else { return [number] }
+        return spreads[spreadOf[number - 1]]
+    }
+
+    private func first(_ number: Int) -> Int { spread(number).first ?? number }
+    private func last(_ number: Int) -> Int { spread(number).last ?? number }
+
+    /// 页码文字：双页时是「4-5」
+    var pageLabel: String { spread(page).map(String.init).joined(separator: "-") }
 
     func ratio(_ number: Int) -> CGFloat {
         let value = number - 1 < ratios.count && number >= 1 ? ratios[number - 1] : 0
@@ -329,8 +468,8 @@ final class ReaderModel {
 
     /// 滚动停在了哪一页
     func scrolled(to number: Int?) {
-        guard let number, number != page, number >= 1, number <= count else { return }
-        page = number
+        guard let number, number >= 1, number <= count, last(number) != page else { return }
+        page = last(number)
         preload()
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -344,9 +483,9 @@ final class ReaderModel {
         let target = min(max(1, number), count)
         if settings.mode == .paged {
             if animated {
-                withAnimation(.snappy(duration: 0.28)) { position = target }
+                withAnimation(.snappy(duration: 0.28)) { position = first(target) }
             } else {
-                position = target
+                position = first(target)
             }
         } else if animated {
             withAnimation(.snappy(duration: 0.3)) { strip.scrollTo(id: target, anchor: .top) }
@@ -363,8 +502,8 @@ final class ReaderModel {
         withAnimation(.snappy(duration: 0.3)) { strip.scrollTo(y: target) }
     }
 
-    /// 点了屏幕：x 是左右位置（0～1）。两边翻页，中间呼出菜单。
-    func tap(_ x: CGFloat) {
+    /// 点了屏幕：位置是 0～1 的比例。翻页区域里翻页，其余地方呼出菜单。
+    func tap(_ point: CGPoint) {
         if menu {
             menu = false
             return
@@ -373,18 +512,14 @@ final class ReaderModel {
             stopAuto()
             return
         }
-        let flipped = settings.tapInvert != (settings.mode == .paged && settings.rightToLeft)
-        let right = x > 0.7, left = x < 0.3
-        let forward = flipped ? left : right
-        let backward = flipped ? right : left
-        if !forward, !backward {
+        let turn = settings.turn(at: point)
+        if turn == 0 {
             menu = true
         } else if settings.mode == .scroll {
-            scrollScreen(forward ? 1 : -1)
-        } else if forward, page < count {
-            jump(page + 1, animated: true)
-        } else if backward, page > 1 {
-            jump(page - 1, animated: true)
+            scrollScreen(CGFloat(turn))
+        } else {
+            let target = turn > 0 ? page + 1 : first(page) - 1
+            if target >= 1, target <= count { jump(target, animated: true) }
         }
     }
 
@@ -521,7 +656,7 @@ struct ReaderScreen: View {
                 VStack {
                     Spacer()
                     if model.settings.showPageNumber || model.autoReading {
-                        Text("\(model.page) / \(model.count)" + (model.autoReading ? " · 自动" : ""))
+                        Text("\(model.pageLabel) / \(model.count)" + (model.autoReading ? " · 自动" : ""))
                             .font(.caption2.weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(.white)
@@ -602,7 +737,7 @@ struct ReaderScreen: View {
             Spacer()
             VStack(spacing: 12) {
                 HStack(spacing: 18) {
-                    Text("\(sliding ? Int(sliderValue) : model.page) / \(model.count)")
+                    Text("\(sliding ? String(Int(sliderValue)) : model.pageLabel) / \(model.count)")
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                     Spacer()
@@ -670,7 +805,7 @@ private struct ReaderSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("翻页") {
+                Section {
                     Picker("方式", selection: $model.settings.mode) {
                         ForEach(ReaderSettings.Mode.allCases) { Text($0.label).tag($0) }
                     }
@@ -678,7 +813,11 @@ private struct ReaderSettingsSheet: View {
                     if model.settings.mode == .paged {
                         Toggle("从右往左翻（日漫）", isOn: $model.settings.rightToLeft)
                     }
-                    Toggle("点击翻页区域左右互换", isOn: $model.settings.tapInvert)
+                    ReaderTurnOptions(settings: $model.settings)
+                } header: {
+                    Text("翻页")
+                } footer: {
+                    Text(model.settings.tapZone.hint)
                 }
                 Section("画面") {
                     Picker("背景", selection: $model.settings.background) {
@@ -758,7 +897,29 @@ private struct ReaderSettingsSheet: View {
     }
 }
 
-/// 所有页面的缩略图，点了跳过去
+/// 翻页区域、双页、记住翻页方式：阅读器里和系统设置里是同一组
+struct ReaderTurnOptions: View {
+    @Binding var settings: ReaderSettings
+
+    var body: some View {
+        Picker("点击翻页区域", selection: $settings.tapZone) {
+            ForEach(ReaderSettings.TapZone.allCases) { Text($0.label).tag($0) }
+        }
+        if settings.tapZone != .off { Toggle("上一页和下一页的位置互换", isOn: $settings.tapInvert) }
+        if settings.mode == .paged {
+            Toggle(isOn: $settings.doublePage) {
+                Text("横屏时双页并排")
+                Text("屏幕横着时一屏两页，横向的跨页图单独一屏")
+            }
+            if settings.doublePage { Toggle("封面单独一屏", isOn: $settings.doublePageCover) }
+        }
+        Toggle(isOn: $settings.rememberMode) {
+            Text("每本单独记住翻页方式")
+            Text("阅读时换左右 / 上下只影响这一本")
+        }
+    }
+}
+
 /// 目录：打开时滚到正在看的那一章
 private struct ChapterListSheet: View {
     let model: ReaderModel
@@ -814,6 +975,7 @@ private struct ChapterListSheet: View {
     }
 }
 
+/// 所有页面的缩略图，点了跳过去
 private struct PageGridSheet: View {
     let model: ReaderModel
 
@@ -822,7 +984,9 @@ private struct PageGridSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 10)], spacing: 14) {
+                        let shown = model.spread(model.page)
                         ForEach(1...max(1, model.count), id: \.self) { number in
+                            let current = shown.contains(number)
                             Button {
                                 model.panel = nil
                                 model.jump(number)
@@ -832,14 +996,14 @@ private struct PageGridSheet: View {
                                         .aspectRatio(1 / model.ratio(number), contentMode: .fit)
                                         .clipShape(.rect(cornerRadius: 6))
                                         .overlay {
-                                            if number == model.page {
+                                            if current {
                                                 RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
                                             }
                                         }
                                     Text("\(number)")
-                                        .font(.caption.weight(number == model.page ? .bold : .regular))
+                                        .font(.caption.weight(current ? .bold : .regular))
                                         .monospacedDigit()
-                                        .foregroundStyle(number == model.page ? Color.accentColor : Color.secondary)
+                                        .foregroundStyle(current ? Color.accentColor : Color.secondary)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -870,11 +1034,10 @@ private struct PagedReader: View {
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
-                ForEach(1...max(1, model.count), id: \.self) { number in
-                    ZoomPage(model: model, number: number)
-                        .environment(\.layoutDirection, .leftToRight)
-                        .containerRelativeFrame([.horizontal, .vertical])
-                        .id(number)
+                if model.spreads.isEmpty {
+                    ForEach(1...max(1, model.count), id: \.self) { number in screen([number]) }
+                } else {
+                    ForEach(model.spreads, id: \.first) { screen($0) }
                 }
             }
             .scrollTargetLayout()
@@ -884,6 +1047,16 @@ private struct PagedReader: View {
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
         .environment(\.layoutDirection, model.settings.rightToLeft ? .rightToLeft : .leftToRight)
+        // 单页、双页换着来时整个重建，从 position 那一屏开始，不然会停在别的页
+        .id(model.spreads.isEmpty ? 0 : model.settings.doublePageCover ? 1 : 2)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { model.resized($0) }
+    }
+
+    private func screen(_ numbers: [Int]) -> some View {
+        ZoomPage(model: model, numbers: numbers)
+            .environment(\.layoutDirection, .leftToRight)
+            .containerRelativeFrame([.horizontal, .vertical])
+            .id(numbers[0])
     }
 }
 
@@ -964,17 +1137,24 @@ private struct AnimatedLoading: View {
     }
 }
 
+/// 左右翻页的一屏：一页，或者并排的两页
 private struct ZoomPage: View {
     let model: ReaderModel
-    let number: Int
-    @State private var image: UIImage?
+    let numbers: [Int]
+    @State private var images: [UIImage] = []
     @State private var player = AnimatedPlayer()
+    @State private var second = AnimatedPlayer()
 
     var body: some View {
-        let playing = model.page == number ? model.animated[number] : nil
+        let current = numbers.contains(model.page)
+        let playing = current ? model.animated[numbers[0]] : nil
+        let playingSecond = current && numbers.count > 1 ? model.animated[numbers[1]] : nil
         ZStack {
-            if let image {
-                ZoomView(image: image, frame: player.frame) { x in model.tap(x) }
+            if !images.isEmpty {
+                // 从右往左看时第一页在右边
+                let flipped = model.settings.rightToLeft
+                let frames = images.count > 1 ? [player.frame, second.frame] : [player.frame]
+                ZoomView(images: flipped ? images.reversed() : images, frames: flipped ? frames.reversed() : frames) { model.tap($0) }
                     .modifier(PageLook(settings: model.settings))
             } else {
                 ProgressView()
@@ -984,37 +1164,46 @@ private struct ZoomPage: View {
                     .onTapGesture { model.menu.toggle() }
             }
         }
-        .overlay(alignment: .topTrailing) { AnimatedLoading(player: player) }
-        .task(id: number) { image = await model.image(number) }
+        .overlay(alignment: .topTrailing) { AnimatedLoading(player: player.loading ? player : second) }
+        .task(id: numbers) {
+            var loaded: [UIImage] = []
+            for number in numbers {
+                if let image = await model.image(number) { loaded.append(image) }
+            }
+            if !Task.isCancelled { images = loaded }
+        }
         .task(id: playing) { if let playing { await player.play(playing, api: model.api) } }
+        .task(id: playingSecond) { if let playingSecond { await second.play(playingSecond, api: model.api) } }
     }
 }
 
-/// 一页图：双指放大、双击放大 / 还原，单击告诉外面点在哪
+/// 一页图（或从左到右并排的两页）：双指放大、双击放大 / 还原，单击告诉外面点在哪（0～1 的比例）
 struct ZoomView: UIViewRepresentable {
-    let image: UIImage
+    let images: [UIImage]
     /// 动图现在播到的那一帧，没在播就是 nil
-    var frame: UIImage? = nil
-    let onTap: (CGFloat) -> Void
+    var frames: [UIImage?] = []
+    let onTap: (CGPoint) -> Void
 
     func makeUIView(context: Context) -> ZoomScrollView {
         let view = ZoomScrollView()
         view.onTap = onTap
-        view.show(image)
+        view.show(images)
         return view
     }
 
     func updateUIView(_ view: ZoomScrollView, context: Context) {
         view.onTap = onTap
-        if view.image !== image { view.show(image) }
-        view.showFrame(frame)
+        if !view.showing(images) { view.show(images) }
+        view.showFrames(frames)
     }
 }
 
 final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
-    private let imageView = UIImageView()
-    var onTap: ((CGFloat) -> Void)?
-    private(set) var image: UIImage?
+    /// 放大的是这一层，里面是一张或并排的两张图
+    private let content = UIView()
+    private var views: [UIImageView] = []
+    private var images: [UIImage] = []
+    var onTap: ((CGPoint) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1027,8 +1216,7 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
         contentInsetAdjustmentBehavior = .never
         decelerationRate = .fast
         backgroundColor = .clear
-        imageView.contentMode = .scaleAspectFit
-        addSubview(imageView)
+        addSubview(content)
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         double.numberOfTapsRequired = 2
         let single = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
@@ -1039,32 +1227,60 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ image: UIImage) {
-        self.image = image
-        imageView.image = image
+    func showing(_ list: [UIImage]) -> Bool { images.elementsEqual(list) { $0 === $1 } }
+
+    func show(_ list: [UIImage]) {
+        images = list
+        views.forEach { $0.removeFromSuperview() }
+        views = list.map { image in
+            let view = UIImageView(image: image)
+            view.contentMode = .scaleAspectFit
+            content.addSubview(view)
+            return view
+        }
         zoomScale = 1
+        content.frame = .zero
         setNeedsLayout()
     }
 
     /// 换成动图的一帧（nil 回到静态图），放大到哪、看到哪都不变
-    func showFrame(_ frame: UIImage?) {
-        let next = frame ?? image
-        if imageView.image !== next { imageView.image = next }
+    func showFrames(_ frames: [UIImage?]) {
+        for (index, view) in views.enumerated() {
+            let next = (index < frames.count ? frames[index] : nil) ?? images[index]
+            if view.image !== next { view.image = next }
+        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if zoomScale <= minimumZoomScale, imageView.frame.size != bounds.size {
-            imageView.frame = CGRect(origin: .zero, size: bounds.size)
+        if zoomScale <= minimumZoomScale, content.frame.size != bounds.size {
+            content.frame = CGRect(origin: .zero, size: bounds.size)
             contentSize = bounds.size
+            arrange()
         }
     }
 
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+    /// 两页一样高，中间不留缝，整体居中
+    private func arrange() {
+        guard views.count > 1 else {
+            views.first?.frame = content.bounds
+            return
+        }
+        let shapes = images.map { $0.size.width / max(1, $0.size.height) }
+        let total = max(0.01, shapes.reduce(0, +))
+        let height = min(bounds.height, bounds.width / total)
+        var x = (bounds.width - height * total) / 2
+        for (view, shape) in zip(views, shapes) {
+            view.frame = CGRect(x: x, y: (bounds.height - height) / 2, width: height * shape, height: height)
+            x += height * shape
+        }
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: self)
-        onTap?((point.x - bounds.minX) / max(1, bounds.width))
+        onTap?(CGPoint(x: (point.x - bounds.minX) / max(1, bounds.width), y: (point.y - bounds.minY) / max(1, bounds.height)))
     }
 
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
@@ -1072,7 +1288,7 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
             setZoomScale(minimumZoomScale, animated: true)
             return
         }
-        let point = gesture.location(in: imageView)
+        let point = gesture.location(in: content)
         let scale: CGFloat = 2.5
         let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
         zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
@@ -1083,7 +1299,7 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
 
 private struct ScrollReader: View {
     @Bindable var model: ReaderModel
-    @State private var width: CGFloat = 400
+    @State private var size = CGSize(width: 400, height: 800)
 
     var body: some View {
         let settings = model.settings
@@ -1107,11 +1323,11 @@ private struct ScrollReader: View {
             model.stripOffset = geometry.contentOffset.y
             model.stripViewport = geometry.containerSize.height
             model.stripContent = geometry.contentSize.height
-            if width != geometry.containerSize.width { width = geometry.containerSize.width }
+            if size != geometry.containerSize { size = geometry.containerSize }
         }
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
-        .onTapGesture { location in model.tap(location.x / max(1, width)) }
+        .onTapGesture { location in model.tap(CGPoint(x: location.x / max(1, size.width), y: location.y / max(1, size.height))) }
     }
 }
 

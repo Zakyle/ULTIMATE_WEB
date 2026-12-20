@@ -40,6 +40,11 @@ final class PlayerModel: NSObject {
     private(set) var skip = SkipRange()
     private(set) var sleep = SleepMode.off
     private(set) var sleepRemaining = ""
+    /// A-B 循环：只在这一集里有效，换集清掉
+    private(set) var loop = ABLoop()
+    /// 循环几遍（0 一直循环）、回到 A 点前停几秒
+    private(set) var loopTimes = 0
+    private(set) var loopPause = 0.0
     private(set) var aspect = Aspect.fit
     private(set) var rotation = 0
     private(set) var mirror = false
@@ -115,6 +120,7 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var pipCaption: UIHostingController<PipCaptionView>?
     @ObservationIgnored private var sleepEnds = Date.distantFuture
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private var cues: [Cue] = []
     @ObservationIgnored private var thumbBase = ""
     @ObservationIgnored private var thumbQuery = ""
@@ -188,6 +194,7 @@ final class PlayerModel: NSObject {
         enhance.on = saved ?? enhanceByDefault
         videoKey = key
         oriented = isOpen
+        resetLoop()
         position = start
         time = start
         duration = 0
@@ -240,6 +247,7 @@ final class PlayerModel: NSObject {
         if let v = data["title"] as? String { title = v }
         if let v = data["hasPrev"] as? Bool { hasPrev = v }
         if let v = data["hasNext"] as? Bool { hasNext = v }
+        updateTrackCommands()
         if let v = data["currentEpisode"] as? Int { currentEpisode = v }
         if let v = data["quality"] as? Int { quality = v }
         if let v = data["rate"] as? Double { rate = Float(v) }
@@ -333,6 +341,7 @@ final class PlayerModel: NSObject {
         isOpen = false
         timer?.invalidate()
         timer = nil
+        resetLoop()
         infoTask?.cancel()
         pip?.stopPictureInPicture()
         pip = nil
@@ -436,6 +445,109 @@ final class PlayerModel: NSObject {
             self.seeking = false
             self.updateSubtitle()
             self.performSeek()
+        }
+    }
+
+    // ---------- A-B 循环（和安卓的播放器一样）
+
+    /// 底部的按钮：定 A → 定 B（开始循环）→ 取消
+    func loopQuick() {
+        if loop.a == nil { markA() } else if loop.b == nil { markB() } else { clearLoop() }
+    }
+
+    func markA() {
+        let a = max(0, position)
+        loop.a = a
+        if let b = loop.b, b <= a + 0.3 { loop.b = nil }
+        loop.done = 0
+        flash("A 点 \(clock(a))" + (loop.b == nil ? "，再按一次定 B 点" : ""))
+    }
+
+    func markB() {
+        let a = loop.a ?? 0
+        guard position > a + 0.3 else { return flash("B 点要在 A 点之后") }
+        loop = ABLoop(a: a, b: position)
+        flash("A-B 循环 \(clock(a)) - \(clock(position))")
+        // 刚定完 B 就回到 A 开始第一遍
+        startLap()
+    }
+
+    func nudgeA(_ delta: Double) {
+        guard let a = loop.a else { return }
+        let next = max(0, min(a + delta, loop.b.map { $0 - 0.3 } ?? .infinity))
+        loop.a = next
+        flash("A 点 \(clockTenths(next))")
+    }
+
+    func nudgeB(_ delta: Double) {
+        guard let b = loop.b else { return }
+        let next = max((loop.a ?? 0) + 0.3, min(b + delta, duration > 0 ? duration : .infinity))
+        loop.b = next
+        flash("B 点 \(clockTenths(next))")
+    }
+
+    func clearLoop() {
+        // 正停在 A 点等着下一遍：接着放
+        let waiting = loopTask != nil
+        resetLoop()
+        if waiting, wantsPlay { kernel?.play(rate: rate) }
+        flash("A-B 循环已取消")
+    }
+
+    func jumpToA() {
+        guard let a = loop.a else { return }
+        seek(a)
+        play()
+    }
+
+    func setLoopTimes(_ value: Int) {
+        loopTimes = value
+        loop.done = 0
+    }
+
+    func setLoopPause(_ value: Double) { loopPause = value }
+
+    var loopSummary: String {
+        guard let a = loop.a else { return "" }
+        guard let b = loop.b else { return "A " + clockTenths(a) }
+        let laps = loopTimes > 0 ? " · \(min(loop.done + 1, loopTimes))/\(loopTimes)" : ""
+        return clockTenths(a) + " - " + clockTenths(b) + laps
+    }
+
+    private func resetLoop() {
+        loopTask?.cancel()
+        loopTask = nil
+        loop = ABLoop()
+    }
+
+    /// 到了 B 点：数一遍，遍数够了就接着往下放，不然回到 A
+    private func loopBack() {
+        loop.done += 1
+        if loopTimes > 0, loop.done >= loopTimes {
+            resetLoop()
+            flash("A-B 循环播完 \(loopTimes) 遍")
+        } else {
+            startLap()
+        }
+    }
+
+    private func startLap() {
+        guard let a = loop.a, loop.active, let kernel else { return }
+        loopTask?.cancel()
+        loopTask = nil
+        guard loopPause > 0 else {
+            seek(a)
+            kernel.play(rate: temporaryRate ?? rate)
+            return
+        }
+        kernel.pause()
+        seek(a)
+        loopTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(self?.loopPause ?? 0))
+            guard !Task.isCancelled, let self else { return }
+            self.loopTask = nil
+            // 停着的时候自己按了暂停，就不再往下放
+            if self.isOpen, self.wantsPlay { self.kernel?.play(rate: self.rate) }
         }
     }
 
@@ -745,6 +857,7 @@ final class PlayerModel: NSObject {
         next.start = start
         next.nowPlaying = nowPlayingInfo
         if picked === system { setupRemote() } else { nowPlaying = nil }
+        updateTrackCommands()
         picked.load(next)
         wantsPlay ? picked.play(rate: rate) : picked.pause()
     }
@@ -811,8 +924,23 @@ final class PlayerModel: NSObject {
             self?.seek(event.positionTime)
             return .success
         }
+        commands.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
+        commands.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
         session.becomeActiveIfPossible { _ in }
         nowPlaying = session
+    }
+
+    /// 锁屏和控制中心：有上一集 / 下一集就显示切集按钮，没有就显示快进快退（系统只放得下一组），进度条都能拖
+    private func updateTrackCommands() {
+        let any = hasPrev || hasNext
+        if let commands = nowPlaying?.remoteCommandCenter {
+            commands.previousTrackCommand.isEnabled = hasPrev
+            commands.nextTrackCommand.isEnabled = hasNext
+            commands.skipForwardCommand.isEnabled = !any
+            commands.skipBackwardCommand.isEnabled = !any
+        }
+        ffmpeg?.setTracks(previous: hasPrev ? { [weak self] in self?.previous() } : nil,
+                          next: hasNext ? { [weak self] in self?.next() } : nil)
     }
 
     private func loadArtwork(_ address: String) {
@@ -847,7 +975,10 @@ final class PlayerModel: NSObject {
         if ready {
             let total = kernel.duration
             if total > 0, abs(total - duration) > 0.05 { duration = total }
-            if !seeking, seekTarget == nil { position = kernel.time }
+            if !seeking, seekTarget == nil {
+                position = kernel.time
+                if let b = loop.b, loop.active, loopTask == nil, isPlaying, position >= b - 0.05 { loopBack() }
+            }
             updateSubtitle()
             notifyTime(force: false)
             if controlsVisible { publish() }
@@ -877,7 +1008,7 @@ final class PlayerModel: NSObject {
         let now = CACurrentMediaTime()
         guard ready, force || now - lastNotified > 1 else { return }
         lastNotified = now
-        notify?("time", ["time": position, "duration": duration, "playing": isPlaying, "watched": watched])
+        notify?("time", ["time": position, "duration": duration, "playing": isPlaying, "watched": watched, "loop": loop.active])
         watched = 0
     }
 
@@ -924,6 +1055,11 @@ extension PlayerModel: KernelDelegate {
 
     func kernelEnded(_ kernel: any Kernel) {
         guard isOpen, kernel === self.kernel else { return }
+        // B 点定在最后：放到头也是回到 A
+        if loop.active {
+            loopBack()
+            if loop.active { return }
+        }
         notifyTime(force: true)
         notify?("ended", [:])
     }

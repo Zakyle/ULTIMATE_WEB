@@ -2343,7 +2343,8 @@ function onNativeEvent(type, data) {
       saveProgress(!data.playing)
       watchAccum += data.watched
       if (!data.playing || watchAccum >= WATCH_FLUSH_SECONDS) flushWatch()
-      if (outroReached({ currentTime: data.time })) {
+      // App 里正在 A-B 循环：区间在片尾里也不换集
+      if (!data.loop && outroReached({ currentTime: data.time })) {
         if (!finishedHandled && data.playing) {
           finishedHandled = true
           handleFinished()

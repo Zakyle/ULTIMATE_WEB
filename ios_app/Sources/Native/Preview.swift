@@ -280,7 +280,7 @@ struct PreviewHome: View {
         .onChange(of: list.page) { old, _ in
             if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle(state.selecting ? "已选 \(state.selection.count) 项" : "预览库")
         .navigationBarTitleDisplayMode(state.selecting ? .inline : .automatic)
         .searchable(text: $state.keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索预览库\(content.noun)")
@@ -579,7 +579,7 @@ struct PreviewDetailPage: View {
                 ProgressView().padding(.top, 120)
             }
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if detail.loaded {

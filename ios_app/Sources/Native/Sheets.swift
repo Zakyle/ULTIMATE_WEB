@@ -531,7 +531,7 @@ private struct GalleryPage: View {
     var body: some View {
         ZStack {
             if let image {
-                ZoomView(image: image) { _ in }
+                ZoomView(images: [image]) { _ in }
             } else {
                 ProgressView().tint(.white)
             }

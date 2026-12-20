@@ -83,7 +83,7 @@ private struct SubscribeHome: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 96)
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle(content == .video ? "演员订阅" : "作者订阅")
         .searchable(text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索已订阅")
         .refreshable { await load() }
@@ -455,12 +455,14 @@ struct CreatorPage: View {
                         Text(total > 0 ? "共 \(total) 个作品" : "\(works.count) 个作品").font(.footnote).foregroundStyle(.secondary)
                         Spacer()
                         Button(selection.count == works.count ? "全不选" : "全选") {
-                            selection = selection.count == works.count ? [] : Set(works.map(workId))
+                            selection = selection.count == works.count ? [] : Set(works.map(RemoteWork.id))
                         }
                         .font(.footnote)
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: content == .video ? 160 : 108), spacing: 12, alignment: .top)], spacing: 16) {
-                        ForEach(Array(works.enumerated()), id: \.offset) { _, work in cell(work) }
+                        ForEach(Array(works.enumerated()), id: \.offset) { _, work in
+                            RemoteWorkCell(model: model, work: work, content: content, selection: $selection)
+                        }
                     }
                     if hasMore {
                         Button { Task { await load(reset: false, remote: true) } } label: {
@@ -474,23 +476,12 @@ struct CreatorPage: View {
             .padding(16)
             .padding(.bottom, selection.isEmpty ? 24 : 90)
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .task { if works.isEmpty, !queried { await load(reset: true, remote: false) } }
         .safeAreaInset(edge: .bottom) {
-            if !selection.isEmpty {
-                HStack {
-                    Text("已选 \(selection.count) 项").font(.subheadline)
-                    Spacer()
-                    Button("导入选中") { importing = true }.buttonStyle(.glassProminent)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-            }
+            if !selection.isEmpty { ImportBar(count: selection.count) { importing = true } }
         }
         .sheet(item: $naming) { target in
             SearchNameSheet(model: model, target: target) { Task { await load(reset: true, remote: true) } }
@@ -551,56 +542,6 @@ struct CreatorPage: View {
         return aliases.isEmpty ? "设置搜索用名" : "别名：" + aliases.joined(separator: "、")
     }
 
-    private func workId(_ work: JSON) -> String {
-        for key in ["id", "video_id", "album_id", "comic_id"] where !work.str(key).isEmpty { return work.str(key) }
-        return ""
-    }
-
-    private func cell(_ work: JSON) -> some View {
-        let id = workId(work)
-        let selected = selection.contains(id)
-        let cover = [work.str("cover_url"), work.str("cover_path_local"), work.str("cover_path"), work.str("cover")].first { !$0.isEmpty } ?? ""
-        let platform = platformBadge(work)
-        return Button {
-            if selected { selection.remove(id) } else { selection.insert(id) }
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                RemoteImage(model.api.url(cover), size: 480, mode: content == .video ? .fit : .fill)
-                    .aspectRatio(content == .video ? 1.5 : 0.7, contentMode: .fit)
-                    .background(Color.secondary.opacity(0.12))
-                    .overlay(alignment: .topLeading) { if !platform.isEmpty { CoverTag(text: platform).padding(5) } }
-                    .overlay(alignment: .topTrailing) {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, selected ? Color.accentColor : Color.black.opacity(0.35))
-                            .padding(5)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        HStack(spacing: 4) {
-                            ForEach(Presence.list(work)) { presence in
-                                CoverTag(text: presence.label, tint: presence.preview ? .orange.opacity(0.9) : .green.opacity(0.85))
-                            }
-                        }
-                        .padding(5)
-                    }
-                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
-                Text(work.str("title")).font(.caption.weight(.semibold)).lineLimit(2)
-                let creator = work.str("author").isEmpty ? work.str("actor") : work.str("author")
-                let meta = content == .comic ? Format.work(work) : ""
-                let line = meta.isEmpty ? creator : meta
-                if !line.isEmpty { Text(line).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(2) }
-            }
-        }
-        .buttonStyle(.plain)
-        .sensoryFeedback(.selection, trigger: selected)
-        .contextMenu {
-            ForEach(Presence.list(work)) { presence in
-                Button("打开\(presence.label)里的这一项", systemImage: "arrow.up.forward.app") { model.push(presence.route(content)) }
-            }
-        }
-    }
-
     private func resolve() async {
         let list = (try? await model.api.call(creatorBase(content) + "/list")) as? [JSON] ?? []
         subscription = list.first { $0.str("name") == name } ?? [:]
@@ -644,25 +585,7 @@ struct CreatorPage: View {
     }
 
     private func importSelected(_ target: String) async {
-        let picked = works.filter { selection.contains(workId($0)) }
-        var groups: [String: [String]] = [:]
-        for work in picked {
-            let platform = [work.str("platform"), work.obj("display").obj("badge").str("label"), work.str("plugin_name")].first { !$0.isEmpty } ?? ""
-            guard !platform.isEmpty else { continue }
-            groups[platform, default: []].append(workId(work))
-        }
-        var created = 0
-        for (platform, ids) in groups {
-            let body: JSON = ["import_type": "by_list", "target": target, "platform": content == .video ? platform.uppercased() : platform,
-                              "item_ids": ids, "content_type": content.rawValue]
-            if (try? await model.api.call("/v1/comic/import/online", method: "POST", body: body, timeout: 60)) != nil { created += 1 }
-        }
-        if created > 0 {
-            selection = []
-            model.toast.show("已创建 \(created) 个导入任务，到「我的 › 任务中心」看进度")
-        } else {
-            model.toast.show("导入失败：没找到来源平台")
-        }
+        if await model.importWorks(works.filter { selection.contains(RemoteWork.id($0)) }, content: content, to: target) { selection = [] }
     }
 
     private func toggleSubscribe() async {
@@ -681,5 +604,131 @@ struct CreatorPage: View {
             model.toast.show(error.localizedDescription)
         }
         busy = false
+    }
+}
+
+// ---------- 网站上的作品：全网搜索、作者 / 演员的作品页共用
+
+enum RemoteWork {
+    static func id(_ work: JSON) -> String {
+        for key in ["id", "video_id", "album_id", "comic_id"] where !work.str(key).isEmpty { return work.str(key) }
+        return ""
+    }
+
+    static func platform(_ work: JSON) -> String {
+        [work.str("platform"), work.obj("display").obj("badge").str("label"), work.str("plugin_name")].first { !$0.isEmpty } ?? ""
+    }
+
+    /// 网页上看这个作品详情的地址
+    static func detailPath(_ id: String, _ platform: String, _ content: ContentKind) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/;&+=")
+        func escaped(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text }
+        return "/\(content.rawValue)/\(escaped(id))?platform=\(escaped(platform))"
+    }
+}
+
+extension NativeModel {
+    /// 按来源平台各建一个导入任务；建成了返回真
+    func importWorks(_ works: [JSON], content: ContentKind, to target: String) async -> Bool {
+        var groups: [String: [String]] = [:]
+        for work in works {
+            let platform = RemoteWork.platform(work)
+            guard !platform.isEmpty else { continue }
+            groups[platform, default: []].append(RemoteWork.id(work))
+        }
+        var created = 0
+        var problem = ""
+        for (platform, ids) in groups {
+            let body: JSON = ["import_type": "by_list", "target": target, "platform": content == .video ? platform.uppercased() : platform,
+                              "item_ids": ids, "content_type": content.rawValue]
+            do {
+                _ = try await api.call("/v1/comic/import/online", method: "POST", body: body, timeout: 60)
+                created += 1
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+        if created > 0 {
+            toast.show("已创建 \(created) 个导入任务，到「我的 › 任务中心」看进度")
+        } else {
+            toast.show("导入失败：" + (problem.isEmpty ? "没找到来源平台" : problem))
+        }
+        return created > 0
+    }
+}
+
+struct RemoteWorkCell: View {
+    let model: NativeModel
+    let work: JSON
+    let content: ContentKind
+    @Binding var selection: Set<String>
+
+    var body: some View {
+        let id = RemoteWork.id(work)
+        let selected = selection.contains(id)
+        let cover = [work.str("cover_url"), work.str("cover_path_local"), work.str("cover_path"), work.str("cover")].first { !$0.isEmpty } ?? ""
+        let platform = platformBadge(work)
+        return Button {
+            if selected { selection.remove(id) } else { selection.insert(id) }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                RemoteImage(model.api.url(cover), size: 480, mode: content == .video ? .fit : .fill)
+                    .aspectRatio(content == .video ? 1.5 : 0.7, contentMode: .fit)
+                    .background(Color.secondary.opacity(0.12))
+                    .overlay(alignment: .topLeading) { if !platform.isEmpty { CoverTag(text: platform).padding(5) } }
+                    .overlay(alignment: .topTrailing) {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, selected ? Color.accentColor : Color.black.opacity(0.35))
+                            .padding(5)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        HStack(spacing: 4) {
+                            ForEach(Presence.list(work)) { presence in
+                                CoverTag(text: presence.label, tint: presence.preview ? .orange.opacity(0.9) : .green.opacity(0.85))
+                            }
+                        }
+                        .padding(5)
+                    }
+                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                Text(work.str("title")).font(.caption.weight(.semibold)).lineLimit(2)
+                let creator = work.str("author").isEmpty ? work.str("actor") : work.str("author")
+                let meta = content == .comic ? Format.work(work) : ""
+                let line = meta.isEmpty ? creator : meta
+                if !line.isEmpty { Text(line).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(2) }
+            }
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: selected)
+        .contextMenu {
+            ForEach(Presence.list(work)) { presence in
+                Button("打开\(presence.label)里的这一项", systemImage: "arrow.up.forward.app") { model.push(presence.route(content)) }
+            }
+            let platform = RemoteWork.platform(work)
+            if !id.isEmpty, !platform.isEmpty {
+                Button("看网站上的详情", systemImage: "info.circle") { model.openWeb(RemoteWork.detailPath(id, platform, content)) }
+            }
+        }
+    }
+}
+
+/// 选了作品以后底下的导入条
+struct ImportBar: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Text("已选 \(count) 项").font(.subheadline)
+            Spacer()
+            Button("导入选中", action: action).buttonStyle(.glassProminent)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
     }
 }

@@ -39,6 +39,7 @@ struct OrganizePage: View {
                 Text(content == .video ? "整理的是视频库，切到漫画看漫画的整理功能。" : "整理的是漫画库，切到视频看视频的整理功能。")
             }
         }
+        .pageList()
         .overlay { if loading, actions.isEmpty { ProgressView() } }
         .navigationTitle("数据库整理")
         .refreshable { await load() }
@@ -180,6 +181,7 @@ struct StoragePage: View {
                 Text("排行要扫描文件，点了才查，避免一进页面就卡。")
             }
         }
+        .pageList()
         .overlay { if loading, overview.isEmpty { ProgressView() } }
         .navigationTitle("存储管理")
         .refreshable { await load() }
@@ -381,7 +383,7 @@ struct ImportCenterPage: View {
             default: IdImportPanel(model: model, content: content)
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .pageBackground(grouped: true)
         .navigationTitle(content == .video ? "导入视频" : "导入漫画")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -401,33 +403,11 @@ private struct VideoImportEntry: View {
                 Text("选电脑上的文件夹，按番号联网补全（影片），或按文件名导入（普通视频）。可以引用原位置，也可以移进库目录。")
             }
         }
+        .pageList(backdrop: false)
     }
 }
 
 // ---------- 漫画本地导入：解析目录 → 标记作者层 / 作品层 / 标签层 → 提交
-
-private struct ImportNode {
-    let id: String
-    let name: String
-    let relPath: String
-    let total: Int
-    let direct: Int
-    let parent: String?
-    let children: [String]
-}
-
-private enum MarkMode: String, CaseIterable, Identifiable {
-    case author, work, tag, clear
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .author: "作者层"
-        case .work: "作品层"
-        case .tag: "标签层"
-        case .clear: "清除"
-        }
-    }
-}
 
 private struct ComicImportPanel: View {
     let model: NativeModel
@@ -441,12 +421,7 @@ private struct ComicImportPanel: View {
     @State private var session = ""
     @State private var cleanRoot = ""
     @State private var warnings: [String] = []
-    @State private var nodes: [String: ImportNode] = [:]
-    @State private var assignments: [String: String] = [:]
-    @State private var tagAssignments: [String: Bool] = [:]
-    @State private var collapsed: Set<String> = []
-    @State private var mark = MarkMode.work
-    @State private var selected = ""
+    @State private var tree = LayerTree()
     @State private var recoverable: [JSON] = []
     @State private var summary: JSON?
     @State private var parsedPath = ""
@@ -488,22 +463,11 @@ private struct ComicImportPanel: View {
 
             if !session.isEmpty {
                 Section {
-                    Picker("点目录时标记为", selection: $mark) {
-                        ForEach(MarkMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    ForEach(rows, id: \.id) { row in treeRow(row) }
-                    HStack {
-                        Button("恢复默认标记") { assignments = defaults(); tagAssignments = [:]; summary = nil }
-                        Spacer()
-                        Button("清空全部标记", role: .destructive) { assignments = [:]; tagAssignments = [:]; summary = nil }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.footnote)
+                    LayerRows(tree: tree) { summary = nil }
                 } header: {
                     Text("2. 标记层级")
                 } footer: {
-                    Text("点一个目录，会把它和同一层的目录一起标成上面选的层。作者层在上、作品层在下；作品层下面的子目录当章节。标签层可以叠加，目录名会变成标签。")
+                    Text(LayerTree.hint)
                 }
                 if !warnings.isEmpty {
                     Section("导入警告") {
@@ -539,6 +503,7 @@ private struct ComicImportPanel: View {
                 }
             }
         }
+        .pageList(backdrop: false)
         .disabled(committing)
         .task { await loadRecoverable() }
         .confirmationDialog("托管导入会把源文件移进库目录，中断可能损坏数据。确定吗？", isPresented: $confirmMove, titleVisibility: .visible) {
@@ -552,165 +517,6 @@ private struct ComicImportPanel: View {
         }
     }
 
-    // ---------- 目录树
-
-    private struct Row {
-        let id: String
-        let depth: Int
-        let node: ImportNode
-    }
-
-    private var rows: [Row] {
-        var result: [Row] = []
-        func walk(_ id: String, _ depth: Int) {
-            guard let node = nodes[id] else { return }
-            result.append(Row(id: id, depth: depth, node: node))
-            guard !collapsed.contains(id) else { return }
-            for child in node.children { walk(child, depth + 1) }
-        }
-        walk(".", 0)
-        return result
-    }
-
-    private func treeRow(_ row: Row) -> some View {
-        let parent = row.node.parent
-        let role = parent.flatMap { assignments[$0] } ?? ""
-        let isTag = parent.map { tagAssignments[$0] == true } ?? false
-        return HStack(spacing: 6) {
-            if !row.node.children.isEmpty {
-                Button {
-                    if collapsed.contains(row.id) { collapsed.remove(row.id) } else { collapsed.insert(row.id) }
-                } label: {
-                    Image(systemName: collapsed.contains(row.id) ? "chevron.right" : "chevron.down").font(.caption2.weight(.bold)).frame(width: 16)
-                }
-                .buttonStyle(.borderless)
-            } else {
-                Color.clear.frame(width: 16)
-            }
-            Button {
-                selected = row.id
-                apply(row.id)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(row.id == "." ? "根目录" : row.node.name).lineLimit(1).foregroundStyle(.primary)
-                    Text("\(row.node.total) 图").font(.caption2).foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    if role == "author" { roleTag("作者", .green) }
-                    if role == "work" { roleTag("作品", .blue) }
-                    if isTag { roleTag("标签", .orange) }
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.borderless)
-        }
-        .padding(.leading, CGFloat(min(row.depth, 8)) * 14)
-        .listRowBackground(selected == row.id ? Color.accentColor.opacity(0.12) : nil)
-    }
-
-    private func roleTag(_ text: String, _ tint: Color) -> some View {
-        Text(text).font(.caption2.weight(.semibold)).foregroundStyle(.white)
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(tint, in: .rect(cornerRadius: 4))
-    }
-
-    // ---------- 标记规则（和网页一样）
-
-    private func isAncestorOrSame(_ ancestor: String, _ node: String) -> Bool {
-        var current: String? = node
-        while let id = current {
-            if id == ancestor { return true }
-            current = nodes[id]?.parent
-        }
-        return false
-    }
-
-    private func layerOrder(_ existing: String, _ target: String) -> (Bool, Bool) {
-        var existingAbove = false
-        var targetAbove = false
-        for a in nodes[existing]?.children ?? [] {
-            for b in nodes[target]?.children ?? [] {
-                if isAncestorOrSame(a, b) { existingAbove = true }
-                if isAncestorOrSame(b, a) { targetAbove = true }
-            }
-        }
-        return (existingAbove, targetAbove)
-    }
-
-    private func conflict(_ existing: String, _ target: String) -> Bool {
-        let order = layerOrder(existing, target)
-        return order.0 || order.1
-    }
-
-    private func shouldRemove(_ existingRole: String, _ role: String, _ existing: String, _ target: String) -> Bool {
-        guard conflict(existing, target) else { return false }
-        if existingRole == role { return true }
-        let order = layerOrder(existing, target)
-        if existingRole == "author", role == "work" { return !order.0 }
-        if existingRole == "work", role == "author" { return !order.1 }
-        return true
-    }
-
-    private func marked(_ target: String, _ role: String, _ base: [String: String]) -> [String: String] {
-        var next = base
-        if role == "clear" {
-            next[target] = nil
-            return next
-        }
-        for (existing, existingRole) in base where existing != target {
-            if shouldRemove(existingRole, role, existing, target) { next[existing] = nil }
-        }
-        next[target] = role
-        return next
-    }
-
-    private func apply(_ id: String) {
-        guard let node = nodes[id] else { return }
-        let parent = node.parent ?? node.id
-        switch mark {
-        case .tag: tagAssignments[parent] = true
-        case .clear:
-            assignments = marked(parent, "clear", assignments)
-            tagAssignments[parent] = nil
-        default: assignments = marked(parent, mark.rawValue, assignments)
-        }
-        summary = nil
-    }
-
-    private func depth(_ id: String) -> Int {
-        var count = 0
-        var current = nodes[id]?.parent
-        while let value = current {
-            count += 1
-            current = nodes[value]?.parent
-        }
-        return count
-    }
-
-    /// 「第1话」「Ch.2」「上」这种目录名当章节
-    private func chapterLike(_ name: String) -> Bool {
-        let compact = name.lowercased().filter { !"【】[]（）() _-".contains($0) }
-        guard !compact.isEmpty else { return false }
-        let patterns = [
-            "^(?:第)?(?:\\d{1,4}|[a-z]{1,2}|[ivxlcdm]{1,6}|[一二三四五六七八九十百千零〇两]{1,6})(?:话|章|回|节|卷|集|部)?$",
-            "^(?:ch|chap|chapter|ep|episode|vol|volume)[\\divxlcdm.]{1,8}$"
-        ]
-        return patterns.contains { compact.range(of: $0, options: .regularExpression) != nil }
-    }
-
-    private func defaults() -> [String: String] {
-        guard let root = nodes["."] else { return [:] }
-        if root.direct > 0, root.children.isEmpty { return [".": "work"] }
-        var result = [".": "author"]
-        let withImages = nodes.values.filter { $0.id != "." && $0.direct > 0 }.sorted { depth($0.id) > depth($1.id) }
-        for node in withImages {
-            var work = node
-            if chapterLike(node.name), let parent = node.parent, let up = nodes[parent] { work = up }
-            result = marked(work.parent ?? work.id, "work", result)
-        }
-        if root.direct > 0 { result = marked(".", "work", result) }
-        return result
-    }
-
     // ---------- 接口
 
     private func setPayload(_ payload: JSON) {
@@ -718,23 +524,8 @@ private struct ComicImportPanel: View {
         cleanRoot = payload.str("clean_root")
         warnings = payload.strings("warnings")
         summary = nil
-        collapsed = []
-        var map: [String: ImportNode] = [:]
-        func walk(_ node: JSON, _ parent: String?) {
-            let id = node.str("id")
-            let children = node.list("children")
-            map[id] = ImportNode(id: id, name: node.str("real_name"), relPath: node.str("rel_path"), total: node.int("total_images"),
-                                 direct: node.int("direct_images"), parent: parent, children: children.map { $0.str("id") })
-            for child in children { walk(child, id) }
-        }
-        let tree = payload.obj("tree")
-        if !tree.isEmpty { walk(tree, nil) }
-        nodes = map
-        let saved = payload.obj("saved_assignments").compactMapValues { $0 as? String }
-        assignments = saved.isEmpty ? defaults() : saved
-        tagAssignments = payload.obj("saved_tag_assignments").compactMapValues { ($0 as? NSNumber)?.boolValue }
-        selected = nodes["."]?.children.first ?? "."
-        if (nodes["."]?.total ?? 0) == 0 { warnings.insert("没有识别到可以导入的图片，看看下面的警告和压缩包格式。", at: 0) }
+        tree.load(payload)
+        if tree.isEmpty { warnings.insert("没有识别到可以导入的图片，看看下面的警告和压缩包格式。", at: 0) }
     }
 
     private func loadRecoverable() async {
@@ -776,7 +567,7 @@ private struct ComicImportPanel: View {
         committing = true
         do {
             let result = try await model.api.call("/v1/comic/batch-upload/session/commit", method: "POST",
-                                                  body: ["session_id": session, "assignments": assignments, "tag_assignments": tagAssignments],
+                                                  body: ["session_id": session, "assignments": tree.assignments, "tag_assignments": tree.tags],
                                                   timeout: 3600) as? JSON ?? [:]
             summary = result
             if result.int("imported_count") > 0 {
@@ -787,9 +578,7 @@ private struct ComicImportPanel: View {
             model.toast.show(failed > 0 ? "部分失败：成功 \(result.int("imported_count"))，失败 \(failed)" : "导入完成：\(result.int("imported_count")) 部")
             if result.bool("session_removed") {
                 session = ""
-                nodes = [:]
-                assignments = [:]
-                tagAssignments = [:]
+                tree = LayerTree()
                 warnings = []
             }
             if failed == 0, !parsedPath.isEmpty {
@@ -805,9 +594,7 @@ private struct ComicImportPanel: View {
     private func clearSession() async {
         if !session.isEmpty { _ = try? await model.api.call("/v1/comic/batch-upload/session/" + (session.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? session), method: "DELETE") }
         session = ""
-        nodes = [:]
-        assignments = [:]
-        tagAssignments = [:]
+        tree = LayerTree()
         warnings = []
         summary = nil
         await loadRecoverable()
@@ -853,6 +640,8 @@ private struct FolderSyncPanel: View {
     @State private var removing: JSON?
     @State private var showMissing = false
     @State private var kindChange: (JSON, String)?
+    /// 正在手动调整分组的漫画文件夹
+    @State private var adjusting: LayoutTarget?
 
     private let intervals = [(10, "每 10 分钟"), (30, "每 30 分钟"), (60, "每小时"), (180, "每 3 小时"), (720, "每 12 小时"), (1440, "每天")]
     private var folders: [JSON] { overview.list("folders").filter { $0.str("content_type") == content.rawValue } }
@@ -923,7 +712,7 @@ private struct FolderSyncPanel: View {
             } header: {
                 Text(content == .video ? "视频文件夹" : "漫画文件夹")
             } footer: {
-                Text(content == .video ? "影片按番号联网补全，「P1 / P2」「上 / 下」合并为分P；普通视频不联网，按文件夹浏览。" : "自动识别作者 / 作品 / 章节层级，子文件夹（如「第1话」）作为章节。")
+                Text(content == .video ? "影片按番号联网补全，「P1 / P2」「上 / 下」合并为分P；普通视频不联网，按文件夹浏览。" : "自动识别作者 / 作品 / 章节层级，子文件夹（如「第1话」）作为章节。认错了的，点那个文件夹的「调整分组」改。")
             }
 
             Section {
@@ -942,11 +731,13 @@ private struct FolderSyncPanel: View {
                 Text("已监视")
             }
         }
+        .pageList(backdrop: false)
         .refreshable { await load() }
         .task { await load() }
         .sheet(isPresented: $showMissing, onDismiss: { Task { await loadMissing() } }) {
             MissingSheet(model: model, content: content)
         }
+        .sheet(item: $adjusting, onDismiss: { Task { await load() } }) { ComicLayoutSheet(model: model, target: $0) }
         .confirmationDialog("不再自动同步「\(removing?.str("path") ?? "")」？已经导入的内容会保留。",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("移除监视", role: .destructive) { if let folder = removing { Task { await remove(folder) } } }
@@ -1014,6 +805,13 @@ private struct FolderSyncPanel: View {
                     } label: {
                         Text(folder.str("video_kind") == "general" ? "普通视频" : "影片").font(.footnote)
                     }
+                } else {
+                    Button(folder.bool("custom_layout") ? "调整分组 · 已手动" : "调整分组") {
+                        adjusting = LayoutTarget(id: id, path: folder.str("path"), custom: folder.bool("custom_layout"))
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.footnote)
+                    .disabled(!folder.bool("exists") || running || !syncing.isEmpty || syncingAll)
                 }
                 Spacer()
                 Button("立即同步") { Task { await sync(folder) } }
@@ -1198,6 +996,7 @@ private struct IdImportPanel: View {
                 .disabled(busy || platform.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .pageList(backdrop: false)
         .task(id: content) { await load() }
     }
 

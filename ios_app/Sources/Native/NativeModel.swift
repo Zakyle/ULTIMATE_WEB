@@ -14,6 +14,8 @@ enum NativeRoute: Hashable {
     case creator(String, ContentKind)
     /// 从首页进的预览库
     case previewLibrary
+    /// 全网搜索
+    case search
 }
 
 /// 「我的」里的页面
@@ -73,6 +75,7 @@ final class NativeModel {
     var mineCreated: Bool { created.contains(.mine) }
     let preview: PreviewLibraryState
     let home: HomeState
+    let search: SearchState
     /// 要移入回收站的是视频还是漫画
     var trashContent = ContentKind.video
     let toast = NativeToast()
@@ -103,6 +106,7 @@ final class NativeModel {
         comics = ComicLibraryState(api: api, catalog: comicCatalog)
         preview = PreviewLibraryState(api: api)
         home = HomeState(api: api)
+        search = SearchState(api: api)
         ImageStore.shared.api = api
         home.askPositions = { [weak self] keys in self?.emit?("native.progress", ["keys": keys]) }
     }
@@ -247,6 +251,12 @@ final class NativeModel {
     /// 去本地库，按综合评分排（只这一次，不改记住的排序）
     func showTopRated(_ content: ContentKind) {
         if content == .video { library.showTopRated() } else { comics.showTopRated() }
+        showLibraryRoot(content)
+    }
+
+    /// 去本地库搜这个词
+    func searchLibrary(_ text: String, _ content: ContentKind) {
+        if content == .video { library.keyword = text } else { comics.keyword = text }
         showLibraryRoot(content)
     }
 

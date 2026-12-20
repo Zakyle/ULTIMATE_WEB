@@ -187,7 +187,7 @@ struct VideoDetailPage: View {
                 ProgressView().padding(.top, 120)
             }
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if detail.loaded {

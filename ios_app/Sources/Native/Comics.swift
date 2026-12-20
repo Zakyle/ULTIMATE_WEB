@@ -365,7 +365,7 @@ private struct ComicHome: View {
         .onChange(of: state.list.page) { old, _ in
             if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle(state.selecting ? "已选 \(state.selection.count) 本" : "漫画")
         .navigationBarTitleDisplayMode(state.selecting ? .inline : .automatic)
         .searchable(text: $state.keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索标题、作者")

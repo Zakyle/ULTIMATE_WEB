@@ -29,13 +29,14 @@ struct SettingsPage: View {
                     .frame(maxWidth: .infinity)
             }
         }
+        .pageList()
         .navigationTitle("系统设置")
         .navigationBarTitleDisplayMode(.inline)
         .alert(tab == 0 ? "重置全部设置" : tab == 1 ? "恢复漫画默认设置" : "恢复播放器默认设置", isPresented: $resetting) {
             Button("恢复", role: .destructive) { reset() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(tab == 0 ? "通用、漫画阅读、播放器的设置都恢复为默认值。电脑上的配置（预览图数量、日志、平台）不受影响。"
+            Text(tab == 0 ? "通用、漫画阅读、播放器的设置都恢复为默认值。壁纸和电脑上的配置（预览图数量、日志、平台）不受影响。"
                  : tab == 1 ? "阅读设置恢复为默认值，语义检索和识图补全不受影响。" : "播放器设置恢复为默认值，音量保留。")
         }
     }
@@ -43,6 +44,7 @@ struct SettingsPage: View {
     private func reset() {
         if tab != 2 {
             ReaderSettings().save()
+            ReaderSettings.forgetModes()
             NotificationCenter.default.post(name: .readerDefaultsChanged, object: nil)
         }
         if tab != 1 { model.emit?("native.playerPrefs.reset", [:]) }
@@ -101,6 +103,7 @@ private struct GeneralSettings: View {
             } footer: {
                 Text("这三项只保存在这台手机上。分P、选集、文件夹播放列表和漫画章节超过这个数就分页。")
             }
+            WallpaperSettings(model: model)
             Section {
                 Picker("列表加载方式", selection: $listPaged) {
                     Text("滚到底自动加载").tag(false)
@@ -268,11 +271,11 @@ private struct ComicSettings: View {
                 if reader.mode == .paged {
                     Toggle("从右往左翻（日漫）", isOn: $reader.rightToLeft)
                 }
-                Toggle("点击翻页区域左右互换", isOn: $reader.tapInvert)
+                ReaderTurnOptions(settings: $reader)
             } header: {
                 Text("翻页")
             } footer: {
-                Text("阅读设置只保存在这台手机上，阅读时也能在菜单的「设置」里调，两边是同一份。")
+                Text(reader.tapZone.hint + "阅读设置只保存在这台手机上，阅读时也能在菜单的「设置」里调，两边是同一份。")
             }
             Section("画面") {
                 Picker("背景", selection: $reader.background) {
@@ -560,6 +563,7 @@ private struct VisionConfigPage: View {
                 .disabled(saving)
             }
         }
+        .pageList()
         .navigationTitle("识图补全")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -689,6 +693,7 @@ private struct ThirdPartyPage: View {
                 Text("开关即时生效，点进去改账号、目录等配置。安装、更新、删除扩展在电脑上做。")
             }
         }
+        .pageList()
         .overlay {
             if loading, rows.isEmpty { ProgressView() }
             else if rows.isEmpty { ContentUnavailableView("暂无可配置的第三方平台", systemImage: "puzzlepiece.extension") }
@@ -776,6 +781,7 @@ private struct PluginConfigPage: View {
                 }
             }
         }
+        .pageList()
         .navigationTitle(row.label)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

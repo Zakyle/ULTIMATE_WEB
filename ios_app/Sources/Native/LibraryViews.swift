@@ -76,6 +76,8 @@ struct RouteView: View {
             CreatorPage(model: model, name: name, content: content)
         case .previewLibrary:
             PreviewHome(model: model, zoom: zoom)
+        case .search:
+            SearchPage(model: model)
         }
     }
 }
@@ -114,7 +116,7 @@ private struct LibraryHome: View {
             // 分页模式换页后回到顶部
             if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle(state.selecting ? "已选 \(state.selection.count) 个" : "本地库")
         .navigationBarTitleDisplayMode(state.selecting ? .inline : .automatic)
         // 搜索框放在标题下面，不和底部导航栏挤在一起
@@ -372,7 +374,7 @@ private struct FolderPage: View {
         .onChange(of: list.page) { old, _ in
             if ListPaging.paged, old > 0 { withAnimation { position.scrollTo(edge: .top) } }
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle(path.split(separator: "/").last.map(String.init) ?? "文件夹")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await list.reload() }

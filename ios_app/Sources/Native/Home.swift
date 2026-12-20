@@ -291,8 +291,13 @@ private struct HomeRoot: View {
             .padding(.top, 4)
             .padding(.bottom, 100)
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle("首页")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("全网搜索", systemImage: "magnifyingglass") { model.homePath.append(.search) }
+            }
+        }
         .refreshable {
             await state.load(content, shuffle: true)
             await loadCatalog(force: true)

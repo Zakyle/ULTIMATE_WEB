@@ -98,6 +98,7 @@ private struct MineHome: View {
                 .listRowBackground(Color.clear)
             }
         }
+        .pageList()
         .contentMargins(.bottom, 90, for: .scrollContent)
         .navigationTitle("我的")
         .refreshable { await load() }
@@ -249,6 +250,7 @@ private struct HistoryPage: View {
                 }
             }
         }
+        .pageList()
         .listStyle(.plain)
         .overlay {
             if !loaded {
@@ -329,6 +331,7 @@ private struct ListsPage: View {
                 }
             }
         }
+        .pageList()
         .navigationTitle(content == .video ? "视频清单" : "漫画清单")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -427,7 +430,7 @@ struct ListDetailPage: View {
                 ContentUnavailableView("清单是空的", systemImage: "tray")
             }
         }
-        .background(Color(.systemBackground))
+        .pageBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -526,6 +529,7 @@ private struct TagsPage: View {
                 }
             }
         }
+        .pageList()
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索或新建标签")
         .navigationTitle(content == .video ? "视频标签" : "漫画标签")
         .navigationBarTitleDisplayMode(.inline)
@@ -600,6 +604,7 @@ private struct TrashPage: View {
                 }
             }
         }
+        .pageList()
         .listStyle(.plain)
         .overlay {
             if !loaded {
@@ -705,6 +710,7 @@ private struct TasksPage: View {
                 }
             }
         }
+        .pageList()
         .overlay {
             if !loaded {
                 ProgressView()

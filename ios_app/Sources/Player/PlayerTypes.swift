@@ -174,6 +174,20 @@ struct Toast: Equatable {
     let text: String
 }
 
+struct ABLoop: Equatable {
+    var a: Double?
+    var b: Double?
+    /// 放完几遍了
+    var done = 0
+    var active: Bool { a != nil && b != nil }
+}
+
+/// 带十分之一秒：01:23.4
+func clockTenths(_ value: Double) -> String {
+    let tenths = max(0, Int((value * 10).rounded()))
+    return clock(Double(tenths / 10)) + ".\(tenths % 10)"
+}
+
 func clock(_ value: Double) -> String {
     let total = max(0, Int(value.isFinite ? value : 0))
     let h = total / 3600, m = total / 60 % 60, s = total % 60

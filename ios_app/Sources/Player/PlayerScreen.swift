@@ -210,6 +210,21 @@ struct PlayerScreen: View {
         icon("music.note", "音轨") { open(.audio) }
         icon("captions.bubble", "字幕", on: !model.activeSubtitle.isEmpty) { open(.subtitle) }
         icon(model.playMode.symbol, "播放模式") { open(.mode) }
+        loopButton
+    }
+
+    /// 按一下定 A、再按定 B、第三下取消；长按打开面板
+    private var loopButton: some View {
+        Text(model.loop.a != nil && !model.loop.active ? "A-?" : "A-B")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(model.loop.a != nil ? Color(hex: "#a9a7ff") : .white)
+            .frame(width: 40, height: 40)
+            .contentShape(.rect)
+            .onTapGesture { model.loopQuick() }
+            .onLongPressGesture { open(.loop) }
+            .accessibilityLabel("A-B 循环")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.loopQuick() }
     }
 
     private var moreButton: some View { icon("ellipsis.circle", "更多") { open(.more) } }
@@ -373,6 +388,12 @@ private struct ProgressRow: View {
             Capsule().fill(.white.opacity(0.25)).frame(height: height)
             Capsule().fill(.white.opacity(0.35)).frame(width: width * buffer, height: height)
             Capsule().fill(model.accent).frame(width: max(height, width * ratio), height: height)
+            if total > 0, let a = model.loop.a {
+                // A-B 区间；只定了 A 就只画一条线
+                let from = width * CGFloat(min(1, a / total))
+                let to = model.loop.b.map { width * CGFloat(min(1, $0 / total)) } ?? from
+                Capsule().fill(Color(hex: "#4ade80")).frame(width: max(3, to - from), height: height + 4).offset(x: from)
+            }
             ForEach(model.skipMarks, id: \.self) { mark in
                 Capsule().fill(Color(hex: "#fbbf24")).frame(width: 3, height: height + 6).offset(x: width * CGFloat(mark) - 1.5)
             }

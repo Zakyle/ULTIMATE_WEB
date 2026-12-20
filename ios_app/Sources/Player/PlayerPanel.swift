@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum PanelPage: String {
-    case more, speed, playlist, quality, mode, skip, enhance, picture, subtitle, subtitleStyle, audio, sleep, info, settings
+    case more, speed, playlist, quality, mode, loop, skip, enhance, picture, subtitle, subtitleStyle, audio, sleep, info, settings
 
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum PanelPage: String {
         case .playlist: "选集"
         case .quality: "画质"
         case .mode: "播放模式"
+        case .loop: "A-B 循环"
         case .skip: "片头片尾"
         case .enhance: "画质增强"
         case .picture: "画面"
@@ -87,6 +88,7 @@ struct PlayerPanel: View {
             case .playlist: playlist
             case .quality: quality
             case .mode: mode
+            case .loop: loop
             case .skip: skip
             case .enhance: enhance
             case .picture: picture
@@ -108,6 +110,7 @@ struct PlayerPanel: View {
         let subtitleName = model.subtitles.first { $0.id == model.activeSubtitle }?.label ?? "关"
         link("info.circle", "视频信息", model.chips.prefix(2).joined(separator: " · ")) { go(.info) }
         link(model.playMode.symbol, "播放模式", model.playMode.label) { go(.mode) }
+        link("repeat", "A-B 循环", model.loopSummary) { go(.loop) }
         link("forward.end", "片头片尾", model.skip.enabled && model.skip.intro + model.skip.outro > 0 ? "已开启" : "") { go(.skip) }
         link("sparkles", "画质增强", model.enhance.active ? "已开启" : "") { go(.enhance) }
         link("photo", "画面", model.aspect.label) { go(.picture) }
@@ -158,6 +161,55 @@ struct PlayerPanel: View {
     private var mode: some View {
         ForEach(PlayMode.allCases) { item in
             option(item.label, item.detail, on: item == model.playMode) { model.setPlayMode(item) }
+        }
+    }
+
+    @ViewBuilder private var loop: some View {
+        HStack {
+            Text(model.loop.active ? "正在循环" : model.loop.a != nil ? "已定 A 点" : "未设置")
+            Spacer()
+            Text(model.loopSummary.isEmpty ? "—" : model.loopSummary).fontWeight(.semibold).monospacedDigit()
+        }
+        .font(.system(size: 15))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        chips {
+            chip("当前位置设为 A") { model.markA() }
+            chip("当前位置设为 B") { model.markB() }
+            if model.loop.a != nil {
+                chip("跳到 A") { model.jumpToA() }
+                chip("取消循环") { model.clearLoop() }
+            }
+        }
+        if model.loop.a != nil { nudges("微调 A 点") { model.nudgeA($0) } }
+        if model.loop.b != nil { nudges("微调 B 点") { model.nudgeB($0) } }
+        section("循环次数")
+        chips {
+            ForEach([0, 3, 5, 10], id: \.self) { value in
+                chip(value == 0 ? "一直" : "\(value) 遍", on: value == model.loopTimes) { model.setLoopTimes(value) }
+            }
+        }
+        section("回到 A 点前停顿")
+        chips {
+            ForEach([0, 1, 2, 3], id: \.self) { value in
+                chip(value == 0 ? "不停" : "\(value) 秒", on: Double(value) == model.loopPause) { model.setLoopPause(Double(value)) }
+            }
+        }
+        section("练习速度")
+        chips {
+            ForEach([0.5, 0.75, 1, 1.25] as [Float], id: \.self) { value in
+                chip(rateLabel(value), on: value == model.rate) { model.setRate(value) }
+            }
+        }
+        note("底部的「A-B」按钮：按一次定 A 点，再按一次定 B 点开始循环，第三次取消；长按打开这里。换集后自动清掉。")
+    }
+
+    @ViewBuilder private func nudges(_ label: String, move: @escaping (Double) -> Void) -> some View {
+        section(label)
+        chips {
+            ForEach([-1, -0.1, 0.1, 1], id: \.self) { value in
+                chip((value > 0 ? "+" : "−") + (abs(value) < 1 ? "0.1" : "1") + " 秒") { move(value) }
+            }
         }
     }
 

@@ -50,6 +50,22 @@ test("ios native home gets watch positions saved by the web player", async ({ pa
   await expect.poll(() => lastPosted(page, "native.progress")).toEqual({ type: "native.progress", positions: { "V1:2": 754 } });
 });
 
+test("pages opened from the native search stay on the web and go back to the native home", async ({ page }) => {
+  await pretendIosApp(page, [...OLD_APP, "nativeHome"]);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/home$/);
+  for (const path of ["/video/ABC-123?platform=javdb", "/comic/123%2Fabc?platform=ehentai", "/video-tag-search?platform=javdb"]) {
+    await page.evaluate((target) => window.__ulwApp.emit("native.open", { path: target }), path);
+    await expect.poll(() => new URL(page.url()).pathname).toBe(path.split("?")[0]);
+    await expect.poll(async () => (await lastPosted(page, "route")).path).not.toBe("/home");
+    await page.goBack();
+    await expect.poll(async () => (await lastPosted(page, "route")).path).toBe("/home");
+  }
+  // 带平台的是网站上的作品，不能当成本地的用原生详情页打开
+  expect(await lastPosted(page, "native.video")).toBeNull();
+  expect(await lastPosted(page, "native.comic")).toBeNull();
+});
+
 test("older ios app keeps the previous tab bar", async ({ page }) => {
   await pretendIosApp(page, OLD_APP);
   await page.goto("/");

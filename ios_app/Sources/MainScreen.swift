@@ -366,8 +366,8 @@ final class WebModel: NSObject {
 
     /// 通知网页：window.__ulwApp.emit(type, data)
     func emit(_ type: String, _ data: [String: Any]) {
-        // 在后台播完一集：声音停了系统很快会冻结 App，多争取几秒让网页换到下一集
-        if type == "player.ended", UIApplication.shared.applicationState == .background {
+        // 在后台播完一集、在锁屏上切集：声音停了系统很快会冻结 App，多争取几秒让网页换到那一集
+        if ["player.ended", "player.prev", "player.next"].contains(type), UIApplication.shared.applicationState == .background {
             endBackgroundTask()
             backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
                 MainActor.assumeIsolated { self?.endBackgroundTask() }
