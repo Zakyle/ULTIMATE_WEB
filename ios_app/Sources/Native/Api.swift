@@ -106,6 +106,11 @@ final class Api {
         Task { _ = try? await call(path, method: method, body: body) }
     }
 
+    /// 写进浏览历史，首页的「继续看」靠它
+    func recordVisit(_ id: String, _ content: ContentKind, preview: Bool = false) {
+        send("/v1/history/visit", body: ["content_type": content.rawValue, "content_id": id, "source": preview ? "preview" : "local"])
+    }
+
     func data(_ url: URL) async -> Data? {
         let request = await authorized(url)
         guard let (data, response) = try? await Net.session(pin: server.pin).data(for: request),

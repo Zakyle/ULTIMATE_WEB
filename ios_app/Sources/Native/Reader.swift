@@ -198,6 +198,7 @@ final class ReaderModel {
             return
         }
         let detail = (try? await api.object("/v1/comic/detail", [("comic_id", id)])) ?? [:]
+        api.recordVisit(id, .comic)
         let dims = (try? await api.object("/v1/comic/page_dims", [("comic_id", id)]))?["dims"] as? [Any] ?? []
         title = detail.str("title")
         chapters = detail.list("chapters")

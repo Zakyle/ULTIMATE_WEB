@@ -2,7 +2,7 @@ import { setupOverlayBack } from '@/runtime/overlayBack'
 import { trackPageHistory } from '@/runtime/pageHistory'
 import { isFolderMove, pageReady } from '@/runtime/pageReady'
 import { setupIosPages } from '@/runtime/iosPages'
-import { nativeTabs, setupIosNative } from '@/runtime/iosNative'
+import { nativeHome, nativeTabs, setupIosNative } from '@/runtime/iosNative'
 import { setupAndroidNative } from '@/runtime/androidNative'
 import { createRouter, createWebHistory } from 'vue-router'
 import { showFailToast } from '@/composables/vantFeedback'
@@ -23,6 +23,8 @@ function desktopLocalImportRedirect(to, mode) {
 // iOS App 里预览库、随机流、订阅是原生的，网页这几页换成空页面，不再取数据
 const nativeTab = (loader) => (nativeTabs ? () => import('@/views/NativeBlank.vue') : loader)
 
+const homePath = () => (desktopUi.value || nativeHome ? '/home' : '/library')
+
 const routes = [
   {
     path: '/login',
@@ -40,13 +42,15 @@ const routes = [
   {
     path: '/',
     component: AppLayout,
-    // 桌面版先到首页，手机版没有首页，直接进本地库
-    redirect: () => (desktopUi.value ? '/home' : '/library'),
+    // 桌面版和 iOS App 先到首页，手机版没有首页，直接进本地库
+    redirect: () => homePath(),
     children: [
       {
         path: 'home',
         name: 'Home',
-        component: desktopView('Home', () => import('@/views/library/Library.vue'), () => import('@/desktop/pages/HomeDesktop.vue')),
+        component: nativeHome
+          ? () => import('@/views/NativeBlank.vue')
+          : desktopView('Home', () => import('@/views/library/Library.vue'), () => import('@/desktop/pages/HomeDesktop.vue')),
         meta: { title: '首页' }
       },
       {

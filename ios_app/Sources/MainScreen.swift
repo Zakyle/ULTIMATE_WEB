@@ -39,6 +39,12 @@ struct MainScreen: View {
                     .allowsHitTesting(shown == .comic)
                     .accessibilityHidden(shown != .comic)
             }
+            if native.created.contains(.home) {
+                HomeView(model: native)
+                    .opacity(shown == .home ? 1 : 0)
+                    .allowsHitTesting(shown == .home)
+                    .accessibilityHidden(shown != .home)
+            }
             if native.mineCreated {
                 MineView(model: native)
                     .opacity(shown == .mine ? 1 : 0)
@@ -290,7 +296,7 @@ final class WebModel: NSObject {
         config.userContentController.add(MessageTarget(self), name: "ultimate")
         // 告诉网页这个版本的 App 会什么
         config.userContentController.addUserScript(WKUserScript(
-            source: "window.__ulwFeatures = ['modeSwitch', 'native', 'nativeComic', 'nativeMine', 'nativeTabs']", injectionTime: .atDocumentStart, forMainFrameOnly: true
+            source: "window.__ulwFeatures = ['modeSwitch', 'native', 'nativeComic', 'nativeMine', 'nativeTabs', 'nativeHome']", injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
         config.userContentController.addScriptMessageHandler(CallTarget(self), contentWorld: .page, name: "ultimateCall")
         let view = WKWebView(frame: .zero, configuration: config)
@@ -345,7 +351,7 @@ final class WebModel: NSObject {
             native.minePath = []
             return
         }
-        let tabPages: [String: NativePage] = ["/preview": .preview, "/random-feed": .random, "/subscribe": .subscribe]
+        let tabPages: [String: NativePage] = ["/home": .home, "/preview": .preview, "/random-feed": .random, "/subscribe": .subscribe]
         if let page = tabPages[path], native.shownPage == page {
             native.resetPath(page)
             return
@@ -414,6 +420,8 @@ final class WebModel: NSObject {
             if let id = body["id"] as? String { native.openPreview(id, content: body["content"] as? String == "video" ? .video : .comic) }
         case "native.playerPrefs":
             native.playerPrefs = body["prefs"] as? [String: Any] ?? [:]
+        case "native.progress":
+            native.home.positions = (body["positions"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
         case "native.creator":
             if let name = body["name"] as? String { native.openCreator(name, content: native.mode == "video" ? .video : .comic) }
         case "native.reader":
@@ -464,7 +472,7 @@ final class WebModel: NSObject {
     }
 
     private static let symbols = [
-        "library": "books.vertical", "eye": "eye", "shuffle": "shuffle", "cloud": "cloud",
+        "home": "house", "library": "books.vertical", "eye": "eye", "shuffle": "shuffle", "cloud": "cloud",
         "bell": "bell", "sliders": "slider.horizontal.3"
     ]
 }

@@ -70,6 +70,7 @@ final class ComicDetailModel {
             if !recorded {
                 recorded = true
                 api.send("/v1/comic/activity", body: ["comic_id": id, "opened": true, "read_seconds": 0])
+                api.recordVisit(id, .comic)
             }
         } catch {
             if !loaded { self.error = error.localizedDescription }
@@ -396,7 +397,7 @@ struct ComicDetailPage: View {
         let series = d.str("series")
         push("系列", series.isEmpty ? "" : series + (d.str("series_stored").isEmpty ? "（按标题识别）" : ""))
         if let composite = detail.composite {
-            push("综合评分", String(format: "%.2f / 5", composite.score) + "\n" + composite.hint(site: sourceSite(detail.source, video: false)))
+            push("综合评分", String(format: "%.2f / 5", composite.score) + "\n" + composite.hint(site: sourceSite(detail.source, video: false), verb: "阅读"))
         }
         push("页数", detail.total > 0 ? "\(detail.total) 页" + (detail.chapters.count > 1 ? " · \(detail.chapters.count) 个章节" : "") : "")
         let files = d.int("storage_file_count")

@@ -117,6 +117,7 @@ final class VideoDetailModel {
             if !recorded {
                 recorded = true
                 api.send("/v1/video/activity", body: ["video_id": id, "source": "local", "opened": true])
+                api.recordVisit(id, .video)
             }
             if general {
                 let list = (try? await api.call("/v1/video/folder-playlist", [("video_id", id)])) as? [JSON] ?? []
@@ -643,8 +644,8 @@ struct VideoDetailPage: View {
             if !value.isEmpty { rows.append(InfoLine(label: label, value: value, copy: copy)) }
         }
         if detail.general { push("文件夹", d.str("library_folder").split(separator: "/").joined(separator: " / ")) }
-        if let composite = detail.composite, !detail.general {
-            push("综合", String(format: "%.2f / 5", composite.score) + "\n" + composite.hint(site: "JavDB"))
+        if let composite = detail.composite {
+            push("综合", String(format: "%.2f / 5", composite.score) + "\n" + composite.hint(site: "JavDB", general: detail.general))
         }
         push("清单", detail.listIds.map { model.catalog.listName($0) }.joined(separator: "、"))
         push("路径", d.str("storage_path").isEmpty ? d.str("local_source_path") : d.str("storage_path"), copy: true)

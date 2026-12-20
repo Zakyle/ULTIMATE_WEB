@@ -49,6 +49,7 @@ private struct SubscribeHome: View {
     @State private var checking = false
     @State private var adding = false
     @State private var removing: JSON?
+    @State private var naming: SearchNameTarget?
 
     private var content: ContentKind { model.mode == "video" ? .video : .comic }
     private var shown: [JSON] {
@@ -107,6 +108,9 @@ private struct SubscribeHome: View {
         .sheet(isPresented: $adding) {
             AddSubscriptionSheet(model: model, content: content) { Task { await load() } }
         }
+        .sheet(item: $naming) { target in
+            SearchNameSheet(model: model, target: target) { Task { await searchAgain(target.id) } }
+        }
         .confirmationDialog("取消订阅「\(removing?.str("name") ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("取消订阅", role: .destructive) {
                 if let item = removing { Task { await unsubscribe(item) } }
@@ -150,7 +154,15 @@ private struct SubscribeHome: View {
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                 }
-                Text(latest.isEmpty ? "暂无更新" : latest).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if content == .comic, item.str("search_state") == "failed" {
+                    Text("上次没查成，请检查漫画插件和网络").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                } else if content == .comic, item.str("search_state") == "empty" {
+                    Text("没有搜到作品，长按可以设置搜索用名").font(.caption).foregroundStyle(.orange).lineLimit(2)
+                } else {
+                    Text(latest.isEmpty ? "暂无更新" : latest).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    let meta = content == .comic ? Format.work(work) : ""
+                    if !meta.isEmpty { Text(meta).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1) }
+                }
                 let checked = item.str("last_check_time")
                 Text(checked.isEmpty ? "尚未检查" : "检查于 " + Format.added(checked) + (item.str("latest_work_platform").isEmpty ? "" : " · " + item.str("latest_work_platform")))
                     .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
@@ -160,6 +172,9 @@ private struct SubscribeHome: View {
         .contextMenu {
             ForEach(Presence.list(work)) { presence in
                 Button("打开\(presence.label)里的最新作品", systemImage: "arrow.up.forward.app") { model.push(presence.route(content)) }
+            }
+            if content == .comic {
+                Button("搜索用名", systemImage: "character.magnify") { naming = SearchNameTarget(item) }
             }
             Button("取消订阅", systemImage: "person.crop.circle.badge.minus", role: .destructive) { removing = item }
         }
@@ -188,6 +203,19 @@ private struct SubscribeHome: View {
         items = data as? [JSON] ?? []
         loaded = true
         loading = false
+    }
+
+    /// 改了搜索用名：马上按新写法查一次这位作者
+    private func searchAgain(_ id: String) async {
+        model.toast.show("已保存，正在重新搜索…")
+        let done = (try? await model.api.call(creatorBase(.comic) + "/check-updates", method: "POST", body: ["author_id": id], timeout: 300)) != nil
+        guard content == .comic else { return }
+        await load()
+        switch items.first(where: { $0.str("id") == id })?.str("search_state") ?? "" {
+        case "ok" where done: model.toast.show("找到作品了")
+        case "empty" where done: model.toast.show("还是没有搜到作品，换个写法试试")
+        default: model.toast.show("没查成，请检查漫画插件和网络")
+        }
     }
 
     private func checkUpdates() async {
@@ -220,6 +248,7 @@ private struct AddSubscriptionSheet: View {
     let content: ContentKind
     let done: () -> Void
     @State private var name = ""
+    @State private var searchName = ""
     @State private var platform = ""
     @State private var source = ""
     @State private var busy = false
@@ -231,6 +260,9 @@ private struct AddSubscriptionSheet: View {
                 Section {
                     TextField(content == .video ? "演员名称" : "作者名称", text: $name)
                         .autocorrectionDisabled()
+                }
+                if content == .comic {
+                    SearchNameSection(text: $searchName, title: "搜索用名（可选）")
                 }
                 if content == .video {
                     Section {
@@ -277,6 +309,8 @@ private struct AddSubscriptionSheet: View {
     private func save() async {
         let title = name.trimmingCharacters(in: .whitespaces)
         var body: JSON = ["name": title]
+        let alias = searchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if content == .comic, !alias.isEmpty { body["search_name"] = alias }
         if content == .video, !source.trimmingCharacters(in: .whitespaces).isEmpty {
             let key = platform.trimmingCharacters(in: .whitespaces).lowercased()
             guard !key.isEmpty else {
@@ -299,6 +333,87 @@ private struct AddSubscriptionSheet: View {
     }
 }
 
+// ---------- 搜索用名：去来源网站搜作品时用的名字，列表里照旧显示作者原名
+
+struct SearchNameTarget: Identifiable {
+    let id: String
+    let name: String
+    let aliases: [String]
+    let searchName: String
+
+    init(_ author: JSON) {
+        id = author.str("id")
+        name = author.str("name")
+        aliases = author.strings("aliases")
+        searchName = author.str("search_name")
+    }
+}
+
+private struct SearchNameSection: View {
+    @Binding var text: String
+    let title: String
+
+    var body: some View {
+        Section {
+            TextField("例如 group:\"罗马字名$\"", text: $text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        } header: {
+            Text(title)
+        } footer: {
+            Text("填作者或社团在来源网站上的写法，也可以直接粘贴 E-Hentai 的标签链接；多个用分号隔开，结果会合并。留空就用作者名和库里的别名搜，并自动换成对应的罗马字标签。")
+        }
+    }
+}
+
+private struct SearchNameSheet: View {
+    let model: NativeModel
+    let target: SearchNameTarget
+    /// 改了才调用
+    let changed: () -> Void
+    @State private var text: String
+    @State private var busy = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: NativeModel, target: SearchNameTarget, changed: @escaping () -> Void) {
+        self.model = model
+        self.target = target
+        self.changed = changed
+        _text = State(initialValue: target.searchName)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                SearchNameSection(text: $text, title: "搜「" + ([target.name] + target.aliases).joined(separator: "、") + "」的作品时用")
+            }
+            .disabled(busy)
+            .navigationTitle("搜索用名")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if busy { ProgressView() } else { Button("保存") { Task { await save() } } }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func save() async {
+        busy = true
+        do {
+            let saved = try await model.api.call("/v1/author/search-name", method: "POST",
+                                                 body: ["author_id": target.id, "search_name": text.trimmingCharacters(in: .whitespacesAndNewlines)]) as? JSON ?? [:]
+            dismiss()
+            if saved.str("search_name") != target.searchName { changed() }
+        } catch {
+            model.toast.show(error.localizedDescription)
+        }
+        busy = false
+    }
+}
+
 // ---------- 作者 / 演员的作品
 
 struct CreatorPage: View {
@@ -306,6 +421,8 @@ struct CreatorPage: View {
     let name: String
     let content: ContentKind
     @State private var subscriptionId = ""
+    @State private var subscription: JSON = [:]
+    @State private var naming: SearchNameTarget?
     @State private var works: [JSON] = []
     @State private var total = 0
     @State private var hasMore = false
@@ -328,7 +445,7 @@ struct CreatorPage: View {
                     ContentUnavailableView {
                         Label(queried ? "没有查到作品" : "还没有缓存的作品", systemImage: "rectangle.stack")
                     } description: {
-                        Text(queried ? "换个名字再试试" : "点「查询作品」到网站上查")
+                        Text(queried ? (content == .comic && !subscriptionId.isEmpty ? "来源网站上的写法可能不一样，设置搜索用名再试试" : "换个名字再试试") : "点「查询作品」到网站上查")
                     } actions: {
                         Button("查询作品") { Task { await load(reset: true, remote: true) } }.buttonStyle(.glassProminent)
                     }
@@ -375,6 +492,9 @@ struct CreatorPage: View {
                 .padding(.bottom, 6)
             }
         }
+        .sheet(item: $naming) { target in
+            SearchNameSheet(model: model, target: target) { Task { await load(reset: true, remote: true) } }
+        }
         .confirmationDialog("导入到哪里？", isPresented: $importing, titleVisibility: .visible) {
             Button("导入到本地库") { Task { await importSelected("home") } }
             Button("导入到预览库") { Task { await importSelected("recommendation") } }
@@ -407,7 +527,28 @@ struct CreatorPage: View {
             }
             .font(.subheadline)
             .disabled(busy)
+            if content == .comic, !subscriptionId.isEmpty {
+                Button { naming = SearchNameTarget(subscription) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "character.magnify")
+                        Text(searchNameText).lineLimit(2).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
         }
+    }
+
+    private var searchNameText: String {
+        let saved = subscription.str("search_name")
+        if !saved.isEmpty { return "搜索用名：" + saved }
+        let aliases = subscription.strings("aliases")
+        return aliases.isEmpty ? "设置搜索用名" : "别名：" + aliases.joined(separator: "、")
     }
 
     private func workId(_ work: JSON) -> String {
@@ -446,7 +587,9 @@ struct CreatorPage: View {
                     .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 Text(work.str("title")).font(.caption.weight(.semibold)).lineLimit(2)
                 let creator = work.str("author").isEmpty ? work.str("actor") : work.str("author")
-                if !creator.isEmpty { Text(creator).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                let meta = content == .comic ? Format.work(work) : ""
+                let line = meta.isEmpty ? creator : meta
+                if !line.isEmpty { Text(line).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(2) }
             }
         }
         .buttonStyle(.plain)
@@ -460,7 +603,8 @@ struct CreatorPage: View {
 
     private func resolve() async {
         let list = (try? await model.api.call(creatorBase(content) + "/list")) as? [JSON] ?? []
-        subscriptionId = list.first { $0.str("name") == name }?.str("id") ?? ""
+        subscription = list.first { $0.str("name") == name } ?? [:]
+        subscriptionId = subscription.str("id")
     }
 
     /// 订阅了的先看缓存，「查询作品」才去网站上查；没订阅的只能查网站

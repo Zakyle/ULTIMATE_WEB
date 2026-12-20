@@ -1,0 +1,58 @@
+const { test, expect } = require("../../../shared/e2e_helpers");
+
+// 模拟 iOS App 的外壳：记下网页发来的消息，告诉网页这个版本的 App 会什么
+async function pretendIosApp(page, features) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript((list) => {
+    window.__posted = [];
+    window.__ulwFeatures = list;
+    window.webkit = {
+      messageHandlers: {
+        ultimate: { postMessage: (body) => window.__posted.push(body) },
+        ultimateCall: { postMessage: () => Promise.resolve() },
+      },
+    };
+  }, features);
+}
+
+const OLD_APP = ["modeSwitch", "native", "nativeComic", "nativeMine", "nativeTabs"];
+
+const lastPosted = (page, type) => page.evaluate((t) => window.__posted.filter((m) => m.type === t).at(-1) || null, type);
+const navPaths = async (page) => ((await lastPosted(page, "nav"))?.items || []).map((item) => item.path);
+
+test("ios app with native home starts at home and keeps preview out of the tab bar", async ({ page }) => {
+  await pretendIosApp(page, [...OLD_APP, "nativeHome"]);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/home$/);
+  await expect.poll(() => navPaths(page)).toEqual(["/home", "/library", "/random-feed", "/subscribe", "/mine"]);
+  expect((await lastPosted(page, "nav")).active).toBe("/home");
+  expect((await lastPosted(page, "route")).path).toBe("/home");
+
+  // 底部导航切页
+  await page.evaluate(() => window.__ulwApp.emit("navigate", { path: "/library" }));
+  await expect(page).toHaveURL(/\/library$/);
+  await expect.poll(async () => (await lastPosted(page, "nav")).active).toBe("/library");
+
+  // 网页自己跳到预览库时，底部导航停在首页
+  await page.evaluate(() => window.__ulwApp.emit("native.open", { path: "/preview" }));
+  await expect(page).toHaveURL(/\/preview$/);
+  await expect.poll(async () => (await lastPosted(page, "nav")).active).toBe("/home");
+});
+
+test("ios native home gets watch positions saved by the web player", async ({ page }) => {
+  await pretendIosApp(page, [...OLD_APP, "nativeHome"]);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/home$/);
+  await page.evaluate(() => {
+    localStorage.setItem("ultimate.player.progress:video:V1:2", "754");
+    window.__ulwApp.emit("native.progress", { keys: ["V1:2", "V2:1"] });
+  });
+  await expect.poll(() => lastPosted(page, "native.progress")).toEqual({ type: "native.progress", positions: { "V1:2": 754 } });
+});
+
+test("older ios app keeps the previous tab bar", async ({ page }) => {
+  await pretendIosApp(page, OLD_APP);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/library$/);
+  await expect.poll(() => navPaths(page)).toEqual(["/library", "/preview", "/random-feed", "/subscribe", "/mine"]);
+});

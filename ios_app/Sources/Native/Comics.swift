@@ -47,8 +47,10 @@ extension SortOption {
         SortOption(field: "create_time", order: "asc", label: "最早导入"),
         SortOption(field: "name", order: "asc", label: "名称 A-Z"),
         SortOption(field: "name", order: "desc", label: "名称 Z-A"),
-        SortOption(field: "score", order: "desc", label: "评分最高"),
-        SortOption(field: "score", order: "asc", label: "评分最低"),
+        .topRated,
+        SortOption(field: "composite", order: "asc", label: "综合评分最低"),
+        SortOption(field: "score", order: "desc", label: "我的评分最高"),
+        SortOption(field: "score", order: "asc", label: "我的评分最低"),
         SortOption(field: "random", order: "desc", label: "随机排序"),
         SortOption(field: "custom", order: "asc", label: "自定义顺序")
     ]
@@ -106,10 +108,17 @@ struct ComicCard: Identifiable, Equatable {
     let listIds: [String]
     let added: String
     let source: URL?
+    /// 预览库的漫画：来源网站上的语言、上传日期，本地库里的同一部
+    let language: String
+    let uploaded: String
+    let localId: String
 
-    init(_ item: JSON, api: Api) {
+    init(_ item: JSON, api: Api, preview: Bool = false) {
         id = item.str("id")
         title = item.str("title")
+        language = preview ? item.str("language").trimmingCharacters(in: .whitespaces) : ""
+        uploaded = preview ? Format.day(item.str("date")) : ""
+        localId = preview ? item.obj("library_presence").str("id") : ""
         let thumb = item.str("cover_thumbnail_url")
         let full = item.str("cover_url").isEmpty ? item.str("cover_path") : item.str("cover_url")
         cover = api.url(thumb.isEmpty ? full : thumb)
@@ -257,7 +266,7 @@ final class ComicLibraryState {
     let api: Api
     let catalog: Catalog
     var sort: SortOption {
-        didSet { UserDefaults.standard.set(sort.id, forKey: "native.comicSort"); refresh() }
+        didSet { if remember { UserDefaults.standard.set(sort.id, forKey: "native.comicSort") }; refresh() }
     }
     var layout: CardLayout {
         didSet { UserDefaults.standard.set(layout.rawValue, forKey: "native.comicLayout") }
@@ -284,6 +293,17 @@ final class ComicLibraryState {
         self.sort = sort
         list = ComicList(api: api, sort: sort)
         list.state = self
+    }
+
+    @ObservationIgnored private var remember = true
+
+    /// 首页「评分最高 › 全部」：临时按综合评分看全部漫画
+    func showTopRated() {
+        keyword = ""
+        filter = ComicFilter()
+        remember = false
+        sort = .topRated
+        remember = true
     }
 
     func apply(filter: ComicFilter) {
@@ -657,6 +677,7 @@ struct ComicCardView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         CoverTag(text: card.reading.label, tint: card.reading.color.opacity(0.85))
                         if !card.platform.isEmpty, !compact { CoverTag(text: card.platform) }
+                        if !card.localId.isEmpty { LocalTag() }
                     }
                     .padding(5)
                 }
@@ -670,6 +691,7 @@ struct ComicCardView: View {
                         // 左下角版本标签，右下角评分
                         HStack(alignment: .bottom, spacing: 4) {
                             if !card.badges.isEmpty { CoverBadges(badges: card.badges, small: compact) }
+                            if !card.language.isEmpty { LanguageTag(text: card.language) }
                             Spacer(minLength: 0)
                             CoverScore(composite: card.composite, score: card.score, compact: compact)
                         }
@@ -712,6 +734,9 @@ struct ComicCardView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                if !card.uploaded.isEmpty {
+                    Text("上传 " + card.uploaded).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             if layout == .large {
                 Button {
@@ -763,8 +788,15 @@ struct ComicRowView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                if !card.badges.isEmpty {
-                    HStack(spacing: 4) { ForEach(card.badges, id: \.self) { NameBadge(text: $0, small: true) } }
+                if !card.badges.isEmpty || !card.language.isEmpty || !card.localId.isEmpty {
+                    HStack(spacing: 4) {
+                        if !card.localId.isEmpty { LocalTag() }
+                        if !card.language.isEmpty { LanguageTag(text: card.language) }
+                        ForEach(card.badges, id: \.self) { NameBadge(text: $0, small: true) }
+                    }
+                }
+                if !card.uploaded.isEmpty {
+                    Text("上传 " + card.uploaded).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)

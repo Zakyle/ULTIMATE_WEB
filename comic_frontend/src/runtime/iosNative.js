@@ -11,6 +11,8 @@ export const nativeComics = isIosApp && iosFeatures.has('nativeComic')
 export const nativeMine = isIosApp && iosFeatures.has('nativeMine')
 /** 预览库、随机流、订阅（含作者 / 演员页）也是原生的 */
 export const nativeTabs = isIosApp && iosFeatures.has('nativeTabs')
+/** 有原生首页：打开 App 先到首页，预览库从首页进，不占底部导航 */
+export const nativeHome = isIosApp && iosFeatures.has('nativeHome')
 
 /** 给原生页面放视频用的路由，不算一页 */
 export const isNativeRoute = (route) => route?.query?.native === '1'
@@ -96,6 +98,14 @@ export function setupIosNative(router) {
         ? writePlayerPrefs(data.patch || {})
         : type === 'native.playerPrefs.reset' ? resetPlayerPrefs() : readPlayerPrefs()
       iosPost('native.playerPrefs', { prefs })
+    } else if (type === 'native.progress') {
+      // 原生首页的「继续看」：看到哪里存在网页的本地存储里
+      const positions = {}
+      for (const key of Array.isArray(data.keys) ? data.keys : []) {
+        const seconds = Number(localStorage.getItem(`ultimate.player.progress:video:${key}`)) || 0
+        if (seconds > 0) positions[key] = seconds
+      }
+      iosPost('native.progress', { positions })
     } else if (type === 'native.readerClosed') {
       window.dispatchEvent(new CustomEvent('ulw-reader-closed', { detail: data }))
     }

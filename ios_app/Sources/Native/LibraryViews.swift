@@ -74,6 +74,8 @@ struct RouteView: View {
                 .navigationTransition(.zoom(sourceID: id, in: zoom))
         case .creator(let name, let content):
             CreatorPage(model: model, name: name, content: content)
+        case .previewLibrary:
+            PreviewHome(model: model, zoom: zoom)
         }
     }
 }
@@ -553,9 +555,9 @@ struct VideoCardView: View {
                     .padding(5)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    // 右下角：评分；普通视频没有评分，放文件大小
+                    // 右下角：评分；普通视频还没有评分时放文件大小
                     Group {
-                        if card.general {
+                        if card.general, card.composite == nil {
                             if card.size > 0, !compact { CoverTag(text: Format.size(card.size)) }
                         } else {
                             CoverScore(composite: card.composite, compact: compact)

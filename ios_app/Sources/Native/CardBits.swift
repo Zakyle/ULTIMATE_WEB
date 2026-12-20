@@ -28,6 +28,19 @@ extension Format {
         return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " 小时"
     }
 
+    /// 「3小时前」「2天前」，再早就是日期
+    static func ago(_ text: String) -> String {
+        let value = added(text)
+        return value.isEmpty || value == "刚刚" || value.contains("-") ? value : value + "前"
+    }
+
+    /// 来源网站上的语言和上传日期：「中文 · 上传 2026-05-20」，缺哪个就不写哪个
+    static func work(_ item: JSON) -> String {
+        let date = day(item.str("date"))
+        return [item.str("language").trimmingCharacters(in: .whitespaces), date.isEmpty ? "" : "上传 " + date]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     static func parseDate(_ text: String) -> Date? {
         // 去掉小数秒，T 换成空格
         let raw = String(text.trimmingCharacters(in: .whitespaces).split(separator: ".").first ?? "")
@@ -43,9 +56,10 @@ extension Format {
     }
 }
 
-/// 综合评分：来源评分 + 点开次数 + 观看 / 阅读时长，后端算好
+/// 综合评分：以我打的分为主，再看来源评分、点开次数和观看 / 阅读时长，后端算好
 struct CompositeScore: Equatable {
     let score: Double
+    let mine: Double
     let sourceRating: Double
     let sourcePeople: Int
     let views: Int
@@ -55,6 +69,7 @@ struct CompositeScore: Equatable {
         let data = item.obj("composite_score")
         guard data["score"] is NSNumber else { return nil }
         score = data.num("score")
+        mine = data.num("my_score")
         sourceRating = data.num("source_rating")
         sourcePeople = data.int("source_rating_count")
         views = data.int("view_count")
@@ -62,12 +77,18 @@ struct CompositeScore: Equatable {
     }
 
     /// 「综合」一行后面的说明
-    func hint(site: String) -> String {
-        [
-            sourceRating > 0 ? "\(site) \(String(format: "%.2f", sourceRating))" + (sourcePeople > 0 ? "（\(sourcePeople) 人）" : "") : "暂无 \(site) 评分",
-            "点开 \(views) 次",
-            "观看 \(Format.watch(seconds))"
-        ].joined(separator: " · ")
+    func hint(site: String, general: Bool = false, verb: String = "观看") -> String {
+        var parts: [String] = []
+        if mine > 0 { parts.append("我打了 \(Format.score(mine)) 分（占 85%）") }
+        if sourceRating > 0 {
+            let people = sourcePeople > 0 ? "（\(sourcePeople) 人）" : ""
+            parts.append(site + " " + String(format: "%.2f", sourceRating) + people)
+        } else if !general {
+            parts.append("暂无 \(site) 评分")
+        }
+        parts.append("点开 \(views) 次")
+        parts.append("\(verb) \(Format.watch(seconds))")
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -150,6 +171,20 @@ struct CoverTag: View {
         .padding(.vertical, 2)
         .background(tint, in: .rect(cornerRadius: 5))
     }
+}
+
+/// 作品语言：中文用蓝色，和「汉化」一样显眼
+struct LanguageTag: View {
+    let text: String
+
+    var body: some View {
+        CoverTag(text: text, tint: text == "中文" ? Color(red: 37 / 255, green: 99 / 255, blue: 235 / 255).opacity(0.92) : .black.opacity(0.62))
+    }
+}
+
+/// 预览库里的作品本地库已经有了
+struct LocalTag: View {
+    var body: some View { CoverTag(text: "本地库", tint: .green.opacity(0.85)) }
 }
 
 /// 详情页顶上的一排数字（页数、综合、评分、大小……）

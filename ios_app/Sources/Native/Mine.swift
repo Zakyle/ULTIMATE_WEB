@@ -242,7 +242,7 @@ private struct HistoryPage: View {
             ForEach(days, id: \.self) { day in
                 Section(day.isEmpty ? "更早" : label(day)) {
                     ForEach(groups[day] ?? [], id: \.id) { item in
-                        NavigationLink(value: content == .video ? NativeRoute.video(item.str("id")) : NativeRoute.comic(item.str("id"))) {
+                        NavigationLink(value: route(item)) {
                             ItemRow(model: model, item: item, content: content)
                         }
                     }
@@ -263,6 +263,12 @@ private struct HistoryPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    private func route(_ item: JSON) -> NativeRoute {
+        let id = item.str("id")
+        if item.str("source") == "preview" { return .preview(id, content) }
+        return content == .video ? .video(id) : .comic(id)
     }
 
     private func label(_ day: String) -> String {

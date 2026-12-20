@@ -12,7 +12,7 @@ struct PreviewItem: Identifiable {
     init(_ item: JSON, content: ContentKind, api: Api) {
         id = item.str("id")
         raw = item
-        comic = content == .comic ? ComicCard(item, api: api) : nil
+        comic = content == .comic ? ComicCard(item, api: api, preview: true) : nil
         video = content == .video ? VideoCard(item, api: api) : nil
     }
 }
@@ -143,8 +143,10 @@ final class PreviewLibraryState {
     static let sorts = [
         SortOption(field: "create_time", order: "desc", label: "最近导入"),
         SortOption(field: "create_time", order: "asc", label: "最早导入"),
-        SortOption(field: "score", order: "desc", label: "评分最高"),
-        SortOption(field: "score", order: "asc", label: "评分最低"),
+        .topRated,
+        SortOption(field: "composite", order: "asc", label: "综合评分最低"),
+        SortOption(field: "score", order: "desc", label: "我的评分最高"),
+        SortOption(field: "score", order: "asc", label: "我的评分最低"),
         SortOption(field: "read_time", order: "desc", label: "最近查看"),
         SortOption(field: "custom", order: "asc", label: "自定义顺序")
     ]
@@ -231,7 +233,7 @@ struct PreviewLibraryView: View {
     }
 }
 
-private struct PreviewHome: View {
+struct PreviewHome: View {
     let model: NativeModel
     let zoom: Namespace.ID
     @State private var confirmTrash = false
@@ -433,6 +435,9 @@ private struct PreviewHome: View {
                 .buttonStyle(.plain)
                 .matchedTransitionSource(id: item.id, in: zoom)
                 .contextMenu {
+                    if let local = item.comic?.localId, !local.isEmpty {
+                        Button("打开本地库里的这本", systemImage: "arrow.up.forward.app") { model.push(.comic(local)) }
+                    }
                     Button("导入本地库", systemImage: "square.and.arrow.down") {
                         Task {
                             do {
@@ -479,6 +484,7 @@ final class PreviewDetailModel {
     private(set) var detail: JSON = [:]
     private(set) var loaded = false
     private(set) var error = ""
+    @ObservationIgnored private var recorded = false
 
     init(api: Api, id: String, content: ContentKind) {
         self.api = api
@@ -494,11 +500,16 @@ final class PreviewDetailModel {
             detail = try await api.object(base + "/detail", [(idKey, id)])
             loaded = true
             error = ""
+            if !recorded {
+                recorded = true
+                api.recordVisit(id, content, preview: true)
+            }
         } catch {
             self.error = error.localizedDescription
         }
     }
 
+    var localId: String { detail.obj("library_presence").str("id") }
     var title: String { detail.str("title") }
     var cover: URL? {
         let local = detail.str("cover_path_local")
@@ -704,6 +715,11 @@ struct PreviewDetailPage: View {
     private var chips: some View {
         FlowLayout(spacing: 6) {
             chip("预览库", tint: .accentColor)
+            if content == .comic, !detail.localId.isEmpty {
+                Button { model.push(.comic(detail.localId)) } label: { chip("本地库 ›", tint: .green) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("打开本地库里的这本")
+            }
             let platform = platformBadge(detail.detail)
             if !platform.isEmpty { chip(platform, tint: .secondary) }
             let code = detail.detail.str("code")
@@ -785,6 +801,8 @@ struct PreviewDetailPage: View {
         } else {
             push("作者", d.str("author"))
             push("原标题", d.str("title_jp"))
+            push("语言", d.str("language"))
+            push("上传时间", Format.day(d.str("date")))
         }
         push("来源", platformBadge(d))
         push("导入于", Format.day(d.str("create_time")))

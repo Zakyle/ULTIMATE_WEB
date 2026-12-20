@@ -12,6 +12,8 @@ enum NativeRoute: Hashable {
     case preview(String, ContentKind)
     /// 作者 / 演员的作品
     case creator(String, ContentKind)
+    /// 从首页进的预览库
+    case previewLibrary
 }
 
 /// 「我的」里的页面
@@ -29,7 +31,7 @@ enum MinePage: Hashable {
 
 /// 现在盖在网页上的是哪个原生首页
 enum NativePage: Hashable {
-    case video, comic, mine, preview, random, subscribe
+    case home, video, comic, mine, preview, random, subscribe
 }
 
 /// 原生界面（视频本地库、视频详情、漫画阅读器）的状态。网页在它们下面，播放、管理功能还是交给网页。
@@ -55,6 +57,7 @@ final class NativeModel {
     let comics: ComicLibraryState
     var comicPath: [NativeRoute] = []
     var minePath: [NativeRoute] = []
+    var homePath: [NativeRoute] = []
     var previewPath: [NativeRoute] = []
     var randomPath: [NativeRoute] = []
     var subscribePath: [NativeRoute] = []
@@ -69,6 +72,7 @@ final class NativeModel {
     var comicsCreated: Bool { created.contains(.comic) }
     var mineCreated: Bool { created.contains(.mine) }
     let preview: PreviewLibraryState
+    let home: HomeState
     /// 要移入回收站的是视频还是漫画
     var trashContent = ContentKind.video
     let toast = NativeToast()
@@ -98,7 +102,9 @@ final class NativeModel {
         library = LibraryState(api: api, catalog: catalog)
         comics = ComicLibraryState(api: api, catalog: comicCatalog)
         preview = PreviewLibraryState(api: api)
+        home = HomeState(api: api)
         ImageStore.shared.api = api
+        home.askPositions = { [weak self] keys in self?.emit?("native.progress", ["keys": keys]) }
     }
 
     func libraryVisible(mode: String) -> Bool { onLibraryPage && mode == "video" }
@@ -118,6 +124,8 @@ final class NativeModel {
     /// 这个原生首页现在停在第一层（底部导航要显示）
     var atRoot: Bool {
         switch shownPage {
+        // 首页里的预览库和以前一样留着底部导航
+        case .home: homePath.isEmpty || (homePath == [.previewLibrary] && !preview.selecting)
         case .video: libraryPath.isEmpty && !library.selecting
         case .comic: comicPath.isEmpty && !comics.selecting
         case .mine: minePath.isEmpty
@@ -131,6 +139,7 @@ final class NativeModel {
     /// 某个原生首页的路径
     func path(_ page: NativePage) -> [NativeRoute] {
         switch page {
+        case .home: homePath
         case .video: libraryPath
         case .comic: comicPath
         case .mine: minePath
@@ -142,6 +151,7 @@ final class NativeModel {
 
     func resetPath(_ page: NativePage) {
         switch page {
+        case .home: homePath = []
         case .video: libraryPath = []
         case .comic: comicPath = []
         case .mine: minePath = []
@@ -151,7 +161,7 @@ final class NativeModel {
         }
     }
 
-    private static let tabPaths: [String: NativePage] = ["/preview": .preview, "/random-feed": .random, "/subscribe": .subscribe]
+    private static let tabPaths: [String: NativePage] = ["/home": .home, "/preview": .preview, "/random-feed": .random, "/subscribe": .subscribe]
 
     /// 这个网页路径由原生页面接管
     static func handles(_ path: String) -> Bool { path == "/library" || path == "/mine" || tabPaths[path] != nil }
@@ -222,9 +232,22 @@ final class NativeModel {
             overlayRoot = nil
             overlayPath = []
             minePath = []
+            homePath = []
             if mode != "comic" { emit?("mode.set", ["mode": "comic"]) }
             emit?("native.open", ["path": "/library"])
         }
+    }
+
+    /// 去本地库第一层
+    func showLibraryRoot(_ content: ContentKind) {
+        resetPath(content == .video ? .video : .comic)
+        emit?("navigate", ["path": "/library"])
+    }
+
+    /// 去本地库，按综合评分排（只这一次，不改记住的排序）
+    func showTopRated(_ content: ContentKind) {
+        if content == .video { library.showTopRated() } else { comics.showTopRated() }
+        showLibraryRoot(content)
     }
 
     func openVideo(_ id: String) {
@@ -246,6 +269,7 @@ final class NativeModel {
             overlayRoot = nil
             overlayPath = []
             minePath = []
+            homePath = []
             if mode != "video" { emit?("mode.set", ["mode": "video"]) }
             emit?("native.open", ["path": "/library"])
         }
@@ -282,6 +306,8 @@ final class NativeModel {
                 default: return false
                 }
             }
+            home.remove(ids, content: content)
+            homePath.removeAll(where: shown)
             libraryPath.removeAll(where: shown)
             comicPath.removeAll(where: shown)
             minePath.removeAll(where: shown)
@@ -334,6 +360,7 @@ final class NativeModel {
 
     /// 删掉了的页面从各处退出来
     func pop(_ route: NativeRoute) {
+        homePath.removeAll { $0 == route }
         libraryPath.removeAll { $0 == route }
         comicPath.removeAll { $0 == route }
         minePath.removeAll { $0 == route }
@@ -351,6 +378,7 @@ final class NativeModel {
             return
         }
         switch shownPage {
+        case .home: homePath.append(route)
         case .video: libraryPath.append(route)
         case .comic: comicPath.append(route)
         case .mine: minePath.append(route)
@@ -459,6 +487,8 @@ struct SortOption: Hashable, Identifiable {
     let label: String
     var id: String { field + ":" + order }
 
+    static let topRated = SortOption(field: "composite", order: "desc", label: "综合评分最高")
+
     static func options(for kind: VideoKind) -> [SortOption] {
         var list = [
             SortOption(field: "", order: "desc", label: "默认顺序"),
@@ -466,8 +496,10 @@ struct SortOption: Hashable, Identifiable {
             SortOption(field: "create_time", order: "asc", label: "最早导入"),
             SortOption(field: "name", order: "asc", label: "名称 A-Z"),
             SortOption(field: "name", order: "desc", label: "名称 Z-A"),
-            SortOption(field: "score", order: "desc", label: "评分最高"),
-            SortOption(field: "score", order: "asc", label: "评分最低"),
+            .topRated,
+            SortOption(field: "composite", order: "asc", label: "综合评分最低"),
+            SortOption(field: "score", order: "desc", label: "我的评分最高"),
+            SortOption(field: "score", order: "asc", label: "我的评分最低"),
             SortOption(field: "random", order: "desc", label: "随机排序"),
             SortOption(field: "custom", order: "asc", label: "自定义顺序"),
             SortOption(field: "date", order: "desc", label: kind == .general ? "文件日期最新" : "最新发布"),
@@ -732,10 +764,10 @@ final class VideoList {
 final class LibraryState {
     let api: Api
     var kind: VideoKind {
-        didSet { UserDefaults.standard.set(kind.rawValue, forKey: "native.kind"); refresh() }
+        didSet { if remember { UserDefaults.standard.set(kind.rawValue, forKey: "native.kind") }; refresh() }
     }
     var sort: SortOption {
-        didSet { UserDefaults.standard.set(sort.id, forKey: "native.sort"); refresh() }
+        didSet { if remember { UserDefaults.standard.set(sort.id, forKey: "native.sort") }; refresh() }
     }
     /// 普通视频按文件夹看
     var byFolder: Bool {
@@ -778,6 +810,17 @@ final class LibraryState {
         }
     }
 
+    /// 首页「评分最高 › 全部」：临时按综合评分看全部视频
+    func showTopRated() {
+        keyword = ""
+        filter = VideoFilter()
+        remember = false
+        if kind != .all { kind = .all }
+        sort = .topRated
+        remember = true
+    }
+
+    @ObservationIgnored private var remember = true
     var showsFolders: Bool { kind == .general && byFolder }
     /// 本地文件已经没了的视频个数
     var missingCount = 0
