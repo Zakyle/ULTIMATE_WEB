@@ -216,13 +216,18 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
             fresh.append(work)
         return fresh
 
-    def _reset_works_cache(self, cache_key: str, works: List[Dict[str, Any]]) -> None:
+    def _merge_works(self, current: List[Dict[str, Any]], incoming: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """把新抓到的一页并进已有列表；默认只按 id 去重。"""
+        existing_ids = {w.get("id") for w in current}
+        return current + [w for w in incoming if w.get("id") not in existing_ids]
+
+    def _reset_works_cache(self, cache_key: str, works: List[Dict[str, Any]], seen_id: str = "") -> None:
         """检查更新拿到新列表后重置作品缓存；分页元数据一并归位，下次翻页从第 1 页按 id 去重续抓。"""
         prefix = self._get_cache_key_prefix()
         self._cache_manager.set_persistent(cache_key, list(works or []), prefix)
         self._cache_manager.set_persistent(
             f"{cache_key}_meta",
-            {"has_more": True, "next_page": 1, "all_fetched": False},
+            {"has_more": True, "next_page": 1, "all_fetched": False, **({"seen_id": seen_id} if seen_id else {})},
             prefix,
         )
 
@@ -481,16 +486,16 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                 has_more = search_result.get("has_more", False)
                 
                 if new_works:
-                    existing_ids = {w.get("id") for w in cached_all_works}
-                    unique_new_works = [w for w in new_works if w.get("id") not in existing_ids]
-                    
-                    cached_all_works.extend(unique_new_works)
+                    previous_total = len(cached_all_works)
+                    cached_all_works = self._merge_works(cached_all_works, new_works)
                     self._cache_manager.set_persistent(cache_key, cached_all_works, self._get_cache_key_prefix())
                     
-                    app_logger.info(f"[Paginated] 新增 {len(unique_new_works)} 个作品到缓存，当前总数: {len(cached_all_works)}")
+                    app_logger.info(f"[Paginated] 新增 {len(cached_all_works) - previous_total} 个作品到缓存，当前总数: {len(cached_all_works)}")
                 
                 cached_meta["has_more"] = has_more
                 cached_meta["failed"] = bool(search_result.get("failed"))
+                if cached_meta["next_page"] == 1 and search_result.get("raw_ids"):
+                    cached_meta["seen_id"] = search_result["raw_ids"][0]
                 if has_more:
                     cached_meta["next_page"] = cached_meta["next_page"] + 1
                 else:
@@ -607,16 +612,16 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                 has_more = search_result.get("has_more", False)
                 
                 if new_works:
-                    existing_ids = {w.get("id") for w in cached_all_works}
-                    unique_new_works = [w for w in new_works if w.get("id") not in existing_ids]
-                    
-                    cached_all_works.extend(unique_new_works)
+                    previous_total = len(cached_all_works)
+                    cached_all_works = self._merge_works(cached_all_works, new_works)
                     self._cache_manager.set_persistent(cache_key, cached_all_works, self._get_cache_key_prefix())
                     
-                    app_logger.info(f"[Paginated] 新增 {len(unique_new_works)} 个作品到缓存，当前总数: {len(cached_all_works)}")
+                    app_logger.info(f"[Paginated] 新增 {len(cached_all_works) - previous_total} 个作品到缓存，当前总数: {len(cached_all_works)}")
                 
                 cached_meta["has_more"] = has_more
                 cached_meta["failed"] = bool(search_result.get("failed"))
+                if cached_meta["next_page"] == 1 and search_result.get("raw_ids"):
+                    cached_meta["seen_id"] = search_result["raw_ids"][0]
                 if has_more:
                     cached_meta["next_page"] = cached_meta["next_page"] + 1
                 else:

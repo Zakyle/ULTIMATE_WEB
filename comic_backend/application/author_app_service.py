@@ -1,6 +1,7 @@
 from typing import Any, List, Dict, Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
+import time
 import requests
 from PIL import Image
 from io import BytesIO
@@ -21,6 +22,7 @@ from application.author_search_terms import (
     split_terms,
     dedupe,
 )
+from application.author_work_versions import describe_version, merge_versions, search_title
 from application.base.content_app_service import BaseCreatorAppService
 from core.enums import ContentType
 from protocol.gateway import get_protocol_gateway
@@ -32,6 +34,10 @@ class AuthorAppService(BaseCreatorAppService):
     _entity_name: str = "作者"
     _content_type: ContentType = ContentType.COMIC
     _max_search_name_length: int = 200
+    # 语言版本的查找结果存多久；网站上删掉的作品靠它过期后更新
+    _version_cache_seconds: int = 30 * 24 * 3600
+    # 每搜一页，最多按标题单独查几部（每部约 2 秒）
+    _max_title_lookups: int = 10
     
     def __init__(self, author_repo: AuthorRepository = None):
         self._author_repo = author_repo or AuthorJsonRepository()
@@ -105,11 +111,98 @@ class AuthorAppService(BaseCreatorAppService):
         aliases = [] if search_name else self._library_aliases().get(creator_name, [])
         return self._terms_of(creator_name, search_name, aliases)
 
+    def _merge_works(self, current: List[Dict], incoming: List[Dict]) -> List[Dict]:
+        """同一部作品有中文版就只留中文版，没有才留一个；后面几页翻到更合适的版本时替换前面的。"""
+        return merge_versions(current, incoming)
+
+    def _cached_versions(self, key: str):
+        """(存着的作品列表, 是否还有效)"""
+        cached = self._cache_manager.get_persistent(key, "author_versions")
+        if not isinstance(cached, dict):
+            return [], False
+        return list(cached.get("albums") or []), time.time() - float(cached.get("at") or 0) < self._version_cache_seconds
+
+    def _save_versions(self, key: str, albums: List[Dict], at: float = 0) -> None:
+        self._cache_manager.set_persistent(key, {"at": at or time.time(), "albums": albums}, "author_versions")
+
+    def _chinese_versions(self, external_api, adapter_name: str, term: str, page: int) -> List[Dict]:
+        """这个标签下的中文版作品。
+
+        作品多时中文版可能排在很后面，所以第一次全部拉下来存着；之后只看最新一页，接不上才重新拉。
+        """
+        key = f"author_chinese_{adapter_name}_{term.lower()}"
+        known, valid = self._cached_versions(key)
+        if valid and page > 1:
+            return known
+
+        def search(start: int, pages: int) -> Dict:
+            return external_api.search_albums(
+                f'{term} language:"chinese$"',
+                page=start,
+                max_pages=pages,
+                adapter_name=adapter_name,
+                fast_mode=pages == 1,
+            )
+
+        try:
+            if valid:
+                latest = search(1, 1)
+                albums = latest.get("albums") or []
+                known_ids = {album.get("album_id") for album in known}
+                fresh = [album for album in albums if album.get("album_id") not in known_ids]
+                if len(fresh) < len(albums) or not albums:
+                    if fresh:
+                        known = fresh + known
+                        # 保留原来的时间，到期照样整个重拉
+                        at = float(self._cache_manager.get_persistent(key, "author_versions").get("at") or 0)
+                        self._save_versions(key, known, at)
+                    return known
+            result = search(1, 5)
+            albums = list(result.get("albums") or [])
+            if result.get("has_next"):
+                albums.extend(search(6, 5).get("albums") or [])
+            self._save_versions(key, albums)
+            return albums
+        except Exception as e:
+            # 只影响挑版本，翻到后面的页时还会再换
+            error_logger.error(f"在平台 {adapter_name} 查找「{term}」的中文版失败: {e}")
+            return known
+
+    def _lookup_by_title(self, external_api, creator_name: str, works: List[Dict], partial_terms: Dict) -> List[Dict]:
+        """只找到英语或其他语言版本的作品，按标题单独查一次有没有中文版或原版。"""
+        found: List[Dict] = []
+        searched = 0
+        for work in works:
+            adapter_name, partial = partial_terms.get(work.get("platform"), ("", {}))
+            term = partial.get(work.get("id"))
+            title = search_title(work.get("title"))
+            if work["version"]["lang"] not in ("en", "other") or not term or len(title) < 2:
+                continue
+            key = f"author_title_{adapter_name}_{term.lower()}_{title.lower()}"
+            albums, valid = self._cached_versions(key)
+            if not valid:
+                if searched >= self._max_title_lookups:
+                    continue
+                searched += 1
+                try:
+                    albums = external_api.search_albums(
+                        f'{term} "{title}"', page=1, max_pages=1, adapter_name=adapter_name, fast_mode=True
+                    ).get("albums") or []
+                except Exception as e:
+                    error_logger.error(f"在平台 {adapter_name} 按标题查找「{title}」失败: {e}")
+                    continue
+                self._save_versions(key, albums)
+            found.extend(self._build_work(creator_name, work["platform"], album) for album in albums)
+        return found
+
     def _search_platform(self, external_api, adapter_name: str, terms: List[str], page: int, max_pages: int) -> Dict:
         """在一个平台上逐个词搜索并合并；日文名认出罗马字标签后，用标签补搜一遍。"""
         queue = list(terms)
         known = {term.lower() for term in queue}
         batches: List[List[Dict]] = []
+        # 没看全的标签搜索：{作品编号: 标签}，这些作品可能还有别的语言版本排在后面
+        partial: Dict[str, str] = {}
+        chinese: List[Dict] = []
         has_next = False
         failed = False
         for term in queue:  # 认出来的标签会接在后面
@@ -126,13 +219,26 @@ class AuthorAppService(BaseCreatorAppService):
                 error_logger.error(f"在平台 {adapter_name} 搜索「{term}」失败: {e}")
                 continue
             albums = result.get("albums") or []
-            has_next = has_next or bool(result.get("has_next", False))
+            term_has_next = bool(result.get("has_next", False))
+            has_next = has_next or term_has_next
             batches.append(albums)
+            # 一页就看全了的不用再找
+            tagged = any(str(tag).startswith("language:") for album in albums for tag in album.get("raw_tags") or [])
+            if term_has_next and tagged and ":" in term and "language:" not in term.lower():
+                chinese.extend(self._chinese_versions(external_api, adapter_name, term, page))
+                for album in albums:
+                    partial.setdefault(str(album.get("album_id", "")), term)
             tag = self._tag_for_term(adapter_name, term, albums)
             if tag and tag.lower() not in known:
                 known.add(tag.lower())
                 queue.append(tag)
-        return {"albums": merge_albums(batches) if batches else [], "has_next": has_next, "failed": failed}
+        return {
+            "albums": merge_albums(batches) if batches else [],
+            "chinese": chinese,
+            "partial": partial,
+            "has_next": has_next,
+            "failed": failed,
+        }
 
     def _tag_for_term(self, adapter_name: str, term: str, albums: List[Dict]) -> str:
         """记住认出来的标签：翻到后面几页、或标题命中的本子被删掉时，仍然用同一个标签。"""
@@ -163,10 +269,12 @@ class AuthorAppService(BaseCreatorAppService):
                 "works": List[Dict],  # 作品列表
                 "has_more": bool,     # 是否还有更多
                 "page": int,          # 当前页码
-                "failed": bool        # 没有一个平台查成功
+                "failed": bool,       # 没有一个平台查成功
+                "raw_ids": List[str]  # 合并语言版本之前的全部编号，新的在前，检查更新用
             }
         """
         works = []
+        raw_ids = []
         has_more = False
         searched_any = False
         
@@ -175,6 +283,8 @@ class AuthorAppService(BaseCreatorAppService):
             terms = self._resolve_search_terms(creator_name)
             platforms_to_search = self._get_search_platform_descriptors()
             platform_albums = {}
+            lookup_works = []
+            partial_terms = {}
             max_result_count = 0
             
             for descriptor in platforms_to_search:
@@ -187,6 +297,8 @@ class AuthorAppService(BaseCreatorAppService):
                     albums = result["albums"]
                     searched_any = searched_any or bool(albums) or not result["failed"]
                     has_more = has_more or result["has_next"]
+                    lookup_works.extend(self._build_work(creator_name, plat, album) for album in result["chinese"])
+                    partial_terms[plat] = (adapter_name, result["partial"])
                     
                     if albums:
                         platform_albums[plat] = albums
@@ -200,25 +312,14 @@ class AuthorAppService(BaseCreatorAppService):
                 for descriptor in platforms_to_search:
                     plat = str(descriptor.get("platform") or "").strip()
                     if plat in platform_albums and i < len(platform_albums[plat]):
-                        album = platform_albums[plat][i]
-                        work_id = str(album.get("album_id", ""))
-                        cover_url = album.get("cover_url", "")
-                        local_cover = self._build_cover_url(work_id, plat)
-                        cache_dir = self._get_cover_cache_dir(plat)
-                        if os.path.exists(os.path.join(cache_dir, f"{work_id}.jpg")):
-                            cover_url = local_cover
-                        
-                        works.append({
-                            "id": work_id,
-                            "title": album.get("title", ""),
-                            "author": creator_name,
-                            "cover_url": cover_url,
-                            "pages": album.get("pages", 0),
-                            "has_detail": False,
-                            "is_new": True,
-                            "platform": plat
-                        })
-                
+                        works.append(self._build_work(creator_name, plat, platform_albums[plat][i]))
+
+            raw_ids = [work["id"] for work in works]
+            works = merge_versions([], works, lookup_works)
+            originals = self._lookup_by_title(external_api, creator_name, works, partial_terms)
+            if originals:
+                works = merge_versions(works, [], originals)
+
         except Exception as e:
             error_logger.error(f"搜索作者 {creator_name} 作品失败: {e}")
         
@@ -226,7 +327,25 @@ class AuthorAppService(BaseCreatorAppService):
             "works": works,
             "has_more": has_more,
             "page": page,
-            "failed": not searched_any
+            "failed": not searched_any,
+            "raw_ids": raw_ids
+        }
+
+    def _build_work(self, creator_name: str, plat: str, album: Dict) -> Dict:
+        work_id = str(album.get("album_id", ""))
+        cover_url = album.get("cover_url", "")
+        if os.path.exists(os.path.join(self._get_cover_cache_dir(plat), f"{work_id}.jpg")):
+            cover_url = self._build_cover_url(work_id, plat)
+        return {
+            "id": work_id,
+            "title": album.get("title", ""),
+            "author": creator_name,
+            "cover_url": cover_url,
+            "pages": album.get("pages", 0),
+            "has_detail": False,
+            "is_new": True,
+            "platform": plat,
+            "version": describe_version(album),
         }
     
     def _library_presence_repos(self):
@@ -460,20 +579,33 @@ class AuthorAppService(BaseCreatorAppService):
                             authors_to_save.append(author)
                         continue
                     
+                    # 旧版本存的列表没有语言信息，合并不了，直接换成新的
+                    mergeable = isinstance(cached_works, list) and bool(cached_works) and all(
+                        isinstance(work, dict) and work.get("version") for work in cached_works
+                    )
+                    if mergeable:
+                        works = self._merge_works(works, cached_works)
                     latest_work = works[0]
                     latest_work_id = latest_work.get("id", "")
                     latest_work_title = latest_work.get("title", "")
                     
-                    baseline_id = ""
-                    if isinstance(cached_works, list) and cached_works and isinstance(cached_works[0], dict):
+                    # 合并语言版本后，列表第一部不一定是网站上最新的那条，所以单独记着上次看到的最新编号
+                    raw_ids = search_result.get("raw_ids") or []
+                    cached_meta = self._cache_manager.get_persistent(f"{cache_key}_meta", self._get_cache_key_prefix())
+                    baseline_id = str((cached_meta or {}).get("seen_id") or "")
+                    if not baseline_id and isinstance(cached_works, list) and cached_works and isinstance(cached_works[0], dict):
                         baseline_id = str(cached_works[0].get("id", "") or "")
                     if not baseline_id:
                         baseline_id = str(author.last_work_id or "")
-                    fresh_works = self._collect_new_works(works, baseline_id)
+                    fresh_ids = {
+                        work["id"] for work in self._collect_new_works([{"id": raw_id} for raw_id in raw_ids], baseline_id)
+                    }
+                    # 只多了别的语言版本、显示的还是原来那部时，不算新作品
+                    fresh_works = [work for work in works if work["id"] in fresh_ids]
                     new_count = len(fresh_works)
                     has_update = new_count > 0
-                    if has_update or not cached_works:
-                        self._reset_works_cache(cache_key, works)
+                    if fresh_ids or not mergeable:
+                        self._reset_works_cache(cache_key, works, seen_id=raw_ids[0] if raw_ids else "")
 
                     # 未读数累加：上次检查出的新作品还没看时，再次检查不能把它清零
                     author.update_check_info(
