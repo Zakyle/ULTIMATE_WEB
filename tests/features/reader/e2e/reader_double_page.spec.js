@@ -72,6 +72,24 @@ test("double page pairs pages, keeps wide page alone and steps by spread", async
   await expect(page.getByRole("button", { name: /双页/ })).toBeVisible();
 });
 
+test("pressing again while the page is still turning does not lose a turn", async ({ page }) => {
+  await openReader(page, { pageNo: 2 });
+  await expect.poll(() => visibleSlot(page)).toBe("2,3");
+  // 画面刚滚到「4」、滚动事件还没处理完时往回按两下：处理滚动事件会按旧位置算页码，不能盖掉第一下的结果
+  await page.evaluate(() => new Promise((resolve) => {
+    const press = (key) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    document.addEventListener("scroll", () => {
+      press("ArrowLeft");
+      requestAnimationFrame(() => setTimeout(() => {
+        press("ArrowLeft");
+        resolve();
+      }));
+    }, { capture: true, once: true });
+    press("ArrowRight");
+  }));
+  await expect.poll(() => visibleSlot(page)).toBe("1");
+});
+
 test("double page swaps the pair when reading right to left", async ({ page }) => {
   await openReader(page, { reversed: true, pageNo: 2 });
   await expect.poll(() => slots(page)).toEqual(["5", "4", "3,2", "1"]);

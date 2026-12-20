@@ -1291,7 +1291,9 @@ export function useReaderEngine(hooks) {
     }
 
     const estimatedPage = estimatePageFromScroll(container)
-    writeDisplayedPage(estimatedPage)
+    // 按键、点击翻页时页码已经先改好了，画面还在滚过去：这时按位置算的是旧页，
+    // 写回去的话，紧接着再按一下就从旧页算起，少翻一页
+    if (!isProgrammaticScroll.value) writeDisplayedPage(estimatedPage)
 
     scheduleScrollCommit(observationToken)
   }
