@@ -107,6 +107,13 @@ test("desktop reader toolbar shows title, chapters and switches page mode", asyn
 });
 
 test("tap zone options only show when they take effect", async ({ page, browser, baseURL }) => {
+  // 测试图片很矮，翻回第 1 页后窗口正中间会落在第 2 页上，停稳后页码变成 2；换成正常比例的高图
+  await page.route("**/api/v1/comic/image?**", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1800"><rect width="1200" height="1800" fill="teal"/></svg>',
+    }),
+  );
   await page.goto("/config?tab=comic");
   const clickTurn = page.locator('[data-pref="clickTurn"]');
   const tapZone = page.locator('[data-pref="tapZone"]');
@@ -126,8 +133,7 @@ test("tap zone options only show when they take effect", async ({ page, browser,
   await expect(page.locator(".rdc-top")).toBeHidden();
   const pageNo = page.locator(".reader-page-no");
   await expect(pageNo).toContainText(`1 / ${TOTAL_PAGE}`);
-  const image = await page.locator(".comic-image").first().boundingBox();
-  const y = image.y + image.height / 2;
+  const y = 400;
   await page.mouse.click(1280 * 0.28, y);
   await expect(pageNo).toContainText(`2 / ${TOTAL_PAGE}`);
   await page.mouse.click(1280 * 0.72, y);

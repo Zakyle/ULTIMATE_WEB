@@ -11,6 +11,8 @@
   默认 e-hentai.org，不需要登录。配置成 exhentai 并填了 Cookie（ipb_member_id、ipb_pass_hash、igneous）时走 exhentai.org。
   exhentai 对无效 / 过期的 Cookie 返回空白页：这时记下该 Cookie 已失效，自动退回 e-hentai 匿名查询，
   健康状态里报 session_cookie_expired，前端据此弹出「Cookie 已失效」提醒。
+  填了镜像站（mirror_url）时，搜索页优先从镜像取。登录 Cookie 绝不发给镜像站；元数据仍走官方接口。
+  镜像打不开、跳到别的网站或返回的不是搜索页时，自动改用上面的官方站点，10 分钟内不再重试镜像。
 
 请求节流
   E-Hentai 对短时间内的密集请求会临时封 IP，所以所有请求共用一个节流器，默认间隔 1 秒。
@@ -32,6 +34,7 @@ if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
 
 from ehentai_parser import (  # noqa: E402
+    is_search_page,
     normalize_gallery,
     parse_gallery_id,
     parse_search_page,
@@ -71,11 +74,15 @@ SESSION_EXPIRED_HINT = (
     "只在 ExHentai 上的作品会查不到；请在浏览器重新登录后，把新的 ipb_member_id / ipb_pass_hash / igneous 填到插件配置里。"
 )
 
+MIRROR_RETRY_AFTER = 600.0
+
 _THROTTLE_LOCK = threading.Lock()
 _LAST_REQUEST_AT = [0.0]
 # 已确认失效的登录 Cookie（只存哈希）
 _EXPIRED_SESSIONS: set = set()
 _EXPIRED_SESSIONS_LOCK = threading.Lock()
+# 用不了的镜像站：{地址: (什么时候再试, 原因)}
+_MIRROR_DOWN: Dict[str, Tuple[float, str]] = {}
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -92,6 +99,30 @@ def _as_number(value: Any, default: float, minimum: float, maximum: float) -> fl
     except Exception:
         return default
     return max(minimum, min(maximum, number))
+
+
+def normalize_mirror(value: Any) -> str:
+    """镜像站地址只留「协议 + 域名」；写法不对时返回空串。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = f"https://{text}"
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or "." not in host:
+        return ""
+    base = f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+    return "" if base in (EH_BASE, EX_BASE) else base
+
+
+def _mirror_problem(mirror: str) -> str:
+    until, reason = _MIRROR_DOWN.get(mirror, (0.0, ""))
+    return reason if time.monotonic() < until else ""
 
 
 def parse_cookie_value(raw: Any) -> Dict[str, str]:
@@ -164,6 +195,7 @@ class EhentaiProvider(ProtocolProvider):
             "use_exhentai": use_ex,
             "site": "exhentai" if use_ex else "e-hentai",
             "cookies": cookies,
+            "mirror_url": normalize_mirror(raw.get("mirror_url")),
             "import_content_tags": _as_bool(raw.get("import_content_tags"), False),
             "proxy": str(raw.get("proxy") or "").strip(),
             "timeout": int(_as_number(raw.get("timeout"), DEFAULT_TIMEOUT, 5, 120)),
@@ -188,8 +220,14 @@ class EhentaiProvider(ProtocolProvider):
         has_login = _has_login(cookies)
         expired = has_login and _is_session_expired(cookies)
         wants_ex = normalized.get("site") == "exhentai"
+        mirror = normalized.get("mirror_url") or ""
+        mirror_problem = _mirror_problem(mirror) if mirror else ""
         if not enabled:
             message = "E-Hentai 插件未启用。"
+        elif mirror_problem:
+            message = f"镜像站 {mirror} 用不了：{mirror_problem}。已自动改用 {self._site_base(normalized)}。"
+        elif mirror:
+            message = ""
         elif wants_ex and not has_login:
             message = "选择了 ExHentai 但没填登录 Cookie：已改用 e-hentai.org 查询。"
         elif expired:
@@ -200,7 +238,9 @@ class EhentaiProvider(ProtocolProvider):
             "configured": enabled,
             "message": message,
             "missing_fields": [],
-            "site": self._site_base(normalized),
+            "site": mirror if mirror and not mirror_problem else self._site_base(normalized),
+            "mirror_url": mirror,
+            "mirror_problem": mirror_problem,
             "has_session_cookie": has_login,
             "session_cookie_expired": expired,
             # 只给哈希前缀：前端据此记住「这个 Cookie 的失效提示已看过」，换了 Cookie 会重新提示
@@ -237,8 +277,36 @@ class EhentaiProvider(ProtocolProvider):
             return _curl_requests.request(method, url, headers=headers, impersonate="chrome", **kwargs)
         return _requests.request(method, url, headers=headers, **kwargs)
 
+    def _get_mirror_html(self, config: Dict[str, Any], path_and_query: str) -> str:
+        """从镜像站取搜索页；用不了时记下原因并返回空串。不带任何 Cookie，也不跟着跳去别的网站。"""
+        mirror = str(config.get("mirror_url") or "")
+        if not mirror or _mirror_problem(mirror):
+            return ""
+        try:
+            response = self._send(config, "GET", f"{mirror}{path_and_query}", allow_redirects=False)
+            status = int(getattr(response, "status_code", 0) or 0)
+            text = getattr(response, "text", "") or ""
+            if 300 <= status < 400:
+                target = urlsplit(str((getattr(response, "headers", None) or {}).get("location") or "")).netloc
+                reason = f"它把程序的访问转到了 {target or '别的页面'}，可能只允许浏览器打开"
+            elif status != 200:
+                reason = f"HTTP {status}"
+            elif not is_search_page(text):
+                reason = "返回的不是 E-Hentai 搜索页"
+            else:
+                _MIRROR_DOWN.pop(mirror, None)
+                return text
+        except Exception as exc:
+            reason = f"网络错误：{exc}"
+        _MIRROR_DOWN[mirror] = (time.monotonic() + MIRROR_RETRY_AFTER, reason)
+        return ""
+
     def _get_html(self, config: Dict[str, Any], path_and_query: str) -> Tuple[str, str]:
-        """GET 站内页面，返回 (html, 实际使用的站点)。exhentai 空白页 → 记失效并退回 e-hentai。"""
+        """GET 站内页面，返回 (html, 实际使用的官方站点)。exhentai 空白页 → 记失效并退回 e-hentai。"""
+        mirrored = self._get_mirror_html(config, path_and_query)
+        if mirrored:
+            # 作品的来源页仍记官方地址，镜像以后没了也还能打开
+            return mirrored, self._site_base(config)
         cookies = dict(config.get("cookies") or {})
         base = self._site_base(config)
         last_error = ""
@@ -323,6 +391,10 @@ class EhentaiProvider(ProtocolProvider):
         normalized = self.normalize_config(config)
         params = dict(params or {})
         if capability == "health.query.status":
+            # probe：保存配置后真的访问一次镜像站，马上知道能不能用
+            if params.get("probe") and normalized.get("enabled") and normalized.get("mirror_url"):
+                _MIRROR_DOWN.pop(normalized["mirror_url"], None)
+                self._get_mirror_html(normalized, "/")
             return self.get_query_status(config)
         if not normalized.get("enabled"):
             raise RuntimeError("E-Hentai 插件未启用。")

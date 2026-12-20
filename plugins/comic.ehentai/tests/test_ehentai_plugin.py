@@ -120,8 +120,9 @@ def test_parse_cookie_value_formats():
 # ---------- Provider（网络替换成假响应） ----------
 
 class _Response:
-    def __init__(self, status=200, text="", payload=None):
+    def __init__(self, status=200, text="", payload=None, headers=None):
         self.status_code = status
+        self.headers = headers or {}
         self.text = text
         self._payload = payload
 
@@ -135,7 +136,7 @@ def fake_net(monkeypatch):
     routes = {}
 
     def send(self, config, method, url, **kwargs):
-        calls.append((method, url, kwargs.get("json")))
+        calls.append((method, url, kwargs.get("json"), kwargs))
         for prefix, response in routes.items():
             if url.startswith(prefix):
                 return response(url, kwargs) if callable(response) else response
@@ -143,6 +144,7 @@ def fake_net(monkeypatch):
 
     monkeypatch.setattr(EhentaiProvider, "_send", send)
     monkeypatch.setattr(provider_module, "_EXPIRED_SESSIONS", set())
+    monkeypatch.setattr(provider_module, "_MIRROR_DOWN", {})
     return calls, routes
 
 
@@ -227,6 +229,86 @@ def test_exhentai_without_login_uses_ehentai(fake_net):
     assert calls[0][1].startswith("https://e-hentai.org/")
     status = _provider().get_query_status({"use_exhentai": True})
     assert status["session_cookie_expired"] is False and "e-hentai" in status["message"]
+
+
+MIRROR = "https://mirror.example"
+MIRROR_HTML = """<form><input type="text" name="f_search"></form>
+<a href="/g/3011973/f392129a60/">A</a><a href='/g/2907351/eb66e96d2b/'>B</a>
+<a id="unext" href="/?f_search=x&amp;next=2907351">Next</a>"""
+LOGIN = {"use_exhentai": True, "cookies": "ipb_member_id=1; ipb_pass_hash=abc; igneous=z"}
+
+
+def test_mirror_address_formats():
+    assert provider_module.normalize_mirror("mirror.example/") == MIRROR
+    assert provider_module.normalize_mirror("https://Mirror.Example/?f_search=x") == MIRROR
+    assert provider_module.normalize_mirror("http://mirror.example:8080/a") == "http://mirror.example:8080"
+    for value in ("", "nonsense", "ftp://mirror.example", "https://exhentai.org/", "https://a.b:port"):
+        assert provider_module.normalize_mirror(value) == ""
+
+
+def test_links_from_any_mirror_are_accepted():
+    assert parser.parse_gallery_id(f"{MIRROR}/g/3011973/f392129a60/") == (3011973, "f392129a60")
+    parsed = parser.parse_search_page(MIRROR_HTML)
+    assert parsed["galleries"] == [(3011973, "f392129a60"), (2907351, "eb66e96d2b")]
+    assert parsed["next_cursor"] == "2907351"
+
+
+def test_mirror_search_never_gets_login_cookies(fake_net):
+    calls, routes = fake_net
+    routes[MIRROR] = _Response(text=MIRROR_HTML)
+    routes[provider_module.API_URL] = _gdata_response
+    config = {**LOGIN, "mirror_url": MIRROR}
+    result = _provider().execute("catalog.search", {"keyword": "x", "fast_mode": True}, {}, config)
+    assert [album["gid"] for album in result["albums"]] == [3011973, 2907351]
+    assert result["has_next"] is True
+    assert calls[0][1].startswith(f"{MIRROR}/?f_search=x")
+    assert "cookies" not in calls[0][3] and "Cookie" not in str(calls[0][3])
+    assert calls[0][3]["allow_redirects"] is False
+    # 来源页仍是官方地址
+    assert result["albums"][0]["source_url"].startswith("https://exhentai.org/g/")
+    assert _provider().get_query_status(config)["site"] == MIRROR
+
+
+def _assert_falls_back(fake_net, response, reason):
+    calls, routes = fake_net
+    routes[MIRROR] = response
+    routes["https://e-hentai.org/?"] = _Response(text=SEARCH_HTML)
+    routes[provider_module.API_URL] = _gdata_response
+    config = {"mirror_url": MIRROR}
+    for _ in range(2):
+        assert _provider().execute("catalog.search", {"keyword": "x", "fast_mode": True}, {}, config)["albums"]
+    # 第二次不再白等镜像
+    assert sum(call[1].startswith(MIRROR) for call in calls) == 1
+    status = _provider().get_query_status(config)
+    assert status["configured"] is True and status["site"] == "https://e-hentai.org"
+    assert reason in status["message"]
+
+
+def test_mirror_redirect_falls_back_to_official_site(fake_net):
+    _assert_falls_back(fake_net, _Response(302, headers={"location": "https://chat.example"}), "chat.example")
+
+
+def test_mirror_wrong_page_falls_back_to_official_site(fake_net):
+    _assert_falls_back(fake_net, _Response(text="<html>login</html>"), "不是 E-Hentai 搜索页")
+
+
+def test_mirror_network_error_falls_back_to_official_site(fake_net):
+    def broken(url, kwargs):
+        raise OSError("timeout")
+
+    _assert_falls_back(fake_net, broken, "timeout")
+
+
+def test_probe_checks_mirror_again(fake_net):
+    calls, routes = fake_net
+    config = {"mirror_url": MIRROR}
+    routes[MIRROR] = _Response(503)
+    assert _provider().execute("health.query.status", {"probe": True}, {}, config)["mirror_problem"] == "HTTP 503"
+    routes[MIRROR] = _Response(text=MIRROR_HTML)
+    # 平时的状态检查不联网
+    assert _provider().execute("health.query.status", {}, {}, config)["mirror_problem"] == "HTTP 503"
+    assert len(calls) == 1
+    assert _provider().execute("health.query.status", {"probe": True}, {}, config)["mirror_problem"] == ""
 
 
 def test_disabled_plugin_refuses_queries():

@@ -1010,7 +1010,9 @@ def comic_third_party_health_status(platform):
     try:
         from protocol.host_service import get_protocol_host_service
         host_service = get_protocol_host_service()
-        payload = host_service.execute_comic_platform(platform, "health.query.status")
+        # probe=1 时插件会真的访问一次第三方网站，平时的定时检查不带
+        params = {"probe": True} if request.args.get("probe") == "1" else {}
+        payload = host_service.execute_comic_platform(platform, "health.query.status", params=params)
         return success_response(dict(payload or {}))
     except Exception as e:
         error_logger.error(f"检查漫画平台配置状态失败 platform={platform}: {e}")

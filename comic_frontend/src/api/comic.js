@@ -413,6 +413,11 @@ export const comicApi = {
    * @param {string} data.download_dir - 下载目录
    * @returns {Promise}
    */
+  /** 保存后检测：让插件真的访问一次第三方网站，返回能不能用 */
+  probeThirdParty: (platform) => {
+    return request.get(`/v1/comic/third-party/${platform}/health-status`, { params: { probe: 1 }, silentToast: true })
+  },
+
   saveThirdPartyConfig: (data) => {
     return request.post('/v1/comic/third-party/config', data)
   },

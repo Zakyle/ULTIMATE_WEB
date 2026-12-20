@@ -14,7 +14,8 @@ from typing import Any, Dict, List, Optional, Tuple
 HOST_ID_PREFIX = "EH"
 PLATFORM = "EH"
 
-_GALLERY_LINK = re.compile(r"https?://(?:e-hentai|exhentai)\.org/g/(\d+)/([0-9a-f]{10})/?")
+# 镜像站的域名不固定，页面里还常用不带域名的相对链接
+_GALLERY_LINK = re.compile(r"(?:https?://[^\s/\"'<>]+|(?<=[\"']))/g/(\d+)/([0-9a-f]{10})/?")
 _GALLERY_ID = re.compile(r"^\s*(\d+)[_/\-]([0-9a-f]{10})\s*$")
 _NEXT_LINK = re.compile(r'<a[^>]*id="[ud]next"[^>]*href="([^"]+)"')
 _NEXT_CURSOR = re.compile(r"[?&](?:amp;)?next=([\d-]+)")
@@ -62,6 +63,11 @@ def parse_gallery_id(value: Any) -> Optional[Tuple[int, str]]:
 
 def album_id_of(gid: Any, token: Any) -> str:
     return f"{int(gid)}_{str(token)}"
+
+
+def is_search_page(html: str) -> bool:
+    """是不是 E-Hentai 的搜索页。镜像站不给访问时可能返回别的页面，不能当成「没有结果」。"""
+    return 'name="f_search"' in str(html or "") or is_no_hits_page(html)
 
 
 def is_no_hits_page(html: str) -> bool:

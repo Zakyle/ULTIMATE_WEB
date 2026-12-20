@@ -238,12 +238,26 @@ export const useThirdPartyStore = defineStore('thirdParty', {
         }
         this.adapters = { ...this.adapters, [key]: { ...(this.adapters?.[key] || {}), ...body } }
         notify(`${row.label} 配置已保存`, 'success')
+        if (String(body.mirror_url || '').trim()) await this.checkMirror(key)
         return true
       } catch (error) {
         notify(error?.message || '保存失败', 'error')
         return false
       } finally {
         this.configSavingMap = { ...this.configSavingMap, [key]: false }
+      }
+    },
+
+    /** 填了镜像站的，保存后试一次，用不了就说明原因 */
+    async checkMirror(configKey) {
+      try {
+        const { data } = await comicApi.probeThirdParty(configKey)
+        if (!data?.configured) return
+        if (!data.mirror_url) notify('镜像站地址写法不对，仍使用官方站', 'error')
+        else if (data.mirror_problem) notify(data.message, 'error')
+        else notify('镜像站可以使用', 'success')
+      } catch (_) {
+        notify('没能检测镜像站，搜索时会自动选能用的站点', 'error')
       }
     },
 

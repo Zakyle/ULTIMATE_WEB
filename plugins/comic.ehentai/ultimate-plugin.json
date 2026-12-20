@@ -3,7 +3,7 @@
   "plugin": {
     "id": "comic.ehentai",
     "name": "E-Hentai",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "entrypoint": "./ehentai_ultimate_provider.py:EhentaiProvider",
     "config_key": "ehentai"
   },
@@ -76,6 +76,13 @@
             "label": "使用 exhentai.org（需要登录 Cookie）",
             "type": "boolean",
             "description": "关闭时用 e-hentai.org，不需要登录；开启后用 exhentai.org，能查到只在里站的作品。Cookie 失效时会自动退回 e-hentai.org 并提醒"
+          },
+          {
+            "key": "mirror_url",
+            "label": "镜像站地址（可选）",
+            "type": "text",
+            "placeholder": "https://镜像站域名，留空用官方站。不会把登录 Cookie 发给镜像站；用不了时自动改用官方站",
+            "description": "只用来搜索；标题、标签、页数等信息仍从官方接口取"
           },
           {
             "key": "cookies",
