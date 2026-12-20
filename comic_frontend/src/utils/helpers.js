@@ -147,6 +147,12 @@ export function resolvePlatformBadgeLabel(item) {
   return String(item?.platform || item?.plugin_name || '').trim()
 }
 
+/** 来源网站上的语言和上传日期：「中文 · 上传 2026-05-20」，缺哪个就不写哪个 */
+export function formatWorkMeta(item) {
+  const date = String(item?.date || '').slice(0, 10)
+  return [String(item?.language || '').trim(), date ? `上传 ${date}` : ''].filter(Boolean).join(' · ')
+}
+
 export function shouldShowPlatformBadge(item) {
   const badgeConfig = getDisplayConfig(item).badge
   if (typeof badgeConfig?.show_platform_label === 'boolean') {

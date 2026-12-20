@@ -224,6 +224,12 @@ html[data-theme='dark'] .hero-backdrop {
   background: rgba(217, 119, 6, 0.92);
 }
 
+.eyebrow-chip--local {
+  background: rgba(21, 128, 61, 0.94);
+  color: #fff;
+  text-decoration: none;
+}
+
 .eyebrow-chip--link {
   gap: 4px;
   text-decoration: none;

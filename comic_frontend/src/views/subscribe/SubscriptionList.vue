@@ -106,6 +106,7 @@
               @click.stop="openSearchName(item)"
             >没搜到作品，点这里填搜索用名</button>
             <p v-else class="latest-title">{{ getStatusText(item) }}</p>
+            <p v-if="getLatestMeta(item)" class="latest-meta">{{ getLatestMeta(item) }}</p>
             <div class="subscription-meta">
               <span>{{ formatCheckTime(item.last_check_time) }}</span>
               <span v-if="item.latest_work_platform">{{ item.latest_work_platform }}</span>
@@ -216,6 +217,7 @@ const {
   getCoverUrl,
   getLatestTitle,
   getStatusText,
+  getLatestMeta,
   needsSearchName,
   searchNameOpen,
   searchNameInput,
@@ -556,6 +558,13 @@ async function beforeSearchNameClose(action) {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.06em;
+}
+
+.latest-meta {
+  margin: 4px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .latest-title {

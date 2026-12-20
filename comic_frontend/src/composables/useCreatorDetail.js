@@ -9,6 +9,7 @@ import { usePersistentPage } from '@/composables/useClientPagination'
 import { useAuthorSearchName } from '@/composables/useAuthorSearchName'
 import {
   buildDisplayCoverStyle,
+  formatWorkMeta,
   getCoverUrl,
   isAllSelected,
   resolveDisplayCoverFit,
@@ -264,6 +265,11 @@ export function useCreatorDetail({ notify, confirm }) {
     return item.author || item.actor || ''
   }
 
+  // 漫画作品写语言和上传日期；作者名页头已经有了，没有这些信息时才写
+  function getItemMeta(item) {
+    return (!isVideoMode.value && formatWorkMeta(item)) || getItemCreator(item)
+  }
+
   function getCoverFit(item) {
     return resolveDisplayCoverFit(item) || 'cover'
   }
@@ -438,6 +444,7 @@ export function useCreatorDetail({ notify, confirm }) {
     toggleSubscribe,
     presenceList,
     presenceLabel,
+    getItemMeta,
     openPresence
   }
 }

@@ -108,6 +108,47 @@ def language_of(album: Dict[str, Any]) -> str:
     return "other" if _OTHER_TITLE.search(title) else "ja"
 
 
+_LANGUAGE_NAMES = {
+    "chinese": "中文", "japanese": "日语", "english": "英语", "korean": "韩语", "spanish": "西班牙语",
+    "french": "法语", "german": "德语", "russian": "俄语", "italian": "意大利语", "portuguese": "葡萄牙语",
+    "polish": "波兰语", "thai": "泰语", "vietnamese": "越南语", "indonesian": "印尼语",
+}
+_TITLE_LANGUAGES = (
+    (_ZH_TITLE, "中文"), (_EN_TITLE, "英语"), (re.compile(r"韓国翻訳|\bkorean\b", re.I), "韩语"),
+    (re.compile(r"スペイン翻訳|\bspanish\b", re.I), "西班牙语"), (re.compile(r"フランス翻訳|\bfrench\b", re.I), "法语"),
+    (re.compile(r"ドイツ翻訳|\bgerman\b", re.I), "德语"), (re.compile(r"ロシア翻訳|\brussian\b", re.I), "俄语"),
+    (re.compile(r"イタリア翻訳|\bitalian\b", re.I), "意大利语"), (re.compile(r"ポルトガル翻訳|\bportuguese\b", re.I), "葡萄牙语"),
+    (re.compile(r"ポーランド翻訳|\bpolish\b", re.I), "波兰语"), (re.compile(r"タイ翻訳|\bthai\b", re.I), "泰语"),
+    (re.compile(r"ベトナム翻訳|\bvietnamese\b", re.I), "越南语"), (re.compile(r"インドネシア翻訳|\bindonesian\b", re.I), "印尼语"),
+    (re.compile(r"無字|\btextless\b", re.I), "无文字"), (_OTHER_TITLE, "其他语言"),
+)
+
+
+def language_name(album: Dict[str, Any]) -> str:
+    """给人看的语言名。来源网站不提供语言标签、标题里也没写时返回空串，不猜。"""
+    tags = {
+        str(tag).split(":", 1)[1].strip().lower()
+        for tag in album.get("raw_tags") or []
+        if str(tag).lower().startswith("language:")
+    }
+    if "chinese" in tags:
+        return "中文"
+    for tag in sorted(tags - _NEUTRAL_TAGS):
+        return _LANGUAGE_NAMES.get(tag, "其他语言")
+    title = " ".join(str(album.get(key) or "") for key in ("title", "title_jp", "title_en"))
+    if _ZH_TITLE.search(title):
+        return "中文"
+    if tags & {"speechless", "textless narrative"}:
+        return "无文字"
+    if "japanese" in tags:
+        return "日语"
+    for pattern, name in _TITLE_LANGUAGES:
+        if pattern.search(title):
+            return name
+    # 有标签体系的网站，没标语言的就是日文原版
+    return "日语" if album.get("raw_tags") else ""
+
+
 def describe_version(album: Dict[str, Any]) -> Dict[str, Any]:
     """存进作品缓存的版本信息，翻到后面几页时还要拿来比对。"""
     if "title_jp" in album or "title_en" in album:

@@ -63,6 +63,12 @@
         <div class="hero-body">
           <div class="hero-eyebrow">
             <span v-if="platformLabel" class="eyebrow-chip">{{ platformLabel }}</span>
+            <router-link
+              v-if="recommendation.library_presence?.id"
+              class="eyebrow-chip eyebrow-chip--local"
+              title="本地库已有这部作品，点击打开"
+              :to="{ name: 'ComicDetail', params: { id: recommendation.library_presence.id } }"
+            >本地库</router-link>
             <span class="eyebrow-chip" :class="`eyebrow-chip--${readingStatus}`">{{ READING_STATUS_LABELS[readingStatus] }}</span>
             <UiIcon name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
           </div>
@@ -505,6 +511,8 @@ const infoRows = computed(() => {
   }
   push({ label: '原标题', value: subTitle.value })
   push({ label: '作者', value: item.author })
+  push({ label: '语言', value: item.language })
+  push({ label: '上传时间', value: String(item.date || '').slice(0, 10) })
   push({ label: '来源', value: platformLabel.value || '预览库' })
   push({ label: 'ID', value: item.id, mono: true })
   push({ label: '页数', value: item.total_page ? `${item.total_page} 页` : '' })

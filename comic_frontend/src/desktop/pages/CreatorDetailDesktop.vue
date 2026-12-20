@@ -96,7 +96,7 @@
           </div>
         </div>
         <h2 class="cr-card__title" :title="item.title">{{ item.title }}</h2>
-        <p v-if="getItemCreator(item)" class="cr-card__sub">{{ getItemCreator(item) }}</p>
+        <p v-if="getItemMeta(item)" class="cr-card__sub">{{ getItemMeta(item) }}</p>
       </article>
     </div>
 
@@ -181,7 +181,7 @@ const {
   toggleSelection,
   toggleSelectAllWorks,
   getItemId,
-  getItemCreator,
+  getItemMeta,
   getCoverUrl,
   getCoverFit,
   getCoverStyle,

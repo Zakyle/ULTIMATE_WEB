@@ -92,6 +92,7 @@
             @click.stop="openSearchName(item)"
           >没搜到作品，填搜索用名</button>
           <p v-else class="sub-card__latest" :title="getStatusText(item)">{{ getStatusText(item) }}</p>
+          <p v-if="getLatestMeta(item)" class="sub-card__work">{{ getLatestMeta(item) }}</p>
           <div class="sub-card__meta">
             <button
               v-for="presence in latestPresenceList(item)"
@@ -207,6 +208,7 @@ const {
   manualActorSource,
   getCoverUrl,
   getStatusText,
+  getLatestMeta,
   needsSearchName,
   searchNameOpen,
   searchNameLabel,
@@ -474,6 +476,14 @@ function openMenu(target, item) {
   margin-top: 4px;
   color: var(--f-text-3);
   font: 400 12px/16px var(--f-font-small);
+}
+.sub-card__work {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--f-text-3);
+  font: 400 12px/16px var(--f-font-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .sub-card__presence {
   padding: 0 6px 1px;

@@ -91,7 +91,7 @@
             </div>
             <div class="card-info">
               <div class="card-title">{{ item.title }}</div>
-              <div v-if="getItemCreator(item)" class="card-author">{{ getItemCreator(item) }}</div>
+              <div v-if="getItemMeta(item)" class="card-author">{{ getItemMeta(item) }}</div>
             </div>
           </div>
         </div>
@@ -172,7 +172,7 @@ const {
   toggleSelection,
   toggleSelectAllWorks,
   getItemId,
-  getItemCreator,
+  getItemMeta,
   getCoverUrl,
   getCoverFit,
   getCoverStyle,

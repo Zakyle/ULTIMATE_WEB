@@ -6,7 +6,9 @@ from application.content_sorting import (
     normalize_custom_order_records,
     sort_content_items,
 )
+from application.author_work_versions import language_name
 from application.catalog_query_service import CatalogQueryService
+from application.comic_library_match import build_local_index, find_local_comic
 from application.comic_online_update import (
     apply_remote_album_metadata,
     build_update_check_payload,
@@ -76,8 +78,29 @@ class RecommendationAppService:
         payload = recommendation.to_dict() if hasattr(recommendation, "to_dict") else {}
         payload.update(RecommendationAppService._storage_fields_from_item(recommendation))
         payload["tags"] = [{"id": tid, "name": tag_map.get(tid, tid)} for tid in recommendation.tag_ids]
+        payload["language"] = RecommendationAppService._language_of(recommendation)
         annotate_cover_url(payload, preferred_keys=("cover_path",))
         return payload
+
+    @staticmethod
+    def _language_of(recommendation: Recommendation) -> str:
+        """以前导入的没记语言，标题里写了就用标题的。"""
+        return recommendation.language or language_name(
+            {"title": recommendation.title, "title_jp": recommendation.title_jp}
+        )
+
+    def _annotate_local_presence(self, items: List[Dict[str, Any]]) -> None:
+        """本地库里已经有的作品附上 library_presence，前端显示「本地库」标签。"""
+        if not items:
+            return
+        try:
+            index = build_local_index(self._comic_repo.get_all())
+            for item in items:
+                comic_id = find_local_comic(index, item)
+                if comic_id:
+                    item["library_presence"] = {"source": "local", "id": comic_id}
+        except Exception as e:
+            error_logger.error(f"标注预览库作品是否在本地库失败: {e}")
 
     @staticmethod
     def _storage_fields_from_item(item: Any) -> Dict[str, Any]:
@@ -115,6 +138,8 @@ class RecommendationAppService:
             "plugin_name": recommendation.plugin_name,
             "display": dict(recommendation.display or {}),
             "custom_order": recommendation.custom_order,
+            "language": RecommendationAppService._language_of(recommendation),
+            "date": recommendation.date,
         }
         payload.update(RecommendationAppService._storage_fields_from_item(recommendation))
         annotate_cover_url(payload, preferred_keys=("cover_path",))
@@ -265,6 +290,7 @@ class RecommendationAppService:
                         f"通过 SQLite 索引获取推荐漫画分页列表成功，页 {indexed_payload['page']}/"
                         f"{indexed_payload['total_pages']}，总计 {indexed_payload['total']} 个"
                     )
+                    self._annotate_local_presence(indexed_payload.get("items", []))
                     warm_cover_thumbnails_for_items(indexed_payload.get("items", []))
                     return ServiceResult.ok(indexed_payload)
 
@@ -324,10 +350,12 @@ class RecommendationAppService:
                 app_logger.info(
                     f"获取推荐分页列表成功，页 {payload['page']}/{payload['total_pages']}，总计 {payload['total']} 个"
                 )
+                self._annotate_local_presence(payload.get("items", []))
                 warm_cover_thumbnails_for_items(payload.get("items", []))
                 return ServiceResult.ok(payload)
 
             recommendation_list = [serializer(r) for r in recommendations]
+            self._annotate_local_presence(recommendation_list)
             warm_cover_thumbnails_for_items(recommendation_list)
             app_logger.info(f"获取推荐列表成功，共 {len(recommendation_list)} 个")
             return ServiceResult.ok(recommendation_list)
@@ -419,6 +447,8 @@ class RecommendationAppService:
             detail["is_cached"] = is_cached
             detail["is_favorited"] = is_favorited
             detail["source"] = "preview"
+            detail["language"] = self._language_of(recommendation)
+            self._annotate_local_presence([detail])
 
             app_logger.info(f"获取推荐详情成功: {recommendation_id}, 平台: {platform_key}, 缓存状态: {is_cached}")
             return ServiceResult.ok(detail)
@@ -1354,6 +1384,8 @@ class RecommendationAppService:
                 display=dict(data.get("display") or {}),
                 storage_path_relative=data.get("storage_path_relative", ""),
                 storage_path_kind=data.get("storage_path_kind", ""),
+                language=data.get("language", ""),
+                date=data.get("date", ""),
             )
             
             if self._recommendation_repo.save(recommendation):

@@ -1146,6 +1146,7 @@ class TaskManager:
     def _convert_to_standard_format(self, albums: List[Dict], existing_tags: List[Dict], platform) -> Dict:
         """将平台数据转换为系统标准格式"""
         from datetime import datetime
+        from application.author_work_versions import language_name
         from core.utils import get_preview_pages, normalize_total_page
         
         tag_name_to_id = {}
@@ -1219,7 +1220,9 @@ class TaskManager:
                 "last_read_time": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
                 "is_deleted": False,
                 "preview_image_urls": [],
-                "preview_pages": []
+                "preview_pages": [],
+                "language": language_name(album),
+                "date": str(album.get("date") or "")
             }
             
             # 使用 PlatformService 获取预览图片 URL

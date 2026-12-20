@@ -8,6 +8,7 @@ import { useActorStore, useAuthorStore, useModeStore } from '@/stores'
 import { buildCoverUrl } from '@/api/image'
 import { onPageReturn } from '@/composables/useKeptPage'
 import { useAuthorSearchName } from '@/composables/useAuthorSearchName'
+import { formatWorkMeta } from '@/utils'
 
 export function extractActorIdFromManualSource(value) {
   const raw = String(value || '').trim()
@@ -82,6 +83,11 @@ export function useSubscriptionList({ notify, confirm, onModeChange } = {}) {
   function getLatestTitle(item) {
     const latestWork = item?.latest_work && typeof item.latest_work === 'object' ? item.latest_work : {}
     return String(item?.last_work_title || latestWork.title || '').trim() || '暂无更新'
+  }
+
+  /** 最新作品的语言和上传日期（漫画） */
+  function getLatestMeta(item) {
+    return isVideoMode.value ? '' : formatWorkMeta(item?.latest_work)
   }
 
   /** 搜过但一部都没有：多半是名字和来源网站的写法对不上 */
@@ -325,6 +331,7 @@ export function useSubscriptionList({ notify, confirm, onModeChange } = {}) {
     manualActorSource,
     getCoverUrl,
     getLatestTitle,
+    getLatestMeta,
     getStatusText,
     needsSearchName,
     ...searchName,

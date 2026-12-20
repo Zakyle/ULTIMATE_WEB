@@ -21,6 +21,9 @@ def _normalize_int_list(values) -> List[int]:
 class Recommendation(BaseContent):
     preview_image_urls: List[str] = field(default_factory=list)
     preview_pages: List[int] = field(default_factory=list)
+    # 来源网站上的语言和上传日期
+    language: str = ""
+    date: str = ""
     content_type: ContentType = ContentType.COMIC
 
     def __init__(
@@ -48,6 +51,8 @@ class Recommendation(BaseContent):
         storage_path_relative: str = "",
         storage_path_kind: str = "",
         custom_order: Optional[int] = None,
+        language: str = "",
+        date: str = "",
         **kwargs,
     ):
         super().__init__(
@@ -76,6 +81,8 @@ class Recommendation(BaseContent):
         )
         self.preview_image_urls = [str(item or "") for item in (preview_image_urls or [])]
         self.preview_pages = _normalize_int_list(preview_pages or [])
+        self.language = str(language or "").strip()
+        self.date = str(date or "").strip()
 
     @property
     def author(self) -> str:
@@ -150,6 +157,8 @@ class Recommendation(BaseContent):
             storage_path_relative=data.get("storage_path_relative", ""),
             storage_path_kind=data.get("storage_path_kind", ""),
             custom_order=BaseContent._normalize_custom_order(data.get("custom_order")),
+            language=data.get("language", ""),
+            date=data.get("date", ""),
             content_type=ContentType.COMIC,
         )
 
@@ -179,4 +188,6 @@ class Recommendation(BaseContent):
             "storage_path_relative": self.storage_path_relative,
             "storage_path_kind": self.storage_path_kind,
             "custom_order": BaseContent._normalize_custom_order(self.custom_order),
+            "language": self.language,
+            "date": self.date,
         }

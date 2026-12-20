@@ -52,7 +52,7 @@
           >{{ item.code }}</button>
           <div v-else-if="isVideoItem(item) && shouldRenderPlatformBadge(item)" class="media-platform">{{ getPlatformBadgeLabel(item) }}</div>
           <div
-            v-else-if="!isVideoItem(item) && (showProgress || shouldRenderPlatformBadge(item))"
+            v-else-if="!isVideoItem(item) && (showProgress || shouldRenderPlatformBadge(item) || localPresenceId(item))"
             class="cover-topleft"
           >
             <span
@@ -62,9 +62,27 @@
               :title="readingStatusTitle(item)"
             >{{ READING_STATUS_LABELS[readingStatus(item)] }}</span>
             <span v-if="shouldRenderPlatformBadge(item)" class="media-platform is-inline">{{ getPlatformBadgeLabel(item) }}</span>
+            <!-- 放上面：桌面版悬停时封面下半部分会被按钮盖住 -->
+            <button
+              v-if="localPresenceId(item)"
+              type="button"
+              class="cover-badge is-local"
+              title="本地库已有这部作品，点击打开"
+              @click="openLocal($event, item)"
+            >本地库</button>
           </div>
 
-          <div v-if="getNameBadges(item).length" class="cover-badges" :class="{ 'is-raised': isGeneralVideo(item) }">
+          <div
+            v-if="getNameBadges(item).length || workLanguage(item)"
+            class="cover-badges"
+            :class="{ 'is-raised': isGeneralVideo(item) }"
+          >
+            <span
+              v-if="workLanguage(item)"
+              class="cover-badge"
+              :class="workLanguage(item) === '中文' ? 'is-chinese' : 'is-language'"
+              title="来源网站上的语言"
+            >{{ workLanguage(item) }}</span>
             <span
               v-for="badge in getNameBadges(item)"
               :key="badge"
@@ -212,6 +230,10 @@
               <span v-if="!item.date && !item.creator" class="media-muted">暂无发行信息</span>
             </template>
             <template v-else>
+              <template v-if="item.date">
+                <span class="media-date">上传 {{ String(item.date).slice(0, 10) }}</span>
+                <span class="media-dot">·</span>
+              </template>
               <span class="media-date">{{ comicPagesText(item) }}</span>
               <template v-if="comicProgressText(item)">
                 <span class="media-dot">·</span>
@@ -294,6 +316,13 @@
           <div class="list-main">
             <div class="media-title">{{ item.title }}</div>
             <div class="media-subline">
+              <button
+                v-if="localPresenceId(item)"
+                type="button"
+                class="list-local"
+                title="本地库已有这部作品，点击打开"
+                @click="openLocal($event, item)"
+              >本地库</button>
               <span v-if="displaySubtitle(item)" class="media-subtitle">{{ displaySubtitle(item) }}</span>
               <span v-if="displayMetaText(item)" class="media-meta">{{ displayMetaText(item) }}</span>
             </div>
@@ -338,6 +367,7 @@
 <script setup>
 import { UiActionSheet, UiIcon, UiImage, UiLoading } from '@/components/ui'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import { useDevice } from '@/composables/useDevice'
 import { desktopUi } from '@/desktop/desktopUi'
@@ -355,6 +385,7 @@ import { folderName, formatClock, formatSize, isGeneralVideo, isPortraitVideo, r
 import {
   buildDisplayCoverStyle,
   getCoverUrl as resolveCoverUrl,
+  formatWorkMeta,
   resolveDisplayCoverFit,
   resolvePlatformBadgeLabel,
   shouldShowPlatformBadge,
@@ -418,6 +449,7 @@ const props = defineProps({
   }
 })
 
+const router = useRouter()
 const emit = defineEmits(['click', 'toggle-favorite', 'select', 'play', 'direct-read', 'filter', 'context-menu'])
 const {
   sendingKey: magnetSendingKey,
@@ -658,6 +690,23 @@ function sourceLinkLabel(item) {
 // 后端识别好（或按手动设置）放在 name_badges 里
 function getNameBadges(item) {
   return Array.isArray(item?.name_badges) ? item.name_badges : []
+}
+
+// 预览库的漫画：来源网站上的语言，以及本地库里有没有同一部作品
+function workLanguage(item) {
+  return isVideoItem(item) ? '' : String(item?.language || '').trim()
+}
+
+function localPresenceId(item) {
+  const presence = item?.library_presence
+  return !isVideoItem(item) && presence?.source === 'local' ? String(presence.id || '') : ''
+}
+
+function openLocal(event, item) {
+  // 多选时点哪里都是选中
+  if (props.selectable) return
+  event.stopPropagation()
+  router.push({ name: 'ComicDetail', params: { id: localPresenceId(item) } })
 }
 
 const NAME_BADGE_CLASSES = {
@@ -947,7 +996,8 @@ function displayMeta(item) {
   if (isVideoItem(item)) {
     return ''
   }
-  if (item.date) return item.date
+  const workMeta = formatWorkMeta(item)
+  if (workMeta) return workMeta
   if (item.total_page) return `${item.total_page}P`
   return ''
 }
@@ -1394,6 +1444,31 @@ html[data-theme='dark'] .media-cover::before {
   line-height: 20px;
   white-space: nowrap;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.cover-badge.is-local {
+  border: 0;
+  background: rgba(21, 128, 61, 0.94);
+  font-family: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.cover-badge.is-language {
+  background: rgba(10, 10, 14, 0.66);
+}
+
+.list-local {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: rgba(21, 128, 61, 0.94);
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
 }
 
 .cover-badge.is-ltx {

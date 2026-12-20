@@ -22,7 +22,8 @@ from application.author_search_terms import (
     split_terms,
     dedupe,
 )
-from application.author_work_versions import describe_version, merge_versions, search_title
+from application.author_work_versions import describe_version, language_name, merge_versions, search_title
+from application.comic_library_match import local_comic_keys, remote_work_keys
 from application.base.content_app_service import BaseCreatorAppService
 from core.enums import ContentType
 from protocol.gateway import get_protocol_gateway
@@ -342,6 +343,8 @@ class AuthorAppService(BaseCreatorAppService):
             "author": creator_name,
             "cover_url": cover_url,
             "pages": album.get("pages", 0),
+            "language": language_name(album),
+            "date": str(album.get("date") or ""),
             "has_detail": False,
             "is_new": True,
             "platform": plat,
@@ -358,6 +361,22 @@ class AuthorAppService(BaseCreatorAppService):
     def _manifest_presence_scope(manifest, fallback: str = "") -> str:
         plugin_id = str(getattr(manifest, "plugin_id", "") or "").strip().lower() if manifest is not None else ""
         return plugin_id or str(fallback or "").strip().lower()
+
+    def _build_library_presence_index(self) -> Dict[str, List[Dict[str, str]]]:
+        """本地文件夹导入的没有网站编号，另外按来源页和标题认；预览库只认编号。"""
+        index = super()._build_library_presence_index()
+        try:
+            comics = self._comic_repo.get_all() or []
+        except Exception as e:
+            error_logger.error(f"读取本地漫画用于订阅标注失败: {e}")
+            return index
+        for comic in comics:
+            comic_id = str(getattr(comic, "id", "") or "").strip()
+            if not comic_id or getattr(comic, "is_deleted", False):
+                continue
+            for key in local_comic_keys(comic):
+                index.setdefault(key, [{"source": "local", "id": comic_id}])
+        return index
 
     def _entity_presence_keys(self, entity) -> List[str]:
         keys = super()._entity_presence_keys(entity)
@@ -387,6 +406,7 @@ class AuthorAppService(BaseCreatorAppService):
             scope = self._manifest_presence_scope(manifest, platform)
             if scope:
                 keys.append(f"pid:{scope}:{work_id}")
+        keys.extend(remote_work_keys(work or {}))
         return keys
 
     def _get_existing_content_ids(self) -> Set[str]:
@@ -579,9 +599,9 @@ class AuthorAppService(BaseCreatorAppService):
                             authors_to_save.append(author)
                         continue
                     
-                    # 旧版本存的列表没有语言信息，合并不了，直接换成新的
+                    # 旧版本存的列表没有语言和上传日期，直接换成新的
                     mergeable = isinstance(cached_works, list) and bool(cached_works) and all(
-                        isinstance(work, dict) and work.get("version") for work in cached_works
+                        isinstance(work, dict) and work.get("version") and "language" in work for work in cached_works
                     )
                     if mergeable:
                         works = self._merge_works(works, cached_works)
