@@ -5,7 +5,9 @@
       <div class="cr-head__text">
         <span class="cr-head__kind">{{ isVideoMode ? '演员' : '作者' }}</span>
         <h1 class="cr-head__title">{{ creatorName }}</h1>
-        <p class="cr-head__sub">{{ worksCountText }}</p>
+        <p class="cr-head__sub">
+          {{ worksCountText }}<template v-if="searchNameText"> · {{ searchNameText }}</template>
+        </p>
       </div>
       <div class="cr-head__actions">
         <FButton
@@ -19,6 +21,13 @@
           <span class="cr-subscribed__off">取消订阅</span>
         </FButton>
         <FButton v-else variant="accent" glyph="&#xE710;" :disabled="subscribing" @click="toggleSubscribe">订阅</FButton>
+        <FButton
+          v-if="isSubscribed && authorSubscription && !isVideoMode"
+          v-tip="'作者名搜不到作品时，换成来源网站上的写法去搜'"
+          glyph="&#xE721;"
+          :disabled="loading"
+          @click="openSearchName(authorSubscription)"
+        >搜索用名</FButton>
         <FButton v-tip="'从网站重新拉取作品列表'" glyph="&#xE895;" :disabled="loading" @click="queryWorks">查询作品</FButton>
       </div>
     </header>
@@ -35,10 +44,16 @@
     <FEmpty
       v-else-if="!works.length"
       glyph="&#xE8F1;"
-      title="还没有作品"
-      :description="isSubscribed ? '点「查询作品」从网站拉取作品列表' : '订阅后会自动跟踪新作品；也可以点「查询作品」先看看'"
+      :title="emptyHint.title"
+      :description="emptyHint.description"
     >
-      <FButton glyph="&#xE895;" @click="queryWorks">查询作品</FButton>
+      <FButton
+        v-if="emptyHint.canSetSearchName"
+        variant="accent"
+        glyph="&#xE721;"
+        @click="openSearchName(authorSubscription)"
+      >填搜索用名</FButton>
+      <FButton v-else glyph="&#xE895;" @click="queryWorks">查询作品</FButton>
     </FEmpty>
 
     <div v-else class="cr-grid">
@@ -95,6 +110,22 @@
       @update:model-value="handlePageChange"
     />
 
+    <FDialog
+      v-model:open="searchNameOpen"
+      title="搜索用名"
+      primary-text="保存并搜索"
+      :busy="searchNameSaving"
+      @primary="saveSearchName"
+    >
+      <FTextBox
+        v-model="searchNameInput"
+        :label="searchNameLabel"
+        :placeholder="SEARCH_NAME_PLACEHOLDER"
+        :hint="SEARCH_NAME_HINT"
+        autofocus
+      />
+    </FDialog>
+
     <!-- 选中后的命令栏 -->
     <transition name="cr-cmd">
       <div v-if="selectedIds.length" class="cr-cmd" role="toolbar" aria-label="导入选中的作品">
@@ -112,9 +143,12 @@
 import { computed, onActivated, onDeactivated, onUnmounted, ref } from 'vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import { useCreatorDetail } from '@/composables/useCreatorDetail'
+import { SEARCH_NAME_HINT, SEARCH_NAME_PLACEHOLDER } from '@/composables/useAuthorSearchName'
 import FButton from '@/desktop/ui/FButton.vue'
+import FDialog from '@/desktop/ui/FDialog.vue'
 import FEmpty from '@/desktop/ui/FEmpty.vue'
 import FSpinner from '@/desktop/ui/FSpinner.vue'
+import FTextBox from '@/desktop/ui/FTextBox.vue'
 import { confirmDialog, showMenu, toast, vTip } from '@/desktop/ui/overlays'
 
 defineOptions({ name: 'CreatorDetailDesktop' })
@@ -131,6 +165,15 @@ const {
   selectedIds,
   isSubscribed,
   subscribing,
+  authorSubscription,
+  emptyHint,
+  searchNameText,
+  searchNameOpen,
+  searchNameLabel,
+  searchNameInput,
+  searchNameSaving,
+  openSearchName,
+  saveSearchName,
   worksCountText,
   isAllWorksSelected,
   queryWorks,

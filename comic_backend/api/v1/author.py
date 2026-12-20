@@ -101,7 +101,7 @@ def subscribe_author():
             return error_response(400, "缺少参数: name")
         
         name = data['name']
-        result = author_service.subscribe_author(name)
+        result = author_service.subscribe_author(name, data.get('search_name') or '')
         
         if result.success:
             app_logger.info(f"订阅作者成功: {name}")
@@ -110,6 +110,24 @@ def subscribe_author():
             return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"订阅作者失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@author_bp.route('/search-name', methods=['POST'])
+def set_search_name():
+    """设置订阅的搜索用名；search_name 为空则恢复用作者名搜索"""
+    try:
+        data = request.json or {}
+        author_id = str(data.get('author_id') or '').strip()
+        if not author_id:
+            return error_response(400, "缺少参数: author_id")
+
+        result = author_service.set_author_search_name(author_id, data.get('search_name') or '')
+        if result.success:
+            return success_response(result.data, result.message)
+        return error_response(400, result.message)
+    except Exception as e:
+        error_logger.error(f"保存搜索用名失败: {e}")
         return error_response(500, "服务器内部错误")
 
 

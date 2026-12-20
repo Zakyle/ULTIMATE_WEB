@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router'
 import { useActorStore, useAuthorStore, useModeStore } from '@/stores'
 import { buildCoverUrl } from '@/api/image'
 import { onPageReturn } from '@/composables/useKeptPage'
+import { useAuthorSearchName } from '@/composables/useAuthorSearchName'
 
 export function extractActorIdFromManualSource(value) {
   const raw = String(value || '').trim()
@@ -43,6 +44,7 @@ export function useSubscriptionList({ notify, confirm, onModeChange } = {}) {
   const items = ref([])
   const searchKeyword = ref('')
   const newSubscriptionName = ref('')
+  const newSearchName = ref('')
   const showManualActorSource = ref(false)
   const manualActorPlatform = ref('')
   const manualActorSource = ref('')
@@ -80,6 +82,17 @@ export function useSubscriptionList({ notify, confirm, onModeChange } = {}) {
   function getLatestTitle(item) {
     const latestWork = item?.latest_work && typeof item.latest_work === 'object' ? item.latest_work : {}
     return String(item?.last_work_title || latestWork.title || '').trim() || '暂无更新'
+  }
+
+  /** 搜过但一部都没有：多半是名字和来源网站的写法对不上 */
+  function needsSearchName(item) {
+    return !isVideoMode.value && item?.search_state === 'empty'
+  }
+
+  function getStatusText(item) {
+    return !isVideoMode.value && item?.search_state === 'failed'
+      ? '上次没查成，请检查漫画插件和网络'
+      : getLatestTitle(item)
   }
 
   function getInitials(name) {
@@ -138,8 +151,24 @@ export function useSubscriptionList({ notify, confirm, onModeChange } = {}) {
     }
   }
 
+  const searchName = useAuthorSearchName({
+    notify,
+    onSaved: async (subscription) => {
+      items.value = authorStore.actors || []
+      notify('已保存，正在重新搜索…', 'info')
+      const res = await authorStore.checkUpdates(subscription.id)
+      if (isVideoMode.value) return
+      items.value = authorStore.actors || []
+      const state = items.value.find(entry => entry.id === subscription.id)?.search_state
+      if (res && state === 'ok') notify('找到作品了', 'success')
+      else if (res && state === 'empty') notify('还是没有搜到作品，换个写法试试', 'warning')
+      else notify('没查成，请检查漫画插件和网络', 'error')
+    }
+  })
+
   function resetAddForm() {
     newSubscriptionName.value = ''
+    newSearchName.value = ''
     showManualActorSource.value = false
     manualActorPlatform.value = ''
     manualActorSource.value = ''
@@ -147,7 +176,7 @@ export function useSubscriptionList({ notify, confirm, onModeChange } = {}) {
 
   function buildManualActorSubscribeOptions(actorName) {
     if (!isVideoMode.value) {
-      return {}
+      return { searchName: String(newSearchName.value || '').trim() }
     }
 
     const sourceValue = String(manualActorSource.value || '').trim()
@@ -290,11 +319,15 @@ export function useSubscriptionList({ notify, confirm, onModeChange } = {}) {
     unsubscribingIds,
     addDialogTitle,
     newSubscriptionName,
+    newSearchName,
     showManualActorSource,
     manualActorPlatform,
     manualActorSource,
     getCoverUrl,
     getLatestTitle,
+    getStatusText,
+    needsSearchName,
+    ...searchName,
     getInitials,
     getPlaceholderStyle,
     formatCheckTime,

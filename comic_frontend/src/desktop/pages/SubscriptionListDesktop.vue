@@ -85,7 +85,13 @@
         </div>
         <div class="sub-card__body">
           <h2 class="sub-card__name">{{ item.name }}</h2>
-          <p class="sub-card__latest" :title="getLatestTitle(item)">{{ getLatestTitle(item) }}</p>
+          <button
+            v-if="needsSearchName(item)"
+            type="button"
+            class="sub-card__fix"
+            @click.stop="openSearchName(item)"
+          >没搜到作品，填搜索用名</button>
+          <p v-else class="sub-card__latest" :title="getStatusText(item)">{{ getStatusText(item) }}</p>
           <div class="sub-card__meta">
             <button
               v-for="presence in latestPresenceList(item)"
@@ -119,6 +125,13 @@
         :placeholder="isVideoMode ? '输入演员名称' : '输入作者名称'"
         autofocus
       />
+      <FTextBox
+        v-if="!isVideoMode"
+        v-model="newSearchName"
+        label="搜索用名（可选）"
+        :placeholder="SEARCH_NAME_PLACEHOLDER"
+        :hint="SEARCH_NAME_HINT"
+      />
       <template v-if="isVideoMode">
         <button
           type="button"
@@ -143,6 +156,22 @@
         </div>
       </template>
     </FDialog>
+
+    <FDialog
+      v-model:open="searchNameOpen"
+      title="搜索用名"
+      primary-text="保存并搜索"
+      :busy="searchNameSaving"
+      @primary="saveSearchName"
+    >
+      <FTextBox
+        v-model="searchNameInput"
+        :label="searchNameLabel"
+        :placeholder="SEARCH_NAME_PLACEHOLDER"
+        :hint="SEARCH_NAME_HINT"
+        autofocus
+      />
+    </FDialog>
   </div>
 </template>
 
@@ -150,6 +179,7 @@
 // 桌面版订阅列表（作者 / 演员）。数据和操作在 useSubscriptionList，和手机版共用。
 import { computed, ref, watch } from 'vue'
 import { useSubscriptionList } from '@/composables/useSubscriptionList'
+import { SEARCH_NAME_HINT, SEARCH_NAME_PLACEHOLDER } from '@/composables/useAuthorSearchName'
 import FButton from '@/desktop/ui/FButton.vue'
 import FDialog from '@/desktop/ui/FDialog.vue'
 import FEmpty from '@/desktop/ui/FEmpty.vue'
@@ -171,11 +201,19 @@ const {
   unsubscribingIds,
   addDialogTitle,
   newSubscriptionName,
+  newSearchName,
   showManualActorSource,
   manualActorPlatform,
   manualActorSource,
   getCoverUrl,
-  getLatestTitle,
+  getStatusText,
+  needsSearchName,
+  searchNameOpen,
+  searchNameLabel,
+  searchNameInput,
+  searchNameSaving,
+  openSearchName,
+  saveSearchName,
   getInitials,
   getPlaceholderStyle,
   formatCheckTime,
@@ -240,6 +278,7 @@ function openMenu(target, item) {
       glyph: '',
       onClick: () => openLatestPresence(presence)
     })),
+    ...(isVideoMode.value ? [] : [{ label: '搜索用名…', glyph: '\uE721', onClick: () => openSearchName(item) }]),
     { divider: true },
     { label: '取消订阅', glyph: '', danger: true, onClick: () => unsubscribe(item) }
   ])
@@ -412,6 +451,21 @@ function openMenu(target, item) {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.sub-card__fix {
+  max-width: 100%;
+  margin: 2px 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--f-accent);
+  font: 400 13px/18px var(--f-font);
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sub-card__fix:hover { text-decoration: underline; }
 .sub-card__meta {
   display: flex;
   flex-wrap: wrap;

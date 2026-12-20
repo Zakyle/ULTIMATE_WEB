@@ -337,12 +337,30 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                     creator_info["latest_work"] = latest_work
                     creator_info["latest_work_cover_url"] = latest_work.get("cover_url", "")
                     creator_info["latest_work_platform"] = latest_work.get("platform", "")
+                creator_info["search_state"] = "ok" if latest_work else self._cached_search_state(creator.name)
                 creator_list.append(creator_info)
             app_logger.info(f"获取{self._entity_name}订阅列表成功，共 {len(creator_list)} 个")
             return ServiceResult.ok(creator_list)
         except Exception as e:
             error_logger.error(f"获取{self._entity_name}订阅列表失败: {e}")
             return ServiceResult.error(f"获取{self._entity_name}订阅列表失败")
+
+    @staticmethod
+    def _resolve_search_state(cached_works: Any, cached_meta: Any) -> str:
+        """ok 有作品 / empty 搜过但一部都没有 / failed 没能查成（插件或网络问题） / never 还没搜过"""
+        if cached_works:
+            return "ok"
+        if not isinstance(cached_meta, dict) or not cached_meta.get("all_fetched"):
+            return "never"
+        return "failed" if cached_meta.get("failed") else "empty"
+
+    def _cached_search_state(self, creator_name: str) -> str:
+        prefix = self._get_cache_key_prefix()
+        cache_key = f"{prefix}_{creator_name}"
+        return self._resolve_search_state(
+            self._cache_manager.get_persistent(cache_key, prefix),
+            self._cache_manager.get_persistent(f"{cache_key}_meta", prefix),
+        )
 
     def _get_cached_latest_work_for_creator(self, creator: BaseCreator) -> Dict[str, Any]:
         if not creator:
@@ -472,6 +490,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                     app_logger.info(f"[Paginated] 新增 {len(unique_new_works)} 个作品到缓存，当前总数: {len(cached_all_works)}")
                 
                 cached_meta["has_more"] = has_more
+                cached_meta["failed"] = bool(search_result.get("failed"))
                 if has_more:
                     cached_meta["next_page"] = cached_meta["next_page"] + 1
                 else:
@@ -498,6 +517,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                 "creator": creator.to_dict(),
                 "works": self._annotate_library_presence(paginated_works),
                 "total": total,
+                "search_state": self._resolve_search_state(cached_all_works, cached_meta),
                 "offset": offset,
                 "limit": limit,
                 "has_more": has_more,
@@ -542,6 +562,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                 "creator": creator.to_dict(),
                 "works": self._annotate_library_presence(paginated_works),
                 "total": total,
+                "search_state": self._resolve_search_state(cached_all_works, cached_meta),
                 "offset": offset,
                 "limit": limit,
                 "has_more": has_more,
@@ -595,6 +616,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                     app_logger.info(f"[Paginated] 新增 {len(unique_new_works)} 个作品到缓存，当前总数: {len(cached_all_works)}")
                 
                 cached_meta["has_more"] = has_more
+                cached_meta["failed"] = bool(search_result.get("failed"))
                 if has_more:
                     cached_meta["next_page"] = cached_meta["next_page"] + 1
                 else:
@@ -620,6 +642,7 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
                 "creator_name": creator_name,
                 "works": self._annotate_library_presence(paginated_works),
                 "total": total,
+                "search_state": self._resolve_search_state(cached_all_works, cached_meta),
                 "offset": offset,
                 "limit": limit,
                 "has_more": has_more,

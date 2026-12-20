@@ -40,9 +40,9 @@ export const useAuthorStore = defineStore('author', () => {
     }
   }
   
-  async function subscribe(name) {
+  async function subscribe(name, options = {}) {
     try {
-      const res = await authorApi.subscribe(name)
+      const res = await authorApi.subscribe(name, options.searchName)
       if (res.code === 200) {
         await fetchList()
         return { success: true, data: res.data }
@@ -53,6 +53,21 @@ export const useAuthorStore = defineStore('author', () => {
     }
   }
   
+  async function setSearchName(authorId, searchName) {
+    try {
+      const res = await authorApi.setSearchName(authorId, searchName)
+      if (res.code !== 200) return { success: false, message: res.msg }
+      actors.value = actors.value.map(item => (
+        item.id === authorId && (item.search_name || '') !== res.data.search_name
+          ? { ...item, ...res.data, latest_work: null, latest_work_cover_url: '', latest_work_platform: '', search_state: 'never' }
+          : item
+      ))
+      return { success: true, data: res.data }
+    } catch (e) {
+      return { success: false, message: e.message }
+    }
+  }
+
   async function unsubscribe(authorSubscriptionId) {
     try {
       const res = await authorApi.unsubscribe(authorSubscriptionId)
@@ -106,6 +121,7 @@ export const useAuthorStore = defineStore('author', () => {
     fetchList,
     fetchAll,
     subscribe,
+    setSearchName,
     unsubscribe,
     checkUpdates,
     clearNewCount

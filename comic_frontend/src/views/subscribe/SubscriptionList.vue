@@ -99,7 +99,13 @@
                 已在{{ latestPresenceLabel(presence) }}
               </button>
             </p>
-            <p class="latest-title">{{ getLatestTitle(item) }}</p>
+            <button
+              v-if="needsSearchName(item)"
+              type="button"
+              class="latest-fix"
+              @click.stop="openSearchName(item)"
+            >没搜到作品，点这里填搜索用名</button>
+            <p v-else class="latest-title">{{ getStatusText(item) }}</p>
             <div class="subscription-meta">
               <span>{{ formatCheckTime(item.last_check_time) }}</span>
               <span v-if="item.latest_work_platform">{{ item.latest_work_platform }}</span>
@@ -131,6 +137,10 @@
           :placeholder="isVideoMode ? '输入演员名称' : '输入作者名称'"
           clearable
         />
+        <template v-if="!isVideoMode">
+          <van-field v-model="newSearchName" label="搜索用名" placeholder="可选，搜不到作品时再填" clearable />
+          <p class="search-name-hint">{{ SEARCH_NAME_HINT }}</p>
+        </template>
 
         <template v-if="isVideoMode">
           <button class="manual-source-toggle" type="button" @click="showManualActorSource = !showManualActorSource">
@@ -161,6 +171,19 @@
         </template>
       </div>
     </van-dialog>
+
+    <van-dialog
+      v-model:show="searchNameOpen"
+      title="搜索用名"
+      show-cancel-button
+      confirm-button-text="保存并搜索"
+      :before-close="beforeSearchNameClose"
+    >
+      <div class="search-name-body">
+        <van-field v-model="searchNameInput" label="搜索用名" :placeholder="SEARCH_NAME_PLACEHOLDER" clearable />
+        <p class="search-name-hint">{{ SEARCH_NAME_HINT }}</p>
+      </div>
+    </van-dialog>
   </div>
 </template>
 
@@ -171,6 +194,7 @@ import AppPagination from '@/components/common/AppPagination.vue'
 import { showToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { useClientPagination } from '@/composables/useClientPagination'
 import { useSubscriptionList } from '@/composables/useSubscriptionList'
+import { SEARCH_NAME_HINT, SEARCH_NAME_PLACEHOLDER } from '@/composables/useAuthorSearchName'
 
 defineOptions({ name: 'SubscriptionListMobile' })
 
@@ -185,11 +209,18 @@ const {
   unsubscribingIds,
   addDialogTitle,
   newSubscriptionName,
+  newSearchName,
   showManualActorSource,
   manualActorPlatform,
   manualActorSource,
   getCoverUrl,
   getLatestTitle,
+  getStatusText,
+  needsSearchName,
+  searchNameOpen,
+  searchNameInput,
+  openSearchName,
+  saveSearchName,
   getInitials,
   getPlaceholderStyle,
   formatCheckTime,
@@ -230,6 +261,10 @@ async function beforeAddDialogClose(action) {
     return true
   }
   return addSubscription()
+}
+
+async function beforeSearchNameClose(action) {
+  return action === 'confirm' ? saveSearchName() : true
 }
 </script>
 
@@ -535,6 +570,19 @@ async function beforeAddDialogClose(action) {
   overflow: hidden;
 }
 
+.latest-fix {
+  display: block;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-600);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
 .subscription-meta {
   display: flex;
   align-items: center;
@@ -550,6 +598,17 @@ async function beforeAddDialogClose(action) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.search-name-body {
+  padding: 8px 0 12px;
+}
+
+.search-name-hint {
+  margin: 6px 16px 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .subscription-dialog-body {

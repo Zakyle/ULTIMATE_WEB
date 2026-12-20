@@ -9,6 +9,13 @@
       <div class="info">
         <h1>{{ creatorName }}</h1>
         <p>{{ worksCountText }}</p>
+        <button
+          v-if="isSubscribed && authorSubscription && !isVideoMode"
+          type="button"
+          class="search-name-link"
+          :disabled="loading"
+          @click="openSearchName(authorSubscription)"
+        >{{ searchNameText || '搜索用名：未填' }}</button>
       </div>
       <div class="actions">
         <van-button
@@ -37,7 +44,8 @@
 
       <EmptyState
         v-else-if="works.length === 0"
-        title="暂无作品"
+        :title="emptyHint.title"
+        :description="emptyHint.description"
       />
 
       <template v-else>
@@ -100,6 +108,19 @@
         />
     </div>
 
+    <van-dialog
+      v-model:show="searchNameOpen"
+      title="搜索用名"
+      show-cancel-button
+      confirm-button-text="保存并搜索"
+      :before-close="beforeSearchNameClose"
+    >
+      <div class="search-name-body">
+        <van-field v-model="searchNameInput" label="搜索用名" :placeholder="SEARCH_NAME_PLACEHOLDER" clearable />
+        <p class="search-name-hint">{{ SEARCH_NAME_HINT }}</p>
+      </div>
+    </van-dialog>
+
     <div class="floating-import-bar" v-if="selectedIds.length > 0">
       <span class="floating-selection-info">已选 {{ selectedIds.length }} 项</span>
       <van-button type="primary" @click="handleImport">导入选中</van-button>
@@ -119,6 +140,7 @@ import AppPagination from '@/components/common/AppPagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { showToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { useCreatorDetail } from '@/composables/useCreatorDetail'
+import { SEARCH_NAME_HINT, SEARCH_NAME_PLACEHOLDER } from '@/composables/useAuthorSearchName'
 
 defineOptions({ name: 'CreatorDetailMobile' })
 
@@ -136,6 +158,13 @@ const {
   selectedIds,
   isSubscribed,
   subscribing,
+  authorSubscription,
+  emptyHint,
+  searchNameText,
+  searchNameOpen,
+  searchNameInput,
+  openSearchName,
+  saveSearchName,
   worksCountText,
   isAllWorksSelected,
   queryWorks,
@@ -167,6 +196,10 @@ function handleImport() {
 function confirmImport(target) {
   showImportSheet.value = false
   return runImport(target)
+}
+
+async function beforeSearchNameClose(action) {
+  return action === 'confirm' ? saveSearchName() : true
 }
 </script>
 <style scoped>
@@ -206,6 +239,29 @@ function confirmImport(target) {
   filter: brightness(1.1);
   transform: translateY(-1px);
   outline: none;
+}
+
+.search-name-body {
+  padding: 8px 0 12px;
+}
+
+.search-name-hint {
+  margin: 6px 16px 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.search-name-link {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-600);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
 .creator-detail-page {

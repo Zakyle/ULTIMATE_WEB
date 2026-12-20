@@ -15,10 +15,21 @@ export const authorApi = {
   /**
    * 订阅作者
    * @param {string} name - 作者名称
+   * @param {string} searchName - 搜索用名（可选）
    * @returns {Promise}
    */
-  subscribe: (name) => {
-    return request.post('/v1/author/subscribe', { name })
+  subscribe: (name, searchName = '') => {
+    return request.post('/v1/author/subscribe', searchName ? { name, search_name: searchName } : { name })
+  },
+
+  /**
+   * 设置搜索用名（去来源网站搜索时用的名字），空字符串恢复用作者名
+   * @param {string} authorId - 作者ID
+   * @param {string} searchName - 搜索用名
+   * @returns {Promise}
+   */
+  setSearchName: (authorId, searchName) => {
+    return request.post('/v1/author/search-name', { author_id: authorId, search_name: searchName })
   },
 
   /**
@@ -39,7 +50,9 @@ export const authorApi = {
    */
   checkUpdates: (authorId = null) => {
     return request.post('/v1/author/check-updates', 
-      authorId ? { author_id: authorId } : {}
+      authorId ? { author_id: authorId } : {},
+      // 每个作者可能要搜好几个名字，来源插件还会限速，不设超时
+      { timeout: 0 }
     )
   },
 
@@ -72,7 +85,8 @@ export const authorApi = {
     const cacheOnly = Boolean(options && options.cacheOnly)
     const forceRefresh = Boolean(options && options.forceRefresh)
     return request.get(`/v1/author/works/${authorId}`, {
-      params: { offset, limit, cache_only: cacheOnly, force_refresh: forceRefresh }
+      params: { offset, limit, cache_only: cacheOnly, force_refresh: forceRefresh },
+      timeout: 0
     })
   },
 
@@ -101,7 +115,8 @@ export const authorApi = {
    */
   searchWorksByName: (authorName, offset = 0, limit = 5) => {
     return request.get('/v1/author/search-works', {
-      params: { author_name: authorName, offset, limit }
+      params: { author_name: authorName, offset, limit },
+      timeout: 0
     })
   }
 }

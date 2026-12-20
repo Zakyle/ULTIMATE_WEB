@@ -13,6 +13,14 @@ from infrastructure.logger import app_logger, error_logger
 from core.utils import get_current_time, generate_id
 from core.constants import CACHE_ROOT_DIR
 from core.runtime_profile import is_third_party_enabled, get_runtime_profile
+from application.author_search_terms import (
+    collect_aliases,
+    discover_tag,
+    merge_albums,
+    normalize_search_name,
+    split_terms,
+    dedupe,
+)
 from application.base.content_app_service import BaseCreatorAppService
 from core.enums import ContentType
 from protocol.gateway import get_protocol_gateway
@@ -23,6 +31,7 @@ class AuthorAppService(BaseCreatorAppService):
     _third_party_disabled_message: str = "当前运行模式未启用第三方集成"
     _entity_name: str = "作者"
     _content_type: ContentType = ContentType.COMIC
+    _max_search_name_length: int = 200
     
     def __init__(self, author_repo: AuthorRepository = None):
         self._author_repo = author_repo or AuthorJsonRepository()
@@ -71,7 +80,74 @@ class AuthorAppService(BaseCreatorAppService):
             error_logger.error(f"加载作者搜索平台协议失败: {e}")
         return descriptors
 
+    def _is_stale(self, author: AuthorSubscription) -> bool:
+        """搜索要好几秒，期间用户可能取消了订阅或改了搜索用名，这时不能再拿旧数据写回去。"""
+        current = self._author_repo.get_by_id(author.id)
+        return not current or current.search_name != author.search_name
+
+    def _library_aliases(self) -> Dict[str, List[str]]:
+        items = []
+        for repo, _source in self._library_presence_repos():
+            try:
+                items.extend(repo.get_all())
+            except Exception as e:
+                error_logger.error(f"读取作者别名失败: {e}")
+        return collect_aliases(items)
+
+    @staticmethod
+    def _terms_of(name: str, search_name: str, aliases: List[str]) -> List[str]:
+        return split_terms(search_name) or dedupe([name, *aliases])
+
+    def _resolve_search_terms(self, creator_name: str) -> List[str]:
+        """订阅里填了搜索用名就用它，否则用作者名和库里的别名。"""
+        author = self._author_repo.get_by_name(creator_name)
+        search_name = author.search_name if author else ""
+        aliases = [] if search_name else self._library_aliases().get(creator_name, [])
+        return self._terms_of(creator_name, search_name, aliases)
+
+    def _search_platform(self, external_api, adapter_name: str, terms: List[str], page: int, max_pages: int) -> Dict:
+        """在一个平台上逐个词搜索并合并；日文名认出罗马字标签后，用标签补搜一遍。"""
+        queue = list(terms)
+        known = {term.lower() for term in queue}
+        batches: List[List[Dict]] = []
+        has_next = False
+        failed = False
+        for term in queue:  # 认出来的标签会接在后面
+            try:
+                result = external_api.search_albums(
+                    term,
+                    page=page,
+                    max_pages=max_pages,
+                    adapter_name=adapter_name,
+                    fast_mode=True,
+                )
+            except Exception as e:
+                failed = True
+                error_logger.error(f"在平台 {adapter_name} 搜索「{term}」失败: {e}")
+                continue
+            albums = result.get("albums") or []
+            has_next = has_next or bool(result.get("has_next", False))
+            batches.append(albums)
+            tag = self._tag_for_term(adapter_name, term, albums)
+            if tag and tag.lower() not in known:
+                known.add(tag.lower())
+                queue.append(tag)
+        return {"albums": merge_albums(batches) if batches else [], "has_next": has_next, "failed": failed}
+
+    def _tag_for_term(self, adapter_name: str, term: str, albums: List[Dict]) -> str:
+        """记住认出来的标签：翻到后面几页、或标题命中的本子被删掉时，仍然用同一个标签。"""
+        if ":" in term:
+            return ""
+        cache_key = f"author_tag_{adapter_name}_{term.lower()}"
+        tag = discover_tag(term, albums)
+        if tag:
+            self._cache_manager.set_persistent(cache_key, tag, "author_tag")
+            return tag
+        return str(self._cache_manager.get_persistent(cache_key, "author_tag") or "")
+
     def _sync_author_latest_work(self, author: AuthorSubscription, works: List[Dict]) -> None:
+        if self._is_stale(author):
+            return
         self._sync_latest_work(self._author_repo, author, works)
     
     def _search_works(self, creator_name: str, page: int = 1, max_pages: int = 1) -> Dict:
@@ -86,14 +162,17 @@ class AuthorAppService(BaseCreatorAppService):
             Dict: {
                 "works": List[Dict],  # 作品列表
                 "has_more": bool,     # 是否还有更多
-                "page": int           # 当前页码
+                "page": int,          # 当前页码
+                "failed": bool        # 没有一个平台查成功
             }
         """
         works = []
         has_more = False
+        searched_any = False
         
         try:
             external_api = self._get_external_api()
+            terms = self._resolve_search_terms(creator_name)
             platforms_to_search = self._get_search_platform_descriptors()
             platform_albums = {}
             max_result_count = 0
@@ -104,15 +183,10 @@ class AuthorAppService(BaseCreatorAppService):
                     adapter_name = str(descriptor.get("adapter_name") or "").strip()
                     if not plat or not adapter_name:
                         continue
-                    result = external_api.search_albums(
-                        creator_name,
-                        page=page,
-                        max_pages=max_pages,
-                        adapter_name=adapter_name,
-                        fast_mode=True
-                    )
-                    albums = result.get("albums", [])
-                    has_more = has_more or bool(result.get("has_next", False))
+                    result = self._search_platform(external_api, adapter_name, terms, page, max_pages)
+                    albums = result["albums"]
+                    searched_any = searched_any or bool(albums) or not result["failed"]
+                    has_more = has_more or result["has_next"]
                     
                     if albums:
                         platform_albums[plat] = albums
@@ -151,7 +225,8 @@ class AuthorAppService(BaseCreatorAppService):
         return {
             "works": works,
             "has_more": has_more,
-            "page": page
+            "page": page,
+            "failed": not searched_any
         }
     
     def _library_presence_repos(self):
@@ -285,18 +360,69 @@ class AuthorAppService(BaseCreatorAppService):
             return ServiceResult.error("获取所有作者失败")
     
     def get_subscription_list(self) -> ServiceResult:
-        return self._get_subscription_list_impl(self._author_repo)
+        result = self._get_subscription_list_impl(self._author_repo)
+        if result.success and result.data:
+            aliases = self._library_aliases()
+            for item in result.data:
+                item["aliases"] = aliases.get(item["name"], [])
+                item["search_terms"] = self._terms_of(item["name"], item["search_name"], item["aliases"])
+        return result
     
-    def subscribe_author(self, name: str) -> ServiceResult:
-        return self._subscribe_by_name_impl(
+    def subscribe_author(self, name: str, search_name: str = "") -> ServiceResult:
+        normalized = normalize_search_name(search_name)
+        if len(normalized) > self._max_search_name_length:
+            return ServiceResult.error(self._search_name_too_long())
+        result = self._subscribe_by_name_impl(
             self._author_repo,
             AuthorSubscription,
             name,
             "author",
         )
-    
+        if result.success and normalized:
+            named = self.set_author_search_name(result.data["id"], normalized)
+            if not named.success:
+                return ServiceResult.error("已订阅，但搜索用名没有保存")
+            result.data = named.data
+        return result
+
+    def _search_name_too_long(self) -> str:
+        return f"搜索用名不能超过 {self._max_search_name_length} 个字"
+
     def unsubscribe_author(self, author_id: str) -> ServiceResult:
-        return self._unsubscribe_by_id_impl(self._author_repo, author_id)
+        author = self._author_repo.get_by_id(author_id)
+        result = self._unsubscribe_by_id_impl(self._author_repo, author_id)
+        if result.success and author and author.search_name:
+            # 缓存是按搜索用名搜来的，取消订阅后这个名字不再生效
+            self.clear_works_cache_impl(author.name)
+        return result
+
+    def set_author_search_name(self, author_id: str, search_name: str) -> ServiceResult:
+        """设置搜索用名（空 = 恢复用作者名）。换了名字，旧的作品缓存和更新基线都作废。"""
+        try:
+            author = self._author_repo.get_by_id(author_id)
+            if not author:
+                return ServiceResult.error("订阅不存在")
+
+            normalized = normalize_search_name(search_name)
+            if len(normalized) > self._max_search_name_length:
+                return ServiceResult.error(self._search_name_too_long())
+            if normalized == author.name:
+                normalized = ""
+            if normalized == author.search_name:
+                return ServiceResult.ok(author.to_dict(), "搜索用名没有变化")
+
+            author.search_name = normalized
+            author.last_check_time = ""
+            author.last_work_id = ""
+            author.last_work_title = ""
+            author.new_work_count = 0
+            if not self._author_repo.save(author):
+                return ServiceResult.error("保存搜索用名失败")
+            self.clear_works_cache_impl(author.name)
+            return ServiceResult.ok(author.to_dict(), "已保存搜索用名")
+        except Exception as e:
+            error_logger.error(f"保存搜索用名失败: {e}")
+            return ServiceResult.error("保存搜索用名失败")
     
     def check_author_updates(self, author_id: str = None) -> ServiceResult:
         try:
@@ -320,8 +446,18 @@ class AuthorAppService(BaseCreatorAppService):
                     
                     search_result = self._search_works(author.name, page=1, max_pages=3)
                     works = search_result.get("works", [])
-                    
+                    if self._is_stale(author):
+                        continue
+
                     if not works:
+                        failed = bool(search_result.get("failed"))
+                        if not cached_works:
+                            self._remember_empty_search(cache_key, failed)
+                        if not failed:
+                            author.update_check_info(
+                                author.last_work_id, author.last_work_title, int(author.new_work_count or 0)
+                            )
+                            authors_to_save.append(author)
                         continue
                     
                     latest_work = works[0]
@@ -358,6 +494,7 @@ class AuthorAppService(BaseCreatorAppService):
                     error_logger.error(f"检查作者 {author.name} 更新失败: {e}")
                     continue
             
+            authors_to_save = [author for author in authors_to_save if not self._is_stale(author)]
             if authors_to_save:
                 # 批量刷新合并为一次整库写，避免逐个订阅者重复写回
                 if hasattr(self._author_repo, "save_many"):
@@ -375,6 +512,16 @@ class AuthorAppService(BaseCreatorAppService):
             error_logger.error(f"检查作者更新失败: {e}")
             return ServiceResult.error("检查作者更新失败")
     
+    def _remember_empty_search(self, cache_key: str, failed: bool) -> None:
+        """记下「搜过，没有作品」，订阅列表据此提示去填搜索用名。"""
+        prefix = self._get_cache_key_prefix()
+        self._cache_manager.set_persistent(cache_key, [], prefix)
+        self._cache_manager.set_persistent(
+            f"{cache_key}_meta",
+            {"has_more": False, "next_page": 1, "all_fetched": True, "failed": failed},
+            prefix,
+        )
+
     def get_author_new_works(self, author_id: str) -> ServiceResult:
         try:
             author = self._author_repo.get_by_id(author_id)
@@ -383,42 +530,8 @@ class AuthorAppService(BaseCreatorAppService):
             
             works = []
             try:
-                external_api = self._get_external_api()
-                platforms_to_search = self._get_search_platform_descriptors()
-                platform_albums = {}
-                max_result_count = 0
-                
-                for descriptor in platforms_to_search:
-                    try:
-                        plat = str(descriptor.get("platform") or "").strip()
-                        adapter_name = str(descriptor.get("adapter_name") or "").strip()
-                        if not plat or not adapter_name:
-                            continue
-                        result = external_api.search_albums(author.name, max_pages=3, adapter_name=adapter_name, fast_mode=True)
-                        albums = result.get("albums", [])
-                        
-                        if albums:
-                            platform_albums[plat] = albums
-                            if len(albums) > max_result_count:
-                                max_result_count = len(albums)
-                    except Exception as e:
-                        error_logger.error(f"搜索作者 {author.name} 在平台 {plat} 的作品失败: {e}")
-                        continue
-                
-                for i in range(max_result_count):
-                    for descriptor in platforms_to_search:
-                        plat = str(descriptor.get("platform") or "").strip()
-                        if plat in platform_albums and i < len(platform_albums[plat]):
-                            album = platform_albums[plat][i]
-                            works.append({
-                                "id": str(album.get("album_id", "")),
-                                "title": album.get("title", ""),
-                                "author": author.name,
-                                "cover_url": album.get("cover_url", ""),
-                                "pages": album.get("pages", 0),
-                                "platform": plat
-                            })
-                
+                self._get_external_api()
+                works = self._search_works(author.name, page=1, max_pages=3)["works"]
             except Exception as e:
                 error_logger.error(f"搜索作者 {author.name} 作品失败: {e}")
             

@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router'
 import { useModeStore, useImportTaskStore, useConfigStore } from '@/stores'
 import { actorApi, authorApi } from '@/api'
 import { usePersistentPage } from '@/composables/useClientPagination'
+import { useAuthorSearchName } from '@/composables/useAuthorSearchName'
 import {
   buildDisplayCoverStyle,
   getCoverUrl,
@@ -43,6 +44,9 @@ export function useCreatorDetail({ notify, confirm }) {
   const isSubscribed = ref(false)
   const subscribing = ref(false)
   const authorSubscriptionId = ref(null)
+  const authorSubscription = ref(null)
+  // ok / empty 搜过但没有 / failed 没查成 / never 还没搜过
+  const searchState = ref('never')
   const actorId = ref(null)
   const totalPages = computed(() => {
     const loadedPages = Math.max(1, Math.ceil((totalWorks.value || 0) / pageSize.value))
@@ -62,6 +66,43 @@ export function useCreatorDetail({ notify, confirm }) {
     return isAllSelected(selectedIds.value, works.value, (item) => getItemId(item))
   })
 
+  const emptyHint = computed(() => {
+    if (!isVideoMode.value && searchState.value === 'failed') {
+      return { title: '没查成', description: '没能连上来源网站，请检查漫画插件有没有装好、启用，以及网络是否正常' }
+    }
+    if (!isVideoMode.value && searchState.value === 'empty') {
+      const terms = authorSubscription.value?.search_terms || []
+      const used = (terms.length ? terms : [creatorName.value]).join('」「')
+      return {
+        title: `用「${used}」没有搜到作品`,
+        description: isSubscribed.value
+          ? '来源网站上的写法可能不一样，比如 E-Hentai 的作者和社团用罗马字。填上那边的写法再试试'
+          : '来源网站上的写法可能不一样。订阅后可以填「搜索用名」，按那边的写法去搜',
+        canSetSearchName: isSubscribed.value
+      }
+    }
+    return {
+      title: '还没有作品',
+      description: isSubscribed.value
+        ? '点「查询作品」从网站拉取作品列表'
+        : '订阅后可以检查新作品；也可以点「查询作品」先看看'
+    }
+  })
+
+  const searchNameText = computed(() => {
+    const subscription = isVideoMode.value ? null : authorSubscription.value
+    if (subscription?.search_name) return `搜索用名：${subscription.search_name}`
+    return subscription?.aliases?.length ? `别名：${subscription.aliases.join('、')}` : ''
+  })
+
+  const searchName = useAuthorSearchName({
+    notify,
+    onSaved: async () => {
+      await resolveSubscription()
+      await queryWorks()
+    }
+  })
+
   async function resolveSubscription() {
     if (isVideoMode.value) {
       const actorListRes = await actorApi.getList()
@@ -77,6 +118,7 @@ export function useCreatorDetail({ notify, confirm }) {
     const author = authorList.find(item => item?.name === creatorName.value)
     isSubscribed.value = Boolean(author)
     authorSubscriptionId.value = author?.id || null
+    authorSubscription.value = author || null
   }
 
   function applyWorksPage(res) {
@@ -84,6 +126,7 @@ export function useCreatorDetail({ notify, confirm }) {
     works.value = Array.isArray(newWorks) ? newWorks : []
     totalWorks.value = res?.data?.total || works.value.length
     hasMoreWorks.value = Boolean(res?.data?.has_more)
+    searchState.value = res?.data?.search_state || (works.value.length ? 'ok' : 'never')
     ensureWithinRange(totalPages.value)
   }
 
@@ -345,6 +388,7 @@ export function useCreatorDetail({ notify, confirm }) {
   watch(pageStorageKey, async () => {
     selectedIds.value = []
     hasMoreWorks.value = false
+    searchState.value = 'never'
     await loadData(currentPage.value, { allowRemoteFetch: false })
   })
 
@@ -372,6 +416,10 @@ export function useCreatorDetail({ notify, confirm }) {
     selectedIds,
     isSubscribed,
     subscribing,
+    authorSubscription,
+    emptyHint,
+    searchNameText,
+    ...searchName,
     worksCountText,
     isAllWorksSelected,
     queryWorks,

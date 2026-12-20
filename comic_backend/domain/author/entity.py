@@ -8,6 +8,8 @@ from core.enums import ContentType
 @dataclass
 class AuthorSubscription(BaseCreator):
     content_type: ContentType = ContentType.COMIC
+    # 去来源网站搜索时用的名字或搜索语法；空 = 直接用 name
+    search_name: str = ""
     
     @classmethod
     def from_dict(cls, data: dict) -> "AuthorSubscription":
@@ -22,13 +24,15 @@ class AuthorSubscription(BaseCreator):
             last_work_id=data.get("last_work_id", ""),
             last_work_title=data.get("last_work_title", ""),
             new_work_count=data.get("new_work_count", 0),
-            content_type=ContentType.COMIC
+            content_type=ContentType.COMIC,
+            search_name=str(data.get("search_name") or "")
         )
     
     def to_dict(self) -> dict:
         return {
             "id": self.id,
             "name": self.name,
+            "search_name": self.search_name,
             "create_time": self.subscribe_time or "",
             "last_check_time": self.last_check_time,
             "last_work_id": self.last_work_id,
