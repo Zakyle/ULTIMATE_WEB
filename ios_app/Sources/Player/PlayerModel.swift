@@ -468,7 +468,8 @@ final class PlayerModel: NSObject {
         guard position > a + 0.3 else { return flash("B 点要在 A 点之后") }
         loop = ABLoop(a: a, b: position)
         flash("A-B 循环 \(clock(a)) - \(clock(position))")
-        // 刚定完 B 就回到 A 开始第一遍
+        // 刚定完 B 就回到 A 开始第一遍，暂停着定的也开始放
+        wantsPlay = true
         startLap()
     }
 
@@ -939,8 +940,11 @@ final class PlayerModel: NSObject {
             commands.skipForwardCommand.isEnabled = !any
             commands.skipBackwardCommand.isEnabled = !any
         }
-        ffmpeg?.setTracks(previous: hasPrev ? { [weak self] in self?.previous() } : nil,
-                          next: hasNext ? { [weak self] in self?.next() } : nil)
+        var previous: (@MainActor () -> Void)?
+        var next: (@MainActor () -> Void)?
+        if hasPrev { previous = { [weak self] in self?.previous() } }
+        if hasNext { next = { [weak self] in self?.next() } }
+        ffmpeg?.setTracks(previous: previous, next: next)
     }
 
     private func loadArtwork(_ address: String) {
