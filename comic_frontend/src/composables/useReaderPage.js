@@ -173,6 +173,7 @@ export function useReaderPage({
   }
 
   // ---------- 动图：一张常有几十上百 MB，平时都显示第一帧，只有当前页（电脑上加前后各一页）换成原图播放，翻走就换回来
+  // 后面一页（电脑上两页）是动图时提前下：只拿电脑已经转好的 WebP（小得多），没转好不下，翻到时再说
   const ANIMATED_DELAY_MS = 250
   const animatedReady = ref(new Map()) // 页码 -> 可以直接显示的地址
   const animatedLoading = ref(new Set())
@@ -189,29 +190,49 @@ export function useReaderPage({
     if (job?.objectUrl) setTimeout(() => URL.revokeObjectURL(job.objectUrl), 1000)
   }
 
-  const loadAnimated = async (pageNum) => {
+  const loadAnimated = async (pageNum, prefetch = false) => {
     const url = animatedUrl(pageNum)
-    if (!url || animatedJobs.has(pageNum)) return
-    const job = { controller: new AbortController(), img: null, objectUrl: '' }
+    if (!url) return
+    const existing = animatedJobs.get(pageNum)
+    if (existing) {
+      // 提前下的没成（电脑还没转好）或还在下：现在翻到了，改成正常下
+      if (prefetch || !existing.prefetch) return
+      if (animatedReady.value.has(pageNum)) {
+        existing.prefetch = false
+        return
+      }
+      dropAnimated(pageNum)
+    }
+    const job = { controller: new AbortController(), img: null, objectUrl: '', prefetch }
     const dropped = () => animatedJobs.get(pageNum) !== job
     animatedJobs.set(pageNum, job)
-    animatedLoading.value.add(pageNum)
+    if (!prefetch) animatedLoading.value.add(pageNum)
     let src = url
     try {
       // 先整个下完再显示：直接给地址的话浏览器边下边存成碎块，170 MB 的图光解码就要 8 秒，这样只要 0.1 秒
       // 能显示 WebP：电脑把动图转好后给小得多的 WebP
-      const response = await fetch(url, {
+      const target = prefetch ? `${url}${url.includes('?') ? '&' : '?'}prefetch=1` : url
+      const response = await fetch(target, {
         signal: job.controller.signal,
         headers: { Accept: 'image/webp,image/*;q=0.9,*/*;q=0.5' }
       })
+      if (prefetch && response.status === 204) {
+        // 电脑还没转好：先不下
+        if (!dropped()) dropAnimated(pageNum)
+        return
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const blob = await response.blob()
       if (dropped()) return
       job.objectUrl = URL.createObjectURL(blob)
       src = job.objectUrl
     } catch {
-      // 翻走了就算了；其它情况（比如跨域取不了）退回直接用地址
+      // 翻走了就算了；提前下的失败了等翻到再下；其它情况（比如跨域取不了）退回直接用地址
       if (dropped()) return
+      if (prefetch) {
+        dropAnimated(pageNum)
+        return
+      }
     }
     try {
       job.img = new Image()
@@ -230,14 +251,18 @@ export function useReaderPage({
     animatedTimer = null
     const center = clampPage(Math.round(currentPage.value), totalPage.value)
     const radius = isMobile.value ? 0 : 1
-    for (const pageNum of [...animatedJobs.keys()]) {
-      if (Math.abs(pageNum - center) > radius) dropAnimated(pageNum)
+    const ahead = radius + 1
+    for (const [pageNum, job] of [...animatedJobs.entries()]) {
+      // 翻回去了：后面那页正在播的换回静态图，只留提前下的
+      const keep = pageNum >= center - radius && (pageNum <= center + radius || (job.prefetch && pageNum <= center + ahead))
+      if (!keep) dropAnimated(pageNum)
     }
     if (isDirect() || totalPage.value <= 0) return
     // 当前页先下
     for (const pageNum of radius ? [center, center + 1, center - 1] : [center]) {
       if (pageNum >= 1 && pageNum <= totalPage.value) loadAnimated(pageNum)
     }
+    if (center + ahead <= totalPage.value) loadAnimated(center + ahead, true)
   }
 
   const clearAnimated = () => {

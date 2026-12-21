@@ -40,6 +40,7 @@ final class PageCache {
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Map<String, Job> pending = new HashMap<>();
+    private final java.util.Set<String> prefetching = new java.util.HashSet<>();
     private final AtomicLong bytesSinceTrim = new AtomicLong();
 
     private static final class Job {
@@ -94,6 +95,20 @@ final class PageCache {
         });
     }
 
+    /**
+     * 提前下后面的动图：只要电脑已经转好的 WebP（地址加 prefetch=1，没转好电脑回 204，不白下几十 MB 的 GIF）。
+     * 下好的按原地址存，翻到时 fetch 直接用。主线程调用。
+     */
+    void prefetch(String url) {
+        if (fileFor(url).length() > 0 || pending.containsKey(url) || !prefetching.add(url)) return;
+        Job job = new Job();
+        String asked = url + (url.contains("?") ? "&" : "?") + "prefetch=1";
+        pool.execute(() -> {
+            download(asked, fileFor(url), job);
+            ui.post(() -> prefetching.remove(url));
+        });
+    }
+
     /** 不要了就中断下载（动图一张能有上百 MB）；已经下完的留着。主线程调用 */
     void cancel(String url) {
         Job job = pending.remove(url);
@@ -113,7 +128,7 @@ final class PageCache {
         job.call = call;
         if (job.cancelled) return null;
         try (Response response = call.execute()) {
-            if (!response.isSuccessful() || response.body() == null) return null;
+            if (!response.isSuccessful() || response.code() == 204 || response.body() == null) return null;
             String cacheControl = response.header("Cache-Control");
             if (cacheControl != null && cacheControl.contains("no-store")) target = new File(dir, target.getName() + ".once");
             try (InputStream in = response.body().byteStream(); OutputStream out = new FileOutputStream(tmp)) {

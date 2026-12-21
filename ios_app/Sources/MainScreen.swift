@@ -122,8 +122,11 @@ struct MainScreen: View {
             web.native.servers = store
             let model = web
             store.busy = { [weak model] in model?.player.isOpen == true || model?.native.reader != nil }
-            store.beforeSwitch = { [weak model] in model?.prepareSwitch() }
+            store.beforeSwitch = { [weak model] in await model?.prepareSwitch() }
+            store.readerState = { [weak model] in model?.native.reader.map { (id: $0.id, page: $0.page, preview: $0.preview) } }
             web.load(path: store.takeResumePath())
+            // 换地址前正在看漫画：接着看
+            if let reader = store.takeResumeReader() { web.native.openReader(reader.id, page: reader.page, preview: reader.preview) }
         }
     }
 
@@ -310,6 +313,10 @@ final class WebModel: NSObject {
             source: "window.__ulwFeatures = ['modeSwitch', 'native', 'nativeComic', 'nativeMine', 'nativeTabs', 'nativeHome']", injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
         config.userContentController.addScriptMessageHandler(CallTarget(self), contentWorld: .page, name: "ultimateCall")
+        // 刚换了地址：把原来地址上的网页设置写进来
+        if let carry = WebStorageCarry.takeScript() {
+            config.userContentController.addUserScript(WKUserScript(source: carry, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -348,15 +355,28 @@ final class WebModel: NSObject {
         webView.load(URLRequest(url: url, timeoutInterval: 15))
     }
 
-    /// 要换到同一台电脑的另一个地址：关掉播放器，返回网页现在在哪一页。
-    func prepareSwitch() -> String? {
+    /// 要换到同一台电脑的另一个地址：记下网页设置、关掉播放器，返回网页现在在哪一页。
+    /// 在看视频时带上 autoplay=1：新地址的网页打开后接着放（从电脑记的进度开始）。
+    func prepareSwitch() async -> String? {
+        let playing = player.isOpen
+        // 网页设置存在 localStorage 里，按地址分开：带到新地址（页面已经打开，断网也取得到）
+        if let json = try? await webView.evaluateJavaScript("JSON.stringify(Object.assign({}, localStorage))") as? String {
+            WebStorageCarry.save(json)
+        }
         player.close()
         guard let url = webView.url, url.origin == server.origin,
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = nil
         parts.host = nil
         parts.port = nil
-        guard let path = parts.string, path.hasPrefix("/"), path != "/" else { return nil }
+        guard var path = parts.string, path.hasPrefix("/"), path != "/" else { return nil }
+        if playing, !path.contains("autoplay=1") {
+            let hash = path.firstIndex(of: "#")
+            var head = hash.map { String(path[..<$0]) } ?? path
+            let tail = hash.map { String(path[$0...]) } ?? ""
+            head += (head.contains("?") ? "&" : "?") + "autoplay=1"
+            path = head + tail
+        }
         return path
     }
 

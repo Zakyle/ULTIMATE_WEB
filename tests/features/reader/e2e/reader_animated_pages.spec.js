@@ -11,9 +11,11 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  *   2. 打开阅读器停在第 1 页：两张动图都显示静态图，没有请求原动图。
  *   3. 翻到第 3 页：换成原动图；第 8 页仍然没有下载。
  *   4. 翻回第 1 页：第 3 页换回静态图。
- * - 预期结果: 原动图只在当前页（电脑上加前后各一页）下载和显示。
+ * - 预期结果: 原动图只在当前页（电脑上加前后各一页）下载和显示；再往后一页（这里是第 3 页）只发「提前下」请求，
+ *   电脑没转好 WebP 时回 204，不下原图。
  * - 历史变更:
  *   - 2026-12-19: 新增。
+ *   - 2026-12-22: 提前下后面的动图。
  */
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -48,10 +50,12 @@ test("gif pages play only while they are being read", async ({ page, request }) 
     expect(comic.total_page).toBe(8);
 
     const animated = [];
+    const prefetched = [];
     const accepts = [];
     page.on("request", (req) => {
       if (req.url().includes("/comic/image?") && req.url().includes("anim=1")) {
-        animated.push(new URL(req.url()).searchParams.get("page_num"));
+        const params = new URL(req.url()).searchParams;
+        (params.get("prefetch") ? prefetched : animated).push(params.get("page_num"));
         accepts.push(req.headers().accept || "");
       }
     });
@@ -64,6 +68,13 @@ test("gif pages play only while they are being read", async ({ page, request }) 
     await expect.poll(() => src(3)).toContain("page_num=3&v=");
     await page.waitForTimeout(600);
     expect(animated).toEqual([]);
+    // 电脑上看第 1 页时提前问第 3 页：这么小的动图不转 WebP，回 204，不下原图
+    expect(prefetched).toEqual(["3"]);
+    const early = await request.get(
+      `${BACKEND_BASE_URL}/api/v1/comic/image?comic_id=${encodeURIComponent(comic.id)}&page_num=3&anim=1&prefetch=1`,
+      { headers: { Accept: "image/webp,image/*;q=0.9,*/*;q=0.5" } }
+    );
+    expect(early.status()).toBe(204);
 
     // 静态图和原动图大小一样，换的时候版面不动
     const natural = () => page.locator('img.comic-image[data-page="3"]').evaluate((img) => [img.naturalWidth, img.naturalHeight]);

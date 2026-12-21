@@ -588,6 +588,10 @@ final class ReaderModel {
         for number in (page - 2)...(page + 4) where number >= 1 && number <= count && number != page {
             ImageStore.shared.prefetch(pages[number - 1], size: pixels)
         }
+        // 后面一两页是动图：提前下电脑已经转好的 WebP
+        for number in (page + 1)...(page + 2) where number <= count {
+            if let url = animated[number] { AnimatedPlayer.prefetch(url, api: api) }
+        }
     }
 
     private func save() {
@@ -1123,12 +1127,37 @@ final class AnimatedPlayer {
         for (file, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(4) { try? FileManager.default.removeItem(at: file) }
     }
 
+    nonisolated private static func file(for url: URL) -> URL {
+        folder.appending(path: String(url.absoluteString.hashValue, radix: 16) + ".anim")
+    }
+
+    private static var prefetching: Set<URL> = []
+
+    /// 提前下后面的动图：只要电脑已经转好的 WebP（地址加 prefetch=1，没转好电脑回 204，不白下几十 MB 的 GIF）
+    static func prefetch(_ url: URL, api: Api) {
+        let target = Self.file(for: url)
+        guard !FileManager.default.fileExists(atPath: target.path), !prefetching.contains(url),
+              let asked = URL(string: url.absoluteString + (url.query == nil ? "?" : "&") + "prefetch=1") else { return }
+        prefetching.insert(url)
+        Task {
+            trimFiles()
+            let part = target.appendingPathExtension("part")
+            let result = await api.downloadKeeping(asked, to: part, accept: "image/webp,image/*;q=0.9,*/*;q=0.5")
+            if result.ok, result.keep, !FileManager.default.fileExists(atPath: target.path) {
+                try? FileManager.default.moveItem(at: part, to: target)
+            } else {
+                try? FileManager.default.removeItem(at: part)
+            }
+            prefetching.remove(url)
+        }
+    }
+
     /// 一直播到任务被取消
     func play(_ url: URL, api: Api) async {
         // 快速翻过去的不下载
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
-        let file = Self.folder.appending(path: String(url.absoluteString.hashValue, radix: 16) + ".anim")
+        let file = Self.file(for: url)
         var keep = true
         if !FileManager.default.fileExists(atPath: file.path) {
             Self.trimFiles()

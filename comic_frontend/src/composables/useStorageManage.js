@@ -198,6 +198,7 @@ export function useStorageManage({ notify, confirm, showBusy = () => {}, hideBus
     video_preview_page_cache: '将清理预览库视频的本地封面、截图和预览视频缓存，并重置对应本地缓存字段。确定继续吗？',
     comic_preview_cache: '将清理预览库已缓存的漫画页面，下次打开时会重新缓存。确定继续吗？',
     video_cache: '将删除进度条截图和提取的内嵌字幕，之后播放时会重新生成，不动视频文件和封面。确定继续吗？',
+    comic_anim_cache: '将删除漫画动图转成的 WebP，之后看到动图时会重新转（转好前先显示原图，会慢一些）。确定继续吗？',
     cache: '将清理订阅封面、缩略图等临时缓存；进行中的本地导入会话会保留。确定继续吗？',
   }
 

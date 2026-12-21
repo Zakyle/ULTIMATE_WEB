@@ -7,6 +7,7 @@ import threading
 import time
 
 from flask import Blueprint, jsonify, request, send_from_directory
+from application import animated_webp
 
 from application.config_app_service import ConfigAppService
 from application.storage_usage_service import (
@@ -216,6 +217,12 @@ def _clear_cache_root():
                 drop(session.path)
             continue
         if os.path.normcase(entry.path) == os.path.normcase(video_cache_dir()):
+            continue
+        if entry.is_dir(follow_symlinks=False) and os.path.normcase(entry.path) == os.path.normcase(os.path.dirname(animated_webp.cache_dir())):
+            # 漫画缓存目录里的动图 WebP 单独一项清理
+            for child in list(os.scandir(entry.path)):
+                if os.path.normcase(child.path) != os.path.normcase(animated_webp.cache_dir()):
+                    drop(child.path)
             continue
         drop(entry.path)
 
@@ -830,6 +837,7 @@ def clear_specific_cache():
             'comic_preview_cache',
             'video_preview_page_cache',
             'local_video_preview',
+            'comic_anim_cache',
         }
         if cache_type not in supported_types:
             return error_response(400, f"不支持的缓存类型: {cache_type}")
@@ -853,6 +861,9 @@ def clear_specific_cache():
 
         if cache_type in ('all', 'video_cache'):
             clear_directory(video_cache_dir())
+
+        if cache_type in ('all', 'comic_anim_cache'):
+            clear_directory(animated_webp.cache_dir())
 
         if cache_type in ('all', 'comic_preview_cache'):
             clear_directory(COMIC_RECOMMENDATION_CACHE_DIR)

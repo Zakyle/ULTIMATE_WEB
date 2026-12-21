@@ -571,13 +571,22 @@ def _prepare_animated(comic_id, names):
         animated_webp.schedule(key, loader)
 
 
+def _not_ready():
+    response = Response(status=204)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Vary'] = 'Accept'
+    return response
+
+
 def _send_comic_image(source, mimetype, animated=None):
     """source 为文件路径或内存流；thumb=1 给小图，动图没带 anim=1 给第一帧。
 
     animated：(key, 读图的函数)。动图原图请求里客户端说能显示 WebP 时，转好了给 WebP，没转好先给 GIF 并排队转。
+    prefetch=1：客户端提前下后面几页的动图。只在 WebP 已经转好时给，没转好回 204（不白下几十 MB 的 GIF），并排到前面先转。
     """
     converted = None
     pending = False
+    prefetch = bool(request.args.get('prefetch'))
     if request.args.get('thumb'):
         converted = build_page_thumbnail(source)
     elif mimetype == 'image/gif' and not request.args.get('anim'):
@@ -586,10 +595,17 @@ def _send_comic_image(source, mimetype, animated=None):
         key, loader = animated
         ready = animated_webp.cached(key)
         if ready:
+            animated_webp.touch(ready)
             source, mimetype = ready, 'image/webp'
+        elif prefetch:
+            if not animated_webp.skipped(key):
+                animated_webp.schedule(key, loader, urgent=True)
+            return _not_ready()
         elif not animated_webp.skipped(key):
             animated_webp.schedule(key, loader, urgent=True)
             pending = True
+    elif prefetch and mimetype == 'image/gif':
+        return _not_ready()
     if converted is not None:
         source, mimetype = converted, 'image/jpeg'
     if isinstance(source, str):

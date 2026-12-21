@@ -5,7 +5,8 @@
 - 打开一本漫画时在后台把里面的动图挨个转好（一次一张、低优先级），正在看的那张优先；
 - 转好前照常给原图；
 - 只给说明自己能显示 WebP 的客户端（请求头 Accept 里有 image/webp），旧版 App 还是拿 GIF；
-- 转出来没小多少的（本来就不大的动图）记下来，以后直接给原图。
+- 转出来没小多少的（本来就不大的动图）记下来，以后直接给原图；
+- 转好的总共超过 LIMIT_BYTES 时删最久没看的（存储管理里单独一项，也能手动清）。
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ MIN_BYTES = 2 * 1024 * 1024
 # 转出来比原图的这个比例还大，不如直接给原图
 KEEP_RATIO = 0.7
 TIMEOUT_SECONDS = 900
+# 转好的 WebP 最多留这么多，超了删最久没看的
+LIMIT_BYTES = 3 * 1024 * 1024 * 1024
 
 # 返回 (文件路径或内存流, mimetype)
 Loader = Callable[[], Tuple[object, str]]
@@ -67,6 +70,47 @@ def _paths(key: str) -> Tuple[str, str]:
 def cached(key: str) -> Optional[str]:
     path, _skip = _paths(key)
     return path if os.path.isfile(path) else None
+
+
+def touch(path: str) -> None:
+    """看过一次就更新时间：超上限时先删最久没看的。"""
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def prune(limit: int = None) -> int:
+    """转好的总大小超过上限时，从最久没看的删起，删到上限的八成。返回删掉的字节数。"""
+    limit = LIMIT_BYTES if limit is None else limit
+    folder = cache_dir()
+    try:
+        entries = [entry for entry in os.scandir(folder) if entry.is_file() and entry.name.endswith(".webp") and ".part." not in entry.name]
+    except OSError:
+        return 0
+    files = []
+    for entry in entries:
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        files.append((st.st_mtime, st.st_size, entry.path))
+    total = sum(size for _mtime, size, _path in files)
+    if total <= limit:
+        return 0
+    freed = 0
+    for _mtime, size, path in sorted(files):
+        if total <= limit * 0.8:
+            break
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        total -= size
+        freed += size
+    if freed:
+        app_logger.info(f"动图 WebP 缓存超过上限，删掉最久没看的 {freed / 1048576:.0f} MB")
+    return freed
 
 
 def skipped(key: str) -> bool:
@@ -169,7 +213,8 @@ def convert(key: str, loader: Loader) -> Optional[str]:
             return None
         os.replace(partial, target)
         app_logger.info(f"动图转好 WebP: {original / 1048576:.1f} MB -> {size / 1048576:.1f} MB")
-        return target
+        prune()
+        return target if os.path.isfile(target) else None
     except subprocess.TimeoutExpired:
         _mark_skip(skip)
         return None

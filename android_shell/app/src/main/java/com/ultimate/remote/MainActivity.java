@@ -46,6 +46,7 @@ import com.google.zxing.client.android.Intents;
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -159,6 +160,7 @@ public class MainActivity extends Activity implements NativeHost {
     protected void onPause() {
         super.onPause();
         CookieManager.getInstance().flush();
+        snapshotStorage();
     }
 
     @Override
@@ -437,7 +439,11 @@ public class MainActivity extends Activity implements NativeHost {
                 if (!ServerStore.sameOrigin(main, primary)) return;
                 // 上次在另一个地址上登录的：把登录状态带过来
                 String last = store.active();
-                if (ServerStore.sameOrigin(last, main) || ServerStore.sameOrigin(last, backup)) carryCookies(last, target);
+                if (ServerStore.sameOrigin(last, main) || ServerStore.sameOrigin(last, backup)) {
+                    carryCookies(last, target);
+                    // 网页设置也带过来（上次离开时记下的）
+                    if (!ServerStore.sameOrigin(last, target)) pendingStorage = getPreferences(MODE_PRIVATE).getString("webStorage", null);
+                }
                 loadServer(target);
             });
         });
@@ -481,13 +487,93 @@ public class MainActivity extends Activity implements NativeHost {
         });
     }
 
-    /** 换到同一台电脑的另一个地址：关掉播放器、阅读器，网页接着开原来那一页。 */
+    private static final String STORAGE_DUMP = "JSON.stringify(Object.assign({}, localStorage))";
+    /** 换了地址后要写进新地址网页的设置（localStorage 按地址分开存） */
+    private String pendingStorage;
+    private int switchRun;
+
+    /**
+     * 换到同一台电脑的另一个地址：网页接着开原来那一页，网页设置、登录状态带过去；
+     * 在放的视频换成新地址接着放，在看的漫画在新地址接着看。
+     */
     private void switchTo(String origin) {
-        String path = currentPath();
-        if (player != null) player.close(false);
-        if (reader != null) reader.close();
-        carryCookies(server, origin);
-        loadServer(origin, path);
+        final String from = server;
+        final String to = ServerStore.origin(origin);
+        final String path = currentPath();
+        final int run = ++switchRun;
+        final boolean[] done = {false};
+        android.webkit.ValueCallback<String> go = value -> {
+            if (done[0] || run != switchRun || isDestroyed()) return;
+            done[0] = true;
+            finishSwitch(from, to, path, value);
+        };
+        if (web == null) {
+            go.onReceiveValue(null);
+            return;
+        }
+        // 网页已经打开着，断网也取得到它的设置
+        web.evaluateJavascript(STORAGE_DUMP, go);
+        ui.postDelayed(() -> go.onReceiveValue(null), 1500);
+    }
+
+    private void finishSwitch(String from, String to, String path, String dump) {
+        String json = jsString(dump);
+        if (json != null) {
+            pendingStorage = json;
+            getPreferences(MODE_PRIVATE).edit().putString("webStorage", json).apply();
+        } else {
+            pendingStorage = getPreferences(MODE_PRIVATE).getString("webStorage", null);
+        }
+        String resume = path;
+        if (player != null) {
+            if (player.retarget(from, to)) resume = withAutoplay(path);
+            else player.close(false);
+        }
+        String readerId = null;
+        int readerPage = 0;
+        boolean readerPreview = false;
+        if (reader != null) {
+            readerId = reader.comicId();
+            readerPage = reader.currentPage();
+            readerPreview = reader.isPreview();
+            reader.close();
+        }
+        carryCookies(from, to);
+        loadServer(to, resume);
+        if (readerId != null && player == null) {
+            reader = new ReaderOverlay(this, readerId, readerPage, readerPreview);
+            showOverlay(reader);
+            if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    /** evaluateJavascript 给的是 JSON 字符串字面量；取出里面的对象文本，不是对象返回 null */
+    private static String jsString(String value) {
+        if (value == null || !value.startsWith("\"")) return null;
+        try {
+            String text = new JSONArray("[" + value + "]").getString(0);
+            return text.startsWith("{") && text.length() > 2 ? text : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 在放视频时换地址：新地址的网页打开后接着放 */
+    private static String withAutoplay(String path) {
+        if (path == null || path.contains("autoplay=1")) return path;
+        int hash = path.indexOf('#');
+        String head = hash < 0 ? path : path.substring(0, hash);
+        String tail = hash < 0 ? "" : path.substring(hash);
+        return head + (head.contains("?") ? "&" : "?") + "autoplay=1" + tail;
+    }
+
+    /** 记下网页现在的设置：下次换地址时网页已经打不开也有得用 */
+    private void snapshotStorage() {
+        if (web == null || server == null || !ServerStore.sameOrigin(web.getUrl(), server)) return;
+        web.evaluateJavascript(STORAGE_DUMP, value -> {
+            String json = jsString(value);
+            if (json != null) getPreferences(MODE_PRIVATE).edit().putString("webStorage", json).apply();
+        });
     }
 
     /** 同一台电脑的另一个地址：把网页的登录状态（cookie）复制过去，不用再登录一次。 */
@@ -679,6 +765,18 @@ public class MainActivity extends Activity implements NativeHost {
                 }
             }
             handler.cancel();
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (pendingStorage == null || server == null || !ServerStore.sameOrigin(url, server)) return;
+            String json = pendingStorage;
+            pendingStorage = null;
+            // 刚换了地址：把原来地址上的网页设置写进来，有变化就重开一次让网页用上
+            view.evaluateJavascript("(function(d){var c=0;try{for(var k in d){if(typeof d[k]==='string'&&localStorage.getItem(k)!==d[k]){"
+                    + "localStorage.setItem(k,d[k]);c++}}}catch(e){}return c})(" + json + ")", changed -> {
+                if (changed != null && !"0".equals(changed) && !"null".equals(changed)) view.reload();
+            });
         }
 
         @Override

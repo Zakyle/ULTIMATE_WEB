@@ -630,8 +630,28 @@ def get_cached_image():
 
             ext = os.path.splitext(image_path)[1].lstrip('.').lower()
             mimetype = 'image/jpeg' if ext in ('', 'jpg', 'jpeg') else f'image/{ext}'
+            pending = False
+            if mimetype == 'image/gif':
+                # 动图：和本地库一样，能显示 WebP 的客户端拿转好的 WebP；没转好先给 GIF 并排队转
+                from application import animated_webp
+
+                key = animated_webp.file_key(image_path)
+                ready = animated_webp.cached(key) if 'image/webp' in (request.headers.get('Accept') or '') else None
+                if ready:
+                    animated_webp.touch(ready)
+                    image_path, mimetype = ready, 'image/webp'
+                elif 'image/webp' in (request.headers.get('Accept') or '') and not animated_webp.skipped(key):
+                    animated_webp.schedule(key, lambda path=image_path: (path, 'image/gif'), urgent=True)
+                    pending = True
+                if request.args.get('prefetch') and mimetype == 'image/gif':
+                    response = Response(status=204)
+                    response.headers['Cache-Control'] = 'no-store'
+                    response.headers['Vary'] = 'Accept'
+                    return response
             response = send_file(image_path, mimetype=mimetype, conditional=True, etag=True)
-            response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+            response.headers['Cache-Control'] = 'no-store' if pending else f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+            if mimetype in ('image/gif', 'image/webp'):
+                response.headers['Vary'] = 'Accept'
             return response
         else:
             return error_response(404, "图片不在缓存中")

@@ -42,8 +42,12 @@ final class ServerStore {
     @ObservationIgnored private var resumePath: String?
     /// 正在看视频、漫画时不为了换回主地址打断
     @ObservationIgnored var busy: () -> Bool = { false }
-    /// 换地址前调：关掉播放器，返回网页现在的路径
-    @ObservationIgnored var beforeSwitch: (() -> String?)?
+    /// 换地址前调：记下网页设置、关掉播放器，返回网页现在的路径（在看视频时带上自动播放）
+    @ObservationIgnored var beforeSwitch: (() async -> String?)?
+    /// 换地址前正在看的漫画（id、页码、是不是预览库），换过去接着看
+    @ObservationIgnored var readerState: () -> (id: String, page: Int, preview: Bool)? = { nil }
+    @ObservationIgnored private var resumeReader: (id: String, page: Int, preview: Bool)?
+    @ObservationIgnored private var switching = false
     @ObservationIgnored private var checking = false
     @ObservationIgnored private var checkedAt = Date.distantPast
     @ObservationIgnored private let monitor = NWPathMonitor()
@@ -117,6 +121,12 @@ final class ServerStore {
         return resumePath
     }
 
+    /// 换地址后接着看的漫画（只取一次）
+    func takeResumeReader() -> (id: String, page: Int, preview: Bool)? {
+        defer { resumeReader = nil }
+        return resumeReader
+    }
+
     /// 看正在用的地址还通不通，不通就换另一个能连的。
     /// returnToPrimary：在用备用地址时，主地址又能连了就换回去（不在看视频、漫画时）。
     func recheck(returnToPrimary: Bool) {
@@ -170,9 +180,12 @@ final class ServerStore {
     }
 
     private func switchTo(_ server: Server) {
-        guard let from = current?.origin, from != server.origin else { return }
-        resumePath = beforeSwitch?()
+        guard let from = current?.origin, from != server.origin, !switching else { return }
+        switching = true
+        resumeReader = readerState()
         Task {
+            defer { switching = false }
+            resumePath = await beforeSwitch?()
             // 同一台电脑：登录状态带过去，不用再登录一次
             await CookieCarry.carry(from: from, to: server.origin)
             current = server
@@ -194,6 +207,24 @@ final class ServerStore {
     private func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(servers), forKey: "servers")
         UserDefaults.standard.set(primary, forKey: "server")
+    }
+}
+
+/// 网页的设置（主题、阅读器设置等）存在 localStorage 里，是按地址分开的：换地址时记下来，新地址的网页一开始就写进去。
+enum WebStorageCarry {
+    private static let key = "webStorageCarry"
+
+    static func save(_ json: String) {
+        UserDefaults.standard.set(json, forKey: key)
+    }
+
+    /// 只取一次；返回在网页最开始执行的脚本（同一个窗口里只写一次，之后网页自己改的不会被盖掉）
+    static func takeScript() -> String? {
+        guard let json = UserDefaults.standard.string(forKey: key) else { return nil }
+        UserDefaults.standard.removeObject(forKey: key)
+        guard json.hasPrefix("{"), json.count > 2 else { return nil }
+        return "(function(d){try{if(sessionStorage.getItem('__ulwCarried'))return;sessionStorage.setItem('__ulwCarried','1');"
+            + "for(var k in d){if(typeof d[k]==='string')localStorage.setItem(k,d[k])}}catch(e){}})(\(json))"
     }
 }
 

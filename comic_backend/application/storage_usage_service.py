@@ -923,6 +923,12 @@ def _video_image_usage() -> Dict[str, Any]:
     return usage
 
 
+def _anim_cache_dir() -> str:
+    from application import animated_webp
+
+    return animated_webp.cache_dir()
+
+
 def video_cache_dir() -> str:
     """进度条截图、内嵌字幕等播放时生成的缓存。"""
     return os.path.join(str(CACHE_ROOT_DIR), "video")
@@ -1230,7 +1236,15 @@ def build_storage_overview() -> Dict[str, Any]:
             color="#b57bee",
             cache_type="video_cache",
         ),
-        _subtract_usage(
+        _module_payload(
+            key="comic_anim_cache",
+            label="漫画动图缓存",
+            description="漫画里的动图转成的 WebP（手机、平板看动图更快），最多留 3 GB，超了删最久没看的；清理后看到时会重新转",
+            paths=[_anim_cache_dir()],
+            color="#e0719b",
+            cache_type="comic_anim_cache",
+        ),
+        _subtract_usage(_subtract_usage(
             _module_payload(
                 key="cache",
                 label="临时数据缓存",
@@ -1240,7 +1254,7 @@ def build_storage_overview() -> Dict[str, Any]:
                 cache_type="cache",
             ),
             _module_usage([video_cache_dir()]),
-        ),
+        ), _module_usage([_anim_cache_dir()])),
         _module_payload(
             key="metadata_static",
             label="元数据与封面",

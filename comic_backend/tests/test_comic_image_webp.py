@@ -76,3 +76,29 @@ def test_opening_a_comic_queues_its_gif_pages(monkeypatch):
         response = client.get("/api/v1/comic/images?comic_id=C1")
         assert response.get_json()["data"][0].endswith("&anim=1")
         assert scheduled == [(animated_webp.file_key(gif_path), False)]
+
+
+def test_prefetch_only_gets_converted_webp(monkeypatch):
+    with tempfile.TemporaryDirectory() as folder:
+        gif_path = os.path.join(folder, "003.gif")
+        _gif(gif_path, frames=2, size=40)
+        client, scheduled = _client(monkeypatch, folder, gif_path)
+        url = "/api/v1/comic/image?comic_id=C1&page_num=1&anim=1&prefetch=1"
+        key = animated_webp.file_key(gif_path)
+
+        # 还没转好：不给几十 MB 的 GIF，回 204，排到前面先转
+        early = client.get(url, headers={"Accept": WEBP})
+        assert early.status_code == 204
+        assert early.headers["Cache-Control"] == "no-store"
+        assert scheduled == [(key, True)]
+
+        with open(os.path.join(folder, f"{key}.webp"), "wb") as out:
+            out.write(b"RIFF0000WEBPfake")
+        ready = client.get(url, headers={"Accept": WEBP})
+        assert ready.status_code == 200
+        assert ready.mimetype == "image/webp"
+        # 不能显示 WebP 的客户端提前下也不给 GIF
+        old = client.get(url, headers={"Accept": "*/*"})
+        assert old.status_code == 204
+        for response in (early, ready, old):
+            response.close()

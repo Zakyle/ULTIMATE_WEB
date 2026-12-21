@@ -332,6 +332,18 @@ final class ReaderOverlay extends FrameLayout {
 
     // ================================================================ 设置
 
+    String comicId() {
+        return comicId;
+    }
+
+    int currentPage() {
+        return page;
+    }
+
+    boolean isPreview() {
+        return preview;
+    }
+
     private void loadPrefs() {
         perComic = prefs.getBoolean("perComic", false);
         String mode = perComic ? prefs.getString("mode@" + comicId, null) : null;
@@ -1562,6 +1574,7 @@ final class ReaderOverlay extends FrameLayout {
             shown = spreads.get(pager.getCurrentItem());
         }
         int token = animToken;
+        prefetchAnimated();
         for (int i = 0; i < shown.length; i++) {
             int number = shown[i];
             String url = number <= pages.size() ? animUrls.get(pages.get(number - 1)) : null;
@@ -1584,6 +1597,22 @@ final class ReaderOverlay extends FrameLayout {
                     });
                 });
             });
+        }
+    }
+
+    /** 下一屏（条漫是下一页）是动图时提前下电脑已经转好的 WebP */
+    private void prefetchAnimated() {
+        int[] next;
+        if (pager != null) {
+            int item = pager.getCurrentItem() + 1;
+            if (item >= spreads.size()) return;
+            next = spreads.get(item);
+        } else {
+            next = new int[]{page + 1};
+        }
+        for (int number : next) {
+            String url = number >= 1 && number <= pages.size() ? animUrls.get(pages.get(number - 1)) : null;
+            if (url != null) cache.prefetch(url);
         }
     }
 

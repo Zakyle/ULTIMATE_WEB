@@ -527,7 +527,48 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         }
     }
 
+    /** 刚换了电脑地址：这段时间里网页（新地址）再发来同一个视频的 open，接上正在放的，不从头开 */
+    private long reattachUntil;
+
+    /**
+     * 同一台电脑换了地址（主地址、备用地址切换）：视频地址换成新地址，从现在的位置接着放，暂停着的还暂停。
+     * 返回 true 表示换了。
+     */
+    boolean retarget(String from, String to) {
+        if (closed || kernel == null || from == null || to == null || url == null || !url.startsWith(from)) return false;
+        boolean wasPlaying = kernel.isPlaying() || reconnecting;
+        double at = settledPosition();
+        url = to + url.substring(from.length());
+        for (String key : new String[]{"fallback", "artwork"}) {
+            String value = info.optString(key);
+            if (value.startsWith(from)) {
+                try {
+                    info.put(key, to + value.substring(from.length()));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        endReconnect();
+        lostAt = -1;
+        reattachUntil = SystemClock.elapsedRealtime() + 60_000;
+        setLoading(true);
+        kernel.load(url, at);
+        if (!wasPlaying) kernel.pause();
+        return true;
+    }
+
     private void open(JSONObject data) {
+        if (kernel != null && SystemClock.elapsedRealtime() < reattachUntil && url != null && url.equals(data.optString("url"))) {
+            // 换地址后网页重新打开了同一个视频：接着放，只更新网页给的信息
+            reattachUntil = 0;
+            merge(data);
+            syncFromInfo(false);
+            syncSessionInfo();
+            refreshChrome();
+            panel.refresh();
+            return;
+        }
+        reattachUntil = 0;
         info = new JSONObject();
         liveScrub = false;
         merge(data);
