@@ -16,6 +16,8 @@ if (isIosApp) {
   document.documentElement.classList.add('ulw-app')
   // App 那边通过 window.__ulwApp.emit 通知网页
   window.__ulwApp = { emit: (type, data) => listeners.forEach((fn) => fn(type, data || {})) }
+  // 接口连不上电脑：App 看要不要换到备用地址（App 那边自己会限频）
+  window.addEventListener('ultimate:network-down', () => iosPost('net.down'))
 }
 
 export function iosPost(type, data = {}) {

@@ -119,7 +119,11 @@ struct MainScreen: View {
         .onChange(of: wallpaper) { _, on in web.emit("native.wallpaper", ["on": on]) }
         .onAppear {
             web.onSwitchServer = { store.disconnect() }
-            web.load()
+            web.native.servers = store
+            let model = web
+            store.busy = { [weak model] in model?.player.isOpen == true || model?.native.reader != nil }
+            store.beforeSwitch = { [weak model] in model?.prepareSwitch() }
+            web.load(path: store.takeResumePath())
         }
     }
 
@@ -129,7 +133,11 @@ struct MainScreen: View {
         } description: {
             Text("\(server.address)\n\(web.error)")
         } actions: {
-            Button("重试") { web.load() }.buttonStyle(.glassProminent)
+            Button("重试") {
+                web.load()
+                store.recheck(returnToPrimary: true)
+            }
+            .buttonStyle(.glassProminent)
             Button("切换电脑") { store.disconnect() }.buttonStyle(.glass)
         }
         .background(Color(.systemBackground))
@@ -332,11 +340,24 @@ final class WebModel: NSObject {
         native.switchServer = { [weak self] in self?.onSwitchServer?() }
     }
 
-    func load() {
+    /// path：换了地址时接着开原来那一页
+    func load(path: String? = nil) {
         guard webView.url == nil || !error.isEmpty else { return }
         error = ""
-        guard let url = URL(string: server.origin + "/") else { return }
+        guard let url = URL(string: server.origin + (path ?? "/")) else { return }
         webView.load(URLRequest(url: url, timeoutInterval: 15))
+    }
+
+    /// 要换到同一台电脑的另一个地址：关掉播放器，返回网页现在在哪一页。
+    func prepareSwitch() -> String? {
+        player.close()
+        guard let url = webView.url, url.origin == server.origin,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = nil
+        parts.host = nil
+        parts.port = nil
+        guard let path = parts.string, path.hasPrefix("/"), path != "/" else { return nil }
+        return path
     }
 
     /// 点底部导航；已经在这一页就滚回顶上。
@@ -454,6 +475,9 @@ final class WebModel: NSObject {
         case "page.swipe": stage.swipeAllowed = body["ok"] as? Bool ?? false
         case "connect":
             onSwitchServer?()
+        case "net.down":
+            // 网页的接口连不上电脑
+            Net.reportUnreachable()
         case "player.open":
             opening = true
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
@@ -551,6 +575,7 @@ extension WebModel: WKNavigationDelegate, WKUIDelegate {
         let code = (err as NSError).code
         // 主动取消、转成下载不算失败
         if code == NSURLErrorCancelled || code == 102 { return }
+        Net.reportIfUnreachable(err)
         if error.isEmpty { error = err.localizedDescription }
         navVisible = false
         modeVisible = false

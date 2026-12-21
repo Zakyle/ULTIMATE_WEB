@@ -11,14 +11,22 @@ struct ConnectScreen: View {
     @State private var showScanner = false
     @State private var error = ""
     @State private var scanRound = 0
+    @State private var editingBackup: Server?
 
     var body: some View {
         NavigationStack {
             List {
                 if !store.servers.isEmpty {
-                    Section("连过的电脑") {
-                        ForEach(store.servers) { row($0) }
-                            .onDelete { $0.map { store.servers[$0] }.forEach(store.remove) }
+                    Section {
+                        ForEach(store.servers) { server in
+                            row(server)
+                                .contextMenu {
+                                    Button("备用地址…", systemImage: "point.3.connected.trianglepath.dotted") { editingBackup = server }
+                                }
+                        }
+                        .onDelete { $0.map { store.servers[$0] }.forEach(store.remove) }
+                    } header: { Text("连过的电脑") } footer: {
+                        Text("长按可以加备用地址（比如组网或外网地址），主地址连不上时自动换过去。")
                     }
                 }
                 Section {
@@ -55,6 +63,7 @@ struct ConnectScreen: View {
                     }
                 }
             }
+            .sheet(item: $editingBackup) { BackupSheet(store: store, primary: $0.origin) }
             .sheet(isPresented: $showScanner) {
                 QRScanner { text in
                     showScanner = false
@@ -75,7 +84,12 @@ struct ConnectScreen: View {
     private func row(_ server: Server) -> some View {
         Button { connect(server.origin) } label: {
             Label {
-                Text(server.address).foregroundStyle(Color.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(server.address).foregroundStyle(Color.primary)
+                    if let backup = server.backup {
+                        Text("备用 \(Server.address(backup))").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             } icon: { Image(systemName: "desktopcomputer") }
         }
     }
@@ -98,6 +112,96 @@ struct ConnectScreen: View {
             }
             store.connect(server)
         }
+    }
+}
+
+/// 一台电脑的备用地址：同一台电脑的另一个地址，主地址连不上时自动换过去。
+struct BackupSheet: View {
+    let store: ServerStore
+    let primary: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var saving = false
+    @State private var error = ""
+    @State private var unreachable: Server?
+
+    private var entry: Server? { store.servers.first { $0.origin == primary } }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("如 100.64.0.5:5173 或 nas.example.com", text: $address)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit(save)
+                        .onChange(of: address) { unreachable = nil }
+                } header: { Text("主地址 \(Server.address(primary))") } footer: {
+                    if error.isEmpty {
+                        Text("填同一台电脑的另一个地址，比如组网（Tailscale 等）或外网地址。打开 App 时先连主地址，连不上用备用地址；用着断了也会自动换，主地址恢复后再换回来。")
+                    } else {
+                        Text(error).foregroundStyle(.red)
+                    }
+                }
+                if let unreachable {
+                    Section {
+                        Button("仍然保存") { finish(unreachable) }
+                    } footer: {
+                        Text("现在连不上也可以先存着，到时按主地址的证书来认。")
+                    }
+                }
+                if entry?.backup != nil {
+                    Section {
+                        Button("不用备用地址", role: .destructive) { finish(nil) }
+                    }
+                }
+            }
+            .navigationTitle("备用地址")
+            .navigationBarTitleDisplayMode(.inline)
+            .disabled(saving)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if saving {
+                        ProgressView()
+                    } else {
+                        Button("保存", action: save).disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+        }
+        .onAppear { address = entry?.backup.map(Server.address) ?? "" }
+    }
+
+    private func save() {
+        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !saving, let entry else { return }
+        saving = true
+        error = ""
+        Task { @MainActor in
+            let found = await Net.resolve(text)
+            saving = false
+            if let found {
+                guard found.origin != primary else {
+                    error = "这就是主地址"
+                    return
+                }
+                finish(found)
+                return
+            }
+            guard let guess = Net.guess(text, like: entry), guess.origin != primary else {
+                error = "地址不对"
+                return
+            }
+            unreachable = guess
+            error = "现在连不上 \(text)。"
+        }
+    }
+
+    private func finish(_ backup: Server?) {
+        store.setBackup(backup, for: primary)
+        dismiss()
     }
 }
 

@@ -65,6 +65,25 @@ final class ServerStore {
         return prefs.getString("pin:" + hostKey(url), null);
     }
 
+    /** 同一台电脑的备用地址（组网、外网），主地址连不上时用；按主地址记。 */
+    String backup(String primary) {
+        return primary == null ? null : prefs.getString("backup:" + hostKey(primary), null);
+    }
+
+    /** backup 为 null 时去掉备用地址。fingerprint：备用地址的证书指纹，http 没有。 */
+    void setBackup(String primary, String backup, String fingerprint) {
+        SharedPreferences.Editor edit = prefs.edit();
+        String key = "backup:" + hostKey(primary);
+        String origin = origin(backup);
+        if (origin == null) {
+            edit.remove(key);
+        } else {
+            edit.putString(key, origin);
+            if (fingerprint != null) edit.putString("pin:" + hostKey(origin), fingerprint);
+        }
+        edit.apply();
+    }
+
     /** 记下一次成功连接：设为当前、放到最近列表最前面、更新证书指纹（http 没有指纹）。 */
     void remember(String url, String fingerprint) {
         String origin = origin(url);
@@ -98,6 +117,7 @@ final class ServerStore {
         }
         SharedPreferences.Editor edit = prefs.edit().putString("recent", next.toString());
         if (sameOrigin(current(), url)) edit.remove("current");
+        edit.remove("backup:" + hostKey(url));
         edit.remove("pin:" + hostKey(url)).apply();
     }
 

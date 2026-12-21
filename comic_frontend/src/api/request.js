@@ -95,6 +95,10 @@ request.interceptors.response.use(
     // 内嵌后端尚未就绪时的连接失败属于预期内的瞬态，由就绪门统一处理。
     const silentToast = Boolean(error.config?.silentToast)
     const canceled = error.code === 'ERR_CANCELED'
+    // 根本没连上电脑（不是电脑返回了错误）：告诉 App，有备用地址的话换过去
+    if (!canceled && !error.response && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ultimate:network-down'))
+    }
     if (silentToast || canceled) {
       return Promise.reject(error)
     }

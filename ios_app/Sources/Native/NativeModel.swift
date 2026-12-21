@@ -95,6 +95,8 @@ final class NativeModel {
     var playerPrefs: [String: Any]?
     /// 换连别的电脑
     @ObservationIgnored var switchServer: (() -> Void)?
+    /// 连过的电脑（设置备用地址用）
+    @ObservationIgnored var servers: ServerStore?
     @ObservationIgnored var playerOpen: () -> Bool = { false }
     @ObservationIgnored private var releaseWanted = false
 

@@ -5,13 +5,22 @@ import UIKit
 struct UltimateApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = ServerStore()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            if let server = store.current {
-                MainScreen(server: server, store: store).id(server)
-            } else {
-                ConnectScreen(store: store)
+            Group {
+                if store.picking {
+                    ProgressView("正在连接…")
+                } else if let server = store.current {
+                    MainScreen(server: server, store: store).id(server)
+                } else {
+                    ConnectScreen(store: store)
+                }
+            }
+            // 回到 App：主地址、备用地址哪个该用
+            .onChange(of: phase) { _, phase in
+                if phase == .active { store.recheck(returnToPrimary: true) }
             }
         }
     }

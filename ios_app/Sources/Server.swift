@@ -1,38 +1,94 @@
 import CryptoKit
 import Foundation
+import Network
 import Observation
 import Security
 
 /// 电脑上的 Ultimate。pin：自签名证书的 SHA-256 指纹，系统本来就信任的证书不记。
+/// backup：同一台电脑的另一个地址（组网、外网），主地址连不上时自动换过去。
 struct Server: Codable, Hashable, Identifiable {
     var origin: String
     var pin: String?
+    var backup: String?
+    var backupPin: String?
     var id: String { origin }
-    var address: String { origin.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression) }
+    var address: String { Server.address(origin) }
+    /// 只有地址和指纹：正在用的那一个
+    var endpoint: Server { Server(origin: origin, pin: pin) }
+    var backupEndpoint: Server? { backup.map { Server(origin: $0, pin: backupPin) } }
+
+    static func address(_ origin: String) -> String {
+        origin.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression)
+    }
+}
+
+extension Notification.Name {
+    /// 接口、网页连不上电脑了：看要不要换到备用地址
+    static let serverUnreachable = Notification.Name("ultimate.serverUnreachable")
 }
 
 @MainActor
 @Observable
 final class ServerStore {
     private(set) var servers: [Server] = []
+    /// 正在用的地址：主地址或备用地址
     private(set) var current: Server?
+    /// current 属于哪台电脑（连过的列表里记的是主地址）
+    private(set) var primary: String?
+    /// 打开时有备用地址：先看哪个能连
+    private(set) var picking = false
+    /// 换地址前网页在哪一页，换过去接着开这一页
+    @ObservationIgnored private var resumePath: String?
+    /// 正在看视频、漫画时不为了换回主地址打断
+    @ObservationIgnored var busy: () -> Bool = { false }
+    /// 换地址前调：关掉播放器，返回网页现在的路径
+    @ObservationIgnored var beforeSwitch: (() -> String?)?
+    @ObservationIgnored private var checking = false
+    @ObservationIgnored private var checkedAt = Date.distantPast
+    @ObservationIgnored private let monitor = NWPathMonitor()
+    @ObservationIgnored private var sawFirstPath = false
+
+    var entry: Server? { servers.first { $0.origin == primary } }
+    var onBackup: Bool { current != nil && current?.origin != primary }
 
     init() {
         if let data = UserDefaults.standard.data(forKey: "servers"),
            let list = try? JSONDecoder().decode([Server].self, from: data) { servers = list }
         let last = UserDefaults.standard.string(forKey: "server")
-        current = servers.first { $0.origin == last }
+        if let entry = servers.first(where: { $0.origin == last }) {
+            primary = entry.origin
+            current = entry.endpoint
+            if entry.backup != nil {
+                picking = true
+                Task { await pick() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .serverUnreachable, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.recheck(returnToPrimary: false) }
+        }
+        // 换了网络（出门、回家、Wi-Fi 和蜂窝切换）：看看现在该用哪个地址
+        monitor.pathUpdateHandler = { [weak self] _ in
+            MainActor.assumeIsolated { self?.networkChanged() }
+        }
+        monitor.start(queue: .main)
     }
 
     func connect(_ server: Server) {
+        var server = server.endpoint
+        if let old = servers.first(where: { $0.origin == server.origin }) {
+            server.backup = old.backup
+            server.backupPin = old.backupPin
+        }
         servers.removeAll { $0.origin == server.origin }
         servers.insert(server, at: 0)
-        current = server
+        primary = server.origin
+        current = server.endpoint
         save()
     }
 
     func disconnect() {
         current = nil
+        primary = nil
         save()
     }
 
@@ -41,9 +97,83 @@ final class ServerStore {
         save()
     }
 
+    /// 设置、去掉一台电脑的备用地址。
+    func setBackup(_ backup: Server?, for origin: String) {
+        guard let index = servers.firstIndex(where: { $0.origin == origin }) else { return }
+        servers[index].backup = backup?.origin
+        servers[index].backupPin = backup?.pin
+        // 正在用的备用地址被去掉或改了：回到主地址
+        if primary == origin, onBackup, current?.origin != backup?.origin { switchTo(servers[index].endpoint) }
+        save()
+    }
+
+    /// 换地址后网页接着开的那一页（只取一次）
+    func takeResumePath() -> String? {
+        defer { resumePath = nil }
+        return resumePath
+    }
+
+    /// 看正在用的地址还通不通，不通就换另一个能连的。
+    /// returnToPrimary：在用备用地址时，主地址又能连了就换回去（不在看视频、漫画时）。
+    func recheck(returnToPrimary: Bool) {
+        guard let entry, let backup = entry.backupEndpoint, let active = current, !checking, !picking,
+              Date.now.timeIntervalSince(checkedAt) > 5 else { return }
+        checking = true
+        Task {
+            defer {
+                checking = false
+                checkedAt = .now
+            }
+            let main = entry.endpoint
+            if active.origin != main.origin, returnToPrimary, !busy(), await Self.reachable(main, timeout: 3) {
+                switchTo(main)
+                return
+            }
+            if await Self.reachable(active, timeout: 4) { return }
+            let other = active.origin == main.origin ? backup : main
+            if await Self.reachable(other, timeout: 5) { switchTo(other) }
+        }
+    }
+
+    /// 打开时：主地址能连就用主地址，不然用备用地址；都连不上还是主地址（显示连不上）。
+    private func pick() async {
+        defer { picking = false }
+        guard let entry, let backup = entry.backupEndpoint else { return }
+        async let main = Self.reachable(entry.endpoint, timeout: 3)
+        async let other = Self.reachable(backup, timeout: 5)
+        if await main { return }
+        if await other { current = backup }
+    }
+
+    private func networkChanged() {
+        // 开始监听时会先报一次现在的网络，不算换了网络
+        guard sawFirstPath else {
+            sawFirstPath = true
+            return
+        }
+        Task {
+            // 刚换网络时地址、路由还没就绪
+            try? await Task.sleep(for: .seconds(2))
+            checkedAt = .distantPast
+            recheck(returnToPrimary: true)
+        }
+    }
+
+    private func switchTo(_ server: Server) {
+        guard current != nil, current?.origin != server.origin else { return }
+        resumePath = beforeSwitch?()
+        current = server
+    }
+
+    /// 是那台电脑上的 Ultimate，而且证书和记下的一样。
+    nonisolated static func reachable(_ server: Server, timeout: Double) async -> Bool {
+        guard let found = await Net.probe(server.origin, timeout: timeout) else { return false }
+        return found.pin == server.pin
+    }
+
     private func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(servers), forKey: "servers")
-        UserDefaults.standard.set(current?.origin, forKey: "server")
+        UserDefaults.standard.set(primary, forKey: "server")
     }
 }
 
@@ -69,6 +199,35 @@ enum Net {
             sessions[pin ?? ""] = session
             return session
         }
+    }
+
+    /// 连不上电脑的错误（不是电脑返回的错误）：告诉 ServerStore 看看要不要换地址。
+    static func reportIfUnreachable(_ error: Error) {
+        let codes: [URLError.Code] = [.timedOut, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost,
+                                      .notConnectedToInternet, .dnsLookupFailed]
+        guard let error = error as? URLError, codes.contains(error.code) else { return }
+        reportUnreachable()
+    }
+
+    static func reportUnreachable() {
+        Task { @MainActor in NotificationCenter.default.post(name: .serverUnreachable, object: nil) }
+    }
+
+    /// 现在连不上的备用地址：照主地址的写法补全（协议、端口），证书按主地址的认（同一台电脑同一张证书）。
+    static func guess(_ text: String, like primary: Server) -> Server? {
+        var raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let main = URLComponents(string: primary.origin), let mainScheme = main.scheme else { return nil }
+        var scheme = mainScheme
+        if let range = raw.range(of: "://") {
+            scheme = String(raw[..<range.lowerBound]).lowercased()
+            raw = String(raw[range.upperBound...])
+        }
+        raw = raw.split(separator: "/").first.map(String.init)?.lowercased() ?? ""
+        guard !raw.isEmpty, ["http", "https"].contains(scheme) else { return nil }
+        let hasPort = raw.hasPrefix("[") ? raw.contains("]:") : raw.contains(":")
+        if !hasPort, !text.contains("://"), let port = main.port { raw += ":\(port)" }
+        guard URL(string: "\(scheme)://\(raw)")?.host() != nil else { return nil }
+        return Server(origin: "\(scheme)://\(raw)", pin: scheme == "https" ? primary.pin : nil)
     }
 
     /// 访问 /health，确认是 Ultimate，并记下证书指纹。

@@ -47,6 +47,10 @@ h1 { margin: 0; font-size: 20px; font-weight: 650; }
 .item .meta { color: var(--soft); font-size: 12px; }
 .item.tap:active { background: var(--brand-soft); }
 .x { border: 0; background: none; color: var(--soft); font-size: 18px; padding: 4px 6px; }
+.link { border: 0; background: none; color: var(--brand); font: inherit; font-size: 13px; padding: 4px 6px; white-space: nowrap; }
+.backup { border-top: 1px solid var(--border); padding: 4px 0 10px; }
+.backup .manual { padding: 8px 12px 0; }
+.backup .hint, .backup .error { margin: 6px 16px 0; }
 .empty { padding: 16px 14px; color: var(--soft); font-size: 13px; }
 button.btn { border: 0; border-radius: 12px; padding: 0 16px; height: 42px; font: inherit; font-size: 15px; font-weight: 550;
   background: var(--brand-soft); color: var(--brand); }
@@ -110,6 +114,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   <div class="section" id="recentSection">
     <h2>最近连接</h2>
     <div class="card" id="recent"></div>
+    <p class="hint">「备用」：同一台电脑的另一个地址（组网、外网），主地址连不上时自动换过去，主地址恢复后再换回来。</p>
   </div>
 
   <div class="section">
@@ -131,6 +136,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 var state = {};
 var foundUrls = [];
 var busy = false;
+var editing = null;
 
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
@@ -158,7 +164,10 @@ function render() {
   if (state.mode === 'offline') {
     alert.classList.remove('hidden');
     $('alertTitle').textContent = '连不上电脑';
-    $('alertText').textContent = host(state.current || '') + ' 没有响应。确认电脑上的 Ultimate 正在运行、手机和电脑在同一个网络。';
+    var backup = (recentOf(state.primary) || {}).backup;
+    $('alertText').textContent = backup
+      ? host(state.primary) + ' 和备用地址 ' + host(backup) + ' 都没有响应。确认电脑上的 Ultimate 正在运行、网络通畅。'
+      : host(state.current || '') + ' 没有响应。确认电脑上的 Ultimate 正在运行、手机和电脑在同一个网络。';
     $('retryBtn').textContent = '重试';
   } else if (state.mode === 'cert') {
     alert.classList.remove('hidden');
@@ -171,11 +180,22 @@ function render() {
   var recent = state.recent || [];
   $('recentSection').classList.toggle('hidden', recent.length === 0);
   $('recent').innerHTML = recent.map(function (r) {
-    return '<div class="item tap" data-url="' + esc(r.url) + '">' +
+    var using = r.url === state.primary && state.current && state.current !== state.primary;
+    var html = '<div class="item tap" data-url="' + esc(r.url) + '">' +
       '<div class="icon">' + ICON_PC + '</div>' +
       '<div class="text"><div class="title">' + esc(host(r.url)) + '</div>' +
-      '<div class="meta">' + (r.url === state.current ? '当前 · ' : '') + (r.url.indexOf('https') === 0 ? 'HTTPS · ' : '') + ago(r.time) + '</div></div>' +
+      '<div class="meta">' + (r.url === state.primary ? (using ? '当前用的是备用地址 · ' : '当前 · ') : '') +
+      (r.url.indexOf('https') === 0 ? 'HTTPS · ' : '') + ago(r.time) + '</div>' +
+      (r.backup ? '<div class="meta">备用 ' + esc(host(r.backup)) + '</div>' : '') + '</div>' +
+      '<button class="link" data-backup="' + esc(r.url) + '">备用</button>' +
       '<button class="x" data-forget="' + esc(r.url) + '" aria-label="删除">×</button></div>';
+    if (r.url === editing) {
+      html += '<div class="backup"><form class="manual" onsubmit="saveBackup(event)">' +
+        '<input id="bk" placeholder="备用地址，如 100.64.0.5:5173" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" value="' + esc(r.backup ? host(r.backup) : '') + '">' +
+        '<button class="btn primary" id="bkBtn" type="submit">保存</button></form>' +
+        '<p class="hint">留空保存就是不用备用地址。</p><p class="error" id="bkError"></p></div>';
+    }
+    return html;
   }).join('');
   $('crash').classList.toggle('hidden', !state.crash);
   $('crash').textContent = state.crash ? '上次闪退的原因（截图发给开发者）：\n' + state.crash : '';
@@ -183,6 +203,15 @@ function render() {
 }
 
 document.addEventListener('click', function (e) {
+  var backupBtn = e.target.closest('[data-backup]');
+  if (backupBtn) {
+    e.stopPropagation();
+    var url = backupBtn.getAttribute('data-backup');
+    editing = editing === url ? null : url;
+    render();
+    if (editing) $('bk').focus();
+    return;
+  }
   var forget = e.target.closest('[data-forget]');
   if (forget) { e.stopPropagation(); UltimateConnect.forget(forget.getAttribute('data-forget')); render(); return; }
   var item = e.target.closest('[data-url]');
@@ -193,6 +222,17 @@ function connect(input) {
   setBusy(true, true);
   $('addr').blur();
   UltimateConnect.connect(input);
+}
+function recentOf(url) {
+  return (state.recent || []).filter(function (r) { return r.url === url; })[0];
+}
+function saveBackup(e) {
+  e.preventDefault();
+  if (!editing) return;
+  $('bkBtn').disabled = true;
+  $('bkBtn').innerHTML = '<span class="spin"></span>';
+  $('bkError').textContent = '';
+  UltimateConnect.setBackup(editing, $('bk').value.trim());
 }
 function manual(e) { e.preventDefault(); var v = $('addr').value.trim(); if (v) connect(v); }
 function scan() { UltimateConnect.scan(); }
@@ -229,7 +269,18 @@ window.ulw = {
   onProgress: function (p) { $('progressBar').style.width = p + '%'; },
   onDiscoverDone: function (message) { if (discovering) doneDiscover(message); },
   onConnectFail: function (message) { setBusy(false); $('error').textContent = message; },
-  onScanned: function (text) { $('addr').value = text; setBusy(true, true); }
+  onScanned: function (text) { $('addr').value = text; setBusy(true, true); },
+  onBackupDone: function (message) {
+    editing = null;
+    render();
+    $('error').textContent = message || '';
+  },
+  onBackupFail: function (message) {
+    if (!$('bkBtn')) return;
+    $('bkBtn').disabled = false;
+    $('bkBtn').textContent = '保存';
+    $('bkError').textContent = message;
+  }
 };
 window.ulwRefresh = function () { setBusy(false); render(); };
 

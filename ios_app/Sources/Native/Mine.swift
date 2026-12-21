@@ -32,6 +32,7 @@ private struct MineHome: View {
     @State private var history: Int?
     @State private var trash: Int?
     @State private var tasks = 0
+    @State private var editingBackup: Server?
 
     private var content: ContentKind { model.mode == "video" ? .video : .comic }
 
@@ -82,7 +83,14 @@ private struct MineHome: View {
             Section {
                 NavigationLink(value: NativeRoute.page(.settings)) { Label("系统设置", systemImage: "gearshape") }
                 Button { model.switchServer?() } label: {
-                    row("切换电脑", "arrow.left.arrow.right", detail: model.api.server.address)
+                    row("切换电脑", "arrow.left.arrow.right",
+                        detail: model.api.server.address + (model.servers?.onBackup == true ? "（备用地址）" : ""))
+                }
+                if let entry = model.servers?.entry {
+                    Button { editingBackup = entry } label: {
+                        row("备用地址", "point.3.connected.trianglepath.dotted",
+                            detail: entry.backup.map(Server.address) ?? "主地址连不上时自动换过去")
+                    }
                 }
             }
             Section {
@@ -99,6 +107,9 @@ private struct MineHome: View {
             }
         }
         .pageList()
+        .sheet(item: $editingBackup) { entry in
+            if let store = model.servers { BackupSheet(store: store, primary: entry.origin) }
+        }
         .contentMargins(.bottom, 90, for: .scrollContent)
         .navigationTitle("我的")
         .refreshable { await load() }

@@ -159,4 +159,8 @@ function initAndroidShell() {
 
 if (bridge && typeof document !== 'undefined') {
   initAndroidShell()
+  // 接口连不上电脑：外壳看要不要换到备用地址（旧版外壳没有这个接口）
+  window.addEventListener('ultimate:network-down', () => {
+    if (typeof bridge.netDown === 'function') bridge.netDown()
+  })
 }

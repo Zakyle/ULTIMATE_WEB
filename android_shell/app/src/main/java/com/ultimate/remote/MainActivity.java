@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
@@ -55,6 +56,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -81,7 +84,11 @@ public class MainActivity extends Activity implements NativeHost {
     private WebView web;
     private WebView connectView;
 
-    private String server;               // 当前连接的电脑 scheme://host:port
+    private String server;               // 正在用的地址 scheme://host:port（主地址或备用地址）
+    private String primary;              // 这台电脑的主地址（连过的列表里记的是它）
+    private final AtomicBoolean checking = new AtomicBoolean();
+    private long checkedAt;
+    private ConnectivityManager.NetworkCallback netCallback;
     private String connectMode = "pick"; // pick / offline / cert
     private String connectMessage = "";
 
@@ -139,9 +146,10 @@ public class MainActivity extends Activity implements NativeHost {
         createConnectView();
         setupBack();
 
+        watchNetwork();
         String saved = store.current();
         if (saved != null) {
-            loadServer(saved);
+            start(saved);
         } else {
             showConnect("pick", "");
         }
@@ -157,6 +165,8 @@ public class MainActivity extends Activity implements NativeHost {
     protected void onStart() {
         super.onStart();
         if (player != null) player.onHostResume();
+        // 回到 App：主地址、备用地址哪个该用
+        recheck(true);
     }
 
     @Override
@@ -178,6 +188,13 @@ public class MainActivity extends Activity implements NativeHost {
         if (player != null) player.close(false);
         if (reader != null) reader.close();
         discoverRun.incrementAndGet();
+        ui.removeCallbacks(networkRecheck);
+        if (netCallback != null) {
+            try {
+                getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCallback);
+            } catch (Exception ignored) {
+            }
+        }
         io.shutdownNow();
         if (web != null) web.destroy();
         if (connectView != null) connectView.destroy();
@@ -382,9 +399,211 @@ public class MainActivity extends Activity implements NativeHost {
     }
 
     private void loadServer(String origin) {
+        loadServer(origin, "/");
+    }
+
+    private void loadServer(String origin, String path) {
         server = ServerStore.origin(origin);
         hideConnect();
-        web.loadUrl(server + "/");
+        web.loadUrl(server + (path == null ? "/" : path));
+    }
+
+    // ------------------------------------------------------------------ 主地址、备用地址
+
+    /** 打开一台电脑：有备用地址时两个一起试，主地址能连就用主地址，不然用备用地址。 */
+    private void start(String origin) {
+        primary = ServerStore.origin(origin);
+        final String main = primary;
+        final String backup = store.backup(main);
+        if (backup == null) {
+            loadServer(main);
+            return;
+        }
+        server = main;
+        checking.set(true);
+        final Future<Boolean> mainOk = io.submit(() -> reachable(main, 3000));
+        final Future<Boolean> backupOk = io.submit(() -> reachable(backup, 5000));
+        io.execute(() -> {
+            String chosen = main;
+            try {
+                if (!mainOk.get() && backupOk.get()) chosen = backup;
+            } catch (Exception ignored) {
+            }
+            final String target = chosen;
+            ui.post(() -> {
+                checking.set(false);
+                checkedAt = android.os.SystemClock.elapsedRealtime();
+                if (ServerStore.sameOrigin(main, primary)) loadServer(target);
+            });
+        });
+    }
+
+    /** 是那台电脑上的 Ultimate，而且证书和记下的一样。 */
+    private boolean reachable(String origin, int timeoutMs) {
+        Net.Probe probe = Net.probe(origin, timeoutMs);
+        return probe.ok && java.util.Objects.equals(probe.fingerprint, store.pin(origin));
+    }
+
+    /**
+     * 看正在用的地址还通不通，不通就换另一个能连的。
+     * returnToPrimary：在用备用地址时，主地址又能连了就换回去（不在看视频、漫画时）。
+     */
+    private void recheck(boolean returnToPrimary) {
+        final String main = primary;
+        final String backup = store.backup(main);
+        final String active = server;
+        if (main == null || backup == null || active == null || isDestroyed()) return;
+        // 用户在连接页自己选电脑时不插手
+        if (connectView.getVisibility() == View.VISIBLE && !"offline".equals(connectMode)) return;
+        if (android.os.SystemClock.elapsedRealtime() - checkedAt < 5000 || !checking.compareAndSet(false, true)) return;
+        final boolean back = returnToPrimary && player == null && reader == null && !ServerStore.sameOrigin(active, main);
+        io.execute(() -> {
+            String target = null;
+            if (back && reachable(main, 3000)) {
+                target = main;
+            } else if (!reachable(active, 4000)) {
+                String other = ServerStore.sameOrigin(active, main) ? backup : main;
+                if (reachable(other, 5000)) target = other;
+            }
+            final String chosen = target;
+            ui.post(() -> {
+                checking.set(false);
+                checkedAt = android.os.SystemClock.elapsedRealtime();
+                if (chosen != null && ServerStore.sameOrigin(active, server) && ServerStore.sameOrigin(main, primary)) {
+                    switchTo(chosen);
+                }
+            });
+        });
+    }
+
+    /** 换到同一台电脑的另一个地址：关掉播放器、阅读器，网页接着开原来那一页。 */
+    private void switchTo(String origin) {
+        String path = currentPath();
+        if (player != null) player.close(false);
+        if (reader != null) reader.close();
+        loadServer(origin, path);
+    }
+
+    private String currentPath() {
+        String url = web == null ? null : web.getUrl();
+        if (url == null || server == null || !ServerStore.sameOrigin(url, server)) return "/";
+        Uri uri = Uri.parse(url);
+        String path = uri.getEncodedPath();
+        if (path == null || path.isEmpty()) path = "/";
+        if (uri.getEncodedQuery() != null) path += "?" + uri.getEncodedQuery();
+        if (uri.getEncodedFragment() != null) path += "#" + uri.getEncodedFragment();
+        return path;
+    }
+
+    private final Runnable networkRecheck = () -> {
+        checkedAt = 0;
+        recheck(true);
+    };
+
+    /** 换了网络（出门、回家、Wi-Fi 和移动数据切换）：看看现在该用哪个地址。 */
+    private void watchNetwork() {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
+        netCallback = new ConnectivityManager.NetworkCallback() {
+            // 注册时会先报一次现在的网络，不算换了网络
+            private volatile boolean first = true;
+
+            @Override
+            public void onAvailable(android.net.Network network) {
+                if (first) {
+                    first = false;
+                    return;
+                }
+                changed();
+            }
+
+            @Override
+            public void onLost(android.net.Network network) {
+                changed();
+            }
+
+            private void changed() {
+                // 刚换网络时地址、路由还没就绪
+                ui.removeCallbacks(networkRecheck);
+                ui.postDelayed(networkRecheck, 2000);
+            }
+        };
+        try {
+            cm.registerDefaultNetworkCallback(netCallback);
+        } catch (Exception e) {
+            netCallback = null;
+        }
+    }
+
+    /** 备用地址变了：正在用的备用地址被去掉或改掉了就回到主地址。 */
+    private void afterBackupChanged(String main) {
+        if (!ServerStore.sameOrigin(main, primary) || server == null || ServerStore.sameOrigin(server, primary)) return;
+        String backup = store.backup(primary);
+        if (backup != null && ServerStore.sameOrigin(backup, server)) return;
+        String path = currentPath();
+        server = primary;
+        web.loadUrl(server + path);
+    }
+
+    /** 备用地址的候选：没写协议先用主地址的协议，没写端口用主地址的端口。 */
+    private List<String> backupCandidates(String main, String input) {
+        List<String> out = new ArrayList<>();
+        if (input.matches("(?i)^https?://.*")) {
+            String origin = ServerStore.origin(input);
+            if (origin != null) out.add(origin);
+            return out;
+        }
+        Uri mainUri = Uri.parse(main);
+        String hostPort = input.split("[/?#]")[0];
+        boolean hasPort = hostPort.startsWith("[") ? hostPort.contains("]:") : hostPort.contains(":");
+        if (!hasPort && mainUri.getPort() > 0) hostPort = hostPort + ":" + mainUri.getPort();
+        String first = mainUri.getScheme();
+        String second = "https".equals(first) ? "http" : "https";
+        for (String scheme : new String[]{first, second}) {
+            String origin = ServerStore.origin(scheme + "://" + hostPort);
+            if (origin != null) out.add(origin);
+        }
+        return out;
+    }
+
+    /** 给一台电脑设置备用地址：能连上就记下证书；现在连不上也先存着，证书按主地址的认（同一台电脑同一张证书）。 */
+    private void saveBackup(String primaryUrl, String input) {
+        final String main = ServerStore.origin(primaryUrl);
+        if (main == null) return;
+        final String text = input == null ? "" : input.trim();
+        if (text.isEmpty()) {
+            store.setBackup(main, null, null);
+            afterBackupChanged(main);
+            connectJs("onBackupDone", "");
+            return;
+        }
+        final List<String> list = backupCandidates(main, text);
+        if (list.isEmpty()) {
+            connectJs("onBackupFail", "地址不对");
+            return;
+        }
+        io.execute(() -> {
+            for (String url : list) {
+                Net.Probe probe = Net.probe(url, 4000);
+                if (!probe.ok) continue;
+                if (ServerStore.sameOrigin(probe.url, main)) {
+                    connectJs("onBackupFail", "这就是主地址");
+                    return;
+                }
+                store.setBackup(main, probe.url, probe.fingerprint);
+                ui.post(() -> afterBackupChanged(main));
+                connectJs("onBackupDone", "");
+                return;
+            }
+            String guess = list.get(0);
+            if (ServerStore.sameOrigin(guess, main)) {
+                connectJs("onBackupFail", "这就是主地址");
+                return;
+            }
+            store.setBackup(main, guess, guess.startsWith("https:") ? store.pin(main) : null);
+            ui.post(() -> afterBackupChanged(main));
+            connectJs("onBackupDone", "现在连不上 " + text + "，先存着了：到时按主地址的证书来认。");
+        });
     }
 
     private final class PageClient extends WebViewClient {
@@ -432,6 +651,9 @@ public class MainActivity extends Activity implements NativeHost {
             if (!request.isForMainFrame()) return;
             if (!"cert".equals(connectMode) || connectView.getVisibility() != View.VISIBLE) {
                 showConnect("offline", String.valueOf(error.getDescription()));
+                // 有备用地址：试试另一个，能连就换过去
+                checkedAt = 0;
+                recheck(false);
             }
         }
 
@@ -568,6 +790,12 @@ public class MainActivity extends Activity implements NativeHost {
         @JavascriptInterface
         public void setVolumeKeys(boolean on) {
             volumeKeys = on;
+        }
+
+        /** 网页的接口连不上电脑：看要不要换到另一个地址。 */
+        @JavascriptInterface
+        public void netDown() {
+            ui.post(() -> recheck(false));
         }
 
         @JavascriptInterface
@@ -1000,7 +1228,10 @@ public class MainActivity extends Activity implements NativeHost {
                 Net.Probe probe = Net.probe(url, 4000);
                 if (probe.ok) {
                     store.remember(probe.url, probe.fingerprint);
-                    ui.post(() -> loadServer(probe.url));
+                    ui.post(() -> {
+                        primary = ServerStore.origin(probe.url);
+                        loadServer(probe.url);
+                    });
                     return;
                 }
                 if (last == null || !"SSL".equals(probe.error)) last = probe;
@@ -1065,7 +1296,14 @@ public class MainActivity extends Activity implements NativeHost {
                 out.put("mode", connectMode);
                 out.put("message", connectMessage);
                 out.put("current", server == null ? JSONObject.NULL : server);
-                out.put("recent", store.recent());
+                out.put("primary", primary == null ? JSONObject.NULL : primary);
+                org.json.JSONArray recent = store.recent();
+                for (int i = 0; i < recent.length(); i++) {
+                    JSONObject item = recent.optJSONObject(i);
+                    String backup = item == null ? null : store.backup(item.optString("url"));
+                    if (backup != null) item.put("backup", backup);
+                }
+                out.put("recent", recent);
                 out.put("port", store.lastPort());
                 String ip = Net.localIpv4(MainActivity.this);
                 out.put("ip", ip == null ? JSONObject.NULL : ip);
@@ -1100,8 +1338,20 @@ public class MainActivity extends Activity implements NativeHost {
 
         @JavascriptInterface
         public void forget(String url) {
-            store.forget(url);
-            if (ServerStore.sameOrigin(url, server)) server = null;
+            ui.post(() -> {
+                store.forget(url);
+                if (ServerStore.sameOrigin(url, primary)) {
+                    primary = null;
+                    server = null;
+                }
+                if (ServerStore.sameOrigin(url, server)) server = null;
+            });
+        }
+
+        /** input 为空时去掉备用地址。 */
+        @JavascriptInterface
+        public void setBackup(String primaryUrl, String input) {
+            ui.post(() -> saveBackup(primaryUrl, input));
         }
 
         @JavascriptInterface
@@ -1115,8 +1365,23 @@ public class MainActivity extends Activity implements NativeHost {
         public void retry() {
             ui.post(() -> {
                 if (server == null) return;
-                if ("cert".equals(connectMode)) {
+                if ("cert".equals(connectMode) && primary != null && !ServerStore.sameOrigin(server, primary)) {
+                    // 备用地址换了证书：重新探测并记下新指纹
+                    final String main = primary;
+                    final String backup = server;
+                    io.execute(() -> {
+                        Net.Probe probe = Net.probe(backup, 4000);
+                        if (!probe.ok) {
+                            connectJs("onConnectFail", "连不上 " + backup);
+                            return;
+                        }
+                        store.setBackup(main, probe.url, probe.fingerprint);
+                        ui.post(() -> loadServer(probe.url));
+                    });
+                } else if ("cert".equals(connectMode)) {
                     connectTo(server); // 重新信任：重新探测并记下新指纹
+                } else if (primary != null) {
+                    start(primary);
                 } else {
                     loadServer(server);
                 }

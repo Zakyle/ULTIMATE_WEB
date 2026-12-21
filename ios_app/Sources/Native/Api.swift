@@ -89,7 +89,14 @@ final class Api {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await Net.session(pin: server.pin).data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Net.session(pin: server.pin).data(for: request)
+        } catch {
+            Net.reportIfUnreachable(error)
+            throw error
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw ApiError.status(status) }
         let payload = try JSONSerialization.jsonObject(with: data)
