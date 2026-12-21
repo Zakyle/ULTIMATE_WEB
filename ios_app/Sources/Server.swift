@@ -3,6 +3,7 @@ import Foundation
 import Network
 import Observation
 import Security
+import WebKit
 
 /// 电脑上的 Ultimate。pin：自签名证书的 SHA-256 指纹，系统本来就信任的证书不记。
 /// backup：同一台电脑的另一个地址（组网、外网），主地址连不上时自动换过去。
@@ -47,6 +48,8 @@ final class ServerStore {
     @ObservationIgnored private var checkedAt = Date.distantPast
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var sawFirstPath = false
+    /// 上次用的地址（主或备）：换地址时从它把登录状态带过去
+    @ObservationIgnored private var lastActive = UserDefaults.standard.string(forKey: "serverActive")
 
     var entry: Server? { servers.first { $0.origin == primary } }
     var onBackup: Bool { current != nil && current?.origin != primary }
@@ -83,6 +86,7 @@ final class ServerStore {
         servers.insert(server, at: 0)
         primary = server.origin
         current = server.endpoint
+        remember(server.origin)
         save()
     }
 
@@ -141,8 +145,14 @@ final class ServerStore {
         guard let entry, let backup = entry.backupEndpoint else { return }
         async let main = Self.reachable(entry.endpoint, timeout: 3)
         async let other = Self.reachable(backup, timeout: 5)
-        if await main { return }
-        if await other { current = backup }
+        var chosen = entry.endpoint
+        if !(await main), await other { chosen = backup }
+        // 上次在另一个地址上登录的：把登录状态带过来
+        if let last = lastActive, last != chosen.origin, [entry.origin, backup.origin].contains(last) {
+            await CookieCarry.carry(from: last, to: chosen.origin)
+        }
+        current = chosen
+        remember(chosen.origin)
     }
 
     private func networkChanged() {
@@ -160,9 +170,19 @@ final class ServerStore {
     }
 
     private func switchTo(_ server: Server) {
-        guard current != nil, current?.origin != server.origin else { return }
+        guard let from = current?.origin, from != server.origin else { return }
         resumePath = beforeSwitch?()
-        current = server
+        Task {
+            // 同一台电脑：登录状态带过去，不用再登录一次
+            await CookieCarry.carry(from: from, to: server.origin)
+            current = server
+            remember(server.origin)
+        }
+    }
+
+    private func remember(_ origin: String) {
+        lastActive = origin
+        UserDefaults.standard.set(origin, forKey: "serverActive")
     }
 
     /// 是那台电脑上的 Ultimate，而且证书和记下的一样。
@@ -174,6 +194,26 @@ final class ServerStore {
     private func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(servers), forKey: "servers")
         UserDefaults.standard.set(primary, forKey: "server")
+    }
+}
+
+/// 网页的登录状态是按地址存的 cookie：换到同一台电脑的另一个地址时复制过去。
+enum CookieCarry {
+    @MainActor static func carry(from source: String, to target: String) async {
+        guard let from = URL(string: source), let to = URL(string: target),
+              let fromHost = from.host()?.lowercased(), let toHost = to.host()?.lowercased(),
+              fromHost != toHost else { return }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        for cookie in await store.allCookies() {
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard domain == fromHost || fromHost.hasSuffix("." + domain) else { continue }
+            var properties = cookie.properties ?? [:]
+            properties[.domain] = toHost
+            properties.removeValue(forKey: .originURL)
+            properties.removeValue(forKey: .secure)
+            if cookie.isSecure, to.scheme == "https" { properties[.secure] = "TRUE" }
+            if let copy = HTTPCookie(properties: properties) { await store.setCookie(copy) }
+        }
     }
 }
 
@@ -211,6 +251,12 @@ enum Net {
 
     static func reportUnreachable() {
         Task { @MainActor in NotificationCenter.default.post(name: .serverUnreachable, object: nil) }
+    }
+
+    /// 电脑二维码里 #also= 后面的其他地址（组网、外网），第一个当备用地址。
+    static func alsoAddresses(_ text: String) -> [String] {
+        guard let range = text.range(of: "#also=") else { return [] }
+        return text[range.upperBound...].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// 现在连不上的备用地址：照主地址的写法补全（协议、端口），证书按主地址的认（同一台电脑同一张证书）。

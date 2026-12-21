@@ -456,6 +456,8 @@ class ServiceManager:
         password_on = wl._config_bool(auth.get("enabled")) and bool(str(auth.get("password", "")).strip())
         return {
             "addresses": [f"{protocol}://{ip}:{port}/" for ip in lan_addresses()],
+            "protocol": protocol,
+            "port": port,
             "lan_enabled": host in {"0.0.0.0", "::", "[::]"} and not self.attach_url,
             "https": protocol == "https",
             "password_on": password_on,
@@ -491,6 +493,9 @@ def lan_addresses() -> List[str]:
             return 1
         if ip.startswith("10."):
             return 2
+        # 100.64.0.0/10：Tailscale 等组网的地址，出门在外也连得上，当备用地址最合适
+        if ip.startswith("100.") and 64 <= second <= 127:
+            return 4
         return 3
 
     return sorted(result, key=rank)
@@ -850,6 +855,9 @@ h1 {{ margin: 0 0 4px; font-size: 18px; }}
 .note b {{ color: var(--text); }}
 .note.warn {{ background: var(--warn-bg); border-color: transparent; color: var(--warn); }}
 .empty {{ color: var(--danger); font-size: 13px; }}
+.extra {{ margin-top: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); }}
+.extra textarea {{ font: 13px "Cascadia Mono", Consolas, monospace; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text); resize: vertical; user-select: text; }}
 </style></head><body>
 <h1>手机 / 平板访问</h1>
 <p class="sub">手机和电脑连同一个 Wi-Fi，用相机扫码或在浏览器里输入地址。电脑上的 Ultimate 需要保持运行（可以缩在托盘）。</p>
@@ -857,8 +865,46 @@ h1 {{ margin: 0 0 4px; font-size: 18px; }}
 </body></html>"""
 
 
-def build_mobile_html(info: dict) -> str:
+def normalize_extra_address(text: str, protocol: str, port: int) -> str:
+    """用户填的外网 / 组网地址：没写协议用本机服务的协议，没写端口用本机服务的端口。"""
+    value = str(text or "").strip().rstrip("/")
+    if not value:
+        return ""
+    if "://" not in value:
+        host = value.split("/")[0]
+        has_port = "]:" in host if host.startswith("[") else ":" in host
+        value = f"{protocol}://{host}" + ("" if has_port else f":{port}")
+    scheme, _, rest = value.partition("://")
+    host = rest.split("/")[0]
+    if scheme.lower() not in ("http", "https") or not host:
+        return ""
+    return f"{scheme.lower()}://{host}/"
+
+
+def qr_payload(info: dict, extras: List[str]) -> str:
+    """二维码内容：第一个地址是主地址；其他地址放在 #also= 后面，App 扫了拿第一个当备用地址。
+
+    旧版 App 只认前面的地址，# 后面的不影响。外网 / 组网地址排在前面（出门也连得上），再是其他网卡的地址。
+    """
+    addresses = info["addresses"]
+    primary = addresses[0]
+    def rank(url: str) -> int:
+        host = url.split("://", 1)[-1].split(":")[0]
+        parts = host.split(".")
+        if host.startswith("100.") and len(parts) == 4 and parts[1].isdigit() and 64 <= int(parts[1]) <= 127:
+            return 0
+        return 1
+    also = [url for url in extras if url != primary]
+    also += sorted((url for url in addresses[1:] if url not in also), key=rank)
+    if not also:
+        return primary
+    return primary + "#also=" + ",".join(url.rstrip("/") for url in also)
+
+
+def build_mobile_html(info: dict, extras: Optional[List[str]] = None) -> str:
     import segno
+
+    extras = list(extras or [])
 
     if not info["lan_enabled"]:
         body = '<p class="empty">当前配置只允许本机访问（前端服务没有监听局域网），请在「管理 → 服务设置」里打开「允许手机等局域网设备访问」。</p>'
@@ -867,7 +913,7 @@ def build_mobile_html(info: dict) -> str:
         body = '<p class="empty">没有找到可用的局域网地址，请确认电脑已连接网络。</p>'
         return MOBILE_HTML.format(css=BASE_CSS, body=body)
     primary = info["addresses"][0]
-    qr = segno.make(primary, error="m").svg_inline(scale=5, border=1, dark="#111111", light="#ffffff")
+    qr = segno.make(qr_payload(info, extras), error="m").svg_inline(scale=4, border=1, dark="#111111", light="#ffffff")
     others = "".join(f"<div>{html.escape(url)}</div>" for url in info["addresses"][1:])
     notes = []
     if not info["password_on"]:
@@ -878,14 +924,23 @@ def build_mobile_html(info: dict) -> str:
                      'iPhone 点「显示详细信息 → 访问此网站」，安卓 Chrome 点「高级 → 继续前往」即可。</div>')
     notes.append('<div class="note"><b>安卓手机 / 平板：</b>装 Ultimate 安卓版后点「扫码连接」扫这个码，'
                  '之后打开 App 就直接连到这台电脑。</div>')
+    notes.append('<div class="note"><b>出门也想连：</b>二维码里带着这台电脑的其他地址（组网、外网），'
+                 'App 扫码后自动设成备用地址，家里的地址连不上时换过去。</div>')
     notes.append('<div class="note"><b>iPhone / iPad：</b>用 Safari 打开上面的地址，点分享按钮 →「添加到主屏幕」（有「作为网页 App 打开」开关时保持打开），之后像 App 一样从桌面打开。电脑地址变了需要重新添加，建议在路由器里给电脑固定 IP。</div>')
     copy_js = html.escape(f"pywebview.api.copy_text({json.dumps(primary)}).then(() => {{ this.textContent = '已复制' }})")
     others_block = f'<div class="others">其他地址：{others}</div>' if others else ""
+    extra_value = html.escape("\n".join(url.rstrip("/") for url in extras))
+    save_js = html.escape("pywebview.api.set_mobile_extra_addresses(document.getElementById('extra').value)")
+    extra_block = (
+        '<div class="extra"><label for="extra">外网 / 组网地址（可选，一行一个，比如 nas.example.com 或 100.64.0.5）</label>'
+        f'<textarea id="extra" rows="2" spellcheck="false">{extra_value}</textarea>'
+        f'<div><button onclick="{save_js}">保存并更新二维码</button></div></div>'
+    )
     body = (
         f'<div class="main"><div class="qr">{qr}</div><div class="addr">'
         f'<div class="url">{html.escape(primary)}</div>'
         f'<div><button class="primary" onclick="{copy_js}">复制地址</button></div>'
-        f'{others_block}</div></div><div class="notes">{"".join(notes)}</div>'
+        f'{others_block}</div></div>{extra_block}<div class="notes">{"".join(notes)}</div>'
     )
     return MOBILE_HTML.format(css=BASE_CSS, body=body)
 
@@ -1681,7 +1736,7 @@ class DesktopApp:
     def open_mobile_access(self) -> None:
         import webview
 
-        content = build_mobile_html(self.services.lan_info())
+        content = build_mobile_html(self.services.lan_info(), self.settings.get("mobile_extra_addresses") or [])
         if self.mobile_window is not None:
             try:
                 self.mobile_window.load_html(content)
@@ -1896,6 +1951,18 @@ class DesktopApi:
 
     def copy_text(self, text):
         return copy_to_clipboard(str(text or ""))
+
+    def set_mobile_extra_addresses(self, text):
+        """「手机 / 平板访问」里填的外网 / 组网地址，放进二维码给 App 当备用地址。"""
+        info = self._app.services.lan_info()
+        addresses = []
+        for line in str(text or "").replace(",", "\n").splitlines():
+            url = normalize_extra_address(line, info["protocol"], info["port"])
+            if url and url not in addresses:
+                addresses.append(url)
+        self._app.settings.set("mobile_extra_addresses", addresses[:5])
+        self._app.open_mobile_access()
+        return addresses
 
     def info(self):
         return {"desktop": True, "version": os.environ.get("ULTIMATE_APP_VERSION", "")}

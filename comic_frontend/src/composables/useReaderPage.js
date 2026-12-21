@@ -199,7 +199,11 @@ export function useReaderPage({
     let src = url
     try {
       // 先整个下完再显示：直接给地址的话浏览器边下边存成碎块，170 MB 的图光解码就要 8 秒，这样只要 0.1 秒
-      const response = await fetch(url, { signal: job.controller.signal })
+      // 能显示 WebP：电脑把动图转好后给小得多的 WebP
+      const response = await fetch(url, {
+        signal: job.controller.signal,
+        headers: { Accept: 'image/webp,image/*;q=0.9,*/*;q=0.5' }
+      })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const blob = await response.blob()
       if (dropped()) return

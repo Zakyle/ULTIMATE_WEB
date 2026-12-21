@@ -111,6 +111,11 @@ struct ConnectScreen: View {
                 return
             }
             store.connect(server)
+            // 扫的是电脑上的二维码：带着别的地址的话，第一个设成备用地址
+            if let also = Net.alsoAddresses(text).first {
+                let found = await Net.resolve(also) ?? Net.guess(also, like: server)
+                if let found, found.origin != server.origin { store.setBackup(found, for: server.origin) }
+            }
         }
     }
 }

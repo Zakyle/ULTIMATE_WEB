@@ -130,15 +130,22 @@ final class Api {
     }
 
     /// 大文件直接下到硬盘，不进内存；任务取消时中断下载
-    func download(_ url: URL, to target: URL) async -> Bool {
-        let request = await authorized(url)
+    /// accept：动图原图要 WebP（电脑转好了就给小得多的 WebP）。keep 为 false：电脑说这次的别留（还在转）
+    func download(_ url: URL, to target: URL, accept: String? = nil) async -> Bool {
+        await downloadKeeping(url, to: target, accept: accept).ok
+    }
+
+    func downloadKeeping(_ url: URL, to target: URL, accept: String? = nil) async -> (ok: Bool, keep: Bool) {
+        var request = await authorized(url)
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         guard let (file, response) = try? await Net.session(pin: server.pin).download(for: request) else { return false }
         defer { try? FileManager.default.removeItem(at: file) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled else { return false }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, !Task.isCancelled else { return (false, false) }
+        let keep = !(http.value(forHTTPHeaderField: "Cache-Control") ?? "").contains("no-store")
         let folder = target.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: target)
-        return (try? FileManager.default.moveItem(at: file, to: target)) != nil
+        return ((try? FileManager.default.moveItem(at: file, to: target)) != nil, keep)
     }
 }
 

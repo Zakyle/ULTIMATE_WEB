@@ -62,6 +62,8 @@ struct ReaderSettings: Equatable {
     /// 左右翻页、屏幕横着时一屏放两页；封面（第 1 页）单独一屏
     var doublePage = false
     var doublePageCover = true
+    /// 竖着拿也一屏两页（iPad 竖屏看两页）
+    var doubleAlways = false
     /// 每本漫画单独记住左右 / 上下，开着时在阅读器里换只影响这一本
     var rememberMode = false
     var background = Background.black
@@ -96,6 +98,7 @@ struct ReaderSettings: Equatable {
         value.tapZone = TapZone(rawValue: d.string(forKey: "reader.tapZone") ?? "") ?? .sides
         value.doublePage = d.bool(forKey: "reader.doublePage")
         value.doublePageCover = d.object(forKey: "reader.doublePageCover") as? Bool ?? true
+        value.doubleAlways = d.bool(forKey: "reader.doubleAlways")
         value.rememberMode = d.bool(forKey: "reader.rememberMode")
         value.pageGap = d.double(forKey: "reader.pageGap")
         value.sidePadding = d.double(forKey: "reader.sidePadding")
@@ -116,6 +119,7 @@ struct ReaderSettings: Equatable {
         d.set(tapZone.rawValue, forKey: "reader.tapZone")
         d.set(doublePage, forKey: "reader.doublePage")
         d.set(doublePageCover, forKey: "reader.doublePageCover")
+        d.set(doubleAlways, forKey: "reader.doubleAlways")
         d.set(rememberMode, forKey: "reader.rememberMode")
         d.set(rightToLeft, forKey: "reader.rtl")
         d.set(background.rawValue, forKey: "reader.background")
@@ -217,7 +221,8 @@ final class ReaderModel {
             if switched, settings.rememberMode { ReaderSettings.remember(settings.mode, for: id) }
             UIApplication.shared.isIdleTimerDisabled = settings.keepAwake
             if switched { modeChanged() }
-            if switched || settings.doublePage != oldValue.doublePage || settings.doublePageCover != oldValue.doublePageCover { layoutSpreads() }
+            if switched || settings.doublePage != oldValue.doublePage || settings.doublePageCover != oldValue.doublePageCover
+            || settings.doubleAlways != oldValue.doubleAlways { layoutSpreads() }
         }
     }
 
@@ -411,10 +416,25 @@ final class ReaderModel {
         return value > 0 && value < 1 / 1.1
     }
 
+    /// 现在是不是一屏两页（横屏，或者设了竖屏也双页）
+    var twoPages: Bool {
+        settings.doublePage && settings.mode == .paged && (settings.doubleAlways || viewport.width > viewport.height * 1.1)
+    }
+
+    /// 阅读器上的单页 / 双页按钮：竖着拿时打开双页，竖屏也并排，不然看不出变化
+    func toggleTwoPages() {
+        if twoPages {
+            settings.doublePage = false
+        } else {
+            if viewport.width <= viewport.height * 1.1 { settings.doubleAlways = true }
+            settings.doublePage = true
+        }
+    }
+
     /// 重新排每一屏放哪几页，停在原来那一页
     private func layoutSpreads() {
         var list: [[Int]] = []
-        if settings.doublePage, settings.mode == .paged, viewport.width > viewport.height * 1.1, count > 1 {
+        if twoPages, count > 1 {
             var number = 1
             if settings.doublePageCover {
                 list.append([1])
@@ -717,6 +737,16 @@ struct ReaderScreen: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .shadow(color: .black.opacity(0.5), radius: 4)
+                if model.settings.mode == .paged {
+                    Button { withAnimation(.snappy) { model.toggleTwoPages() } } label: {
+                        Image(systemName: model.twoPages ? "book.pages" : "rectangle.portrait")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(model.twoPages ? "现在双页，换成单页" : "现在单页，换成双页")
+                }
                 Button { model.panel = .settings } label: {
                     Image(systemName: "textformat.size").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
                 }
@@ -908,10 +938,13 @@ struct ReaderTurnOptions: View {
         if settings.tapZone != .off { Toggle("上一页和下一页的位置互换", isOn: $settings.tapInvert) }
         if settings.mode == .paged {
             Toggle(isOn: $settings.doublePage) {
-                Text("横屏时双页并排")
-                Text("屏幕横着时一屏两页，横向的跨页图单独一屏")
+                Text("双页并排")
+                Text("屏幕横着时一屏两页，横向的跨页图单独一屏；阅读时右上角的按钮也能切换")
             }
-            if settings.doublePage { Toggle("封面单独一屏", isOn: $settings.doublePageCover) }
+            if settings.doublePage {
+                Toggle("竖屏也双页", isOn: $settings.doubleAlways)
+                Toggle("封面单独一屏", isOn: $settings.doublePageCover)
+            }
         }
         Toggle(isOn: $settings.rememberMode) {
             Text("每本单独记住翻页方式")
@@ -1095,14 +1128,19 @@ final class AnimatedPlayer {
         // 快速翻过去的不下载
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
-        let file = Self.folder.appending(path: String(url.absoluteString.hashValue, radix: 16) + ".gif")
+        let file = Self.folder.appending(path: String(url.absoluteString.hashValue, radix: 16) + ".anim")
+        var keep = true
         if !FileManager.default.fileExists(atPath: file.path) {
             Self.trimFiles()
             loading = true
-            let done = await api.download(url, to: file)
+            // 能显示 WebP：电脑把动图转好后给小得多的 WebP
+            let result = await api.downloadKeeping(url, to: file, accept: "image/webp,image/*;q=0.9,*/*;q=0.5")
             loading = false
-            guard done, !Task.isCancelled else { return }
+            keep = result.keep
+            guard result.ok, !Task.isCancelled else { return }
         }
+        // 电脑还在转 WebP 时给的原图不留，下次来拿转好的
+        defer { if !keep { try? FileManager.default.removeItem(at: file) } }
         let token = Token()
         let options = [kCGImageAnimationLoopCount: kCFNumberPositiveInfinity as Any] as CFDictionary
         // 回调在主线程

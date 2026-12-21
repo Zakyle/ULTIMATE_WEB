@@ -21,7 +21,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Generate project
         working-directory: ios_app
@@ -58,7 +58,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Ultimate.app ipa/Payload/
           cd ipa && zip -qry ../Ultimate-unsigned.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Ultimate-iOS-unsigned-${{ matrix.runner }}
           path: ios_app/Ultimate-unsigned.ipa

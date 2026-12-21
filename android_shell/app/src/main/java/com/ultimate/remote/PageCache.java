@@ -86,7 +86,7 @@ final class PageCache {
         if (callback != null) job.callbacks.add(callback);
         pending.put(url, job);
         pool.execute(() -> {
-            File result = !job.cancelled && download(url, file, job) ? file : null;
+            File result = job.cancelled ? null : download(url, file, job);
             ui.post(() -> {
                 if (pending.get(url) == job) pending.remove(url);
                 for (Callback cb : job.callbacks) cb.done(result);
@@ -103,32 +103,38 @@ final class PageCache {
         if (call != null) call.cancel();
     }
 
-    private boolean download(String url, File target, Job job) {
-        Request request = new Request.Builder().url(url).build();
+    /** 返回下好的文件；电脑说别缓存（动图还在转 WebP）的另存一份，下次还来取。 */
+    private File download(String url, File target, Job job) {
+        // 能显示 WebP：动图电脑转好后给小得多的 WebP
+        Request request = new Request.Builder().url(url).header("Accept", "image/webp,image/*;q=0.9,*/*;q=0.5").build();
         // 中断后马上又要同一页时两次下载会同时在，临时文件不能重名
         File tmp = new File(dir, target.getName() + "." + System.nanoTime() + ".part");
         Call call = Http.client(pin).newCall(request);
         job.call = call;
-        if (job.cancelled) return false;
+        if (job.cancelled) return null;
         try (Response response = call.execute()) {
-            if (!response.isSuccessful() || response.body() == null) return false;
+            if (!response.isSuccessful() || response.body() == null) return null;
+            String cacheControl = response.header("Cache-Control");
+            if (cacheControl != null && cacheControl.contains("no-store")) target = new File(dir, target.getName() + ".once");
             try (InputStream in = response.body().byteStream(); OutputStream out = new FileOutputStream(tmp)) {
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
-            if (!tmp.renameTo(target)) return false;
+            //noinspection ResultOfMethodCallIgnored
+            target.delete();
+            if (!tmp.renameTo(target)) return null;
             //noinspection ResultOfMethodCallIgnored
             target.setLastModified(System.currentTimeMillis());
             if (bytesSinceTrim.addAndGet(target.length()) >= TRIM_EVERY_BYTES) {
                 bytesSinceTrim.set(0);
                 trim();
             }
-            return true;
+            return target;
         } catch (Exception e) {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
-            return false;
+            return null;
         }
     }
 

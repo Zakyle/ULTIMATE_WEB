@@ -404,6 +404,7 @@ public class MainActivity extends Activity implements NativeHost {
 
     private void loadServer(String origin, String path) {
         server = ServerStore.origin(origin);
+        store.setActive(server);
         hideConnect();
         web.loadUrl(server + (path == null ? "/" : path));
     }
@@ -433,7 +434,11 @@ public class MainActivity extends Activity implements NativeHost {
             ui.post(() -> {
                 checking.set(false);
                 checkedAt = android.os.SystemClock.elapsedRealtime();
-                if (ServerStore.sameOrigin(main, primary)) loadServer(target);
+                if (!ServerStore.sameOrigin(main, primary)) return;
+                // 上次在另一个地址上登录的：把登录状态带过来
+                String last = store.active();
+                if (ServerStore.sameOrigin(last, main) || ServerStore.sameOrigin(last, backup)) carryCookies(last, target);
+                loadServer(target);
             });
         });
     }
@@ -481,7 +486,26 @@ public class MainActivity extends Activity implements NativeHost {
         String path = currentPath();
         if (player != null) player.close(false);
         if (reader != null) reader.close();
+        carryCookies(server, origin);
         loadServer(origin, path);
+    }
+
+    /** 同一台电脑的另一个地址：把网页的登录状态（cookie）复制过去，不用再登录一次。 */
+    private void carryCookies(String from, String to) {
+        if (from == null || to == null || ServerStore.sameOrigin(from, to)) return;
+        String fromHost = Uri.parse(from).getHost();
+        String toHost = Uri.parse(to).getHost();
+        if (fromHost == null || toHost == null || fromHost.equalsIgnoreCase(toHost)) return;
+        CookieManager cookies = CookieManager.getInstance();
+        String all = cookies.getCookie(from);
+        if (all == null || all.isEmpty()) return;
+        String secure = to.startsWith("https:") ? "; Secure" : "";
+        for (String part : all.split(";")) {
+            String pair = part.trim();
+            if (pair.indexOf('=') <= 0) continue;
+            cookies.setCookie(to, pair + "; Path=/" + secure);
+        }
+        cookies.flush();
     }
 
     private String currentPath() {
@@ -543,6 +567,17 @@ public class MainActivity extends Activity implements NativeHost {
         String path = currentPath();
         server = primary;
         web.loadUrl(server + path);
+    }
+
+    /** 电脑二维码里 #also= 后面的第一个地址（组网、外网）。 */
+    private static String alsoAddress(String input) {
+        if (input == null) return null;
+        int at = input.indexOf("#also=");
+        if (at < 0) return null;
+        for (String part : input.substring(at + 6).split(",")) {
+            if (!part.trim().isEmpty()) return part.trim();
+        }
+        return null;
     }
 
     /** 备用地址的候选：没写协议先用主地址的协议，没写端口用主地址的端口。 */
@@ -1231,6 +1266,9 @@ public class MainActivity extends Activity implements NativeHost {
                     ui.post(() -> {
                         primary = ServerStore.origin(probe.url);
                         loadServer(probe.url);
+                        // 扫的是电脑上的二维码：带着别的地址的话，第一个设成备用地址
+                        String also = alsoAddress(input);
+                        if (also != null) saveBackup(probe.url, also);
                     });
                     return;
                 }

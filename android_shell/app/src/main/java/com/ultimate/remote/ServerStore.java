@@ -53,6 +53,16 @@ final class ServerStore {
         return prefs.getString("current", null);
     }
 
+    /** 上次用的地址（主地址或备用地址）：换地址时从它把登录状态带过去。 */
+    String active() {
+        return prefs.getString("active", null);
+    }
+
+    void setActive(String url) {
+        String origin = origin(url);
+        if (origin != null) prefs.edit().putString("active", origin).apply();
+    }
+
     int lastPort() {
         return prefs.getInt("port", DEFAULT_PORT);
     }

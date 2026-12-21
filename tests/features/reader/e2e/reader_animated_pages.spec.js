@@ -48,8 +48,12 @@ test("gif pages play only while they are being read", async ({ page, request }) 
     expect(comic.total_page).toBe(8);
 
     const animated = [];
+    const accepts = [];
     page.on("request", (req) => {
-      if (req.url().includes("/comic/image?") && req.url().includes("anim=1")) animated.push(new URL(req.url()).searchParams.get("page_num"));
+      if (req.url().includes("/comic/image?") && req.url().includes("anim=1")) {
+        animated.push(new URL(req.url()).searchParams.get("page_num"));
+        accepts.push(req.headers().accept || "");
+      }
     });
     await page.addInitScript(() => {
       window.localStorage.setItem("comic_config", JSON.stringify({ defaultPageMode: "left_right", singlePageBrowsing: true }));
@@ -68,6 +72,8 @@ test("gif pages play only while they are being read", async ({ page, request }) 
     await expect.poll(() => src(3)).toContain("blob:");
     await expect.poll(natural).toEqual([300, 420]);
     expect(animated).toEqual(["3"]);
+    // 说明能显示 WebP：电脑把大动图转成 WebP 后给小得多的文件
+    expect(accepts[0]).toContain("image/webp");
     // 画面真的在动
     const image = page.locator('img.comic-image[data-page="3"]');
     const first = await image.screenshot();

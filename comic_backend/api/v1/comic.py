@@ -1,4 +1,5 @@
 from flask import Blueprint, Response, request, jsonify, send_file, stream_with_context
+from application import animated_webp
 from application.comic_app_service import ComicAppService
 from application.database_organize_service import DatabaseOrganizeService
 from application.local_comic_import_service import local_comic_import_service
@@ -537,20 +538,68 @@ def _comic_page_urls(comic_id, names):
     return urls
 
 
-def _send_comic_image(source, mimetype):
-    """source 为文件路径或内存流；thumb=1 给小图，动图没带 anim=1 给第一帧。"""
+def _gif_page_keys(comic_id, names):
+    """一本里动图页的 (页码, 转换用的 key, 读图的函数)，打开时在后台先转好。"""
+    out = []
+    soft = softref_comic_reader.is_soft_ref_content(comic_id)
+    for index, name in enumerate(names):
+        text = str(name or "")
+        if not text.lower().endswith(".gif"):
+            continue
+        page_num = index + 1
+        try:
+            if soft:
+                version = f"{zlib.crc32(text.encode('utf-8', 'replace')):08x}"
+                key = animated_webp.softref_key(comic_id, page_num, version)
+                out.append((page_num, key, _softref_loader(comic_id, page_num)))
+            elif os.path.isfile(text):
+                out.append((page_num, animated_webp.file_key(text), lambda path=text: (path, 'image/gif')))
+        except OSError:
+            continue
+    return out
+
+
+def _softref_loader(comic_id, page_num):
+    return lambda: (
+        softref_comic_reader.get_image_file(comic_id, page_num)
+        or softref_comic_reader.get_image_stream(comic_id, page_num)
+    )
+
+
+def _prepare_animated(comic_id, names):
+    for _page, key, loader in _gif_page_keys(comic_id, names):
+        animated_webp.schedule(key, loader)
+
+
+def _send_comic_image(source, mimetype, animated=None):
+    """source 为文件路径或内存流；thumb=1 给小图，动图没带 anim=1 给第一帧。
+
+    animated：(key, 读图的函数)。动图原图请求里客户端说能显示 WebP 时，转好了给 WebP，没转好先给 GIF 并排队转。
+    """
     converted = None
+    pending = False
     if request.args.get('thumb'):
         converted = build_page_thumbnail(source)
     elif mimetype == 'image/gif' and not request.args.get('anim'):
         converted = build_still_frame(source)
+    elif mimetype == 'image/gif' and animated and 'image/webp' in (request.headers.get('Accept') or ''):
+        key, loader = animated
+        ready = animated_webp.cached(key)
+        if ready:
+            source, mimetype = ready, 'image/webp'
+        elif not animated_webp.skipped(key):
+            animated_webp.schedule(key, loader, urgent=True)
+            pending = True
     if converted is not None:
         source, mimetype = converted, 'image/jpeg'
     if isinstance(source, str):
         response = send_file(source, mimetype=mimetype, conditional=True, etag=True)
     else:
         response = send_file(source, mimetype=mimetype)
-    response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+    # 还在转 WebP：这次的 GIF 别缓存，下次来拿转好的
+    response.headers['Cache-Control'] = 'no-store' if pending else f'public, max-age={IMAGE_CACHE_MAX_AGE}'
+    if request.args.get('anim'):
+        response.headers['Vary'] = 'Accept'
     return response
 
 
@@ -585,7 +634,9 @@ def comic_images():
                 return error_response(404, str(exc))
             except ValueError as exc:
                 return error_response(404, str(exc))
-            relative_paths = _comic_page_urls(comic_id, [entry.get("sort_path", "") for entry in entries])
+            names = [entry.get("sort_path", "") for entry in entries]
+            relative_paths = _comic_page_urls(comic_id, names)
+            _prepare_animated(comic_id, names)
             app_logger.info(f"获取引用漫画图片列表成功: {comic_id}, 共 {len(relative_paths)} 张图片")
             return success_response(relative_paths)
         
@@ -594,6 +645,7 @@ def comic_images():
             return error_response(404, "漫画图片不存在")
         
         relative_paths = _comic_page_urls(comic_id, image_paths)
+        _prepare_animated(comic_id, image_paths)
         app_logger.info(f"获取图片列表成功: {comic_id}, 共 {len(relative_paths)} 张图片")
         return success_response(relative_paths)
     except Exception as e:
@@ -652,7 +704,12 @@ def comic_image():
                 return error_response(404, str(exc))
             except ValueError as exc:
                 return error_response(404, str(exc))
-            return _send_comic_image(source, mimetype or 'image/jpeg')
+            version = str(request.args.get('v') or '')
+            animated = (
+                (animated_webp.softref_key(comic_id, page_num, version), _softref_loader(comic_id, page_num))
+                if version else None
+            )
+            return _send_comic_image(source, mimetype or 'image/jpeg', animated)
         
         image_paths = file_parser.parse_comic_images(comic_id)
         if page_num < 1 or page_num > len(image_paths):
@@ -671,7 +728,10 @@ def comic_image():
         ext = os.path.splitext(image_path)[1].lstrip('.').lower()
         mimetype = 'image/jpeg' if ext in ('', 'jpg') else f"image/{ext}"
         app_logger.debug(f"获取图片成功: {comic_id}, 第 {page_num} 页")
-        return _send_comic_image(image_path, mimetype)
+        animated = None
+        if mimetype == 'image/gif' and request.args.get('anim'):
+            animated = (animated_webp.file_key(image_path), lambda: (image_path, 'image/gif'))
+        return _send_comic_image(image_path, mimetype, animated)
     except Exception as e:
         error_logger.error(f"获取图片失败: {e}")
         return error_response(500, "服务器内部错误")
