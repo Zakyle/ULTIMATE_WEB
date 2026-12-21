@@ -138,7 +138,7 @@ final class Api {
     func downloadKeeping(_ url: URL, to target: URL, accept: String? = nil) async -> (ok: Bool, keep: Bool) {
         var request = await authorized(url)
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
-        guard let (file, response) = try? await Net.session(pin: server.pin).download(for: request) else { return false }
+        guard let (file, response) = try? await Net.session(pin: server.pin).download(for: request) else { return (false, false) }
         defer { try? FileManager.default.removeItem(at: file) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, !Task.isCancelled else { return (false, false) }
         let keep = !(http.value(forHTTPHeaderField: "Cache-Control") ?? "").contains("no-store")
