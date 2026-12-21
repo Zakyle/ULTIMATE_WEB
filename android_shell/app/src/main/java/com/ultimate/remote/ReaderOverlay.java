@@ -373,7 +373,7 @@ final class ReaderOverlay extends FrameLayout {
     private void resetPrefs() {
         SharedPreferences.Editor e = prefs.edit();
         for (String key : prefs.getAll().keySet()) {
-            if (!key.contains("@") && !"zoneHint".equals(key)) e.remove(key);
+            if (!key.contains("@") && !"zoneHint".equals(key) && !"presets".equals(key)) e.remove(key);
         }
         e.apply();
         loadPrefs();
@@ -414,48 +414,95 @@ final class ReaderOverlay extends FrameLayout {
     private static final String[] TAP_NAMES = {"左右", "L 形", "Kindle", "边缘", "关闭"};
     private static final String[] ORIENT_NAMES = {"跟随系统", "锁定横屏", "锁定竖屏"};
 
+    private static final String[] SETTING_TABS = {"阅读", "显示", "色彩", "操作"};
+    private static final int TAB_READ = 0;
+    private static final int TAB_LOOK = 1;
+    private static final int TAB_COLOR = 2;
+    private static final int TAB_TOUCH = 3;
+    private static final int BUILTIN_PRESETS = 3;
+    private static final int MAX_CUSTOM_PRESETS = 6;
+
     private void showSettings() {
-        if (settings != null && settings.isOpen()) return;
-        stopAuto();
-        settings = new SettingsSheet(this, "阅读设置", this::fillSettings, () -> settings = null);
+        showSettings(TAB_READ);
     }
 
+    private void showSettings(int tab) {
+        if (settings != null && settings.isOpen()) return;
+        stopAuto();
+        settings = new SettingsSheet(this, "阅读设置", SETTING_TABS, tab, this::fillSettings, () -> {
+            settings = null;
+            refreshChips();
+        });
+    }
+
+    /** 顶上常驻预设，下面按页签分四页（Mihon 的分页 + Panels 的预设） */
     private void fillSettings(SettingsSheet s) {
-        s.section("阅读方式");
-        s.choice("模式", "条漫适合一长条的韩漫、网漫", MODE_NAMES, scrollMode ? 1 : 0, i -> setScrollMode(i == 1));
+        s.pinned(() -> fillPresets(s));
+        switch (s.tab()) {
+            case TAB_LOOK:
+                fillLook(s);
+                break;
+            case TAB_COLOR:
+                fillColor(s);
+                break;
+            case TAB_TOUCH:
+                fillTouch(s);
+                break;
+            default:
+                fillRead(s);
+        }
+    }
+
+    private SettingsSheet.Card card(int glyph, String name) {
+        return new SettingsSheet.Card(new ReaderGlyph(getContext(), glyph), name);
+    }
+
+    private void setSpread(int mode) {
+        spreadMode = mode;
+        prefs.edit().putString("spread", mode == 1 ? "always" : mode == 2 ? "off" : "auto").apply();
+        rebuild();
+    }
+
+    private void fillRead(SettingsSheet s) {
+        s.cards("翻页方式", null, 2, new SettingsSheet.Card[]{
+                card(ReaderGlyph.DOUBLE, "左右翻页"),
+                card(ReaderGlyph.STRIP, "上下条漫"),
+        }, scrollMode ? 1 : 0, i -> setScrollMode(i == 1));
         if (!scrollMode) {
-            s.choice("翻页方向", "日漫一般从右往左", new String[]{"从左往右", "从右往左"}, rtl ? 1 : 0, i -> {
+            s.cards("翻页方向", "日漫一般从右往左", 2, new SettingsSheet.Card[]{
+                    card(ReaderGlyph.LTR, "从左往右"),
+                    card(ReaderGlyph.RTL, "从右往左"),
+            }, rtl ? 1 : 0, i -> {
                 rtl = i == 1;
                 saveMode();
                 rebuild();
             });
-        }
-        s.toggle("每本漫画单独记住", "模式和翻页方向只对这一本生效，下次打开这本还是这样", perComic, on -> {
-            perComic = on;
-            prefs.edit().putBoolean("perComic", on).apply();
-            saveMode();
-        });
-
-        if (!scrollMode) {
-            s.section("翻页");
-            s.choice("两页并排", "像翻开的书一样一屏两页；横版的跨页大图总是单独一屏", SPREAD_NAMES, spreadMode, i -> {
-                spreadMode = i;
-                prefs.edit().putString("spread", i == 1 ? "always" : i == 2 ? "off" : "auto").apply();
-                rebuild();
-            });
+            // 卡片顺序：单页、横屏双页、总是双页；spreadMode：0 横屏时 1 总是 2 关闭
+            int spreadIndex = spreadMode == 2 ? 0 : spreadMode == 0 ? 1 : 2;
+            s.cards("每屏页数", "像翻开的书一样一屏两页；横版的跨页大图总是单独一屏", 3, new SettingsSheet.Card[]{
+                    card(ReaderGlyph.SINGLE, "单页"),
+                    card(ReaderGlyph.AUTO_DOUBLE, "横屏双页"),
+                    card(ReaderGlyph.DOUBLE, "总是双页"),
+            }, spreadIndex, i -> setSpread(i == 0 ? 2 : i == 1 ? 0 : 1));
             if (spreadMode != 2) {
-                s.toggle("封面单独一页", "第 1 页是封面时打开，之后 2-3、4-5 成对", coverAlone, on -> {
+                s.toggle("封面单独一屏", "第 1 页是封面时打开，之后 2-3、4-5 成对", coverAlone, on -> {
                     coverAlone = on;
                     prefs.edit().putBoolean("cover", on).apply();
                     rebuild();
                 });
                 s.toggle("这本移位一页", "跨页图被拆到两屏时打开；只对这一本生效", shift, on -> setShift(on));
             }
-            s.choice("缩放", "适应宽度时，点翻页区会先在这一页里往下移，到底了才翻页", SCALE_NAMES, scaleType, i -> {
+            s.cards("缩放", "适应宽度时，点翻页区会先在这一页里往下移，到底了才翻页", 4, new SettingsSheet.Card[]{
+                    card(ReaderGlyph.FIT_SCREEN, "适应屏幕"),
+                    card(ReaderGlyph.FIT_WIDTH, "适应宽度"),
+                    card(ReaderGlyph.FIT_HEIGHT, "适应高度"),
+                    card(ReaderGlyph.ORIGINAL, "原始大小"),
+            }, scaleType, i -> {
                 scaleType = i;
                 prefs.edit().putInt("scale", i).apply();
                 rebuild();
             });
+            s.section("其他");
             s.toggle("翻页动画", "关掉后点击翻页直接切换，墨水屏或觉得晃眼时用", animate, on -> {
                 animate = on;
                 prefs.edit().putBoolean("animate", on).apply();
@@ -479,53 +526,52 @@ final class ReaderOverlay extends FrameLayout {
             stripBitmaps.evictAll();
             rebuild();
         });
-
-        s.section("自动翻页");
+        s.toggle("每本漫画单独记住", "翻页方式和方向只对这一本生效，下次打开这本还是这样", perComic, on -> {
+            perComic = on;
+            prefs.edit().putBoolean("perComic", on).apply();
+            saveMode();
+        });
         s.slider(scrollMode ? "自动滚动速度" : "自动翻页速度", 1, 10, autoSpeed,
                 v -> scrollMode ? String.valueOf(v) : String.format(Locale.US, "%.1f 秒一页", autoInterval(v) / 1000f), null, v -> {
                     autoSpeed = v;
                     prefs.edit().putInt("autoSpeed", v).apply();
                 });
+    }
 
-        s.section("点按与按键");
-        s.choice("点按区域", "点屏幕哪里翻上一页 / 下一页 / 呼出菜单", TAP_NAMES, tapLayout, i -> {
-            tapLayout = i;
-            prefs.edit().putInt("tap", i).apply();
-            ui.post(() -> showZones(1800));
-        });
-        s.toggle("点按区域反向", "上一页和下一页的位置互换", tapInvert, on -> {
-            tapInvert = on;
-            prefs.edit().putBoolean("tapInvert", on).apply();
-            ui.post(() -> showZones(1800));
-        });
-        s.action("看看点按区域", "在屏幕上标出各个区域", () -> {
-            if (settings != null) settings.close();
-            showZones(2500);
-        });
-        s.toggle("音量键翻页", "音量减下一页、音量加上一页；外接键盘的方向键、空格、翻页键一直可用", volumeKeys, on -> {
-            volumeKeys = on;
-            prefs.edit().putBoolean("volume", on).apply();
-        });
-
-        s.section("显示");
-        s.choice("背景", null, new String[]{"黑色", "深灰", "白色"}, bg, i -> {
+    private void fillLook(SettingsSheet s) {
+        Context c = getContext();
+        String[] bgNames = {"黑色", "深灰", "白色"};
+        SettingsSheet.Card[] swatches = new SettingsSheet.Card[bgNames.length];
+        for (int i = 0; i < bgNames.length; i++) {
+            swatches[i] = new SettingsSheet.Card(ReaderGlyph.swatch(c, BG_COLORS[i]), bgNames[i]);
+        }
+        s.cards("背景", "页面没铺满屏幕时露出来的颜色", 3, swatches, bg, i -> {
             bg = i;
             prefs.edit().putInt("bg", i).apply();
             applyLook();
             rebuild();
         });
-        s.choice("屏幕方向", "只在看漫画时生效", ORIENT_NAMES, orient, i -> {
+        s.cards("屏幕方向", "只在看漫画时生效", 3, new SettingsSheet.Card[]{
+                card(ReaderGlyph.ORIENT_FREE, ORIENT_NAMES[0]),
+                card(ReaderGlyph.ORIENT_LAND, ORIENT_NAMES[1]),
+                card(ReaderGlyph.ORIENT_PORT, ORIENT_NAMES[2]),
+        }, orient, i -> {
             orient = i;
             prefs.edit().putInt("orient", i).apply();
             applyLook();
         });
+        s.section("信息");
         s.toggle("常显页码、时间和电量", "右下角一小行", pageInfo, on -> {
             pageInfo = on;
             prefs.edit().putBoolean("pageInfo", on).apply();
             refreshInfo();
         });
+    }
 
-        s.section("亮度与色彩");
+    /** 拖滑块时面板变淡、背景不压暗，边拖边看画面 */
+    private void fillColor(SettingsSheet s) {
+        s.seeThrough();
+        s.section("亮度");
         s.toggle("单独设置亮度", "看漫画时用自己的亮度，关掉跟随系统", brightnessOn, on -> {
             brightnessOn = on;
             prefs.edit().putBoolean("brightnessOn", on).apply();
@@ -541,6 +587,7 @@ final class ReaderOverlay extends FrameLayout {
             dim = v;
             applyLook();
         }, v -> prefs.edit().putInt("dim", v).apply());
+        s.section("色彩");
         s.slider("护眼暖色", 0, 60, warm, v -> v == 0 ? "关" : v + "%", v -> {
             warm = v;
             applyLook();
@@ -550,9 +597,206 @@ final class ReaderOverlay extends FrameLayout {
             prefs.edit().putBoolean("gray", on).apply();
             applyLook();
         });
+        if (brightnessOn || dim > 0 || warm > 0 || gray) {
+            s.action("全部还原", "亮度跟随系统，关掉调暗、暖色和黑白", () -> {
+                brightnessOn = false;
+                dim = 0;
+                warm = 0;
+                gray = false;
+                prefs.edit().putBoolean("brightnessOn", false).putInt("dim", 0).putInt("warm", 0).putBoolean("gray", false).apply();
+                applyLook();
+            });
+        }
+    }
 
+    private void fillTouch(SettingsSheet s) {
+        Context c = getContext();
+        String[] tapHints = {"左右两边翻页", "左上上一页，右下下一页", "顶上菜单，左窄条上一页", "两边下一页，底部上一页", "只用滑动和按键"};
+        SettingsSheet.Card[] taps = new SettingsSheet.Card[TAP_NAMES.length];
+        for (int i = 0; i < TAP_NAMES.length; i++) {
+            taps[i] = new SettingsSheet.Card(ReaderGlyph.taps(c, i, tapInvert), TAP_NAMES[i]);
+        }
+        s.cards("点按区域", "蓝色上一页、绿色下一页、灰色呼出菜单。现在：" + tapHints[tapLayout], 3, taps, tapLayout, i -> {
+            tapLayout = i;
+            prefs.edit().putInt("tap", i).apply();
+            ui.post(() -> showZones(1800));
+        });
+        s.toggle("上一页和下一页互换", null, tapInvert, on -> {
+            tapInvert = on;
+            prefs.edit().putBoolean("tapInvert", on).apply();
+            ui.post(() -> showZones(1800));
+        });
+        s.action("在屏幕上看看", "把各个区域标在画面上", () -> {
+            if (settings != null) settings.close();
+            showZones(2500);
+        });
+        s.section("按键");
+        s.toggle("音量键翻页", "音量减下一页、音量加上一页；外接键盘的方向键、空格、翻页键一直可用", volumeKeys, on -> {
+            volumeKeys = on;
+            prefs.edit().putBoolean("volume", on).apply();
+        });
         s.section("其他");
-        s.action("恢复默认设置", "每本单独记住的模式、方向、移位不变", this::resetPrefs);
+        s.action("恢复默认设置", "每本单独记住的方式、方向、移位和自己存的预设不变", this::resetPrefs);
+    }
+
+    // ---------------------------------------------------------------- 预设
+
+    /** 一套阅读方式。内置的三个只管翻页方式和方向；自己存的还记双页、封面、缩放和裁白边 */
+    private static final class Preset {
+        final String name;
+        final boolean custom;
+        final boolean scroll;
+        final boolean rtl;
+        final int spread;
+        final boolean cover;
+        final int scale;
+        final boolean crop;
+
+        Preset(String name, boolean custom, boolean scroll, boolean rtl, int spread, boolean cover, int scale, boolean crop) {
+            this.name = name;
+            this.custom = custom;
+            this.scroll = scroll;
+            this.rtl = rtl;
+            this.spread = spread;
+            this.cover = cover;
+            this.scale = scale;
+            this.crop = crop;
+        }
+
+        JSONObject toJson() throws Exception {
+            return new JSONObject().put("name", name).put("scroll", scroll).put("rtl", rtl).put("spread", spread)
+                    .put("cover", cover).put("scale", scale).put("crop", crop);
+        }
+
+        static Preset from(JSONObject o) {
+            return new Preset(o.optString("name", "预设"), true, o.optBoolean("scroll"), o.optBoolean("rtl"),
+                    Math.max(0, Math.min(2, o.optInt("spread"))), o.optBoolean("cover", true),
+                    Math.max(0, Math.min(3, o.optInt("scale"))), o.optBoolean("crop"));
+        }
+    }
+
+    private List<Preset> presets() {
+        List<Preset> list = new ArrayList<>();
+        list.add(new Preset("日漫", false, false, true, 0, true, 0, false));
+        list.add(new Preset("美漫", false, false, false, 0, true, 0, false));
+        list.add(new Preset("条漫", false, true, false, 0, true, 0, false));
+        for (JSONObject o : savedPresets()) list.add(Preset.from(o));
+        return list;
+    }
+
+    private List<JSONObject> savedPresets() {
+        List<JSONObject> out = new ArrayList<>();
+        try {
+            JSONArray saved = new JSONArray(prefs.getString("presets", "[]"));
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject o = saved.optJSONObject(i);
+                if (o != null) out.add(o);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private void writePresets(List<JSONObject> list) {
+        JSONArray out = new JSONArray();
+        for (JSONObject o : list) out.put(o);
+        prefs.edit().putString("presets", out.toString()).apply();
+    }
+
+    private boolean matches(Preset p) {
+        if (p.scroll != scrollMode) return false;
+        if (!p.custom) return p.scroll || p.rtl == rtl;
+        if (p.crop != crop) return false;
+        return p.scroll || (p.rtl == rtl && p.spread == spreadMode && p.cover == coverAlone && p.scale == scaleType);
+    }
+
+    private void fillPresets(SettingsSheet s) {
+        List<Preset> list = presets();
+        // 自己存的更具体，和现在一样的话优先标它
+        int selected = -1;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (matches(list.get(i))) {
+                selected = i;
+                break;
+            }
+        }
+        Context c = getContext();
+        boolean canAdd = list.size() - BUILTIN_PRESETS < MAX_CUSTOM_PRESETS;
+        SettingsSheet.Card[] cards = new SettingsSheet.Card[list.size() + (canAdd ? 1 : 0)];
+        for (int i = 0; i < list.size(); i++) {
+            Preset p = list.get(i);
+            int glyph = p.custom ? ReaderGlyph.CUSTOM : p.scroll ? ReaderGlyph.STRIP : p.rtl ? ReaderGlyph.MANGA : ReaderGlyph.COMIC;
+            final int savedIndex = i - BUILTIN_PRESETS;
+            cards[i] = new SettingsSheet.Card(new ReaderGlyph(c, glyph), p.name, p.custom ? () -> deletePreset(savedIndex, p.name) : null);
+        }
+        if (canAdd) cards[list.size()] = new SettingsSheet.Card(new ReaderGlyph(c, ReaderGlyph.ADD), "存为预设");
+        s.cards("预设", list.size() > BUILTIN_PRESETS ? "一点就换一整套阅读方式；长按自己存的可以删除" : "一点就换一整套阅读方式",
+                4, cards, selected, i -> {
+                    if (i >= list.size()) savePreset();
+                    else applyPreset(list.get(i));
+                });
+    }
+
+    private void applyPreset(Preset p) {
+        boolean cropChanged = p.custom && p.crop != crop;
+        scrollMode = p.scroll;
+        if (!p.scroll) rtl = p.rtl;
+        if (p.custom) {
+            spreadMode = p.spread;
+            coverAlone = p.cover;
+            scaleType = p.scale;
+            crop = p.crop;
+            prefs.edit().putString("spread", spreadMode == 1 ? "always" : spreadMode == 2 ? "off" : "auto")
+                    .putBoolean("cover", coverAlone).putInt("scale", scaleType).putBoolean("crop", crop).apply();
+        }
+        saveMode();
+        if (cropChanged) stripBitmaps.evictAll();
+        rebuild();
+        flash(p.name);
+    }
+
+    private android.app.AlertDialog.Builder dialog() {
+        return new android.app.AlertDialog.Builder(host.activity(), android.R.style.Theme_DeviceDefault_Dialog_Alert);
+    }
+
+    private void savePreset() {
+        Context c = host.activity();
+        android.widget.EditText input = new android.widget.EditText(c);
+        input.setSingleLine(true);
+        input.setText("我的预设 " + (savedPresets().size() + 1));
+        input.selectAll();
+        FrameLayout box = new FrameLayout(c);
+        box.setPadding(Ui.dp(c, 20), Ui.dp(c, 8), Ui.dp(c, 20), 0);
+        box.addView(input);
+        dialog().setTitle("把现在的设置存为预设")
+                .setMessage("记下翻页方式、方向、每屏页数、封面、缩放和裁白边")
+                .setView(box)
+                .setPositiveButton("保存", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) name = "我的预设";
+                    try {
+                        List<JSONObject> list = savedPresets();
+                        list.add(new Preset(name, true, scrollMode, rtl, spreadMode, coverAlone, scaleType, crop).toJson());
+                        writePresets(list);
+                    } catch (Exception ignored) {
+                    }
+                    if (settings != null) settings.refill();
+                    flash("已存为「" + name + "」");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void deletePreset(int index, String name) {
+        dialog().setTitle("删除预设「" + name + "」？")
+                .setPositiveButton("删除", (d, w) -> {
+                    List<JSONObject> list = savedPresets();
+                    if (index >= 0 && index < list.size()) list.remove(index);
+                    writePresets(list);
+                    if (settings != null) settings.refill();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     // ================================================================ 取数据（后台线程）
@@ -1398,7 +1642,12 @@ final class ReaderOverlay extends FrameLayout {
 
     /** 点在 (fx, fy)（0..1）：-1 上一页、0 菜单、1 下一页 */
     private int zoneAt(float fx, float fy) {
-        float x = rtl && !scrollMode ? 1 - fx : fx;
+        return zone(tapLayout, tapInvert, rtl && !scrollMode, fx, fy);
+    }
+
+    /** 点在 (fx, fy)（0～1）翻上一页 -1、下一页 1、菜单 0；flip：从右往左翻时左右对调 */
+    static int zone(int tapLayout, boolean tapInvert, boolean flip, float fx, float fy) {
+        float x = flip ? 1 - fx : fx;
         int r;
         switch (tapLayout) {
             case 1: // L 形：左上是上一页，右下是下一页
@@ -1750,51 +1999,107 @@ final class ReaderOverlay extends FrameLayout {
         refreshPageLabel();
     }
 
-    private void addChip(String label, boolean on, View.OnClickListener click) {
+    private static final int[] SPREAD_GLYPHS = {ReaderGlyph.AUTO_DOUBLE, ReaderGlyph.DOUBLE, ReaderGlyph.SINGLE};
+    private static final String[] SPREAD_SHORT = {"横屏双页", "总是双页", "单页"};
+    private static final int[] SCALE_GLYPHS = {ReaderGlyph.FIT_SCREEN, ReaderGlyph.FIT_WIDTH, ReaderGlyph.FIT_HEIGHT, ReaderGlyph.ORIGINAL};
+    private static final int[] ORIENT_GLYPHS = {ReaderGlyph.ORIENT_FREE, ReaderGlyph.ORIENT_LAND, ReaderGlyph.ORIENT_PORT};
+
+    private TextView flashView;
+
+    /** 快捷栏的一个按钮：小图 + 现在的状态；on 时用强调色 */
+    private void addQuick(int glyph, String label, boolean on, View.OnClickListener click) {
         Context c = getContext();
-        TextView chip = Ui.chip(c, label, click);
-        if (on) {
-            chip.setBackground(Ui.round(Ui.ACCENT, Ui.dp(c, 20)));
-            chip.setTextColor(Color.BLACK);
-        }
+        LinearLayout item = new LinearLayout(c);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.setPadding(Ui.dp(c, 8), Ui.dp(c, 7), Ui.dp(c, 8), Ui.dp(c, 5));
+        item.setMinimumWidth(Ui.dp(c, 70));
+        item.setBackground(Ui.round(on ? 0x2E4CC2FF : 0x14FFFFFF, Ui.dp(c, 14)));
+        ReaderGlyph icon = new ReaderGlyph(c, glyph);
+        icon.setActivated(on);
+        item.addView(icon, new LinearLayout.LayoutParams(Ui.dp(c, 44), Ui.dp(c, 26)));
+        TextView text = Ui.text(c, label, 11, on ? Ui.ACCENT : Ui.TEXT_2, on);
+        text.setSingleLine(true);
+        LinearLayout.LayoutParams textLp = Ui.wrap();
+        textLp.topMargin = Ui.dp(c, 3);
+        item.addView(text, textLp);
+        item.setOnClickListener(click);
+        item.setContentDescription(label);
         LinearLayout.LayoutParams lp = Ui.wrap();
-        lp.setMargins(Ui.dp(c, 4), 0, Ui.dp(c, 4), 0);
-        chips.addView(chip, lp);
+        lp.setMargins(Ui.dp(c, 3), 0, Ui.dp(c, 3), 0);
+        chips.addView(item, lp);
     }
 
-    /** 菜单底部的常用开关：点一下就切换，全部选项在设置里 */
+    /** 屏幕中间短暂提示一下切成了什么 */
+    private void flash(String text) {
+        Context c = getContext();
+        if (flashView == null) {
+            flashView = Ui.text(c, "", 17, Color.WHITE, true);
+            flashView.setPadding(Ui.dp(c, 22), Ui.dp(c, 10), Ui.dp(c, 22), Ui.dp(c, 10));
+            flashView.setBackground(Ui.round(0xD91A1A1E, Ui.dp(c, 22)));
+            addView(flashView, Ui.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        }
+        TextView view = flashView;
+        view.bringToFront();
+        view.setText(text);
+        view.animate().cancel();
+        view.setVisibility(VISIBLE);
+        view.setAlpha(1f);
+        view.animate().alpha(0f).setStartDelay(900).setDuration(250).withEndAction(() -> view.setVisibility(GONE)).start();
+    }
+
+    /** 菜单底部的快捷栏：常用的一点就切，屏幕中间提示切成了什么；全部选项在设置里 */
     private void refreshChips() {
         chips.removeAllViews();
-        addChip(scrollMode ? "条漫" : "翻页", false, v -> setScrollMode(!scrollMode));
+        addQuick(scrollMode ? ReaderGlyph.STRIP : ReaderGlyph.DOUBLE, scrollMode ? "条漫" : "翻页", false, v -> {
+            setScrollMode(!scrollMode);
+            flash(scrollMode ? "上下条漫" : "左右翻页");
+        });
         if (!scrollMode) {
-            addChip(rtl ? "从右往左" : "从左往右", false, v -> {
+            addQuick(rtl ? ReaderGlyph.RTL : ReaderGlyph.LTR, rtl ? "从右往左" : "从左往右", false, v -> {
                 rtl = !rtl;
                 saveMode();
                 rebuild();
+                flash(rtl ? "从右往左" : "从左往右");
             });
-            addChip("双页：" + SPREAD_NAMES[spreadMode], false, v -> {
-                spreadMode = (spreadMode + 1) % 3;
-                prefs.edit().putString("spread", spreadMode == 1 ? "always" : spreadMode == 2 ? "off" : "auto").apply();
-                rebuild();
+            addQuick(SPREAD_GLYPHS[spreadMode], SPREAD_SHORT[spreadMode], spreadMode != 2, v -> {
+                // 单页 → 横屏双页 → 总是双页 → 单页
+                setSpread(spreadMode == 2 ? 0 : spreadMode == 0 ? 1 : 2);
+                flash(SPREAD_SHORT[spreadMode]);
             });
-            if (spreadOn() && hasPairs()) addChip("移位一页", shift, v -> setShift(!shift));
-            addChip(SCALE_NAMES[scaleType], false, v -> {
+            if (spreadOn() && hasPairs()) {
+                addQuick(ReaderGlyph.DOUBLE, "移位一页", shift, v -> {
+                    setShift(!shift);
+                    flash(shift ? "这本移位一页" : "不移位");
+                });
+            }
+            addQuick(SCALE_GLYPHS[scaleType], SCALE_NAMES[scaleType], false, v -> {
                 scaleType = (scaleType + 1) % SCALE_NAMES.length;
                 prefs.edit().putInt("scale", scaleType).apply();
                 rebuild();
+                flash(SCALE_NAMES[scaleType]);
             });
         }
-        addChip(ORIENT_NAMES[orient], orient != 0, v -> {
+        addQuick(ReaderGlyph.CROP, "裁白边", crop, v -> {
+            crop = !crop;
+            prefs.edit().putBoolean("crop", crop).apply();
+            stripBitmaps.evictAll();
+            rebuild();
+            flash(crop ? "裁掉白边" : "不裁白边");
+        });
+        addQuick(ORIENT_GLYPHS[orient], ORIENT_NAMES[orient], orient != 0, v -> {
             orient = (orient + 1) % 3;
             prefs.edit().putInt("orient", orient).apply();
             applyLook();
             refreshChips();
+            flash(ORIENT_NAMES[orient]);
         });
-        addChip(autoRunning ? "停止自动" : (scrollMode ? "自动滚动" : "自动翻页"), autoRunning, v -> {
+        addQuick(ReaderGlyph.SUN, "亮度色彩", brightnessOn || dim > 0 || warm > 0 || gray, v -> showSettings(TAB_COLOR));
+        addQuick(autoRunning ? ReaderGlyph.STOP : ReaderGlyph.PLAY, autoRunning ? "停止" : (scrollMode ? "自动滚动" : "自动翻页"), autoRunning, v -> {
             if (autoRunning) stopAuto();
             else startAuto();
         });
-        addChip("设置", false, v -> showSettings());
+        addQuick(ReaderGlyph.SLIDERS, "设置", false, v -> showSettings());
     }
 
     private void setShift(boolean on) {
