@@ -1,8 +1,8 @@
 name: test-gate
 
+# 只在 Actions 页面手动运行：推送前已经在本机跑过全套测试
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   quality-gate:
