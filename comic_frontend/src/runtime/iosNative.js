@@ -106,6 +106,8 @@ export function setupIosNative(router) {
         if (seconds > 0) positions[key] = seconds
       }
       iosPost('native.progress', { positions })
+    } else if (type === 'native.wallpaper') {
+      document.documentElement.classList.toggle('ios-wallpaper', Boolean(data.on))
     } else if (type === 'native.readerClosed') {
       window.dispatchEvent(new CustomEvent('ulw-reader-closed', { detail: data }))
     }

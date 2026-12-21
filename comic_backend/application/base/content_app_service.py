@@ -308,6 +308,39 @@ class BaseCreatorAppService(BaseAppService[BaseCreator]):
             annotated.append(item)
         return annotated
 
+    def annotate_search_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """全网搜索的结果也标出本地库 / 预览库里已有的；结果的编号可能只在 album_id / video_id 里。"""
+        if not items:
+            return list(items or [])
+        try:
+            index = self._build_library_presence_index()
+        except Exception as e:
+            error_logger.error(f"构建搜索结果存在索引失败: {e}")
+            return list(items)
+        probes = []
+        for item in items:
+            probe = dict(item) if isinstance(item, dict) else item
+            if isinstance(probe, dict) and not str(probe.get("id") or "").strip():
+                for key in ("album_id", "video_id", "comic_id"):
+                    if str(probe.get(key) or "").strip():
+                        probe["id"] = str(probe[key]).strip()
+                        break
+            probes.append(probe)
+        marked = self._annotate_library_presence(probes, index=index)
+        result = []
+        for original, done in zip(items, marked):
+            if not isinstance(original, dict) or not isinstance(done, dict):
+                result.append(original)
+                continue
+            item = dict(original)
+            item.pop("library_presence", None)
+            item.pop("library_presences", None)
+            if done.get("library_presences"):
+                item["library_presences"] = done["library_presences"]
+                item["library_presence"] = done["library_presence"]
+            result.append(item)
+        return result
+
     def _collect_existing_content_ids(self, repo_specs, normalize_existing_id=None) -> Set[str]:
         existing_ids = set()
         normalize = normalize_existing_id or (lambda raw_id: str(raw_id or "").strip())

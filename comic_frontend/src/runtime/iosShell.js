@@ -40,7 +40,9 @@ export function notifyIosTheme(theme, followSystem) {
   if (!isIosApp) return
   // data-theme 切换后等样式生效再取色
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    const color = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.slice(0, 3).map(Number)
+    const parts = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.map(Number) || []
+    // 开着 App 的壁纸时底色是透明的，不报，不然 App 会当成黑色
+    const color = parts.length === 4 && parts[3] === 0 ? null : parts.slice(0, 3)
     const brand = getComputedStyle(document.documentElement).getPropertyValue('--brand-rgb').match(/[\d.]+/g)?.map(Number)
     iosPost('theme', {
       dark: followSystem ? null : theme === 'dark',

@@ -87,6 +87,26 @@ def test_presence_in_both_libraries_matched_by_different_keys(monkeypatch):
     ]
 
 
+def test_search_results_marked_by_video_id(monkeypatch):
+    service = _actor_service(
+        [SimpleNamespace(id="JAVDBabc", code="", is_deleted=False)],
+        [SimpleNamespace(id="JAVDBxyz", code="", is_deleted=False)],
+        monkeypatch,
+    )
+    items = [
+        {"video_id": "abc", "platform": "javdb"},
+        {"id": "xyz", "platform": "javdb", "library_presence": {"source": "local", "id": "stale"}},
+        {"video_id": "new", "platform": "javdb"},
+    ]
+    result = service.annotate_search_results(items)
+    assert result[0]["library_presences"] == [{"source": "local", "id": "JAVDBabc"}]
+    # 搜索结果本身不多出 id，也不留旧的标记
+    assert "id" not in result[0]
+    assert result[1]["library_presence"] == {"source": "preview", "id": "JAVDBxyz"}
+    assert "library_presence" not in result[2]
+    assert "library_presence" not in items[0]
+
+
 class _ActorRepo:
     def __init__(self, actor):
         self.actor = actor

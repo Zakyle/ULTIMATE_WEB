@@ -23,8 +23,10 @@ struct MainScreen: View {
         let nativeRoot = native.atRoot && native.overlayRoot == nil && native.reader == nil
         let showTabs = !web.tabs.isEmpty && (nativeRoot || (web.navVisible && !covering))
         let showMode = (nativeRoot && web.modeAllowed) || (web.modeVisible && !covering)
+        let wallpaper = Wallpaper.shared.shown != nil
         ZStack {
-            web.background.ignoresSafeArea()
+            // 开了壁纸：网页那边不铺底色，透出这里画的
+            if wallpaper { PageBackdrop() } else { web.background.ignoresSafeArea() }
             WebContainer(web: web).ignoresSafeArea()
             if native.libraryCreated {
                 // 不在本地库时只是藏起来，回来还在原来的位置
@@ -114,6 +116,7 @@ struct MainScreen: View {
         .animation(.spring(duration: 0.28, bounce: 0.2), value: showMode)
         .animation(.smooth(duration: 0.25), value: web.player.isOpen)
         .preferredColorScheme(web.dark.map { $0 ? ColorScheme.dark : ColorScheme.light })
+        .onChange(of: wallpaper) { _, on in web.emit("native.wallpaper", ["on": on]) }
         .onAppear {
             web.onSwitchServer = { store.disconnect() }
             web.load()
@@ -429,6 +432,8 @@ final class WebModel: NSObject {
                 withAnimation(.easeOut(duration: 0.22)) { native.openReader(id, page: body["page"] as? Int ?? 0) }
             }
         case "theme":
+            // 网页开好了：告诉它这边有没有壁纸
+            emit("native.wallpaper", ["on": Wallpaper.shared.shown != nil])
             dark = body["dark"] as? Bool
             if let rgb = body["color"] as? [Double], rgb.count == 3 {
                 background = Color(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255)

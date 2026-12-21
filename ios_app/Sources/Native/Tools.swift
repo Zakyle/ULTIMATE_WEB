@@ -785,6 +785,27 @@ private struct FolderSyncPanel: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            let skipped = folder.list("skipped_archives")
+            if !skipped.isEmpty {
+                DisclosureGroup("没有导入的 \(max(skipped.count, folder.int("skipped_archive_count"))) 个压缩包") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(skipped.enumerated()), id: \.offset) { _, item in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.str("reason")).foregroundStyle(.orange)
+                                Text(item.str("path")).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                        }
+                        if folder.int("skipped_archive_count") > skipped.count {
+                            Text("只列出前 \(skipped.count) 个").foregroundStyle(.secondary)
+                        }
+                        if skipped.contains(where: { $0.str("reason").contains("密码") }) {
+                            Text("有密码的，先用解压软件解压到原来的位置，下次同步就会算进来。").foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+                .font(.caption)
+            }
             HStack(spacing: 12) {
                 Toggle("自动", isOn: Binding(get: { folder.bool("enabled") }, set: { value in Task { await update(folder, ["enabled": value]) } }))
                     .labelsHidden()

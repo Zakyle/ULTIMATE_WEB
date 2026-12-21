@@ -76,6 +76,19 @@
               />
               <div v-if="shouldRenderPlatformBadge(item)" class="platform-badge">{{ getPlatformBadgeLabel(item) }}</div>
               <div v-if="item.score" class="card-score score-badge">{{ formatScore(item.score) }}</div>
+              <div v-if="presenceList(item).length" class="presence-badges">
+                <button
+                  v-for="presence in presenceList(item)"
+                  :key="presence.source"
+                  type="button"
+                  class="presence-badge"
+                  :class="`presence-badge--${presence.source}`"
+                  :title="`已在${presenceLabel(presence)}，点击查看`"
+                  @click.stop="openPresence(presence)"
+                >
+                  {{ presenceLabel(presence) }}
+                </button>
+              </div>
               <div v-if="isSelected(item)" class="select-overlay">
                 <UiIcon name="success" class="select-icon" />
               </div>
@@ -284,6 +297,27 @@ function formatScore(score) {
     return score
   }
   return value % 1 === 0 ? value.toFixed(0) : value.toFixed(1)
+}
+
+// 本地库、预览库里已经有的（同一作品可能两边都有）
+function presenceList(item) {
+  const list = Array.isArray(item?.library_presences) ? item.library_presences : []
+  if (list.length) return list.filter((presence) => presence && presence.id)
+  return item?.library_presence?.id ? [item.library_presence] : []
+}
+
+function presenceLabel(presence) {
+  return presence?.source === 'preview' ? '预览库' : '本地库'
+}
+
+function openPresence(presence) {
+  const id = String(presence?.id || '').trim()
+  if (!id) return
+  const isPreview = presence.source === 'preview'
+  const name = isVideoMode.value
+    ? (isPreview ? 'VideoRecommendationDetail' : 'VideoDetail')
+    : (isPreview ? 'RecommendationDetail' : 'ComicDetail')
+  router.push({ name, params: { id } })
 }
 
 function isSelected(item) {
@@ -783,6 +817,44 @@ onBeforeUnmount(saveScrollTop)
 .cover-image {
   width: 100%;
   height: 100%;
+}
+
+.presence-badges {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.presence-badge {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-full);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  transition: transform var(--motion-fast, 0.15s) ease, filter var(--motion-fast, 0.15s) ease;
+}
+
+.presence-badge--local {
+  background: var(--success-500);
+}
+
+.presence-badge--preview {
+  background: var(--brand-600);
+}
+
+.presence-badge:hover,
+.presence-badge:focus-visible {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+  outline: none;
 }
 
 .platform-badge {

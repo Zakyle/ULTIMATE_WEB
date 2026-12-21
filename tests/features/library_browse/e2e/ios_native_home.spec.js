@@ -66,6 +66,26 @@ test("pages opened from the native search stay on the web and go back to the nat
   expect(await lastPosted(page, "native.comic")).toBeNull();
 });
 
+test("web pages drop their own background while the ios app shows a wallpaper", async ({ page }) => {
+  await pretendIosApp(page, [...OLD_APP, "nativeHome"]);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/home$/);
+  const bodyBackground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const opaque = await bodyBackground();
+  expect(opaque).not.toBe("rgba(0, 0, 0, 0)");
+
+  await page.evaluate(() => window.__ulwApp.emit("native.wallpaper", { on: true }));
+  await expect.poll(bodyBackground).toBe("rgba(0, 0, 0, 0)");
+  // 换主题时不把透明的底色当成黑色报给 App
+  await page.evaluate(() => { window.__posted = []; });
+  await page.evaluate(() => window.__ulwApp.emit("prefs.set", { appTheme: "dark" }));
+  await expect.poll(() => lastPosted(page, "theme")).not.toBeNull();
+  expect((await lastPosted(page, "theme")).color).toBeNull();
+
+  await page.evaluate(() => window.__ulwApp.emit("native.wallpaper", { on: false }));
+  await expect.poll(bodyBackground).not.toBe("rgba(0, 0, 0, 0)");
+});
+
 test("older ios app keeps the previous tab bar", async ({ page }) => {
   await pretendIosApp(page, OLD_APP);
   await page.goto("/");

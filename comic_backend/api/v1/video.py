@@ -3151,7 +3151,8 @@ def third_party_search():
             "page": page,
             "has_next": has_more,
             "total_pages": total_pages,
-            "videos": all_videos,
+            # 本地库、预览库里已经有的标出来，免得重复导入
+            "videos": actor_service.annotate_search_results(all_videos),
             "platform_info": platform_results,
             "platform_errors": platform_errors,
         }

@@ -6,7 +6,8 @@ on:
 
 jobs:
   quality-gate:
-    runs-on: ubuntu-latest
+    # ubuntu-latest 换了新系统后，这个版本的 Playwright 装不上浏览器的系统依赖
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:

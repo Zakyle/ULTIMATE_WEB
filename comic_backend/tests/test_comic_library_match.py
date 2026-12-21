@@ -69,6 +69,18 @@ def test_subscription_works_carry_language_date_and_local_presence():
     assert work["library_presences"] == [{"source": "local", "id": "LOCAL1"}]
 
 
+def test_comic_search_results_marked_by_album_id_and_title():
+    service = _service(_Api({}), _author())
+    service._comic_repo = SimpleNamespace(get_all=lambda: [_comic("LOCAL1", "[2023.06] 僕は大好きなお母さん")])
+    service._recommendation_repo = SimpleNamespace(get_all=lambda: [])
+    result = service.annotate_search_results([
+        {"album_id": "12_0123456789", "title": "[作者] 僕は大好きなお母さん [中国翻訳]"},
+        {"album_id": "13_0123456789", "title": "完全不同的本子"},
+    ])
+    assert result[0]["library_presences"] == [{"source": "local", "id": "LOCAL1"}]
+    assert "library_presence" not in result[1]
+
+
 def test_preview_item_keeps_language_and_date_and_is_marked():
     rec = Recommendation.from_dict({"id": "EH12_0123456789", "title": "僕は大好きなお母さん", "language": "韩语", "date": "2026-05-20"})
     rec = Recommendation.from_dict(rec.to_dict())

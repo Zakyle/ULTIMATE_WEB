@@ -76,7 +76,11 @@ final class Api {
     func call(_ path: String, _ query: [(String, String)] = [], method: String = "GET", body: JSON? = nil,
               timeout: TimeInterval = 60) async throws -> Any {
         guard var parts = URLComponents(string: server.origin + "/api" + path) else { throw ApiError.invalid }
-        if !query.isEmpty { parts.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) } }
+        if !query.isEmpty {
+            parts.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
+            // 系统不转义「+」，电脑那边会当成空格：搜「C++」就成了搜「C」
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = parts.url else { throw ApiError.invalid }
         var request = await authorized(url)
         request.httpMethod = method

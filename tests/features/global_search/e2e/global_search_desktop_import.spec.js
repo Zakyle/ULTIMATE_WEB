@@ -66,3 +66,43 @@ test("desktop global search imports selected results from the command bar", asyn
   await expect(bar).toHaveCount(0);
   await expect(page.locator(".van-action-sheet")).toHaveCount(0);
 });
+
+test("results already in the library are marked and open the local copy", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("app_mode", "comic"));
+  await page.route("**/api/v1/comic/search-third-party**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 200,
+        msg: "ok",
+        data: {
+          results: [
+            {
+              id: "COMIC_ALPHA100001", title: "Already Here", cover_path: "/static/default/default_cover.jpg", platform: "COMIC_ALPHA",
+              library_presences: [{ source: "local", id: "CA100003" }, { source: "preview", id: "R1" }],
+              library_presence: { source: "local", id: "CA100003" },
+            },
+            { id: "COMIC_ALPHA100002", title: "Not Yet", cover_path: "/static/default/default_cover.jpg", platform: "COMIC_ALPHA" },
+          ],
+          page: 1,
+          has_more: false,
+          platform_info: { COMIC_ALPHA: { page: 1, total_pages: 1 } },
+        },
+      }),
+    }),
+  );
+
+  await page.goto("/search");
+  const searchInput = page.getByRole("searchbox", { name: "全网搜索" });
+  await searchInput.fill("remote");
+  await searchInput.press("Enter");
+  const cards = page.locator(".remote-result-card");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0).locator(".presence-badge")).toHaveText(["本地库", "预览库"]);
+  await expect(cards.nth(1).locator(".presence-badge")).toHaveCount(0);
+
+  // 点标签是打开本地那本，不是选中卡片
+  await cards.nth(0).locator(".presence-badge--local").click();
+  await expect(page).toHaveURL(/\/comic\/CA100003$/);
+});

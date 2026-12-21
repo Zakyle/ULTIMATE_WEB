@@ -416,6 +416,15 @@ body::after {
     var(--body-grad-base);
 }
 
+/* iOS App 开了壁纸：壁纸和淡化那层由 App 画在网页下面，网页自己不铺底色 */
+html.ios-wallpaper body {
+  background-color: transparent;
+}
+
+html.ios-wallpaper body::after {
+  display: none;
+}
+
 ::selection {
   background: rgb(var(--brand-rgb) / 0.22);
   color: inherit;

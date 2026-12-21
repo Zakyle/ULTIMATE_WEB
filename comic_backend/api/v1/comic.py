@@ -990,6 +990,9 @@ def search_third_party_comics():
         has_more = any(info.get('has_next', False) for info in platform_results.values())
         
         app_logger.info(f"第三方搜索成功: 关键词 '{keyword}', 平台 {platform}, page {page}, 结果数量: {len(all_albums)}")
+        # 本地库、预览库里已经有的标出来，免得重复导入
+        from api.v1.author import author_service
+        all_albums = author_service.annotate_search_results(all_albums)
         return success_response({
             'results': all_albums,
             'platform_info': platform_results,
