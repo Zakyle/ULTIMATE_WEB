@@ -150,7 +150,7 @@ struct MediaDetails: Equatable {
 
 /// 以前生成过的整张预览图
 struct Storyboard {
-    let urls: [URL]
+    var urls: [URL]
     let columns: Int
     let rows: Int
     let count: Int

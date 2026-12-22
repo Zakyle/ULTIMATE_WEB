@@ -83,12 +83,19 @@ final class LocalProxy: @unchecked Sendable {
         let wanted = bounds.flatMap { $0.count > 1 ? Int64($0[1].trimmingCharacters(in: .whitespaces)) : nil }
 
         func fetch(_ from: Int64?) async throws -> (Data, HTTPURLResponse) {
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
             headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
             if let from {
                 request.setValue("bytes=\(from)-\(min(from + Self.chunk - 1, wanted ?? .max))", forHTTPHeaderField: "Range")
             }
-            let (body, response) = try await session.data(for: request)
+            let (body, response): (Data, URLResponse)
+            do {
+                (body, response) = try await session.data(for: request)
+            } catch {
+                // 视频取不到：看看是不是电脑连不上、要不要换地址
+                Net.reportIfUnreachable(error)
+                throw error
+            }
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             return (body, http)
         }

@@ -57,8 +57,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -87,7 +85,13 @@ public class MainActivity extends Activity implements NativeHost {
 
     private String server;               // 正在用的地址 scheme://host:port（主地址或备用地址）
     private String primary;              // 这台电脑的主地址（连过的列表里记的是它）
-    private final AtomicBoolean checking = new AtomicBoolean();
+    private boolean checking;            // 正在试哪个地址能连
+    private boolean starting;            // 刚打开这台电脑，还没决定用哪个地址
+    private volatile int searchRun;
+    private double closedEarlyAt = -1;   // 换地址后网页还没接上就关掉的视频，见 PlayerOverlay.closedEarlyAt
+    private long closedEarlyUntil;
+    private String wantedPath = "/";     // 正在打开的那一页，没打开成功时重试还开它
+    private long reopenedAt;
     private long checkedAt;
     private ConnectivityManager.NetworkCallback netCallback;
     private String connectMode = "pick"; // pick / offline / cert
@@ -408,33 +412,32 @@ public class MainActivity extends Activity implements NativeHost {
         server = ServerStore.origin(origin);
         store.setActive(server);
         hideConnect();
-        web.loadUrl(server + (path == null ? "/" : path));
+        wantedPath = path == null ? "/" : path;
+        web.loadUrl(server + wantedPath);
     }
 
     // ------------------------------------------------------------------ 主地址、备用地址
 
     /** 打开一台电脑：有备用地址时两个一起试，主地址能连就用主地址，不然用备用地址。 */
     private void start(String origin) {
+        start(origin, "/");
+    }
+
+    private void start(String origin, String path) {
         primary = ServerStore.origin(origin);
         final String main = primary;
         final String backup = store.backup(main);
         if (backup == null) {
-            loadServer(main);
+            loadServer(main, path);
             return;
         }
         server = main;
-        checking.set(true);
-        final Future<Boolean> mainOk = io.submit(() -> reachable(main, 3000));
-        final Future<Boolean> backupOk = io.submit(() -> reachable(backup, 5000));
+        starting = true;
         io.execute(() -> {
-            String chosen = main;
-            try {
-                if (!mainOk.get() && backupOk.get()) chosen = backup;
-            } catch (Exception ignored) {
-            }
-            final String target = chosen;
+            String chosen = firstReachable(main, backup, 1200, 6000, () -> false);
+            final String target = chosen == null ? main : chosen;
             ui.post(() -> {
-                checking.set(false);
+                starting = false;
                 checkedAt = android.os.SystemClock.elapsedRealtime();
                 if (!ServerStore.sameOrigin(main, primary)) return;
                 // 上次在另一个地址上登录的：把登录状态带过来
@@ -444,7 +447,7 @@ public class MainActivity extends Activity implements NativeHost {
                     // 网页设置也带过来（上次离开时记下的）
                     if (!ServerStore.sameOrigin(last, target)) pendingStorage = getPreferences(MODE_PRIVATE).getString("webStorage", null);
                 }
-                loadServer(target);
+                loadServer(target, path);
             });
         });
     }
@@ -456,38 +459,94 @@ public class MainActivity extends Activity implements NativeHost {
     }
 
     /**
+     * 两个地址一起试，哪个先通用哪个；都通时用 preferred（other 先通的话再等它 graceMs）。
+     * 刚换网络时组网、路由往往还没接通，发出去的连接会石沉大海：每隔一两秒重新试一次，不等前一次超时。
+     * patienceMs 内都连不上返回 null。
+     */
+    private String firstReachable(String preferred, String other, long graceMs, long patienceMs, java.util.function.BooleanSupplier stale) {
+        java.util.concurrent.LinkedBlockingQueue<String> answers = new java.util.concurrent.LinkedBlockingQueue<>();
+        long began = android.os.SystemClock.elapsedRealtime();
+        long next = began;
+        long useOther = Long.MAX_VALUE;
+        int tries = 0;
+        while (!stale.getAsBoolean()) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= useOther) return other;
+            if (now - began >= patienceMs) return null;
+            if (now >= next) {
+                for (String origin : new String[]{preferred, other}) {
+                    io.execute(() -> {
+                        if (reachable(origin, 4000)) answers.offer(origin);
+                    });
+                }
+                next = now + (++tries < 6 ? 1000 : 3000);
+            }
+            String answer;
+            try {
+                // 最多等半秒就看一眼有没有作废
+                long wait = Math.min(Math.min(next, useOther) - now, 500);
+                answer = answers.poll(Math.max(wait, 1), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                return null;
+            }
+            if (preferred.equals(answer)) return preferred;
+            if (answer != null && useOther == Long.MAX_VALUE) useOther = android.os.SystemClock.elapsedRealtime() + graceMs;
+        }
+        return null;
+    }
+
+    private void recheck(boolean returnToPrimary) {
+        recheck(returnToPrimary, false);
+    }
+
+    /**
      * 看正在用的地址还通不通，不通就换另一个能连的。
      * returnToPrimary：在用备用地址时，主地址又能连了就换回去（不在看视频、漫画时）。
+     * restart：刚换了网络，正在试的作废，马上重新试。
      */
-    private void recheck(boolean returnToPrimary) {
+    private void recheck(boolean returnToPrimary, boolean restart) {
         final String main = primary;
         final String backup = store.backup(main);
         final String active = server;
         if (main == null || backup == null || active == null || isDestroyed()) return;
         // 用户在连接页自己选电脑时不插手
         if (connectView.getVisibility() == View.VISIBLE && !"offline".equals(connectMode)) return;
-        if (android.os.SystemClock.elapsedRealtime() - checkedAt < 5000 || !checking.compareAndSet(false, true)) return;
-        final boolean back = returnToPrimary && player == null && reader == null && !ServerStore.sameOrigin(active, main);
+        if (starting || (!restart && (checking || android.os.SystemClock.elapsedRealtime() - checkedAt < 5000))) return;
+        checking = true;
+        final int run = ++searchRun;
+        final boolean onMain = ServerStore.sameOrigin(active, main);
+        final boolean back = returnToPrimary && player == null && reader == null && !onMain;
+        final String other = onMain ? backup : main;
         io.execute(() -> {
-            String target = null;
-            if (back && reachable(main, 3000)) {
-                target = main;
-            } else if (!reachable(active, 4000)) {
-                String other = ServerStore.sameOrigin(active, main) ? backup : main;
-                if (reachable(other, 5000)) target = other;
-            }
-            final String chosen = target;
+            final String chosen = back
+                    ? firstReachable(main, active, 4000, 30_000, () -> run != searchRun)
+                    : firstReachable(active, other, 800, 30_000, () -> run != searchRun);
             ui.post(() -> {
-                checking.set(false);
+                if (run != searchRun) return;
+                checking = false;
                 checkedAt = android.os.SystemClock.elapsedRealtime();
-                if (chosen != null && ServerStore.sameOrigin(active, server) && ServerStore.sameOrigin(main, primary)) {
-                    switchTo(chosen);
+                if (chosen == null) return;
+                if (ServerStore.sameOrigin(chosen, active)) {
+                    // 网页没打开、地址其实连得上（网络刚接通时常见）：再开一次
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (connectView.getVisibility() == View.VISIBLE && "offline".equals(connectMode)
+                            && ServerStore.sameOrigin(active, server) && now - reopenedAt > 10_000) {
+                        reopenedAt = now;
+                        loadServer(server, wantedPath);
+                    }
+                    return;
                 }
+                // 等的时候点开了视频、漫画：不为了换回主地址打断
+                if (back && (player != null || reader != null)) return;
+                if (ServerStore.sameOrigin(active, server) && ServerStore.sameOrigin(main, primary)) switchTo(chosen);
             });
         });
     }
 
-    private static final String STORAGE_DUMP = "JSON.stringify(Object.assign({}, localStorage))";
+    /** 网页设置，再加上现在这页的上一页（换地址后网页没有历史，返回时用） */
+    private static final String STORAGE_DUMP = "JSON.stringify(Object.assign({}, localStorage, {'ulw.switch.back':String((history.state||{}).back||'')}))";
+    /** 换了地址：旧地址的网页历史已经打不开，新页面开好后清掉 */
+    private boolean dropHistory;
     /** 换了地址后要写进新地址网页的设置（localStorage 按地址分开存） */
     private String pendingStorage;
     private int switchRun;
@@ -526,7 +585,7 @@ public class MainActivity extends Activity implements NativeHost {
         }
         String resume = path;
         if (player != null) {
-            if (player.retarget(from, to)) resume = withAutoplay(path);
+            if (player.retarget(from, to)) resume = withAutoplay(withEpisode(path, player.episodeInAddress()));
             else player.close(false);
         }
         String readerId = null;
@@ -539,6 +598,7 @@ public class MainActivity extends Activity implements NativeHost {
             reader.close();
         }
         carryCookies(from, to);
+        dropHistory = true;
         loadServer(to, resume);
         if (readerId != null && player == null) {
             reader = new ReaderOverlay(this, readerId, readerPage, readerPreview);
@@ -556,6 +616,18 @@ public class MainActivity extends Activity implements NativeHost {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** 看的时候换过集：网址里还是一开始那一集，换成正在放的 */
+    private static String withEpisode(String path, String episode) {
+        if (path == null || episode == null || !episode.matches("\\d+")) return path;
+        Uri uri = Uri.parse(path);
+        Uri.Builder next = uri.buildUpon().clearQuery();
+        for (String key : uri.getQueryParameterNames()) {
+            if ("ep".equals(key)) continue;
+            for (String value : uri.getQueryParameters(key)) next.appendQueryParameter(key, value);
+        }
+        return next.appendQueryParameter("ep", episode).build().toString();
     }
 
     /** 在放视频时换地址：新地址的网页打开后接着放 */
@@ -607,7 +679,7 @@ public class MainActivity extends Activity implements NativeHost {
 
     private final Runnable networkRecheck = () -> {
         checkedAt = 0;
-        recheck(true);
+        recheck(true, true);
     };
 
     /** 换了网络（出门、回家、Wi-Fi 和移动数据切换）：看看现在该用哪个地址。 */
@@ -633,9 +705,9 @@ public class MainActivity extends Activity implements NativeHost {
             }
 
             private void changed() {
-                // 刚换网络时地址、路由还没就绪
+                // 换网络时会连着报好几次，合成一次
                 ui.removeCallbacks(networkRecheck);
-                ui.postDelayed(networkRecheck, 2000);
+                ui.postDelayed(networkRecheck, 300);
             }
         };
         try {
@@ -769,11 +841,16 @@ public class MainActivity extends Activity implements NativeHost {
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            if (pendingStorage == null || server == null || !ServerStore.sameOrigin(url, server)) return;
+            if (server == null || !ServerStore.sameOrigin(url, server)) return;
+            if (dropHistory) {
+                dropHistory = false;
+                view.clearHistory();
+            }
+            if (pendingStorage == null) return;
             String json = pendingStorage;
             pendingStorage = null;
             // 刚换了地址：把原来地址上的网页设置写进来，有变化就重开一次让网页用上
-            view.evaluateJavascript("(function(d){var c=0;try{for(var k in d){if(typeof d[k]==='string'&&localStorage.getItem(k)!==d[k]){"
+            view.evaluateJavascript("(function(d){var c=0;try{for(var k in d){if(k==='ulw.switch.back'){sessionStorage.setItem(k,d[k]);continue}if(typeof d[k]==='string'&&localStorage.getItem(k)!==d[k]){"
                     + "localStorage.setItem(k,d[k]);c++}}}catch(e){}return c})(" + json + ")", changed -> {
                 if (changed != null && !"0".equals(changed) && !"null".equals(changed)) view.reload();
             });
@@ -1090,6 +1167,20 @@ public class MainActivity extends Activity implements NativeHost {
         if (type.startsWith("player.")) {
             if (player == null) {
                 if (!"player.open".equals(type)) return;
+                if (closedEarlyAt >= 0) {
+                    // 换地址后网页刚打开、自动接着放，但用户已经关掉了：不再打开
+                    boolean fresh = android.os.SystemClock.elapsedRealtime() < closedEarlyUntil;
+                    JSONObject closing = new JSONObject();
+                    try {
+                        closing.put("time", closedEarlyAt);
+                    } catch (Exception ignored) {
+                    }
+                    closedEarlyAt = -1;
+                    if (fresh) {
+                        emit("player.close", closing);
+                        return;
+                    }
+                }
                 if (reader != null) reader.close();
                 player = new PlayerOverlay(this);
                 showOverlay(player);
@@ -1140,6 +1231,8 @@ public class MainActivity extends Activity implements NativeHost {
     public void closeOverlay(Object overlay) {
         if (overlay instanceof View) nativeLayer.removeView((View) overlay);
         if (overlay == player) {
+            closedEarlyAt = player.closedEarlyAt;
+            closedEarlyUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
             player = null;
             // 播放器里调过的亮度交回系统
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -1517,9 +1610,9 @@ public class MainActivity extends Activity implements NativeHost {
                 } else if ("cert".equals(connectMode)) {
                     connectTo(server); // 重新信任：重新探测并记下新指纹
                 } else if (primary != null) {
-                    start(primary);
+                    start(primary, wantedPath);
                 } else {
-                    loadServer(server);
+                    loadServer(server, wantedPath);
                 }
             });
         }
@@ -1580,9 +1673,12 @@ public class MainActivity extends Activity implements NativeHost {
             if ("true".equals(value)) return;
             if (web.canGoBack()) {
                 web.goBack();
-            } else {
-                exitOnDoubleBack();
+                return;
             }
+            // 刚换过地址，网页没有历史：回到原来的上一页
+            web.evaluateJavascript("window.__ulwGoUp ? window.__ulwGoUp() : false", up -> {
+                if (!"true".equals(up)) exitOnDoubleBack();
+            });
         });
     }
 

@@ -11,7 +11,7 @@ struct MainScreen: View {
     init(server: Server, store: ServerStore) {
         self.server = server
         self.store = store
-        _web = State(initialValue: WebModel(server: server))
+        _web = State(initialValue: WebModel(server: server, previous: store.previous))
     }
 
     var body: some View {
@@ -118,11 +118,22 @@ struct MainScreen: View {
         .preferredColorScheme(web.dark.map { $0 ? ColorScheme.dark : ColorScheme.light })
         .onChange(of: wallpaper) { _, on in web.emit("native.wallpaper", ["on": on]) }
         .onAppear {
+            web.connectPlayer()
+            store.previous = nil
             web.onSwitchServer = { store.disconnect() }
             web.native.servers = store
             let model = web
             store.busy = { [weak model] in model?.player.isOpen == true || model?.native.reader != nil }
-            store.beforeSwitch = { [weak model] in await model?.prepareSwitch() }
+            store.beforeSwitch = { [weak model, weak store] server in
+                store?.previous = model
+                return await model?.prepareSwitch(to: server)
+            }
+            store.settled = { [weak model] found, outage in
+                model?.player.serverSettled(found: found, outage: outage)
+                // 网页没打开、地址其实连得上（网络刚接通时常见）：再开一次
+                if found, model?.error.isEmpty == false { model?.load() }
+            }
+            web.player.serverLost = { [weak store] in store?.recheck(returnToPrimary: false) ?? false }
             store.readerState = { [weak model] in model?.native.reader.map { (id: $0.id, page: $0.page, preview: $0.preview) } }
             web.load(path: store.takeResumePath())
             // 换地址前正在看漫画：接着看
@@ -277,8 +288,10 @@ private struct GlassModeButton: View {
 @Observable
 final class WebModel: NSObject {
     let server: Server
-    let player = PlayerModel()
+    let player: PlayerModel
     let native: NativeModel
+    /// 播放器已经交给新地址的界面，这边的网页不能再动它
+    @ObservationIgnored private var handedOver = false
     private(set) var tabs: [WebTab] = []
     private(set) var activeTab = ""
     private(set) var navVisible = false
@@ -292,6 +305,8 @@ final class WebModel: NSObject {
 
     @ObservationIgnored var onSwitchServer: (() -> Void)?
     @ObservationIgnored private var opening = false
+    /// 没打开成功的那一页，重试时还开它
+    @ObservationIgnored private var wantedPath = "/"
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var held: [[String: Any]] = []
     @ObservationIgnored fileprivate var downloads: [ObjectIdentifier: URL] = [:]
@@ -337,38 +352,64 @@ final class WebModel: NSObject {
         return stage
     }()
 
-    init(server: Server) {
+    /// previous：同一台电脑换地址前的界面，播放器接着用，原生页面停在原来那一层。
+    /// SwiftUI 会多次建这个对象、只留第一个：这里不能动 previous 里的东西，接管放在 connectPlayer。
+    init(server: Server, previous: WebModel? = nil) {
         self.server = server
+        player = previous?.player ?? PlayerModel()
         native = NativeModel(server: server)
         super.init()
-        player.notify = { [weak self] type, data in self?.emit("player.\(type)", data) }
+        if let previous {
+            native.restore(previous.native)
+            mode = previous.mode
+            modeAllowed = previous.modeAllowed
+            dark = previous.dark
+            background = previous.background
+        }
         native.emit = { [weak self] type, data in self?.emit(type, data) }
         native.playerOpen = { [weak self] in self?.player.isOpen ?? false }
         native.switchServer = { [weak self] in self?.onSwitchServer?() }
+    }
+
+    /// 界面真的用上了：播放器的事件以后发给这边的网页
+    func connectPlayer() {
+        player.notify = { [weak self] type, data in self?.emit("player.\(type)", data) }
     }
 
     /// path：换了地址时接着开原来那一页
     func load(path: String? = nil) {
         guard webView.url == nil || !error.isEmpty else { return }
         error = ""
-        guard let url = URL(string: server.origin + (path ?? "/")) else { return }
+        if let path { wantedPath = path }
+        guard let url = URL(string: server.origin + wantedPath) else { return }
         webView.load(URLRequest(url: url, timeoutInterval: 15))
     }
 
-    /// 要换到同一台电脑的另一个地址：记下网页设置、关掉播放器，返回网页现在在哪一页。
-    /// 在看视频时带上 autoplay=1：新地址的网页打开后接着放（从电脑记的进度开始）。
-    func prepareSwitch() async -> String? {
+    /// 要换到同一台电脑的另一个地址：视频马上换过去接着放，记下网页设置，返回网页现在在哪一页。
+    /// 在看视频时带上 autoplay=1：新地址的网页打开后接上正在放的（见 PlayerModel.open）。
+    func prepareSwitch(to target: Server) async -> String? {
+        // 在后台时界面不会重建，可能换出去又换回来：这边的网页还是能用的
+        handedOver = target.origin != server.origin
         let playing = player.isOpen
-        // 网页设置存在 localStorage 里，按地址分开：带到新地址（页面已经打开，断网也取得到）
-        if let json = try? await webView.evaluateJavaScript("JSON.stringify(Object.assign({}, localStorage))") as? String {
+        if playing {
+            let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+            player.retarget(to: target, cookies: cookies)
+        }
+        // 网页设置存在 localStorage 里，按地址分开：带到新地址（页面已经打开，断网也取得到）。
+        // 再带上这一页的上一页：新地址的网页没有浏览记录，返回时用
+        let dump = "JSON.stringify(Object.assign({}, localStorage, {'ulw.switch.back': String((history.state || {}).back || '')}))"
+        if let json = try? await webView.evaluateJavaScript(dump) as? String {
             WebStorageCarry.save(json)
         }
-        player.close()
         guard let url = webView.url, url.origin == server.origin,
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = nil
         parts.host = nil
         parts.port = nil
+        // 看的时候换过集：网址里还是一开始那一集
+        if playing, let episode = player.episodeInAddress {
+            parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "ep" } + [URLQueryItem(name: "ep", value: episode)]
+        }
         guard var path = parts.string, path.hasPrefix("/"), path != "/" else { return nil }
         if playing, !path.contains("autoplay=1") {
             let hash = path.firstIndex(of: "#")
@@ -434,6 +475,7 @@ final class WebModel: NSObject {
     fileprivate func receive(_ body: [String: Any]) {
         let type = body["type"] as? String ?? ""
         // 播放器还在打开，后面的消息等它开好了再处理
+        if handedOver, type.hasPrefix("player.") { return }
         if opening, type.hasPrefix("player.") { return held.append(body) }
         switch type {
         case "nav":
@@ -501,7 +543,7 @@ final class WebModel: NSObject {
         case "player.open":
             opening = true
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-                guard let self else { return }
+                guard let self, !self.handedOver else { return }
                 self.player.open(body, cookies: cookies, server: self.server)
                 self.opening = false
                 let waiting = self.held

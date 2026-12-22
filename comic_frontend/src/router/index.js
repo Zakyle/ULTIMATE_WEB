@@ -5,6 +5,7 @@ import { setupIosPages } from '@/runtime/iosPages'
 import { nativeHome, nativeTabs, setupIosNative } from '@/runtime/iosNative'
 import { setupAndroidNative } from '@/runtime/androidNative'
 import { createRouter, createWebHistory } from 'vue-router'
+import { setupFallbackBack } from '@/runtime/fallbackBack'
 import { showFailToast } from '@/composables/vantFeedback'
 import { setDocumentTitle } from '@/runtime/browser'
 import AppLayout from '@/layouts/AppLayout.vue'
@@ -385,6 +386,7 @@ router.beforeResolve((to, from) => {
   if (key && to.path !== from.path) keptScroll.set(key, window.scrollY || 0)
 })
 
+setupFallbackBack(router, homePath)
 setupIosPages(router)
 setupIosNative(router)
 setupAndroidNative(router)

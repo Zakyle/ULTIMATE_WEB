@@ -42,13 +42,19 @@ final class ServerStore {
     @ObservationIgnored private var resumePath: String?
     /// 正在看视频、漫画时不为了换回主地址打断
     @ObservationIgnored var busy: () -> Bool = { false }
-    /// 换地址前调：记下网页设置、关掉播放器，返回网页现在的路径（在看视频时带上自动播放）
-    @ObservationIgnored var beforeSwitch: (() async -> String?)?
+    /// 换地址前调：视频直接换到新地址接着放，记下网页设置，返回网页现在的路径（在看视频时带上自动播放）
+    @ObservationIgnored var beforeSwitch: (@MainActor (Server) async -> String?)?
+    /// 换地址前的界面：播放器、原生页面停在哪一层，新界面接着用
+    @ObservationIgnored var previous: WebModel?
+    /// 播放器放到一半连不上电脑，正等着看有没有能用的地址；没换地址时告诉它结果（连得上吗、中间断过吗）
+    @ObservationIgnored var settled: ((_ found: Bool, _ outage: Bool) -> Void)?
     /// 换地址前正在看的漫画（id、页码、是不是预览库），换过去接着看
     @ObservationIgnored var readerState: () -> (id: String, page: Int, preview: Bool)? = { nil }
     @ObservationIgnored private var resumeReader: (id: String, page: Int, preview: Bool)?
     @ObservationIgnored private var switching = false
-    @ObservationIgnored private var checking = false
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchRun = 0
+    @ObservationIgnored private var networkTask: Task<Void, Never>?
     @ObservationIgnored private var checkedAt = Date.distantPast
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var sawFirstPath = false
@@ -71,7 +77,7 @@ final class ServerStore {
             }
         }
         NotificationCenter.default.addObserver(forName: .serverUnreachable, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.recheck(returnToPrimary: false) }
+            MainActor.assumeIsolated { _ = self?.recheck(returnToPrimary: false) }
         }
         // 换了网络（出门、回家、Wi-Fi 和蜂窝切换）：看看现在该用哪个地址
         monitor.pathUpdateHandler = { [weak self] _ in
@@ -129,23 +135,79 @@ final class ServerStore {
 
     /// 看正在用的地址还通不通，不通就换另一个能连的。
     /// returnToPrimary：在用备用地址时，主地址又能连了就换回去（不在看视频、漫画时）。
-    func recheck(returnToPrimary: Bool) {
-        guard let entry, let backup = entry.backupEndpoint, let active = current, !checking, !picking,
-              Date.now.timeIntervalSince(checkedAt) > 5 else { return }
-        checking = true
-        Task {
-            defer {
-                checking = false
-                checkedAt = .now
+    /// 返回 true 表示正在找能连的地址。
+    @discardableResult
+    func recheck(returnToPrimary: Bool) -> Bool {
+        guard entry?.backup != nil, current != nil, !picking else { return false }
+        if searchTask != nil || switching { return true }
+        guard Date.now.timeIntervalSince(checkedAt) > 5 else { return false }
+        startSearch(returnToPrimary: returnToPrimary)
+        return true
+    }
+
+    private func startSearch(returnToPrimary: Bool) {
+        guard let entry, let backup = entry.backupEndpoint, let active = current else { return }
+        let main = entry.endpoint
+        let onMain = active.origin == main.origin
+        let back = !onMain && returnToPrimary && !busy()
+        // 前一个优先：要换回主地址时多等它一会儿
+        let first = back ? main : active
+        let second = back ? active : (onMain ? backup : main)
+        searchTask?.cancel()
+        searchRun += 1
+        let run = searchRun
+        let began = Date.now
+        searchTask = Task {
+            let found = await Self.firstReachable(first, second, grace: back ? 4 : 0.8)
+            guard run == searchRun else { return }
+            searchTask = nil
+            checkedAt = .now
+            // 等的时候点开了视频、漫画：不为了换回主地址打断
+            if let found, found.origin != active.origin, current?.origin == active.origin, !(back && busy()) {
+                switchTo(found)
+            } else {
+                settled?(found != nil, Date.now.timeIntervalSince(began) > 2)
             }
-            let main = entry.endpoint
-            if active.origin != main.origin, returnToPrimary, !busy(), await Self.reachable(main, timeout: 3) {
-                switchTo(main)
-                return
+        }
+    }
+
+    /// 两个地址一起试，哪个先通用哪个；都通时用 preferred（other 先通的话再等它 grace 秒）。都连不上返回 nil。
+    nonisolated private static func firstReachable(_ preferred: Server, _ other: Server, grace: Double,
+                                                   delays: [Double] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25]) async -> Server? {
+        enum Answer { case preferred, other, graceOver, failed }
+        return await withTaskGroup(of: Answer.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { await keepTrying(preferred, delays: delays) ? .preferred : .failed }
+            group.addTask { await keepTrying(other, delays: delays) ? .other : .failed }
+            for await answer in group {
+                switch answer {
+                case .preferred: return preferred
+                case .graceOver: return other
+                case .other:
+                    group.addTask {
+                        try? await Task.sleep(for: .seconds(grace))
+                        return .graceOver
+                    }
+                case .failed: break
+                }
             }
-            if await Self.reachable(active, timeout: 4) { return }
-            let other = active.origin == main.origin ? backup : main
-            if await Self.reachable(other, timeout: 5) { switchTo(other) }
+            return nil
+        }
+    }
+
+    /// 刚换网络时组网、路由往往还没接通，发出去的连接会石沉大海：每隔一会儿重新试一次，不等前一次超时。
+    nonisolated private static func keepTrying(_ server: Server, delays: [Double]) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            defer { group.cancelAll() }
+            for delay in delays {
+                group.addTask {
+                    if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                    guard !Task.isCancelled else { return false }
+                    return await reachable(server, timeout: 4)
+                }
+            }
+            for await ok in group where ok { return true }
+            return false
         }
     }
 
@@ -153,10 +215,7 @@ final class ServerStore {
     private func pick() async {
         defer { picking = false }
         guard let entry, let backup = entry.backupEndpoint else { return }
-        async let main = Self.reachable(entry.endpoint, timeout: 3)
-        async let other = Self.reachable(backup, timeout: 5)
-        var chosen = entry.endpoint
-        if !(await main), await other { chosen = backup }
+        let chosen = await Self.firstReachable(entry.endpoint, backup, grace: 1.2, delays: [0, 1, 2]) ?? entry.endpoint
         // 上次在另一个地址上登录的：把登录状态带过来
         if let last = lastActive, last != chosen.origin, [entry.origin, backup.origin].contains(last) {
             await CookieCarry.carry(from: last, to: chosen.origin)
@@ -171,11 +230,11 @@ final class ServerStore {
             sawFirstPath = true
             return
         }
-        Task {
-            // 刚换网络时地址、路由还没就绪
-            try? await Task.sleep(for: .seconds(2))
-            checkedAt = .distantPast
-            recheck(returnToPrimary: true)
+        networkTask?.cancel()
+        networkTask = Task {
+            // 换网络时会连着报好几次，合成一次；正在试的作废，按新网络重新试
+            repeat { try? await Task.sleep(for: .milliseconds(300)) } while !Task.isCancelled && (picking || switching)
+            if !Task.isCancelled { startSearch(returnToPrimary: true) }
         }
     }
 
@@ -185,10 +244,17 @@ final class ServerStore {
         resumeReader = readerState()
         Task {
             defer { switching = false }
-            resumePath = await beforeSwitch?()
             // 同一台电脑：登录状态带过去，不用再登录一次
             await CookieCarry.carry(from: from, to: server.origin)
+            resumePath = await beforeSwitch?(server)
+            // 等的时候断开、换了别的电脑
+            guard current?.origin == from else {
+                previous = nil
+                return
+            }
             current = server
+            // 换的时候播放器正好又报错、在等结果的话，告诉它
+            settled?(true, true)
             remember(server.origin)
         }
     }
@@ -224,7 +290,7 @@ enum WebStorageCarry {
         UserDefaults.standard.removeObject(forKey: key)
         guard json.hasPrefix("{"), json.count > 2 else { return nil }
         return "(function(d){try{if(sessionStorage.getItem('__ulwCarried'))return;sessionStorage.setItem('__ulwCarried','1');"
-            + "for(var k in d){if(typeof d[k]==='string')localStorage.setItem(k,d[k])}}catch(e){}})(\(json))"
+            + "for(var k in d){if(k==='ulw.switch.back'){sessionStorage.setItem(k,d[k]);continue}if(typeof d[k]==='string')localStorage.setItem(k,d[k])}}catch(e){}})(\(json))"
     }
 }
 

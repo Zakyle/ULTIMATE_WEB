@@ -80,6 +80,8 @@ final class PlayerModel: NSObject {
 
     /// 通知网页
     @ObservationIgnored var notify: ((String, [String: Any]) -> Void)?
+    /// 放到一半断了：去看看是不是电脑连不上、有没有别的地址，返回 true 表示正在看
+    @ObservationIgnored var serverLost: (() -> Bool)?
     @ObservationIgnored let stage = VideoStage()
 
     private enum Attempt { case system, ffmpeg, remote }
@@ -89,6 +91,17 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var kernel: (any Kernel)?
     @ObservationIgnored private var attempt = Attempt.system
     @ObservationIgnored private var attempts: [Attempt] = []
+    /// 这个视频从头试的顺序
+    @ObservationIgnored private var plan: [Attempt] = []
+    /// 等着看电脑还连不连得上的那次出错
+    @ObservationIgnored private var heldFailure: String?
+    /// 刚换了电脑地址：这之前网页（新地址）再发来同一个视频的 open，接上正在放的，不从头开
+    @ObservationIgnored private var reattachUntil = 0.0
+    /// 换地址后网页还没接上，用户就关掉了：网页再要打开时不理
+    @ObservationIgnored private var closedEarly = false
+    @ObservationIgnored private var keepSubtitlesUntil = 0.0
+    /// 等了很久还是连不上：停在原处，点播放再重新打开
+    @ObservationIgnored private var offline = false
     @ObservationIgnored private var request: MediaRequest?
     @ObservationIgnored private var fallback: URL?
     @ObservationIgnored private var ready = false
@@ -184,6 +197,22 @@ final class PlayerModel: NSObject {
 
     func open(_ data: [String: Any], cookies: [HTTPCookie], server: Server) {
         guard let url = URL(string: data["url"] as? String ?? "") else { return }
+        if CACurrentMediaTime() < reattachUntil {
+            if closedEarly {
+                closedEarly = false
+                reattachUntil = 0
+                notify?("close", ["time": position])
+                return
+            }
+            if isOpen, url == request?.url {
+                reattachUntil = 0
+                return reattach(data)
+            }
+        }
+        reattachUntil = 0
+        closedEarly = false
+        heldFailure = nil
+        offline = false
         let start = data["start"] as? Double ?? 0
         request = MediaRequest(url: url, start: start, cookies: cookies, server: server)
         wantsPlay = true
@@ -232,7 +261,8 @@ final class PlayerModel: NSObject {
         // 系统播放器认得的封装先用系统的，最省电；不认得的（mkv / avi 等）用 FFmpeg；都不行再让电脑换封装
         var file = data["file"] as? String ?? ""
         if file.isEmpty { file = episodes.first { $0.index == currentEpisode }?.name ?? "" }
-        attempts = Self.foreign.contains(file.split(separator: ".").last?.lowercased() ?? "") ? [.ffmpeg, .remote] : [.system, .ffmpeg, .remote]
+        plan = Self.foreign.contains(file.split(separator: ".").last?.lowercased() ?? "") ? [.ffmpeg, .remote] : [.system, .ffmpeg, .remote]
+        attempts = plan
         startNext(at: start)
         loadArtwork(data["artwork"] as? String ?? "")
     }
@@ -241,6 +271,69 @@ final class PlayerModel: NSObject {
     private static let foreign: Set<String> = [
         "mkv", "webm", "avi", "wmv", "asf", "flv", "rm", "rmvb", "mpg", "mpeg", "vob", "ts", "m2ts", "mts", "ogv", "ogm", "divx"
     ]
+
+    /// 同一台电脑换了地址（主地址、备用地址切换）：视频换成新地址，从现在的位置接着放，暂停着的还暂停。
+    func retarget(to new: Server, cookies: [HTTPCookie]) {
+        guard isOpen, var next = request else { return }
+        let old = next.server
+        func movedText(_ text: String) -> String {
+            text.hasPrefix(old.origin + "/") ? new.origin + text.dropFirst(old.origin.count) : text
+        }
+        func moved(_ url: URL) -> URL { URL(string: movedText(url.absoluteString)) ?? url }
+        let before = next.url
+        next.server = new
+        next.cookies = cookies
+        next.url = moved(before)
+        request = next
+        fallback = fallback.map { moved($0) }
+        thumbBase = movedText(thumbBase)
+        if var board = storyboard {
+            board.urls = board.urls.map { moved($0) }
+            storyboard = board
+        }
+        heldFailure = nil
+        retriedAt = 0
+        closedEarly = false
+        reattachUntil = CACurrentMediaTime() + 90
+        // 不在这台电脑上的视频（第三方直链）不受影响，接着放
+        guard next.url != before else { return }
+        offline = false
+        restart()
+    }
+
+    /// 从现在的位置重新打开；之前能放的那种方式先试
+    private func restart() {
+        attempts = plan.firstIndex(of: attempt).map { ready ? Array(plan[$0...]) : plan } ?? plan
+        startNext(at: position)
+    }
+
+    /// 换地址后网页重新打开了同一个视频：接着放，只更新网页给的信息
+    private func reattach(_ data: [String: Any]) {
+        var data = data
+        // 倍速以正在放的为准
+        data["rate"] = nil
+        keepSubtitlesUntil = CACurrentMediaTime() + 15
+        update(data)
+        notify?("rate", ["rate": rate])
+        notifyTime(force: true)
+    }
+
+    /// 看完了：没有换地址。连得上又断过就接着放，不然按原来的出错处理。
+    func serverSettled(found: Bool, outage: Bool) {
+        guard let message = heldFailure, isOpen else { return }
+        heldFailure = nil
+        if found {
+            outage ? restart() : failed(message)
+        } else if duration > 0 {
+            // 放到一半断的：别关掉，电脑连上了还能接着看
+            offline = true
+            buffering = false
+            pause()
+            flash("连不上电脑，点播放再试")
+        } else {
+            failed(message)
+        }
+    }
 
     /// 标题、分集、设置等，可以只给一部分。
     func update(_ data: [String: Any]) {
@@ -280,6 +373,8 @@ final class PlayerModel: NSObject {
     }
 
     func setSubtitles(_ data: [String: Any]) {
+        // 换地址后网页刚打开、字幕还没取到：先留着正在用的
+        if CACurrentMediaTime() < keepSubtitlesUntil, (data["list"] as? [Any])?.isEmpty != false { return }
         subtitles = (data["list"] as? [[String: Any]] ?? []).compactMap {
             guard let id = $0["id"] as? String else { return nil }
             return SubtitleOption(id: id, label: $0["label"] as? String ?? id, detail: $0["detail"] as? String ?? "",
@@ -301,6 +396,11 @@ final class PlayerModel: NSObject {
     /// 特效字幕：字体下齐了再显示。下过的字体存在手机上，下次直接用。
     func setAss(_ data: [String: Any]) {
         guard let key = data["key"] as? Int, let text = data["text"] as? String, let request else { return }
+        // 换地址后网页的编号从头数，可能和正在用的重复
+        if assShown == key, assScript?.text != text {
+            assShown = 0
+            stage.ass.unload()
+        }
         assScript = AssScript(key: key, text: text, defaultFont: data["defaultFont"] as? String ?? "", files: nil)
         let urls = (data["fonts"] as? [String] ?? []).compactMap { URL(string: $0) }
         Task { @MainActor [weak self] in
@@ -339,6 +439,8 @@ final class PlayerModel: NSObject {
         guard isOpen else { return }
         notifyTime(force: true)
         isOpen = false
+        heldFailure = nil
+        closedEarly = CACurrentMediaTime() < reattachUntil
         timer?.invalidate()
         timer = nil
         resetLoop()
@@ -366,10 +468,19 @@ final class PlayerModel: NSObject {
         notify?("close", ["time": position])
     }
 
+    /// 正在放第几集：地址里带的（只有一集的没有）
+    var episodeInAddress: String? {
+        request.flatMap { URLComponents(url: $0.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "episode" }?.value }
+    }
+
     // ---------- 播放
 
     func play() {
         wantsPlay = true
+        if offline {
+            offline = false
+            return restart()
+        }
         if let kernel, kernel.needsReload { return reload() }
         kernel?.play(rate: rate)
     }
@@ -866,6 +977,8 @@ final class PlayerModel: NSObject {
     private func giveUp(_ message: String) {
         notify?("error", ["message": message])
         close()
+        // 不是用户关的，网页可以再打开
+        closedEarly = false
     }
 
     private func attach(_ kernel: any Kernel) {
@@ -1070,6 +1183,17 @@ extension PlayerModel: KernelDelegate {
 
     func kernelFailed(_ kernel: any Kernel, message: String) {
         guard isOpen, kernel === self.kernel else { return }
+        // 多半是换了网络：先看有没有别的地址能连，别急着换播放方式或放弃
+        if serverLost?() == true {
+            heldFailure = message
+            buffering = true
+            return
+        }
+        failed(message)
+    }
+
+    private func failed(_ message: String) {
+        guard let kernel else { return }
         if !ready { return attempts.isEmpty ? giveUp(message) : startNext(at: position) }
         // 暂停着在后台断的：回来再重新打开
         if !wantsPlay, leftAt != nil { return }

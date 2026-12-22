@@ -77,7 +77,8 @@ const isThirdPartyMode = computed(() => route.query.mode === 'third_party')
 
 const platform = computed(() => route.query.platform)
 
-const comicId = computed(() => route.params.id)
+// 离开阅读器时网址先变，收尾（存最后一页、阅读时长）还要用这一本的 ID
+const comicId = computed((last) => (route.name === 'ComicReader' ? route.params.id : last))
 
 const fetchPageDims = async (id) => {
   try {

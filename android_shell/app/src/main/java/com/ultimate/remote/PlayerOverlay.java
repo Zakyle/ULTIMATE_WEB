@@ -557,6 +557,16 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         return true;
     }
 
+    /** 换地址后网页还没接上，用户就关掉了：停在几秒，没有这种情况是 -1 */
+    double closedEarlyAt = -1;
+
+    /** 正在放第几集：地址里带的（只有一集的没有） */
+    String episodeInAddress() {
+        if (url == null) return null;
+        android.net.Uri uri = android.net.Uri.parse(url);
+        return uri.isHierarchical() ? uri.getQueryParameter("episode") : null;
+    }
+
     private void open(JSONObject data) {
         if (kernel != null && SystemClock.elapsedRealtime() < reattachUntil && url != null && url.equals(data.optString("url"))) {
             // 换地址后网页重新打开了同一个视频：接着放，只更新网页给的信息
@@ -2353,6 +2363,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         } catch (Exception ignored) {
         }
         host.emit("player.time", out);
+        if (byUser && SystemClock.elapsedRealtime() < reattachUntil) closedEarlyAt = at;
         if (byUser) {
             JSONObject closing = new JSONObject();
             try {

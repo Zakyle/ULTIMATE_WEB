@@ -113,6 +113,29 @@ final class NativeModel {
         home.askPositions = { [weak self] keys in self?.emit?("native.progress", ["keys": keys]) }
     }
 
+    /// 换到同一台电脑的另一个地址：还停在原来那一层（在放视频时网页是藏在底下的，不能露出来）
+    func restore(_ old: NativeModel) {
+        onLibraryPage = old.onLibraryPage
+        onMinePage = old.onMinePage
+        onTab = old.onTab
+        hosting = old.hosting
+        mode = old.mode
+        libraryCreated = old.libraryCreated
+        created = old.created
+        prefs = old.prefs
+        favorites = old.favorites
+        overlayRoot = old.overlayRoot
+        overlayPath = old.overlayPath
+        libraryPath = old.libraryPath
+        comicPath = old.comicPath
+        minePath = old.minePath
+        homePath = old.homePath
+        previewPath = old.previewPath
+        randomPath = old.randomPath
+        subscribePath = old.subscribePath
+        releaseWanted = old.releaseWanted
+    }
+
     func libraryVisible(mode: String) -> Bool { onLibraryPage && mode == "video" }
 
     /// 盖在网页上的原生首页

@@ -95,7 +95,8 @@ let cachedPageNumbers = []
 
 let cacheStatusPollTimer = null
 
-const recommendationId = computed(() => route.params.id)
+// 离开阅读器时网址先变，收尾（存最后一页、阅读时长）还要用这一本的 ID
+const recommendationId = computed((last) => (route.name === 'RecommendationReader' ? route.params.id : last))
 
 const normalizePageCount = (value) => {
   const numeric = Number(value)

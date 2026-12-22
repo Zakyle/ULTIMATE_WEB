@@ -92,3 +92,27 @@ test("older ios app keeps the previous tab bar", async ({ page }) => {
   await expect(page).toHaveURL(/\/library$/);
   await expect.poll(() => navPaths(page)).toEqual(["/library", "/preview", "/random-feed", "/subscribe", "/mine"]);
 });
+
+// App 换到电脑的另一个地址后，网页直接在原来那一页打开，前面没有浏览记录
+test("back works on a page opened directly after switching the server address", async ({ page }) => {
+  await pretendIosApp(page, [...OLD_APP, "nativeHome"]);
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    sessionStorage.setItem("ulw.switch.back", "/library?switched=1");
+  });
+  // 放视频用的那页：原生详情页退出时，网页回到换地址之前的上一页
+  await page.goto("/video/V1?native=1");
+  await expect.poll(async () => (await lastPosted(page, "route"))?.native).toBe(true);
+  await page.evaluate(() => window.__ulwApp.emit("native.release", {}));
+  await expect(page).toHaveURL(/\/library\?switched=1/);
+  expect((await lastPosted(page, "route")).native).toBe(false);
+  // 已经在底部导航的页面，没有再上一层
+  expect(await page.evaluate(() => window.__ulwGoUp())).toBe(false);
+
+  // 没有记下上一页的：回首页；侧滑返回也一样
+  await page.goto("/video-tag-search?platform=javdb");
+  await expect.poll(async () => (await lastPosted(page, "route"))?.path).toBe("/video-tag-search");
+  await page.evaluate(() => window.__ulwApp.emit("page.back", {}));
+  await expect(page).toHaveURL(/\/home$/);
+});

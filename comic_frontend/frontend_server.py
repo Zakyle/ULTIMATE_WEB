@@ -8,6 +8,7 @@ Acts as the only externally-facing entry point; backends bind to 127.0.0.1 only.
 
 from __future__ import annotations
 
+import gzip
 import os
 import sys
 import threading
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import requests
 from flask import Flask, Response, request, make_response, send_from_directory, abort, stream_with_context
+from werkzeug.serving import WSGIRequestHandler, connection_dropped_errors
 
 # Add backend source to path so we can reuse config & SSL modules
 _BACKEND_SRC = Path(__file__).resolve().parents[1] / "comic_backend"
@@ -220,6 +222,68 @@ def _resolve_single_backend_base() -> str:
     ssl = _backend_ssl_enabled()
     protocol = "https" if ssl else "http"
     return f"{protocol}://{host}:{port}"
+
+
+# ---------- 压缩 ----------
+# 在外面用移动数据时，网页和接口走的是电脑的上行带宽；本机访问不压，省得白费 CPU
+
+_GZIP_MIN_BYTES = 1024
+_GZIP_CONTENT_TYPES = ("application/json", "text/", "application/javascript", "image/svg+xml", "application/wasm")
+_GZIP_ASSET_TYPES = {
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+    ".wasm": "application/wasm",
+}
+_gzip_assets: dict = {}
+_gzip_assets_lock = threading.Lock()
+
+
+def _wants_gzip() -> bool:
+    if request.remote_addr in ("127.0.0.1", "::1") or request.headers.get("Range"):
+        return False
+    return request.accept_encodings["gzip"] > 0
+
+
+def _gzip_proxy_response(response) -> None:
+    """接口返回的 JSON、文字压缩后再发。"""
+    if response.status_code != 200 or request.method == "HEAD" or response.headers.get("Content-Encoding"):
+        return
+    if not str(response.headers.get("Content-Type") or "").lower().startswith(_GZIP_CONTENT_TYPES):
+        return
+    response.headers.add("Vary", "Accept-Encoding")
+    body = response.get_data()
+    if len(body) >= _GZIP_MIN_BYTES and _wants_gzip():
+        response.set_data(gzip.compress(body, 5))
+        response.headers["Content-Encoding"] = "gzip"
+
+
+def _gzip_asset(path: str) -> bytes:
+    stat = os.stat(path)
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    with _gzip_assets_lock:
+        cached = _gzip_assets.get(path)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    with open(path, "rb") as f:
+        body = gzip.compress(f.read(), 9)
+    with _gzip_assets_lock:
+        _gzip_assets[path] = (stamp, body)
+    return body
+
+
+def _send_asset(dist_dir: str, path: str, full_path: str):
+    """assets/ 里的文件名带内容哈希：长期缓存，换地址、下次打开都不用再问一遍。"""
+    content_type = _GZIP_ASSET_TYPES.get(os.path.splitext(full_path)[1].lower())
+    if content_type and os.path.getsize(full_path) >= _GZIP_MIN_BYTES and _wants_gzip():
+        response = Response(_gzip_asset(full_path), headers={"Content-Type": content_type, "Content-Encoding": "gzip"})
+    else:
+        response = make_response(send_from_directory(dist_dir, path))
+    if content_type:
+        response.headers.add("Vary", "Accept-Encoding")
+    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 # ---------- proxy helpers ----------
@@ -451,6 +515,7 @@ def _proxy_to_backend(backend_base: str, path: str):
     if callable(close_response):
         close_response()
     _apply_space_cookie_from_auth_response(response, resp, path)
+    _gzip_proxy_response(response)
     return response
 
 
@@ -535,11 +600,118 @@ def create_app() -> Flask:
                 abort(403)
 
             if os.path.isfile(candidate):
+                if normalized.startswith("assets/"):
+                    return _send_asset(dist_dir, path, candidate)
                 return send_from_directory(dist_dir, path)
 
             return send_from_directory(dist_dir, "index.html")
 
     return app
+
+
+# ---------- 长连接 ----------
+
+class KeepAliveRequestHandler(WSGIRequestHandler):
+    """没有正文的 GET / HEAD 回完不断开，下一个请求接着用。
+
+    werkzeug 每回一个请求就断开，网页的几十个文件、每张封面都要重新做一次 TLS 握手，
+    移动数据和组网里每次多等几百毫秒。带正文的请求还是交给 werkzeug，回完就断开。
+    """
+
+    IDLE_SECONDS = 20
+    disable_nagle_algorithm = True
+
+    def handle_one_request(self):
+        # 只限制等下一个请求的时间；传视频时播放器暂停着不收数据，不能算超时
+        self.connection.settimeout(self.IDLE_SECONDS)
+        super().handle_one_request()
+
+    def log_error(self, format, *args):
+        # 空闲久了断开是正常的，不记
+        if not format.startswith("Request timed out"):
+            super().log_error(format, *args)
+
+    def parse_request(self):
+        ok = super().parse_request()
+        if ok:
+            self.connection.settimeout(None)
+        return ok
+
+    def run_wsgi(self):
+        if (
+            self.command not in ("GET", "HEAD")
+            or self.request_version < "HTTP/1.1"
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get("Content-Length", "0").strip() != "0"
+            or self.headers.get("Expect")
+            or self.headers.get("Upgrade")
+        ):
+            return super().run_wsgi()
+
+        self.environ = environ = self.make_environ()
+        state = {"status": None, "headers": None, "sent": False, "chunked": False, "left": None}
+
+        def start_response(status, headers, exc_info=None):
+            if exc_info and state["sent"]:
+                raise exc_info[1].with_traceback(exc_info[2])
+            state["status"], state["headers"] = status, headers
+            return write
+
+        def send_head():
+            code, _, message = state["status"].partition(" ")
+            code = int(code)
+            self.send_response(code, message)
+            length = None
+            for key, value in state["headers"]:
+                if key.lower() == "connection":
+                    continue
+                if key.lower() == "content-length":
+                    length = int(value)
+                self.send_header(key, value)
+            if self.command != "HEAD" and code >= 200 and code not in (204, 304):
+                state["left"] = length
+                if length is None:
+                    state["chunked"] = True
+                    self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close" if self.close_connection else "keep-alive")
+            self.end_headers()
+            state["sent"] = True
+
+        def write(data):
+            if not state["sent"]:
+                send_head()
+            if not data:
+                return
+            if state["chunked"]:
+                self.wfile.write(b"%x\r\n%b\r\n" % (len(data), data))
+            else:
+                self.wfile.write(data)
+                if state["left"] is not None:
+                    state["left"] -= len(data)
+
+        try:
+            body = self.server.app(environ, start_response)
+            try:
+                for data in body:
+                    write(data)
+                if not state["sent"]:
+                    send_head()
+                if state["chunked"]:
+                    self.wfile.write(b"0\r\n\r\n")
+            finally:
+                if hasattr(body, "close"):
+                    body.close()
+            # 没发够说好的长度：断开，对方才知道出错了
+            if state["left"]:
+                self.close_connection = True
+        except connection_dropped_errors:
+            self.close_connection = True
+        except Exception as e:
+            self.close_connection = True
+            self.log("error", "Error on request: %r", e)
+            if not state["sent"]:
+                state["status"], state["headers"] = "500 INTERNAL SERVER ERROR", [("Content-Length", "0")]
+                send_head()
 
 
 # ---------- entrypoint ----------
@@ -553,7 +725,10 @@ def run_frontend_server():
     print(f"[frontend] starting on {protocol}://{host}:{port}")
 
     app = create_app()
-    app.run(host=host, port=port, ssl_context=ssl_context, debug=False, use_reloader=False)
+    app.run(
+        host=host, port=port, ssl_context=ssl_context, debug=False, use_reloader=False,
+        request_handler=KeepAliveRequestHandler,
+    )
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import { isFolderMove, pageReady } from './pageReady'
 import { iosCall, iosPost, isIosApp, onIosEvent } from './iosShell'
 import { isNativeRoute } from './iosNative'
 
-const TAB_ROOTS = new Set(['Home', 'Library', 'Preview', 'RandomFeed', 'TeleDriveImport', 'Subscribe', 'Mine'])
+export const TAB_ROOTS = new Set(['Home', 'Library', 'Preview', 'RandomFeed', 'TeleDriveImport', 'Subscribe', 'Mine'])
 const READERS = new Set(['ComicReader', 'RecommendationReader'])
 // 从封面放大进入的页面
 const ZOOM_TARGETS = new Set(['ComicDetail', 'VideoDetail', 'RecommendationDetail', 'VideoRecommendationDetail'])
