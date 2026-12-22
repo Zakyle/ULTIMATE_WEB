@@ -37,7 +37,7 @@ final class ComicDetailModel {
     var total: Int { detail.int("total_page") }
     var current: Int { detail.int("current_page") }
     var reading: ReadingState { ReadingState(detail) }
-    var hasProgress: Bool { current > 1 }
+    var hasProgress: Bool { current > 1 && reading != .read }
     var progress: Double { total > 0 ? min(1, Double(max(current, 0)) / Double(total)) : 0 }
     var composite: CompositeScore? { CompositeScore(detail) }
     var badges: [String] { detail.strings("name_badges") }
@@ -173,7 +173,7 @@ struct ComicDetailPage: View {
             StatRow(items: stats)
             if detail.total > 0 { progressBar }
             Button { read(detail.hasProgress ? detail.current : 1) } label: {
-                Label(detail.hasProgress ? "继续阅读 \(detail.current)/\(detail.total)" : "开始阅读", systemImage: "book.fill")
+                Label(detail.reading.action(detail.current, detail.total), systemImage: "book.fill")
                     .font(.headline).frame(maxWidth: .infinity).frame(height: 30)
             }
             .buttonStyle(.glassProminent)
@@ -218,7 +218,7 @@ struct ComicDetailPage: View {
                 FlowLayout(spacing: 6) {
                     chipText(detail.detail.str("source") == "preview" ? "预览库" : "本地库", tint: .accentColor)
                     if !detail.platform.isEmpty { chipText(detail.platform, tint: .secondary) }
-                    chipText(detail.reading.label, tint: detail.reading.color)
+                    ReadingStateChip(current: detail.reading) { state in Task { await model.setReading(id, state) } }
                     ForEach(detail.badges, id: \.self) { NameBadge(text: $0) }
                 }
                 Text(detail.title).font(.title3.weight(.bold)).textSelection(.enabled)
@@ -324,7 +324,7 @@ struct ComicDetailPage: View {
             VStack(spacing: 0) {
                 ForEach(shown, id: \.element.id) { index, chapter in
                     let here = detail.current >= chapter.start && detail.current <= chapter.end && detail.hasProgress
-                    let done = detail.current > chapter.end
+                    let done = detail.reading == .read || detail.current > chapter.end
                     Button { read(chapter.start) } label: {
                         HStack(spacing: 12) {
                             Text("\(index + 1)").font(.footnote).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 22)

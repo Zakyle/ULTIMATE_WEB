@@ -1266,8 +1266,10 @@ export function useReaderEngine(hooks) {
     if (isDoublePage.value && spreads.value.length) {
       const index = spreadIndexOf(currentPage.value)
       if (index < spreads.value.length - 1) void jumpToPage(spreadEndPage(index + 1), true, { reason: 'step' })
+      else hooks.onPastEnd?.()
       return
     }
+    if (totalPage.value > 0 && clampPage(currentPage.value, totalPage.value) >= totalPage.value) hooks.onPastEnd?.()
     const targetPage = Math.min(totalPage.value, clampPage(currentPage.value, totalPage.value) + 1)
     void jumpToPage(targetPage, true, { reason: 'step' })
   }

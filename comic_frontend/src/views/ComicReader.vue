@@ -7,6 +7,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, reactive } from 'vue'
 import { useComicStore } from '@/stores'
 import { comicApi } from '@/api'
 import { buildImageUrl } from '@/api/image'
+import { comicReadingStatus } from '@/utils'
 import {
   clampPage,
   nextAnimationFrame,
@@ -29,10 +30,12 @@ const reader = useReaderPage({
   animatedUrl: (page) => animatedUrls.get(page) || '',
   isDirect: () => isThirdPartyMode.value,
   loadImages: (...args) => loadImages(...args),
+  markRead: async () => Boolean(comicId.value && await comicStore.setReadingStatus(comicId.value, 'read')),
   onHidden: () => flushReadTime()
 })
 const {
   route,
+  readingStatus,
   images,
   currentPage,
   totalPage,
@@ -189,6 +192,7 @@ const loadImages = async () => {
       const dimsPromise = fetchPageDims(dimsComicId)
       const comic = await comicStore.fetchComicDetail(comicId.value)
       readerMeta.title = comic?.title || ''
+      readingStatus.value = comic ? comicReadingStatus(comic) : ''
       readerMeta.chapters = Array.isArray(comic?.chapters) ? comic.chapters : []
       const imageData = await fetchImagesWithSoftRefPasswordFallback()
 

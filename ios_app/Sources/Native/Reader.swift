@@ -243,6 +243,16 @@ final class ReaderModel {
     /// 预览库还在下载的提示
     private(set) var note = ""
     @ObservationIgnored private var rawDims: [Any] = []
+    /// 读完确认：停在最后一会儿就问，翻回去自己收起；答了「还没有」这次不再问
+    private(set) var askDone = false
+    private(set) var doneBusy = false
+    private(set) var doneFailed = false
+    /// 电脑上记的阅读状态；空的（没取到）不问
+    @ObservationIgnored private var readingStatus = ""
+    @ObservationIgnored private var doneDismissed = false
+    @ObservationIgnored private var doneTicks = 0
+    /// 预览库的漫画一共几页，没下完时最后一页不是真的最后一页
+    @ObservationIgnored private var declaredTotal = 0
 
     init(api: Api, id: String, startPage: Int, preview: Bool = false, onClose: @escaping (Int) -> Void) {
         self.api = api
@@ -293,6 +303,7 @@ final class ReaderModel {
         api.recordVisit(id, .comic)
         let dims = (try? await api.object("/v1/comic/page_dims", [("comic_id", id)]))?["dims"] as? [Any] ?? []
         title = detail.str("title")
+        readingStatus = detail.str("reading_status")
         chapters = detail.list("chapters")
             .map { Chapter(title: $0.str("title"), start: $0.int("start_page")) }
             .filter { $0.start > 0 }
@@ -350,6 +361,8 @@ final class ReaderModel {
         let detail = (try? await api.object("/v1/recommendation/detail", [("recommendation_id", id)])) ?? [:]
         title = detail.str("title")
         let declared = detail.int("total_page")
+        declaredTotal = declared
+        readingStatus = detail.str("reading_status")
         var cached = await cachedPages()
         if cached.isEmpty || cached.count < declared {
             // 没缓存完：让电脑接着下，这边每隔一会儿看看又下好了几页
@@ -518,6 +531,7 @@ final class ReaderModel {
     /// 上下模式往下 / 往上翻一屏
     private func scrollScreen(_ direction: CGFloat) {
         let limit = max(0, stripContent - stripViewport)
+        if direction > 0, stripOffset >= limit - 4 { showDone() }
         let target = min(max(0, stripOffset + direction * stripViewport * 0.85), limit)
         withAnimation(.snappy(duration: 0.3)) { strip.scrollTo(y: target) }
     }
@@ -539,8 +553,56 @@ final class ReaderModel {
             scrollScreen(CGFloat(turn))
         } else {
             let target = turn > 0 ? page + 1 : first(page) - 1
-            if target >= 1, target <= count { jump(target, animated: true) }
+            if target >= 1, target <= count { jump(target, animated: true) } else if turn > 0 { showDone() }
         }
+    }
+
+    // 读完确认
+
+    private var canAskDone: Bool {
+        guard !loading, count > 0, !readingStatus.isEmpty, readingStatus != ReadingState.read.rawValue, !doneDismissed, !closed else { return false }
+        if preview, !note.isEmpty || count < declaredTotal { return false }
+        if settings.mode == .paged { return page >= count }
+        return stripContent > 0 && stripOffset >= stripContent - stripViewport - 4
+    }
+
+    private func showDone() {
+        if canAskDone { askDone = true }
+    }
+
+    /// 每半秒看一次：在最后停够 1.5 秒才问
+    func watchDone() async {
+        while !Task.isCancelled, !closed {
+            try? await Task.sleep(for: .milliseconds(500))
+            if doneBusy { continue }
+            if canAskDone {
+                doneTicks += 1
+                if doneTicks >= 3, !askDone { askDone = true }
+            } else {
+                doneTicks = 0
+                if askDone { askDone = false }
+            }
+        }
+    }
+
+    func dismissDone() {
+        doneDismissed = true
+        askDone = false
+    }
+
+    func confirmDone() async {
+        guard !doneBusy else { return }
+        doneBusy = true
+        doneFailed = false
+        do {
+            _ = try await api.call(preview ? "/v1/recommendation/reading-status" : "/v1/comic/reading-status", method: "PUT",
+                                   body: [(preview ? "recommendation_id" : "comic_id"): id, "status": ReadingState.read.rawValue])
+            readingStatus = ReadingState.read.rawValue
+            askDone = false
+        } catch {
+            doneFailed = true
+        }
+        doneBusy = false
     }
 
     private func modeChanged() {
@@ -692,11 +754,20 @@ struct ReaderScreen: View {
                 }
                 .allowsHitTesting(false)
             }
+            if model.askDone {
+                VStack {
+                    Spacer()
+                    doneCard.padding(.bottom, model.menu ? 150 : 36)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .animation(.easeOut(duration: 0.2), value: model.menu)
+        .animation(.snappy(duration: 0.25), value: model.askDone)
         .statusBarHidden(!model.menu)
         .persistentSystemOverlays(model.menu ? .automatic : .hidden)
         .task { await model.load() }
+        .task { await model.watchDone() }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = model.settings.keepAwake }
         .onDisappear { model.stopAuto() }
         .onChange(of: model.position) { _, value in
@@ -726,6 +797,33 @@ struct ReaderScreen: View {
             case .chapters: ChapterListSheet(model: model)
             }
         }
+    }
+
+    /// 读完确认，不挡翻页
+    private var doneCard: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("这本读完了吗？").font(.subheadline.weight(.semibold))
+                Text(model.doneFailed ? "没有保存成功，请再试一次" : "标为已读后，进度不再变化")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            Spacer(minLength: 4)
+            Button("还没有") { model.dismissDone() }
+                .buttonStyle(.glass)
+            Button("读完了") { Task { await model.confirmDone() } }
+                .buttonStyle(.glassProminent)
+        }
+        .font(.subheadline.weight(.medium))
+        .disabled(model.doneBusy)
+        .padding(.leading, 18)
+        .padding(.trailing, 12)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 440)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 12)
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
     }
 
     private var chrome: some View {

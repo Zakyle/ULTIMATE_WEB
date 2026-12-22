@@ -1,6 +1,7 @@
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List as ListType, Optional
+from application.comic_reading_status import comic_reading_status
 from application.composite_score import build_composite_score
 from domain.list import List, ListRepository
 from domain.comic import ComicRepository
@@ -105,6 +106,7 @@ class ListAppService:
                     "cover_path": item.get("cover_path", ""),
                     "total_page": item.get("total_page", 0),
                     "current_page": item.get("current_page", 1),
+                    "reading_status": comic_reading_status(item),
                     "score": item.get("score"),
                     "composite_score": build_composite_score(item, "comic"),
                     "tag_ids": item.get("tag_ids", []),
@@ -705,6 +707,7 @@ class ListAppService:
                     "cover_path": c.cover_path,
                     "total_page": c.total_page,
                     "current_page": c.current_page,
+                    "reading_status": comic_reading_status(c),
                     "score": c.score,
                     "composite_score": build_composite_score(c, "comic"),
                     "tag_ids": c.tag_ids,
@@ -721,6 +724,7 @@ class ListAppService:
                     "cover_path": r.cover_path,
                     "total_page": r.total_page,
                     "current_page": r.current_page,
+                    "reading_status": comic_reading_status(r),
                     "score": r.score,
                     "composite_score": build_composite_score(r, "comic"),
                     "tag_ids": r.tag_ids,

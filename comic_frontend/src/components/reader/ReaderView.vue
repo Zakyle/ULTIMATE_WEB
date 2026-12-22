@@ -186,6 +186,7 @@
       :images="images"
       @jump="(page) => jumpToPage(page, false, { reason: 'thumbs' })"
     />
+    <ReadDonePrompt :show="donePrompt && !panel" :busy="doneBusy" :raised="showMenu" @confirm="confirmDone" @later="dismissDone" />
   </div>
 </template>
 
@@ -193,6 +194,7 @@
 import { UiButton, UiEmpty, UiIcon, UiLoading, UiNavBar } from '@/components/ui'
 import { supportsFullscreen } from '@/runtime/browser'
 import ReaderExtras from '@/components/reader/ReaderExtras.vue'
+import ReadDonePrompt from '@/components/reader/ReadDonePrompt.vue'
 import ReaderDesktopChrome from '@/components/reader/ReaderDesktopChrome.vue'
 import { desktopUi } from '@/desktop/desktopUi'
 
@@ -266,6 +268,10 @@ const {
   handleZoomWheel,
   getImageSrc,
   isAnimatedLoading,
+  donePrompt,
+  doneBusy,
+  confirmDone,
+  dismissDone,
   loadImages
 } = props.reader
 </script>

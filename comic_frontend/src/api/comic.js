@@ -111,6 +111,9 @@ export const comicApi = {
     })
   },
 
+  /** 确认读完 / 手动改阅读状态：unread / reading / read，改成 read 后进度不再变 */
+  setReadingStatus: (comicId, status) => request.put('/v1/comic/reading-status', { comic_id: comicId, status }),
+
 
   /** 详情 / 阅读器上报使用数据：opened=点开一次详情；readSeconds=这段时间在阅读器里实际停留的秒数（综合评分用） */
   recordActivity: ({ comicId, opened = false, readSeconds = 0 }) => {

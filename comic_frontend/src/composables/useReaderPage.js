@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   calculateLoadSequence,
   clampPage,
@@ -7,6 +7,7 @@ import {
 } from '@/composables/readerShared'
 import { getVisibilityState } from '@/runtime/browser'
 import { useReaderEngine } from '@/composables/useReaderEngine'
+import { showToast } from '@/composables/vantFeedback'
 
 /**
  * 两个阅读器（本地库 / 预览库）共用：在阅读引擎上补齐图片预加载队列和进度保存。
@@ -18,6 +19,8 @@ import { useReaderEngine } from '@/composables/useReaderEngine'
  * - canLoadPage(page)     这一页现在能不能加载（预览库只加载已缓存的）
  * - isDirect()            图片地址直接可用、不预加载也不记进度（第三方站点在线看）
  * - loadImages()          加载图片列表
+ * - markRead()            确认读完，返回是否成功
+ * - canFinish()           现在的最后一页是不是真的最后一页（预览库可能还没下完）
  * - onHidden() / onDispose()
  */
 export function useReaderPage({
@@ -27,6 +30,8 @@ export function useReaderPage({
   canLoadPage = () => true,
   isDirect = () => false,
   loadImages,
+  markRead = async () => false,
+  canFinish = () => true,
   onHidden,
   onDispose
 }) {
@@ -44,9 +49,16 @@ export function useReaderPage({
     loadImages,
     flushProgressBeforeLeave: () => flushProgressBeforeLeave(),
     handleVisibilityChange,
+    onPastEnd: () => showDonePrompt(),
     onDispose
   })
   const {
+    route,
+    loading,
+    pageMode,
+    activeContainer,
+    isSinglePageBrowsing,
+    isLeftRightReadingReversed,
     images,
     currentPage,
     totalPage,
@@ -294,6 +306,78 @@ export function useReaderPage({
     return animatedReady.value.get(safePage) || images.value[safePage - 1] || ''
   }
 
+  // ---------- 读完确认：停在最后（连续滚动时是滚到底）一会儿就问，翻回去自己收起；答了「还没有」这次不再问
+  const DONE_TICK_MS = 500
+  const DONE_TICKS = 3
+  const readingStatus = ref('') // 打开时由阅读器填；空的不问（第三方在线看）
+  const donePrompt = ref(false)
+  const doneBusy = ref(false)
+  let doneDismissed = false
+  let doneTicks = 0
+  let doneTimer = null
+
+  const atEnd = () => {
+    const total = totalPage.value
+    if (loading.value || error.value || total <= 0 || pendingRestorePage.value != null) return false
+    if (!loadedPages.value.has(total)) return false
+    const box = activeContainer.value
+    if (isSinglePageBrowsing.value || !box) return Math.round(currentPage.value) >= total
+    if (pageMode.value === 'up_down') return box.scrollTop + box.clientHeight >= box.scrollHeight - 4
+    if (isLeftRightReadingReversed.value) return box.scrollLeft <= 4
+    return box.scrollLeft + box.clientWidth >= box.scrollWidth - 4
+  }
+
+  const canAskDone = () =>
+    Boolean(readingStatus.value) && readingStatus.value !== 'read' && !doneDismissed && !isDirect() && canFinish() && atEnd()
+
+  const showDonePrompt = () => {
+    if (!canAskDone()) return
+    doneTicks = DONE_TICKS
+    donePrompt.value = true
+  }
+
+  const checkDone = () => {
+    if (doneBusy.value || getVisibilityState() === 'hidden') return
+    if (!canAskDone()) {
+      doneTicks = 0
+      donePrompt.value = false
+      return
+    }
+    doneTicks += 1
+    if (doneTicks >= DONE_TICKS) donePrompt.value = true
+  }
+
+  const dismissDone = () => {
+    doneDismissed = true
+    donePrompt.value = false
+  }
+
+  const confirmDone = async () => {
+    if (doneBusy.value) return
+    doneBusy.value = true
+    cancelProgressSaveTimer()
+    try {
+      if (await markRead()) {
+        readingStatus.value = 'read'
+        donePrompt.value = false
+        showToast('已标为已读')
+      } else {
+        showToast('没有保存成功，请再试一次')
+      }
+    } finally {
+      doneBusy.value = false
+    }
+  }
+
+  watch(() => route.params.id, () => {
+    readingStatus.value = ''
+    doneDismissed = false
+    doneTicks = 0
+    donePrompt.value = false
+  }, { flush: 'sync' })
+  onMounted(() => { doneTimer = setInterval(checkDone, DONE_TICK_MS) })
+  onBeforeUnmount(() => clearInterval(doneTimer))
+
   const flushProgressBeforeLeave = () => {
     if (isDirect()) return
     cancelProgressSaveTimer()
@@ -302,5 +386,5 @@ export function useReaderPage({
     }
   }
 
-  return { ...engine, loadImages, getImageSrc, isAnimatedLoading, processLoadQueue, rebuildLoadQueue, commitReadingPage, flushProgressSave }
+  return { ...engine, readingStatus, donePrompt, doneBusy, confirmDone, dismissDone, loadImages, getImageSrc, isAnimatedLoading, processLoadQueue, rebuildLoadQueue, commitReadingPage, flushProgressSave }
 }

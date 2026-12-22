@@ -107,6 +107,16 @@ final class ReaderOverlay extends FrameLayout {
     private boolean closed;
     private volatile String note = "";
 
+    // 读完确认：停在最后一会儿就问，翻回去自己收起；答了「还没有」这次不再问
+    private static final int DONE_TICK_MS = 500;
+    private static final int DONE_TICKS = 3;
+    private volatile String readingStatus = ""; // 电脑上记的阅读状态，空的（没取到）不问
+    private volatile int declaredTotal;         // 预览库一共几页：没下完时最后一页不是真的最后一页
+    private boolean doneDismissed;
+    private boolean doneBusy;
+    private int doneTicks;
+    private View doneCard;
+
     // 设置（native_reader）
     private boolean perComic;
     private boolean scrollMode;
@@ -839,6 +849,7 @@ final class ReaderOverlay extends FrameLayout {
         int count = images.length();
         if (count == 0) throw new IllegalStateException("这本漫画没有可以显示的页面");
         JSONObject detail = Http.object(host, "/v1/comic/detail?comic_id=" + Http.encode(comicId));
+        readingStatus = detail.optString("reading_status");
         JSONArray dims = Http.array(Http.object(host, "/v1/comic/page_dims?comic_id=" + Http.encode(comicId)).opt("dims"));
         List<String> urls = new ArrayList<>();
         List<Float> rs = new ArrayList<>();
@@ -890,6 +901,8 @@ final class ReaderOverlay extends FrameLayout {
         JSONObject detail = Http.object(host, "/v1/recommendation/detail?recommendation_id=" + Http.encode(comicId));
         String name = detail.optString("title");
         int declared = detail.optInt("total_page");
+        declaredTotal = declared;
+        readingStatus = detail.optString("reading_status");
         List<Integer> cached = cachedPreviewPages();
         if (cached.isEmpty() || cached.size() < declared) {
             note = "正在下载到电脑缓存…";
@@ -992,6 +1005,7 @@ final class ReaderOverlay extends FrameLayout {
         noteView.setVisibility(note.isEmpty() ? GONE : VISIBLE);
         rebuild();
         ui.post(clockTick);
+        ui.postDelayed(doneTick, DONE_TICK_MS);
         // 第一次用：标一下点按区域
         if (!prefs.getBoolean("zoneHint", false)) {
             prefs.edit().putBoolean("zoneHint", true).apply();
@@ -1720,6 +1734,8 @@ final class ReaderOverlay extends FrameLayout {
             int target = pager.getCurrentItem() + dir;
             if (target >= 0 && target < spreads.size()) {
                 pager.setCurrentItem(target, animate);
+            } else if (dir > 0 && canAskDone()) {
+                showDone();
             } else {
                 host.toast(dir > 0 ? "已经是最后一页" : "已经是第一页");
             }
@@ -1765,7 +1781,8 @@ final class ReaderOverlay extends FrameLayout {
     private void scrollScreen(int direction) {
         if (strip == null) return;
         if (direction > 0 && !strip.canScrollVertically(1)) {
-            host.toast("已经到底了");
+            if (canAskDone()) showDone();
+            else host.toast("已经到底了");
             return;
         }
         int distance = Math.round(direction * strip.getHeight() * 0.85f);
@@ -1922,6 +1939,102 @@ final class ReaderOverlay extends FrameLayout {
         autoRunning = false;
         ui.removeCallbacks(autoTick);
         refreshChips();
+    }
+
+    // ================================================================ 读完确认
+
+    private boolean canAskDone() {
+        if (closed || pages.isEmpty() || readingStatus.isEmpty() || "read".equals(readingStatus) || doneDismissed) return false;
+        if (preview && (!note.isEmpty() || pages.size() < declaredTotal)) return false;
+        if (menu.getVisibility() == VISIBLE || sheet != null || (settings != null && settings.isOpen())) return false;
+        if (pager != null) return !spreads.isEmpty() && pager.getCurrentItem() >= spreads.size() - 1;
+        return strip != null && strip.getChildCount() > 0 && !strip.canScrollVertically(1);
+    }
+
+    private final Runnable doneTick = new Runnable() {
+        @Override
+        public void run() {
+            if (closed) return;
+            if (!doneBusy) {
+                if (!canAskDone()) {
+                    doneTicks = 0;
+                    hideDone();
+                } else if (++doneTicks >= DONE_TICKS) {
+                    showDone();
+                }
+            }
+            ui.postDelayed(this, DONE_TICK_MS);
+        }
+    };
+
+    private void showDone() {
+        if (doneCard != null) return;
+        Context c = getContext();
+        LinearLayout card = new LinearLayout(c);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(Ui.dp(c, 18), Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 12));
+        card.setBackground(Ui.round(Ui.PANEL, Ui.dp(c, 18)));
+        card.setElevation(Ui.dp(c, 8));
+        card.setClickable(true);
+        LinearLayout texts = new LinearLayout(c);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Ui.text(c, "这本读完了吗？", 16, Ui.TEXT, true));
+        texts.addView(Ui.text(c, "标为已读后，进度不再变化", 12, Ui.TEXT_2, false));
+        LinearLayout.LayoutParams textsLp = Ui.wrap();
+        textsLp.rightMargin = Ui.dp(c, 18);
+        card.addView(texts, textsLp);
+        card.addView(Ui.chip(c, "还没有", v -> {
+            doneDismissed = true;
+            hideDone();
+        }), Ui.wrap());
+        TextView yes = Ui.chip(c, "读完了", v -> confirmDone());
+        yes.setBackground(Ui.round(Ui.ACCENT, Ui.dp(c, 20)));
+        yes.setTextColor(0xFF00131F);
+        LinearLayout.LayoutParams yesLp = Ui.wrap();
+        yesLp.leftMargin = Ui.dp(c, 8);
+        card.addView(yes, yesLp);
+        FrameLayout.LayoutParams lp = Ui.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = Ui.dp(c, 40);
+        doneCard = card;
+        addView(card, lp);
+        card.setAlpha(0f);
+        card.setTranslationY(Ui.dp(c, 16));
+        card.animate().alpha(1f).translationY(0f).setDuration(180).start();
+    }
+
+    private void hideDone() {
+        if (doneCard == null) return;
+        removeView(doneCard);
+        doneCard = null;
+    }
+
+    private void confirmDone() {
+        if (doneBusy) return;
+        doneBusy = true;
+        if (doneCard != null) doneCard.setAlpha(0.6f);
+        new Thread(() -> {
+            boolean saved;
+            try {
+                JSONObject body = new JSONObject().put(preview ? "recommendation_id" : "comic_id", comicId).put("status", "read");
+                Http.api(host, "PUT", preview ? "/v1/recommendation/reading-status" : "/v1/comic/reading-status", body, 20);
+                saved = true;
+            } catch (Exception e) {
+                saved = false;
+            }
+            boolean ok = saved;
+            ui.post(() -> {
+                doneBusy = false;
+                if (closed) return;
+                if (ok) {
+                    readingStatus = "read";
+                    hideDone();
+                    host.toast("已标为已读");
+                } else {
+                    if (doneCard != null) doneCard.setAlpha(1f);
+                    host.toast("没有保存成功，请再试一次");
+                }
+            });
+        }, "ulw-read-done").start();
     }
 
     // ================================================================ 当前页 / 菜单

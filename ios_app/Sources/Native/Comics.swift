@@ -56,7 +56,7 @@ extension SortOption {
     ]
 }
 
-enum ReadingState: String {
+enum ReadingState: String, CaseIterable {
     case unread, reading, read
     var label: String {
         switch self {
@@ -73,7 +73,12 @@ enum ReadingState: String {
         }
     }
 
-    /// 和网页一样：读到最后一页（超过 10 页的读到 95%）算读完
+    /// 阅读按钮上的字
+    func action(_ current: Int, _ total: Int) -> String {
+        self == .read ? "重新阅读" : current > 1 ? "继续阅读 \(current)/\(total)" : "开始阅读"
+    }
+
+    /// 以电脑算好的为准（确认读完或手动改过的）；旧版电脑端没有这个字段，按页数推算
     init(_ item: JSON) {
         if let stored = ReadingState(rawValue: item.str("reading_status")) {
             self = stored
@@ -139,7 +144,9 @@ struct ComicCard: Identifiable, Equatable {
         source = sourcePage(item, video: false)
     }
 
-    var hasProgress: Bool { current > 1 }
+    /// 能接着读；已读的重新从头看
+    var hasProgress: Bool { current > 1 && reading != .read }
+    var readLabel: String { reading.action(current, total) }
     var progress: Double { current <= 1 || total <= 0 ? 0 : min(1, Double(current) / Double(total)) }
     var pagesText: String { total > 0 ? "\(total) 页" : "页数未知" }
     var progressText: String {
@@ -561,6 +568,42 @@ struct ComicGrid: View {
     }
 }
 
+/// 菜单里改阅读状态：未读 / 在读 / 已读，现在的打勾
+struct ReadingStatePicker: View {
+    let current: ReadingState
+    let change: (ReadingState) -> Void
+
+    var body: some View {
+        Picker("阅读状态", selection: Binding(get: { current }, set: { if $0 != current { change($0) } })) {
+            ForEach(ReadingState.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+/// 详情页上的阅读状态标签，点开可以改
+struct ReadingStateChip: View {
+    let current: ReadingState
+    let change: (ReadingState) -> Void
+
+    var body: some View {
+        Menu {
+            ReadingStatePicker(current: current, change: change)
+        } label: {
+            HStack(spacing: 3) {
+                Text(current.label)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(current.color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(current.color.opacity(0.14), in: .capsule)
+        }
+        .accessibilityLabel("阅读状态：\(current.label)")
+    }
+}
+
 private struct ComicListContent: View {
     let model: NativeModel
     let list: ComicList
@@ -644,7 +687,7 @@ struct ComicCell: View {
     }
 
     @ViewBuilder private func menu(_ favorite: Bool) -> some View {
-        Button(card.hasProgress ? "继续阅读 \(card.current)/\(card.total)" : "开始阅读", systemImage: "book") {
+        Button(card.readLabel, systemImage: "book") {
             model.openReader(card.id, page: card.hasProgress ? card.current : 1)
         }
         Button(favorite ? "取消收藏" : "收藏", systemImage: favorite ? "star.slash" : "star") {
@@ -652,6 +695,9 @@ struct ComicCell: View {
         }
         Button("加入清单", systemImage: "text.badge.plus") { model.sheet = .lists([card.id], .comic) }
         Button("编辑标签", systemImage: "tag") { model.sheet = .tags(.video(card.id), .comic) }
+        Menu("阅读状态", systemImage: "book.closed") {
+            ReadingStatePicker(current: card.reading) { state in Task { await model.setReading(card.id, state) } }
+        }
         Button("多选", systemImage: "checkmark.circle") {
             model.comics.selecting = true
             model.comics.selection = [card.id]
@@ -742,7 +788,7 @@ struct ComicCardView: View {
                 Button {
                     model.openReader(card.id, page: card.hasProgress ? card.current : 1)
                 } label: {
-                    Label(card.hasProgress ? "继续阅读 \(card.current)/\(card.total)" : "开始阅读", systemImage: "play.fill")
+                    Label(card.readLabel, systemImage: "play.fill")
                         .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }

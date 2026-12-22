@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { recommendationApi } from '@/api'
 import { useCacheStore } from './cache'
-import { extractAuthors,   isReadByProgress, normalizeMinScore } from '@/utils'
+import { applyReadingState, extractAuthors, isReadByProgress, normalizeMinScore } from '@/utils'
 
 /**
  * 推荐漫画管理 Store
@@ -231,22 +231,35 @@ export const useRecommendationStore = defineStore('recommendation', () => {
       const response = await recommendationApi.saveProgress(recommendationId, currentPage)
 
       if (response.code === 200) {
-        // 更新本地数据
-        const rec = recommendations.value.find(r => r.id === recommendationId)
-        if (rec) {
-          rec.current_page = currentPage
-        }
-        if (currentRecommendation.value?.id === recommendationId) {
-          currentRecommendation.value.current_page = currentPage
-        }
-        // 清除缓存
-        cacheStore.clearRecommendationDetailCache(recommendationId)
+        // 已读的进度锁着，以后端返回的为准
+        syncReadingState(recommendationId, response.data)
         return true
       }
       return false
     } catch (err) {
       console.error('[Recommendation] 保存进度失败:', err)
       return false
+    }
+  }
+
+  function syncReadingState(recommendationId, data) {
+    for (const list of [recommendations.value, filteredRecommendations.value]) {
+      list.filter(item => item.id === recommendationId).forEach(item => applyReadingState(item, data))
+    }
+    if (currentRecommendation.value?.id === recommendationId) applyReadingState(currentRecommendation.value, data)
+    cacheStore.clearRecommendationDetailCache(recommendationId)
+  }
+
+  /** 确认读完 / 手动改阅读状态（unread / reading / read），返回新的进度和状态，失败返回 null */
+  async function setReadingStatus(recommendationId, status) {
+    try {
+      const response = await recommendationApi.setReadingStatus(recommendationId, status)
+      if (response.code !== 200) return null
+      syncReadingState(recommendationId, response.data)
+      return response.data
+    } catch (err) {
+      console.error('[Recommendation] 更新阅读状态失败:', err)
+      return null
     }
   }
 
@@ -613,6 +626,7 @@ export const useRecommendationStore = defineStore('recommendation', () => {
     fetchRecommendations,
     fetchRecommendationDetail,
     saveProgress,
+    setReadingStatus,
     updateScore,
     bindTags,
     editRecommendation,

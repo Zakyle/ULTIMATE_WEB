@@ -325,6 +325,18 @@ final class NativeModel {
         }
     }
 
+    /// 改漫画的阅读状态：已读后进度不再变，改回未读 / 在读才接着记
+    func setReading(_ id: String, _ state: ReadingState, preview: Bool = false) async {
+        do {
+            _ = try await api.call(preview ? "/v1/recommendation/reading-status" : "/v1/comic/reading-status", method: "PUT",
+                                   body: [(preview ? "recommendation_id" : "comic_id"): id, "status": state.rawValue])
+            revision += 1
+            toast.show("已改为\(state.label)")
+        } catch {
+            toast.show(error.localizedDescription)
+        }
+    }
+
     func trash(_ ids: [String], content: ContentKind = .video) async {
         do {
             try await catalogFor(content).trash(ids)

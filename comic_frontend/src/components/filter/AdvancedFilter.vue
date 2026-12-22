@@ -25,7 +25,7 @@
     <!-- 快速条件：阅读状态 / 版本 / 评分，选项少，直接平铺 -->
     <div class="af-quick">
       <div v-if="showReadingFilter" class="af-row">
-        <span class="af-row__label" title="已读：翻到最后（超过 10 页的读到 95% 也算）；在读：翻过第 1 页；未读：还在第 1 页">阅读状态</span>
+        <span class="af-row__label" title="已读：确认读完或手动标记；在读：翻过第 1 页；未读：还没开始读">阅读状态</span>
         <div class="af-row__chips">
           <button
             v-for="option in readingOptions"
@@ -274,9 +274,9 @@ const showReadingFilter = computed(() => !props.isVideoMode)
 const READING_LABELS = { unread: '未读', reading: '在读', read: '已读' }
 const readingOptions = computed(() => {
   const all = [
-    { value: 'unread', label: '未读', tip: '还停在第 1 页' },
+    { value: 'unread', label: '未读', tip: '还没开始读' },
     { value: 'reading', label: '在读', tip: '翻过第 1 页但还没读完' },
-    { value: 'read', label: '已读', tip: '翻到最后一页（超过 10 页的读到 95% 也算）' }
+    { value: 'read', label: '已读', tip: '确认读完或手动标记的' }
   ]
   return props.enhanced ? all : all.slice(0, 1)
 })

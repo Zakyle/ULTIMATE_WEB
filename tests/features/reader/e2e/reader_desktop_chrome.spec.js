@@ -22,7 +22,16 @@ const COMIC_ID = "CA100003";
 const TOTAL_PAGE = 5;
 const MIDDLE_PAGE = 3;
 
+// 已读的漫画进度是锁住的，写进度前先改成在读
+async function setReadingStatus(page, comicId, status) {
+  const response = await page.request.put(`${BACKEND_BASE_URL}/api/v1/comic/reading-status`, {
+    data: { comic_id: comicId, status },
+  });
+  expect(response.ok()).toBeTruthy();
+}
+
 async function setComicProgress(page, comicId, currentPage) {
+  await setReadingStatus(page, comicId, "reading");
   const response = await page.request.put(`${BACKEND_BASE_URL}/api/v1/comic/progress`, {
     data: { comic_id: comicId, current_page: currentPage },
   });
@@ -62,7 +71,7 @@ test("comic detail continue reading opens reader at saved progress", async ({ pa
 test("finished comic offers reading again from page one", async ({ page }) => {
   const readButton = page.locator(".read-button");
   await expect(async () => {
-    await setComicProgress(page, COMIC_ID, TOTAL_PAGE);
+    await setReadingStatus(page, COMIC_ID, "read");
     await page.goto(`/comic/${COMIC_ID}`);
     await expect(readButton).toHaveText(/重新阅读/, { timeout: 2000 });
   }).toPass({ timeout: 15000 });

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { comicApi } from '@/api'
 import { useCacheStore } from './cache'
-import { extractAuthors,   isReadByProgress, normalizeMinScore } from '@/utils'
+import { applyReadingState, extractAuthors, isReadByProgress, normalizeMinScore } from '@/utils'
 
 /**
  * 漫画管理 Store
@@ -297,27 +297,42 @@ export const useComicStore = defineStore('comic', () => {
       console.log('[Comic] 保存阅读进度:', id, page)
       const response = await comicApi.saveProgress(id, page)
       
-      // 更新本地数据
-      const comic = comics.value.find(c => c.id === id)
-      if (comic) {
-        comic.current_page = page
-        comic.last_read_time = response.data.last_read_time
-      }
-      
-      if (currentComic.value && currentComic.value.id === id) {
-        currentComic.value.current_page = page
-        currentComic.value.last_read_time = response.data.last_read_time
-      }
-      
-      // 更新缓存
-      if (currentComic.value) {
-        cacheStore.setDetailCache(id, currentComic.value)
-      }
-      
+      // 已读的进度锁着，以后端返回的为准
+      syncReadingState(id, response.data)
       return { success: true, data: response.data }
     } catch (err) {
       console.error('[Comic] 保存阅读进度失败:', err)
       return { success: false, message: err.message }
+    }
+  }
+
+  function syncReadingState(id, data) {
+    for (const list of [comics.value, filteredComics.value]) {
+      list.filter(item => item.id === id).forEach(item => applyReadingState(item, data))
+    }
+    if (currentComic.value?.id === id) {
+      applyReadingState(currentComic.value, data)
+      cacheStore.setDetailCache(id, currentComic.value)
+    }
+  }
+
+  /**
+   * 确认读完 / 手动改阅读状态
+   * @param {string} id - 漫画ID
+   * @param {string} status - unread / reading / read
+   * @returns {Object|null} 新的进度和状态，失败返回 null
+   */
+  async function setReadingStatus(id, status) {
+    try {
+      const response = await comicApi.setReadingStatus(id, status)
+      if (response.code !== 200) return null
+      cacheStore.clearCache('detail', id)
+      cacheStore.clearCache('list')
+      syncReadingState(id, response.data)
+      return response.data
+    } catch (err) {
+      console.error('[Comic] 更新阅读状态失败:', err)
+      return null
     }
   }
 
@@ -644,6 +659,7 @@ export const useComicStore = defineStore('comic', () => {
     fetchImages,
     updateScore,
     saveProgress,
+    setReadingStatus,
     bindTags,
     editComic,
     refreshLocalMetadata,

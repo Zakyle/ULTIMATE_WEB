@@ -21,6 +21,7 @@ from application.comic_remote_metadata import (
     pick_best_remote_album,
 )
 from application.comic_name_badges import title_marker_tag_names
+from application.comic_reading_status import comic_reading_status, normalize_read_mark, record_reading, set_reading_status
 from application.catalog_filters import (
     build_filter_facets,
     matches_derived_filters,
@@ -259,6 +260,7 @@ class ComicAppService:
             "version_badges": comic.version_badges,
             "view_count": comic.view_count,
             "read_seconds": comic.read_seconds,
+            "read_mark": comic.read_mark,
         }
         payload.update(ComicAppService._storage_fields_from_item(comic))
         annotate_cover_url(payload, preferred_keys=("cover_path",))
@@ -539,22 +541,54 @@ class ComicAppService:
     
     def update_progress(self, comic_id: str, current_page: int) -> ServiceResult:
         try:
-            comic = self._comic_repo.get_by_id(comic_id)
-            if not comic:
-                return ServiceResult.error("漫画不存在")
-            
-            if not comic.update_progress(current_page):
-                return ServiceResult.error("页码超出范围")
-            
-            if not self._comic_repo.save(comic):
-                return ServiceResult.error("保存进度失败")
-            
-            app_logger.info(f"保存阅读进度成功: {comic_id}, 页码: {current_page}")
-            return ServiceResult.ok({"comic_id": comic_id, "current_page": current_page}, "进度保存成功")
+            with self._activity_lock:
+                comic = self._comic_repo.get_by_id(comic_id)
+                if not comic:
+                    return ServiceResult.error("漫画不存在")
+
+                # 已读的进度不动，只更新最近阅读时间
+                if not comic.update_progress(current_page):
+                    return ServiceResult.error("页码超出范围")
+
+                if not self._comic_repo.save(comic):
+                    return ServiceResult.error("保存进度失败")
+
+            app_logger.info(f"保存阅读进度成功: {comic_id}, 页码: {comic.current_page}")
+            return ServiceResult.ok(self._reading_state(comic), "进度保存成功")
         except Exception as e:
             error_logger.error(f"保存阅读进度失败: {e}")
             return ServiceResult.error("保存进度失败")
-    
+
+    @staticmethod
+    def _reading_state(comic: Comic) -> Dict[str, Any]:
+        return {
+            "comic_id": comic.id,
+            "current_page": comic.current_page,
+            "last_read_time": comic.last_read_time,
+            "read_mark": comic.read_mark,
+            "reading_status": comic_reading_status(comic),
+            "composite_score": comic_composite_score(comic),
+        }
+
+    def set_reading_status(self, comic_id: str, status: str) -> ServiceResult:
+        """确认读完 / 手动改成未读、在读、已读。"""
+        mark = normalize_read_mark(status)
+        if not mark:
+            return ServiceResult.error("阅读状态只能是 unread / reading / read")
+        try:
+            with self._activity_lock:
+                comic = self._comic_repo.get_by_id(comic_id)
+                if not comic:
+                    return ServiceResult.error("漫画不存在")
+                set_reading_status(comic, mark)
+                if not self._comic_repo.save(comic):
+                    return ServiceResult.error("保存阅读状态失败")
+            app_logger.info(f"更新阅读状态成功: {comic_id}, {mark}")
+            return ServiceResult.ok(self._reading_state(comic))
+        except Exception as e:
+            error_logger.error(f"更新阅读状态失败: {comic_id}, {e}")
+            return ServiceResult.error("保存阅读状态失败")
+
     def bind_tags(self, comic_id: str, tag_ids: List[str]) -> ServiceResult:
         try:
             validated_tag_ids, validation_error = validate_tag_ids_for_content_type(
@@ -2322,6 +2356,7 @@ class ComicAppService:
                     comic.view_count = int(comic.view_count or 0) + 1
                     comic.last_view_time = get_current_time()
                 if seconds:
+                    record_reading(comic)
                     comic.read_seconds = int(comic.read_seconds or 0) + seconds
                 if not self._comic_repo.save(comic):
                     return ServiceResult.error("保存阅读记录失败")

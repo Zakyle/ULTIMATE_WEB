@@ -2,6 +2,7 @@ from typing import Any, Dict, List, Optional
 import os
 import re
 import shutil
+import threading
 from application.content_sorting import (
     normalize_custom_order_records,
     sort_content_items,
@@ -13,6 +14,13 @@ from application.comic_online_update import (
     apply_remote_album_metadata,
     build_update_check_payload,
     extract_remote_total_page,
+)
+from application.comic_reading_status import (
+    comic_reading_status,
+    is_comic_unread,
+    normalize_read_mark,
+    record_page,
+    set_reading_status,
 )
 from application.cover_thumbnail_service import warm_cover_thumbnails_for_items
 from application.cover_versioning import annotate_cover_url
@@ -55,6 +63,8 @@ FAVORITES_LIST_ID = "list_favorites_comic"
 class RecommendationAppService:
     THIRD_PARTY_DISABLED_MESSAGE = "当前运行模式未启用第三方集成"
     """推荐漫画应用服务 - 与 ComicAppService 功能一致，但操作 Recommendation"""
+    # 保存进度和改阅读状态都是整条读出来再写回去，不能交错
+    _reading_lock = threading.Lock()
     
     def __init__(
         self,
@@ -79,6 +89,7 @@ class RecommendationAppService:
         payload.update(RecommendationAppService._storage_fields_from_item(recommendation))
         payload["tags"] = [{"id": tid, "name": tag_map.get(tid, tid)} for tid in recommendation.tag_ids]
         payload["language"] = RecommendationAppService._language_of(recommendation)
+        payload["reading_status"] = comic_reading_status(recommendation)
         annotate_cover_url(payload, preferred_keys=("cover_path",))
         return payload
 
@@ -140,6 +151,8 @@ class RecommendationAppService:
             "custom_order": recommendation.custom_order,
             "language": RecommendationAppService._language_of(recommendation),
             "date": recommendation.date,
+            "read_mark": recommendation.read_mark,
+            "reading_status": comic_reading_status(recommendation),
         }
         payload.update(RecommendationAppService._storage_fields_from_item(recommendation))
         annotate_cover_url(payload, preferred_keys=("cover_path",))
@@ -318,8 +331,6 @@ class RecommendationAppService:
             if list_id_set:
                 recommendations = [r for r in recommendations if list_id_set.intersection(set(r.list_ids or []))]
             if unread_only:
-                from application.comic_reading_status import is_comic_unread
-
                 recommendations = [r for r in recommendations if is_comic_unread(r)]
             if keyword:
                 recommendations = [r for r in recommendations if matches_keyword(r, keyword, tag_map=tag_map)]
@@ -447,6 +458,7 @@ class RecommendationAppService:
             detail["is_cached"] = is_cached
             detail["is_favorited"] = is_favorited
             detail["source"] = "preview"
+            detail["reading_status"] = comic_reading_status(recommendation)
             detail["language"] = self._language_of(recommendation)
             self._annotate_local_presence([detail])
 
@@ -459,31 +471,61 @@ class RecommendationAppService:
     def update_progress(self, recommendation_id: str, current_page: int) -> ServiceResult:
         """更新阅读进度"""
         try:
-            recommendation = self._recommendation_repo.get_by_id(recommendation_id)
-            if not recommendation:
-                return ServiceResult.error("预览漫画不存在")
+            with self._reading_lock:
+                recommendation = self._recommendation_repo.get_by_id(recommendation_id)
+                if not recommendation:
+                    return ServiceResult.error("预览漫画不存在")
 
-            total_page = normalize_total_page(recommendation.total_page)
-            if total_page != recommendation.total_page:
-                recommendation.total_page = total_page
+                total_page = normalize_total_page(recommendation.total_page)
+                if total_page != recommendation.total_page:
+                    recommendation.total_page = total_page
 
-            if total_page <= 0:
-                return ServiceResult.error("页数信息无效，请先下载缓存后重试")
+                if total_page <= 0:
+                    return ServiceResult.error("页数信息无效，请先下载缓存后重试")
 
-            if not (1 <= current_page <= total_page):
-                return ServiceResult.error(f"页码超出范围: 1-{total_page}")
+                if not (1 <= current_page <= total_page):
+                    return ServiceResult.error(f"页码超出范围: 1-{total_page}")
 
-            recommendation.current_page = current_page
-            recommendation.last_read_time = get_current_time()
+                # 已读的进度不动，只更新最近阅读时间
+                record_page(recommendation, current_page)
+                recommendation.last_read_time = get_current_time()
 
-            if self._recommendation_repo.save(recommendation):
-                app_logger.info(f"更新阅读进度成功: {recommendation_id}, 第{current_page}页")
-                return ServiceResult.ok({"current_page": current_page})
-            else:
-                return ServiceResult.error("保存失败")
+                if not self._recommendation_repo.save(recommendation):
+                    return ServiceResult.error("保存失败")
+            app_logger.info(f"更新阅读进度成功: {recommendation_id}, 第{recommendation.current_page}页")
+            return ServiceResult.ok(self._reading_state(recommendation))
         except Exception as e:
             error_logger.error(f"更新阅读进度失败: {e}")
             return ServiceResult.error("更新阅读进度失败")
+
+    @staticmethod
+    def _reading_state(recommendation: Recommendation) -> Dict[str, Any]:
+        return {
+            "recommendation_id": recommendation.id,
+            "current_page": recommendation.current_page,
+            "last_read_time": recommendation.last_read_time,
+            "read_mark": recommendation.read_mark,
+            "reading_status": comic_reading_status(recommendation),
+        }
+
+    def set_reading_status(self, recommendation_id: str, status: str) -> ServiceResult:
+        """确认读完 / 手动改成未读、在读、已读。"""
+        mark = normalize_read_mark(status)
+        if not mark:
+            return ServiceResult.error("阅读状态只能是 unread / reading / read")
+        try:
+            with self._reading_lock:
+                recommendation = self._recommendation_repo.get_by_id(recommendation_id)
+                if not recommendation:
+                    return ServiceResult.error("预览漫画不存在")
+                set_reading_status(recommendation, mark)
+                if not self._recommendation_repo.save(recommendation):
+                    return ServiceResult.error("保存阅读状态失败")
+            app_logger.info(f"更新阅读状态成功: {recommendation_id}, {mark}")
+            return ServiceResult.ok(self._reading_state(recommendation))
+        except Exception as e:
+            error_logger.error(f"更新阅读状态失败: {recommendation_id}, {e}")
+            return ServiceResult.error("保存阅读状态失败")
 
     def update_total_page(self, recommendation_id: str, total_page: int) -> ServiceResult:
         """更新推荐漫画总页数"""
@@ -1008,6 +1050,7 @@ class RecommendationAppService:
                         plugin_id=getattr(recommendation, "plugin_id", "") or "",
                         plugin_name=getattr(recommendation, "plugin_name", "") or "",
                         display=local_display,
+                        read_mark=recommendation.read_mark,
                     )
 
                     local_dir = str(content_result.get("local_dir") or "").strip() or self._get_local_comic_dir(recommendation)

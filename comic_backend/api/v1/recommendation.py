@@ -185,6 +185,22 @@ def update_progress():
         return error_response(500, "服务器内部错误")
 
 
+@recommendation_bp.route('/reading-status', methods=['PUT'])
+def update_reading_status():
+    """确认读完 / 手动改阅读状态：status = unread / reading / read。改成已读后进度不再变。"""
+    try:
+        data = request.get_json(silent=True) or {}
+        result = recommendation_service.set_reading_status(
+            str(data.get('recommendation_id') or '').strip(), str(data.get('status') or '')
+        )
+        if result.success:
+            return success_response(result.data)
+        return error_response(400, result.message)
+    except Exception as e:
+        error_logger.error(f"更新阅读状态失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
 @recommendation_bp.route('/score', methods=['PUT'])
 def update_score():
     """更新评分"""

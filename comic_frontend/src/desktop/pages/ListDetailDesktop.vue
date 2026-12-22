@@ -134,6 +134,7 @@ import FDialog from '@/desktop/ui/FDialog.vue'
 import FEmpty from '@/desktop/ui/FEmpty.vue'
 import FMediaTile from '@/desktop/ui/FMediaTile.vue'
 import FPageHeader from '@/desktop/ui/FPageHeader.vue'
+import { comicReadingStatus, READING_STATUS_LABELS } from '@/utils'
 import FSpinner from '@/desktop/ui/FSpinner.vue'
 import { confirmDialog, showMenu, toast, vTip } from '@/desktop/ui/overlays'
 
@@ -192,9 +193,10 @@ function onTileClick(item, event) {
 function readProgress(item) {
   const total = Number(item.total_page || 0)
   const current = Number(item.current_page || 0)
-  if (!total) return '未读'
-  if (current >= total) return '已读完'
-  return current > 0 ? `读到 ${current} / ${total}` : `${total} 页 · 未读`
+  const status = comicReadingStatus(item)
+  if (status === 'read') return '已读完'
+  if (!total) return READING_STATUS_LABELS[status]
+  return status === 'reading' ? `读到 ${current} / ${total}` : `${total} 页 · 未读`
 }
 
 function removeOne(item) {

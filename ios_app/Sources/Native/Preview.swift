@@ -448,6 +448,16 @@ struct PreviewHome: View {
                             }
                         }
                     }
+                    if let comic = item.comic {
+                        Menu("阅读状态", systemImage: "book.closed") {
+                            ReadingStatePicker(current: comic.reading) { value in
+                                Task {
+                                    await model.setReading(item.id, value, preview: true)
+                                    await state.list.reload()
+                                }
+                            }
+                        }
+                    }
                     Button("多选", systemImage: "checkmark.circle") {
                         state.selecting = true
                         state.selection = [item.id]
@@ -523,6 +533,7 @@ final class PreviewDetailModel {
     var deleted: Bool { detail.bool("is_deleted") }
     var total: Int { detail.int("total_page") }
     var current: Int { detail.int("current_page") }
+    var reading: ReadingState { ReadingState(detail) }
 
     /// 能不能直接播放：有在线播放源或者网盘里的剧集
     var playable: Bool {
@@ -599,6 +610,7 @@ struct PreviewDetailPage: View {
             }
         }
         .task { if !detail.loaded { await detail.load() } }
+        .onChange(of: model.revision) { Task { await detail.load() } }
         .onChange(of: model.reader == nil) { _, closed in
             if closed { Task { await detail.load() } }
         }
@@ -715,6 +727,14 @@ struct PreviewDetailPage: View {
     private var chips: some View {
         FlowLayout(spacing: 6) {
             chip("预览库", tint: .accentColor)
+            if content == .comic {
+                ReadingStateChip(current: detail.reading) { state in
+                    Task {
+                        await model.setReading(id, state, preview: true)
+                        await model.preview.list.reload()
+                    }
+                }
+            }
             if content == .comic, !detail.localId.isEmpty {
                 Button { model.push(.comic(detail.localId)) } label: { chip("本地库 ›", tint: .green) }
                     .buttonStyle(.plain)
@@ -731,8 +751,8 @@ struct PreviewDetailPage: View {
 
     @ViewBuilder private var actions: some View {
         if content == .comic {
-            Button { read(detail.current > 1 ? detail.current : 1) } label: {
-                Label(detail.current > 1 ? "继续阅读 \(detail.current)/\(detail.total)" : "开始阅读", systemImage: "book.fill")
+            Button { read(detail.current > 1 && detail.reading != .read ? detail.current : 1) } label: {
+                Label(detail.reading.action(detail.current, detail.total), systemImage: "book.fill")
                     .font(.headline).frame(maxWidth: .infinity).frame(height: 30)
             }
             .buttonStyle(.glassProminent)

@@ -24,6 +24,8 @@ class Recommendation(BaseContent):
     # 来源网站上的语言和上传日期
     language: str = ""
     date: str = ""
+    # 阅读状态：空 = 按页数推算；read / reading / unread 见 application/comic_reading_status.py
+    read_mark: str = ""
     content_type: ContentType = ContentType.COMIC
 
     def __init__(
@@ -53,6 +55,7 @@ class Recommendation(BaseContent):
         custom_order: Optional[int] = None,
         language: str = "",
         date: str = "",
+        read_mark: str = "",
         **kwargs,
     ):
         super().__init__(
@@ -83,6 +86,7 @@ class Recommendation(BaseContent):
         self.preview_pages = _normalize_int_list(preview_pages or [])
         self.language = str(language or "").strip()
         self.date = str(date or "").strip()
+        self.read_mark = str(read_mark or "")
 
     @property
     def author(self) -> str:
@@ -159,6 +163,7 @@ class Recommendation(BaseContent):
             custom_order=BaseContent._normalize_custom_order(data.get("custom_order")),
             language=data.get("language", ""),
             date=data.get("date", ""),
+            read_mark=data.get("read_mark", ""),
             content_type=ContentType.COMIC,
         )
 
@@ -190,4 +195,5 @@ class Recommendation(BaseContent):
             "custom_order": BaseContent._normalize_custom_order(self.custom_order),
             "language": self.language,
             "date": self.date,
+            "read_mark": self.read_mark,
         }

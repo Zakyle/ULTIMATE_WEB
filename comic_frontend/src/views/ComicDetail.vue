@@ -82,11 +82,7 @@
               {{ sourceSiteLabel }}<template v-if="sourceRatingText"> ★ {{ sourceRatingText }}</template>
               <AppIcon name="external" :size="12" :stroke-width="2.2" />
             </a>
-            <span
-              v-if="!isThirdPartyMode"
-              class="eyebrow-chip"
-              :class="`eyebrow-chip--${readingStatus}`"
-            >{{ READING_STATUS_LABELS[readingStatus] }}</span>
+            <ReadingStatusChip v-if="!isThirdPartyMode" :status="readingStatus" @change="changeReadingStatus" />
             <UiIcon v-if="!isThirdPartyMode" name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
           </div>
 
@@ -408,17 +404,29 @@
       :actions="actions" 
       @select="onActionSelect"
     />
+    <ComicEditDialog
+      v-if="desktopUi"
+      v-model:show="showEditPopup"
+      v-model:form="editForm"
+      :comic="comic"
+      :cover-url="coverUrl"
+      full
+      :badges="COMIC_VERSION_BADGES"
+      :can-refresh="comic?.source !== 'preview'"
+      :refreshing="refreshingLocalMetadata"
+      :saving="savingEdit"
+      @save="saveEdit"
+      @refresh="refreshLocalMetadata"
+    />
     <AdaptiveSheet 
+      v-else
       v-model:show="showEditPopup" 
       position="bottom" 
       round 
       :style="{ height: '60%' }"
-      title="编辑漫画信息"
-      primary-text="保存"
-      @primary="saveEdit"
     >
       <div class="edit-popup">
-        <UiNavBar v-if="!desktopUi" title="编辑漫画信息">
+        <UiNavBar title="编辑漫画信息">
           <template #right>
             <UiButton type="primary" size="small" @click="saveEdit">保存</UiButton>
           </template>
@@ -520,6 +528,8 @@
 </template>
 
 <script setup>
+import ComicEditDialog from '@/desktop/ComicEditDialog.vue'
+import ReadingStatusChip from '@/components/common/ReadingStatusChip.vue'
 import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
 import { useComicDetail } from '@/composables/useComicDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
@@ -538,7 +548,7 @@ import { buildCoverUrl, buildImageUrl } from '@/api/image'
 import {  comicApi,  semanticApi } from '@/api'
 import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { desktopCaps, openLocalItem } from '@/runtime/desktopShell'
-import {   comicReadingStatus, READING_STATUS_LABELS, READING_ACTION_LABELS, readingAction, formatDateTime, formatRelativeTime } from '@/utils'
+import { applyReadingState, comicReadingStatus, READING_STATUS_LABELS, READING_ACTION_LABELS, readingAction, formatDateTime, formatRelativeTime } from '@/utils'
 import { copyTextToClipboard } from '@/runtime/browser'
 import { desktopUi } from '@/desktop/desktopUi'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
@@ -655,6 +665,7 @@ function buildEditForm(detail) {
     desc: item.desc || '',
     // 手动填过的系列才放进输入框；留空 = 按标题里的「(原作)」自动识别
     series: String(item.series_stored || '').trim(),
+    readingStatus: comicReadingStatus(item),
     versionBadges: {
       auto: !Array.isArray(item.version_badges),
       badges: Array.isArray(item.version_badges) ? [...item.version_badges] : [...(item.name_badges || [])]
@@ -663,6 +674,7 @@ function buildEditForm(detail) {
 }
 
 const editForm = ref(buildEditForm(null))
+const savingEdit = ref(false)
 
 const nameBadges = computed(() => (Array.isArray(comic.value?.name_badges) ? comic.value.name_badges : []))
 
@@ -1304,7 +1316,20 @@ async function handleCheckAndDownloadUpdate() {
     showFailToast(error?.message || '检查更新失败')
   }
 }
+async function changeReadingStatus(status) {
+  const data = await comicStore.setReadingStatus(comic.value.id, status)
+  if (!data) {
+    showFailToast('阅读状态保存失败')
+    return false
+  }
+  applyReadingState(comic.value, data)
+  showSuccessToast(`已改为${READING_STATUS_LABELS[status]}`)
+  return true
+}
+
 async function saveEdit() {
+  if (savingEdit.value) return
+  savingEdit.value = true
   try {
     const form = editForm.value
     const payload = {
@@ -1326,6 +1351,7 @@ async function saveEdit() {
       for (const key of ['series', 'series_stored', 'series_auto', 'version_badges', 'name_badges', 'name_badges_auto', 'name_badges_manual', 'composite_score']) {
         if (key in saved) comic.value[key] = saved[key]
       }
+      if (form.readingStatus !== readingStatus.value && !(await changeReadingStatus(form.readingStatus))) return
       showEditPopup.value = false
       showSuccessToast('已保存')
     } else {
@@ -1334,6 +1360,8 @@ async function saveEdit() {
   } catch (error) {
     console.error('保存失败:', error)
     showFailToast('保存失败')
+  } finally {
+    savingEdit.value = false
   }
 }
 

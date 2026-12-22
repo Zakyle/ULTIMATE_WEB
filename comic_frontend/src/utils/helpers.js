@@ -271,17 +271,28 @@ export function normalizeReadPage(currentPage) {
 
 /**
  * 漫画「已读 / 在读 / 未读」，和后端 application/comic_reading_status.py 同一套规则：
- * - 已读：翻到最后一页；超过 10 页的读到 95% 也算（最后几页常是后记 / 广告）；
- *   只有 1 页的漫画在阅读器里停留过就算已读
- * - 在读：翻过第 1 页但还没读完
- * - 未读：还在第 1 页（「标记为未读」就是把进度设回第 1 页）
- * 后端算好的 reading_status 优先；预览库等没有这个字段的按同样规则现算。
+ * 确认读完或手动改过的（read_mark）以它为准；以前读的没有这个记录，按页数推算。
+ * 后端算好的 reading_status 优先；没有这个字段的按同样规则现算。
  */
-export const READING_STATUS_LABELS = { read: '已读', reading: '在读', unread: '未读' }
+export const READING_STATUS_LABELS = { unread: '未读', reading: '在读', read: '已读' }
+export const READING_STATUS_HINTS = {
+  unread: '进度回到第 1 页',
+  reading: '进度随阅读更新',
+  read: '进度停在最后一页，重看也不变'
+}
+
+/** 保存进度 / 改阅读状态后，把后端返回的结果写回列表和详情里的那一条 */
+export function applyReadingState(item, data) {
+  if (!item || !data) return
+  for (const key of ['current_page', 'last_read_time', 'read_mark', 'reading_status', 'composite_score']) {
+    if (key in data) item[key] = data[key]
+  }
+}
 
 export function comicReadingStatus(item) {
   const stored = String(item?.reading_status || '')
   if (stored in READING_STATUS_LABELS) return stored
+  if (item?.read_mark in READING_STATUS_LABELS) return item.read_mark
   const current = Math.max(1, Math.floor(normalizeReadPage(item?.current_page ?? item?.current_unit)))
   const total = Math.max(0, Math.floor(Number(item?.total_page ?? item?.total_units) || 0))
   const readSeconds = Math.max(0, Number(item?.read_seconds) || 0)

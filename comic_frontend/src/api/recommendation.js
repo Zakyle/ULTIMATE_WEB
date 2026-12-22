@@ -80,6 +80,10 @@ export const recommendationApi = {
     })
   },
 
+  /** 确认读完 / 手动改阅读状态：unread / reading / read，改成 read 后进度不再变 */
+  setReadingStatus: (recommendationId, status) =>
+    request.put('/v1/recommendation/reading-status', { recommendation_id: recommendationId, status }),
+
   /**
    * 更新评分
    * @param {string} recommendationId - 推荐漫画ID

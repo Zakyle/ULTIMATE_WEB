@@ -800,6 +800,22 @@ def comic_progress():
         return error_response(500, "服务器内部错误")
 
 
+@comic_bp.route('/reading-status', methods=['PUT'])
+def update_comic_reading_status():
+    """确认读完 / 手动改阅读状态：status = unread / reading / read。改成已读后进度不再变。"""
+    try:
+        data = request.get_json(silent=True) or {}
+        result = comic_service.set_reading_status(
+            str(data.get('comic_id') or '').strip(), str(data.get('status') or '')
+        )
+        if result.success:
+            return success_response(result.data)
+        return error_response(400, result.message)
+    except Exception as e:
+        error_logger.error(f"更新阅读状态失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
 @comic_bp.route('/activity', methods=['POST'])
 def record_comic_activity():
     """详情 / 阅读器上报：opened=点开了一次详情；read_seconds=这段时间在阅读器里实际停留的秒数。"""

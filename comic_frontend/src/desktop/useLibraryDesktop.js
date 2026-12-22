@@ -6,7 +6,8 @@ import { useMarqueeSelect } from './useMarqueeSelect'
 import { dialogState, menuState, showMenu } from './ui/overlays'
 import { desktopReady, openLocalItem } from '@/runtime/desktopShell'
 import { isTypingTarget } from '@/composables/useAppNav'
-import { READING_ACTION_LABELS, readingAction } from '@/utils'
+import { applyReadingState, comicReadingStatus, READING_ACTION_LABELS, READING_STATUS_LABELS, readingAction } from '@/utils'
+import { useComicStore, useRecommendationStore } from '@/stores'
 
 const G = {
   open: '',
@@ -19,6 +20,7 @@ const G = {
   folder: '',
   external: '',
   copy: '',
+  status: '\uE73E',
   trash: ''
 }
 
@@ -68,6 +70,32 @@ export function useLibraryDesktop({ browse, rootEl, isLocal, emit }) {
     if (!result?.ok) showToast(result?.message || '打开失败')
   }
 
+  /** 漫画：改一本或几本的阅读状态 */
+  async function setReadingStatus(items, status) {
+    const store = isLocal ? useComicStore() : useRecommendationStore()
+    let failed = 0
+    for (const item of items) {
+      const data = await store.setReadingStatus(item.id, status)
+      if (data) applyReadingState(item, data)
+      else failed += 1
+    }
+    const label = READING_STATUS_LABELS[status]
+    showToast(failed ? `${failed} 本没有保存成功` : items.length > 1 ? `${items.length} 本已改为${label}` : `已改为${label}`)
+  }
+
+  function readingStatusItem(items) {
+    const current = items.length === 1 ? comicReadingStatus(items[0]) : ''
+    return {
+      label: '阅读状态',
+      glyph: G.status,
+      children: Object.entries(READING_STATUS_LABELS).map(([value, label]) => ({
+        label,
+        checked: value === current,
+        onClick: () => value !== current && setReadingStatus(items, value)
+      }))
+    }
+  }
+
   function onCardContextMenu(event, item) {
     if (!desktopUi.value) return
     const video = isVideoMode.value
@@ -79,6 +107,8 @@ export function useLibraryDesktop({ browse, rootEl, isLocal, emit }) {
         { label: `已选 ${count} 项`, disabled: true },
         { divider: true },
         { label: '加入清单…', glyph: G.list, onClick: openBatchListPopup },
+        // 选中的可能不在这一页上，只有都在时才能一起改
+        video || pagedItems.value.filter(isSelected).length !== count ? null : readingStatusItem(pagedItems.value.filter(isSelected)),
         { label: '取消选择', glyph: G.select, shortcut: 'Esc', onClick: exitManageMode },
         { divider: true },
         { label: `将 ${count} 项移入回收站`, glyph: G.trash, danger: true, shortcut: 'Delete', onClick: batchMoveToTrash }
@@ -104,6 +134,7 @@ export function useLibraryDesktop({ browse, rootEl, isLocal, emit }) {
           openBatchListPopup()
         }
       },
+      video ? null : readingStatusItem([item]),
       { label: isSelected(item) ? '取消选择' : '选择', glyph: G.select, onClick: () => { ensureManage(); toggleSelection(item) } },
       { divider: true },
       localDesktop ? { label: '在资源管理器中显示', glyph: G.folder, onClick: () => reveal(item, 'reveal') } : null,

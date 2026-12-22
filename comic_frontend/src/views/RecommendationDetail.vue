@@ -69,7 +69,7 @@
               title="本地库已有这部作品，点击打开"
               :to="{ name: 'ComicDetail', params: { id: recommendation.library_presence.id } }"
             >本地库</router-link>
-            <span class="eyebrow-chip" :class="`eyebrow-chip--${readingStatus}`">{{ READING_STATUS_LABELS[readingStatus] }}</span>
+            <ReadingStatusChip :status="readingStatus" @change="changeReadingStatus" />
             <UiIcon name="edit" class="info-edit-btn" title="编辑信息" @click="openEdit" />
           </div>
 
@@ -275,17 +275,24 @@
       @select="onActionSelect"
     />
 
+    <ComicEditDialog
+      v-if="desktopUi"
+      v-model:show="showEditPopup"
+      v-model:form="editForm"
+      :comic="recommendation"
+      :cover-url="recommendationCoverUrl"
+      :saving="savingEdit"
+      @save="saveEdit"
+    />
     <AdaptiveSheet
+      v-else
       v-model:show="showEditPopup"
       position="bottom"
       round
       :style="{ height: '60%' }"
-      title="编辑漫画信息"
-      primary-text="保存"
-      @primary="saveEdit"
     >
       <div class="edit-popup">
-        <UiNavBar v-if="!desktopUi" title="编辑漫画信息">
+        <UiNavBar title="编辑漫画信息">
           <template #right>
             <UiButton type="primary" size="small" @click="saveEdit">保存</UiButton>
           </template>
@@ -358,17 +365,19 @@
 import { UiActionSheet, UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiField, UiIcon, UiImage, UiImagePreview, UiLoading, UiNavBar, UiTag } from '@/components/ui'
 import { desktopUi } from '@/desktop/desktopUi'
 import { showActionMenu } from '@/desktop/ui/overlays'
+import ComicEditDialog from '@/desktop/ComicEditDialog.vue'
+import ReadingStatusChip from '@/components/common/ReadingStatusChip.vue'
 import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
 import { useComicDetail } from '@/composables/useComicDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRecommendationStore, useTagStore, useListStore } from '@/stores'
 import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
-import { getCoverUrl, comicReadingStatus, READING_STATUS_LABELS, READING_ACTION_LABELS, readingAction, formatDateTime, formatRelativeTime } from '@/utils'
+import { applyReadingState, getCoverUrl, comicReadingStatus, READING_STATUS_LABELS, READING_ACTION_LABELS, readingAction, formatDateTime, formatRelativeTime } from '@/utils'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
 
 const route = useRoute()
@@ -433,10 +442,12 @@ const updateLoading = ref(false)
 const migratingToLocal = ref(false)
 const showEditPopup = ref(false)
 
+const savingEdit = ref(false)
 const editForm = ref({
   title: '',
   author: '',
-  desc: ''
+  desc: '',
+  readingStatus: 'unread'
 })
 
 const actions = computed(() => [
@@ -602,7 +613,8 @@ function openEdit() {
   editForm.value = {
     title: recommendation.value.title || '',
     author: recommendation.value.author || '',
-    desc: recommendation.value.desc || ''
+    desc: recommendation.value.desc || '',
+    readingStatus: readingStatus.value
   }
   showEditPopup.value = true
 }
@@ -620,13 +632,28 @@ function onActionSelect(action) {
   }
 }
 
+async function changeReadingStatus(status) {
+  const data = await recommendationStore.setReadingStatus(recommendation.value.id, status)
+  if (!data) {
+    showFailToast('阅读状态保存失败')
+    return false
+  }
+  applyReadingState(recommendation.value, data)
+  showSuccessToast(`已改为${READING_STATUS_LABELS[status]}`)
+  return true
+}
+
 async function saveEdit() {
+  if (savingEdit.value) return
+  savingEdit.value = true
   try {
-    const response = await recommendationStore.editRecommendation(recommendation.value.id, editForm.value)
+    const { readingStatus: status, ...meta } = editForm.value
+    const response = await recommendationStore.editRecommendation(recommendation.value.id, meta)
     if (response.code === 200) {
       recommendation.value.title = editForm.value.title
       recommendation.value.author = editForm.value.author
       recommendation.value.desc = editForm.value.desc
+      if (status && status !== readingStatus.value && !(await changeReadingStatus(status))) return
       showEditPopup.value = false
       showSuccessToast('已保存')
     } else {
@@ -635,6 +662,8 @@ async function saveEdit() {
   } catch (error) {
     console.error('保存失败:', error)
     showFailToast('保存失败')
+  } finally {
+    savingEdit.value = false
   }
 }
 
@@ -714,6 +743,13 @@ async function handleMigrateToLocal() {
  */
 
 // ============ Lifecycle ============
+// App 的原生阅读器关掉了：进度和阅读状态要刷新
+function onReaderClosed(event) {
+  if (String(event.detail?.id || '') === String(recommendation.value?.id || '')) fetchDetail()
+}
+window.addEventListener('ulw-reader-closed', onReaderClosed)
+onUnmounted(() => window.removeEventListener('ulw-reader-closed', onReaderClosed))
+
 onMounted(async () => {
   await fetchDetail()
   fetchAllTags()

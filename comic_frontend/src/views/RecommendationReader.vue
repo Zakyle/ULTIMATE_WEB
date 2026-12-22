@@ -6,6 +6,7 @@
 import { ref, computed, nextTick, reactive } from 'vue'
 import { useRecommendationStore } from '@/stores'
 import { recommendationApi } from '@/api/recommendation'
+import { comicReadingStatus } from '@/utils'
 import {
   clampPage,
   nextAnimationFrame,
@@ -23,10 +24,13 @@ const reader = useReaderPage({
   pageUrl: (page) => images.value[page - 1] || '',
   canLoadPage: (page) => cachedPageSet.value.size === 0 || cachedPageSet.value.has(page),
   loadImages: (...args) => loadImages(...args),
+  markRead: async () => Boolean(recommendationId.value && await recommendationStore.setReadingStatus(recommendationId.value, 'read')),
+  canFinish: () => !activeDownloadInProgress.value && totalPage.value >= declaredTotalPage.value,
   onDispose: () => clearCacheStatusPolling()
 })
 const {
   route,
+  readingStatus,
   images,
   currentPage,
   totalPage,
@@ -382,6 +386,7 @@ const loadImages = async () => {
 
   try {
     const recommendation = await recommendationStore.fetchRecommendationDetail(recommendationId.value)
+    readingStatus.value = recommendation ? comicReadingStatus(recommendation) : ''
     const routePage = Number(route.query.page)
     const desiredPage =
       Number.isFinite(routePage) && routePage > 0

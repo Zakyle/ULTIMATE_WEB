@@ -57,6 +57,8 @@ class Comic(BaseContent):
     view_count: int = 0
     read_seconds: int = 0
     last_view_time: str = ""
+    # 阅读状态：空 = 按页数推算；read / reading / unread 见 application/comic_reading_status.py
+    read_mark: str = ""
     # 标题里的 [DL版] / [フルカラー] 已经转成过普通标签（只转一次，用户删掉标签后不会再加回来）
     title_marker_tags_applied: bool = False
 
@@ -132,6 +134,7 @@ class Comic(BaseContent):
             view_count=_normalize_count(data.get("view_count")) or 0,
             read_seconds=_normalize_count(data.get("read_seconds")) or 0,
             last_view_time=str(data.get("last_view_time") or ""),
+            read_mark=str(data.get("read_mark") or ""),
             title_marker_tags_applied=bool(data.get("title_marker_tags_applied", False)),
             content_type=ContentType.COMIC
         )
@@ -176,6 +179,7 @@ class Comic(BaseContent):
             "view_count": int(self.view_count or 0),
             "read_seconds": int(self.read_seconds or 0),
             "last_view_time": self.last_view_time,
+            "read_mark": self.read_mark,
             "title_marker_tags_applied": bool(self.title_marker_tags_applied),
         }
 
@@ -197,7 +201,9 @@ class Comic(BaseContent):
     
     def update_progress(self, page: int) -> bool:
         if 1 <= page <= self.total_units:
-            self.current_unit = page
+            from application.comic_reading_status import record_page
+
+            record_page(self, page)
             self.last_access_time = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
             return True
         return False
