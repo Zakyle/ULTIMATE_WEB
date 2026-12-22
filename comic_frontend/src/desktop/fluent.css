@@ -225,6 +225,12 @@ html.ui-desktop :focus-visible {
   outline: 2px solid var(--f-text-1);
   outline-offset: 1px;
 }
+/* 文本框用底边的强调色线表示焦点，不再套一圈框 */
+html.ui-desktop .f-textbox :is(input, textarea):focus-visible {
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+}
 
 /* Fluent 字形图标（Win11 自带 Segoe Fluent Icons，Win10 退到 MDL2） */
 .f-glyph {

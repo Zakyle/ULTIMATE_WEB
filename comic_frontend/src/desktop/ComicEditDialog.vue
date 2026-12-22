@@ -164,11 +164,7 @@ function toggleBadge(badge) {
   margin-top: 0;
 }
 
-/* 焦点由输入框自己的底边表示，不要浏览器的粗框；标题会自己长高，不用手拉 */
-.ced-main :deep(textarea:focus-visible) {
-  outline: none;
-}
-
+/* 标题会自己长高，不用手拉 */
 .ced-main > .ui-field:first-child :deep(textarea) {
   resize: none;
 }
