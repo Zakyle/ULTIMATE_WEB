@@ -110,7 +110,7 @@
           <span class="play-orb">
             <AppIcon name="play" :size="26" :stroke-width="2" />
           </span>
-          <span class="play-text">点击播放</span>
+          <span class="play-text">{{ playText }}</span>
         </div>
         <div v-else class="play-overlay play-overlay--unavailable">
           <span class="play-text">暂无可播放的正片</span>
@@ -136,7 +136,7 @@
             :key="episode.index"
             type="button"
             class="episode-card"
-            :class="{ 'is-active': currentEpisodeIndex === episode.index }"
+            :class="{ 'is-active': shownEpisodeIndex === episode.index }"
             @click="playEpisode(episode)"
           >
             <span class="episode-index">{{ episode.index }}</span>
@@ -608,6 +608,7 @@ const {
   // 远程源（display.remote / display.teledrive）自带剧集清单，没有番号也能播
   canLoad: () => canPlayPrimary.value,
   fetchPlayUrls: (params) => videoRecommendationStore.getPlayUrls(recommendationId.value, params),
+  onEpisode: (index) => rememberEpisode(index),
   logContext: () => ({ recommendationId: recommendationId.value })
 })
 
@@ -648,6 +649,9 @@ const {
   episodeSegments,
   episodeSegment,
   pagedEpisodeList,
+  shownEpisodeIndex,
+  playText,
+  rememberEpisode,
   playerStorageKey,
   playerEpisodes,
   adjacentEpisode,
@@ -812,8 +816,11 @@ async function loadVideo() {
 // 原生详情页又点了一次播放
 function onNativeReplay() {
   const el = videoPlayer.value
-  if (showPlayer.value && el?.src) el.play().catch(() => {})
-  else if (canPlayPrimary.value) loadPlayUrls()
+  const episodeIndex = Number(route.query.ep) || 0
+  // 点的是另一集（放的时候在播放器里换过集）
+  if (showPlayer.value && episodeIndex && episodeIndex !== currentEpisodeIndex.value) playEpisode({ index: episodeIndex })
+  else if (showPlayer.value && el?.src) el.play().catch(() => {})
+  else if (canPlayPrimary.value) loadPlayUrls(episodeIndex ? { episodeIndex } : {})
 }
 onMounted(() => window.addEventListener('ulw-native-replay', onNativeReplay))
 onUnmounted(() => window.removeEventListener('ulw-native-replay', onNativeReplay))

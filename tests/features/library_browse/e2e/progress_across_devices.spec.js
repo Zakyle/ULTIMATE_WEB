@@ -10,13 +10,16 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  * - 测试步骤:
  *   1. 设备一放视频到 40 秒暂停；设备二打开同一个视频；设备二再拖到 70 秒，设备一回到窗口。
  *   2. 设备二先打开过漫画详情（有缓存），设备一读到第 5 页；设备二回到窗口，再打开阅读器。
- *   3. 模拟安卓外壳，打开带输入框的对话框，通知键盘高度。
+ *   3. 三段视频合成一个，设备一放第 2 集；设备二打开后点播放；设备二换到第 3 集，设备一（早就打开的详情页）回到窗口再点播放。
+ *   4. 模拟安卓外壳，打开带输入框的对话框，通知键盘高度。
  * - 预期结果:
  *   1. 设备二从 40 秒开始；设备一跟到 70 秒。
  *   2. 设备二详情页显示第 5 页，阅读器停在第 5 页。
- *   3. 侧边栏高度不变，对话框整个在键盘上面；收起键盘后恢复。
+ *   3. 设备二从第 2 集开始放，设备一从第 3 集开始放。
+ *   4. 侧边栏高度不变，对话框整个在键盘上面；收起键盘后恢复。
  * - 历史变更:
  *   - 2026-12-24: 新增。
+ *   - 2026-12-24: 加上记住看到第几集。
  */
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -40,7 +43,7 @@ async function importFolder(request, type, dir) {
   await api(request, "POST", `/local-library/watch/folders/${folder.id}/sync`);
   return async () => {
     await request.delete(`${BACKEND_BASE_URL}/api/v1/local-library/watch/folders/${folder.id}`);
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     const missing = (await api(request, "GET", `/local-library/missing?content_type=${type}&refresh=1`)).items;
     const ids = missing.filter((item) => item.location.includes("progress-sync-e2e")).map((item) => item.id);
     if (ids.length) await api(request, "POST", "/local-library/missing/cleanup", { content_type: type, ids });
@@ -102,6 +105,73 @@ test("video position follows between devices", async ({ browser, page, request, 
     expect(await saved()).toBeGreaterThanOrEqual(90);
   } finally {
     await other.close();
+    // 视频还开着时文件删不掉
+    await page.goto("about:blank");
+    await cleanup();
+  }
+});
+
+test("last watched episode follows between devices", async ({ browser, page, request, baseURL }) => {
+  test.skip(!hasFfmpeg, "没有 ffmpeg，生成不了测试视频");
+  test.setTimeout(90000);
+  const dir = path.join(ROOT, "parts");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const names = ["甲", "乙", "丙"].map((name) => `分集同步E2E${name}`);
+  for (const [i, name] of names.entries()) {
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=c=gray:s=${160 + i * 16}x90:r=5:d=60`, "-c:v", "libvpx", path.join(dir, `${name}.webm`)]);
+  }
+  const cleanup = await importFolder(request, "video", dir);
+  const other = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } });
+  try {
+    const ids = [];
+    for (const name of names) ids.push(await findId(request, "video", name));
+    const id = ids[0];
+    await api(request, "POST", "/video/local-episodes/merge", { target_id: id, source_ids: ids.slice(1) });
+    const saved = async () => (await api(request, "GET", `/video/detail?video_id=${id}`)).current_unit;
+    const active = (target) => target.locator(".episode-card.is-active .episode-index");
+    const card = (target, n) => target.locator(".episode-card").nth(n - 1);
+    const playing = (target) => target.waitForFunction(() => document.querySelector("video")?.readyState >= 1, null, { timeout: 20000 });
+
+    // 设备一：没看过时没有选中的，点第 2 集
+    await page.goto(`/video/${id}`);
+    await expect(page.locator(".episode-card")).toHaveCount(3);
+    await expect(active(page)).toHaveCount(0);
+    await expect(page.locator(".play-text")).toHaveText("点击播放");
+    await card(page, 2).click();
+    await playing(page);
+    await expect.poll(saved).toBe(2);
+    await page.goto(`/video/${id}`);
+    await expect(active(page)).toHaveText("P2");
+
+    // 设备二：接着第 2 集，再换到第 3 集
+    const second = await other.newPage();
+    await second.goto(`/video/${id}`);
+    await expect(second.locator(".play-text")).toHaveText("继续播放 P2");
+    if (process.env.E2E_SHOT_DIR) await second.screenshot({ path: path.join(process.env.E2E_SHOT_DIR, "episode.png") });
+    await second.locator(".video-preview").click();
+    await playing(second);
+    await expect(active(second)).toHaveText("P2");
+    await card(second, 3).click();
+    await expect.poll(saved).toBe(3);
+
+    // 设备一的详情页一直开着：没回到窗口就直接点播放，也从第 3 集开始
+    await expect(active(page)).toHaveText("P2");
+    await page.locator(".video-preview").click();
+    await playing(page);
+    await expect(active(page)).toHaveText("P3");
+    await page.goto(`/video/${id}`);
+    await expect(active(page)).toHaveText("P3");
+    await api(request, "PUT", "/video/progress", { video_id: id, unit: 2 });
+    await refocus(page);
+    await expect(active(page)).toHaveText("P2");
+
+    const item = (await api(request, "GET", "/history/list?content_type=video")).items.find((row) => row.id === id);
+    expect(item.current_unit).toBe(2);
+  } finally {
+    await other.close();
+    // 视频还开着时文件删不掉
+    await page.goto("about:blank");
     await cleanup();
   }
 });

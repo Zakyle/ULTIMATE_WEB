@@ -6,6 +6,7 @@ import { historyApi } from '@/api/history'
 import { videoApi } from '@/api/video'
 import { getCompositeScore, mergeActivityScore } from '@/components/video/videoStats'
 import { useSegmentedList } from '@/composables/useSegmentedList'
+import { useForeground } from '@/composables/useForeground'
 import { applyListMembershipChanges, buildListChangeMessage, getCoverUrl } from '@/utils'
 
 /**
@@ -50,14 +51,45 @@ export function useVideoDetail({
   const allTags = ref([])
   let assetRefreshTimer = null
 
-  // 分P / 选集太多时分页（每页几个在系统设置里改），默认停在正在播放的那一段
+  // 上次看到的那一集（还没开始放、而且不是第一集时才有）
+  const resumeEpisode = computed(() => {
+    const unit = Number(media.value?.current_unit) || 1
+    if (currentEpisodeIndex.value || unit < 2 || detailEpisodeList.value.length < 2) return null
+    return detailEpisodeList.value.find((episode) => episode.index === unit) || null
+  })
+  const shownEpisodeIndex = computed(() => currentEpisodeIndex.value || resumeEpisode.value?.index || 0)
+  const playText = computed(() => (resumeEpisode.value ? `继续播放 ${episodeLabel(resumeEpisode.value)}` : '点击播放'))
+
+  /** 开始放某一集：记到电脑上，各设备都从这一集接着看 */
+  function rememberEpisode(index) {
+    const target = media.value
+    if (!target?.id || !isRecordable()) return
+    target.current_unit = index
+    videoApi.updateProgress(target.id, index, source).catch((error) => {
+      console.warn('记录看到第几集失败:', error)
+    })
+  }
+
+  // 回到这一页：别的设备可能看到了后面几集
+  useForeground(async () => {
+    const target = media.value
+    if (!target?.id || !isRecordable() || currentEpisodeIndex.value || detailEpisodeList.value.length < 2) return
+    try {
+      const response = await (source === 'preview' ? videoApi.getVideoRecommendationDetail(target.id) : videoApi.getDetail(target.id))
+      if (!currentEpisodeIndex.value && response?.data?.current_unit) target.current_unit = response.data.current_unit
+    } catch (_) {
+      // 连不上就保持原样，点播放时还会再问一次
+    }
+  })
+
+  // 分P / 选集太多时分页（每页几个在系统设置里改），默认停在正在播放（或上次看到）的那一段
   const {
     segments: episodeSegments,
     activeSegment: episodeSegment,
     pagedItems: pagedEpisodeList
   } = useSegmentedList(detailEpisodeList, {
     pageSize: computed(() => useConfigStore().episodePageSize),
-    activeIndex: () => detailEpisodeList.value.findIndex(episode => episode.index === currentEpisodeIndex.value)
+    activeIndex: () => detailEpisodeList.value.findIndex(episode => episode.index === shownEpisodeIndex.value)
   })
 
   // 断点续播的键（视频 + 集数）
@@ -390,6 +422,9 @@ export function useVideoDetail({
     episodeSegments,
     episodeSegment,
     pagedEpisodeList,
+    shownEpisodeIndex,
+    playText,
+    rememberEpisode,
     playerStorageKey,
     playerEpisodes,
     adjacentEpisode,

@@ -44,6 +44,12 @@ final class VideoDetailModel {
     }
 
     var title: String { detail.str("title").isEmpty ? detail.str("code") : detail.str("title") }
+    /// 上次看到第几集（各设备共用）；只有分集的才有意义
+    var lastEpisode: Int { max(1, detail.int("current_unit")) }
+    var playLabel: String { episodes.count > 1 && lastEpisode > 1 ? "继续播放 第 \(lastEpisode) 集" : "播放" }
+    /// 上次看到的那一集在哪一段
+    var lastSegment: Int { (episodes.firstIndex { $0.index == lastEpisode } ?? 0) / max(1, EpisodePaging.size) }
+
     var general: Bool { detail.str("video_kind") == "general" }
     var kind: VideoKind { general ? .general : .movie }
     /// 和网页一样：有带版本号的地址用它，不然本地封面（带版本号），再不然网上的封面
@@ -161,6 +167,7 @@ struct VideoDetailPage: View {
     let id: String
     @State private var detail: VideoDetailModel
     @State private var episodeSegment = 0
+    @Environment(\.scenePhase) private var phase
     /// 文件夹播放列表分页：nil 表示停在当前视频那一段
     @State private var playlistSegment: Int?
 
@@ -209,6 +216,17 @@ struct VideoDetailPage: View {
             await detail.loadSubscriptions()
         }
         .onChange(of: model.revision) { Task { await detail.load() } }
+        // 看完回来，或回到 App（别的设备可能看过了）：看到第几集变了
+        .onChange(of: model.playerCloses) {
+            Task {
+                try? await Task.sleep(for: .seconds(0.5))
+                await detail.load()
+            }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .active, detail.loaded, !model.playerOpen() { Task { await detail.load() } }
+        }
+        .onChange(of: detail.lastSegment, initial: true) { _, segment in episodeSegment = segment }
     }
 
     private var menu: some View {
@@ -264,7 +282,7 @@ struct VideoDetailPage: View {
             StatRow(items: stats)
             if !otherFacts.isEmpty { facts }
             Button { model.play(id) } label: {
-                Label("播放", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
+                Label(detail.playLabel, systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
             }
             .buttonStyle(.glassProminent)
             .disabled(!detail.playable)
@@ -445,6 +463,7 @@ struct VideoDetailPage: View {
             SegmentBar(count: detail.episodes.count, size: EpisodePaging.size, segment: $episodeSegment)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
                 ForEach(SegmentBar.slice(detail.episodes, segment: episodeSegment, size: EpisodePaging.size)) { episode in
+                    let last = detail.lastEpisode > 1 && episode.index == detail.lastEpisode
                     Button { model.play(id, episode: episode.index) } label: {
                         HStack(spacing: 8) {
                             Text("\(episode.index)").font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -453,9 +472,11 @@ struct VideoDetailPage: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(height: 42)
-                        .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 12, style: .continuous))
+                        .background(last ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12),
+                                    in: .rect(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(last ? .isSelected : [])
                 }
             }
         }

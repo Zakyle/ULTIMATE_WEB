@@ -462,7 +462,11 @@ final class NativeModel {
         return path(shownPage).isEmpty
     }
 
+    /// 播放器关了几次：详情页、首页据此更新看到哪里
+    private(set) var playerCloses = 0
+
     func playerClosed() {
+        playerCloses += 1
         guard releaseWanted else { return }
         releaseWanted = false
         release()

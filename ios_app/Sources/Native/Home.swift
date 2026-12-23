@@ -318,6 +318,9 @@ private struct HomeRoot: View {
         .onChange(of: model.reader == nil) { _, closed in
             if closed, model.shownPage == .home { refresh(after: 0.5) }
         }
+        .onChange(of: model.playerCloses) {
+            if model.shownPage == .home { refresh(after: 0.5) }
+        }
         .onChange(of: model.shownPage) { _, shown in
             if shown == .home, Date.now.timeIntervalSince(state.loadedAt) > 20 { refresh() }
         }

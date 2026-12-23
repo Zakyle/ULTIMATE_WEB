@@ -1197,8 +1197,29 @@ class VideoAppService(BaseContentAppService):
             result.data["composite_score"] = build_composite_score(self._video_repo.get_by_id(video_id))
         return result
     
-    def update_video_progress(self, video_id: str, unit: int) -> ServiceResult:
-        return self._update_progress_impl(self._video_repo, video_id, unit)
+    def update_video_progress(self, video_id: str, unit: Any, source: str = "local") -> ServiceResult:
+        """记住看到第几集。在线源的集数不一定和 total_units 对得上，所以不按它限制。"""
+        try:
+            unit = int(unit)
+        except (TypeError, ValueError):
+            unit = 0
+        if not 1 <= unit <= 100000:
+            return ServiceResult.error("进度无效")
+        repo = self._get_repo_by_source("preview" if source == "preview" else "local")
+        try:
+            with self._activity_lock:
+                video = repo.get_by_id(video_id)
+                if not video:
+                    return ServiceResult.error("视频不存在")
+                if video.current_unit != unit:
+                    video.current_unit = unit
+                    video.last_access_time = get_current_time()
+                    if not repo.save(video):
+                        return ServiceResult.error("保存失败")
+            return ServiceResult.ok({"message": "进度更新成功", "current_unit": unit})
+        except Exception as e:
+            error_logger.error(f"更新视频进度失败: id={video_id}, error={e}")
+            return ServiceResult.error("更新进度失败")
 
     # 单次上报的观看秒数上限：前端每 20 秒左右上报一次，超出的多半是挂机或时钟异常
     MAX_WATCH_SECONDS_PER_REPORT = 600

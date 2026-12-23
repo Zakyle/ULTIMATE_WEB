@@ -44,8 +44,9 @@ export const videoApi = {
     })
   },
 
-  updateProgress(videoId, unit) {
-    return request.put('/v1/video/progress', { video_id: videoId, unit })
+  /** 记住看到第几集 */
+  updateProgress(videoId, unit, source = 'local') {
+    return request.put('/v1/video/progress', { video_id: videoId, unit, source }, { silentToast: true })
   },
   
   moveToTrash(videoId) {

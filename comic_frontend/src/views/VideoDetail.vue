@@ -114,7 +114,7 @@
           <span class="play-orb">
             <AppIcon name="play" :size="26" :stroke-width="2" />
           </span>
-          <span class="play-text">点击播放</span>
+          <span class="play-text">{{ playText }}</span>
         </div>
         <div v-else class="play-overlay play-overlay--unavailable">
           <span class="play-text">暂无可播放的正片</span>
@@ -154,7 +154,7 @@
             <button
               type="button"
               class="episode-card"
-              :class="{ 'is-active': currentEpisodeIndex === episode.index }"
+              :class="{ 'is-active': shownEpisodeIndex === episode.index }"
               :title="episode.name"
               @click="playEpisode(episode)"
             >
@@ -813,7 +813,7 @@ const playerMenuActions = computed(() => [
 ])
 
 async function openLocally(action) {
-  const result = await openLocalItem('video', videoId.value, { episode: currentEpisodeIndex.value || 0, action })
+  const result = await openLocalItem('video', videoId.value, { episode: shownEpisodeIndex.value, action })
   if (!result?.ok) showFailToast(result?.message || '打开失败')
 }
 
@@ -870,6 +870,7 @@ const {
     }
     return videoStore.getPlayUrls(videoId.value, params)
   },
+  onEpisode: (index) => rememberEpisode(index),
   logContext: () => ({ videoId: videoId.value })
 })
 
@@ -894,6 +895,9 @@ const {
   episodeSegments,
   episodeSegment,
   pagedEpisodeList,
+  shownEpisodeIndex,
+  playText,
+  rememberEpisode,
   playerStorageKey,
   playerEpisodes,
   adjacentEpisode,
@@ -1410,8 +1414,11 @@ function selectPlayerEpisode(episode) {
 // iOS App 的原生详情页又点了一次播放（这一页就是给它放视频用的）
 function onNativeReplay() {
   const el = videoPlayer.value
-  if (showPlayer.value && el?.src) el.play().catch(() => {})
-  else if (canPlayPrimary.value) loadPlayUrls()
+  const episodeIndex = Number(route.query.ep) || 0
+  // 点的是另一集（放的时候在播放器里换过集）
+  if (showPlayer.value && episodeIndex && episodeIndex !== currentEpisodeIndex.value) playEpisode({ index: episodeIndex })
+  else if (showPlayer.value && el?.src) el.play().catch(() => {})
+  else if (canPlayPrimary.value) loadPlayUrls(episodeIndex ? { episodeIndex } : {})
 }
 onMounted(() => window.addEventListener('ulw-native-replay', onNativeReplay))
 onUnmounted(() => window.removeEventListener('ulw-native-replay', onNativeReplay))
@@ -1437,11 +1444,12 @@ watch(videoId, async (id, previous) => {
   if (!autoplay) {
     showPlayer.value = false
     playSources.value = []
+    currentSource.value = ''
   }
   await loadVideo({ keepPlayer: autoplay && showPlayer.value })
   if (!autoplay || videoId.value !== id) return
   if (canPlayPrimary.value) {
-    await loadPlayUrls({ silentLoading: true, playbackSource: activePrimarySourceKey.value, episodeIndex: 1 }).catch(() => {})
+    await loadPlayUrls({ silentLoading: true, playbackSource: activePrimarySourceKey.value, episodeIndex: Number(video.value?.current_unit) || 1 }).catch(() => {})
   } else {
     showPlayer.value = false
     showToast('这部视频还没有可播放的正片')

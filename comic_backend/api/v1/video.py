@@ -593,6 +593,11 @@ def _build_online_provider_groups(code: str) -> list[dict]:
     return provider_groups
 
 
+def _with_last_episode(payload: dict, video: dict) -> dict:
+    """带上次看到第几集：详情页可能早就打开了，期间在别的设备上看过。"""
+    return {**payload, "current_unit": max(1, int(video.get("current_unit") or 1))}
+
+
 def _build_play_urls_payload(
     *,
     video_id: str,
@@ -1075,7 +1080,7 @@ def update_progress():
         if not video_id or unit is None:
             return error_response(400, "缺少参数")
         
-        result = video_service.update_video_progress(video_id, unit)
+        result = video_service.update_video_progress(video_id, unit, source=data.get('source') or 'local')
         if result.success:
             return success_response(result.data)
         else:
@@ -4373,7 +4378,7 @@ def get_video_recommendation_play_urls(video_id):
         remote_result = _resolve_remote_video_sources(video_id, video, remote_provider=remote_provider)
         if remote_result.success:
             app_logger.info("[video-play] success scope=recommendation video_id=%s provider=%s", video_id, remote_provider or "auto")
-            return success_response(remote_result.data)
+            return success_response(_with_last_episode(remote_result.data, video))
         app_logger.warning("[video-play] unavailable scope=recommendation video_id=%s reason=%s", video_id, remote_result.message)
         return error_response(400, remote_result.message or "远程播放源不可用")
         
@@ -4419,14 +4424,14 @@ def get_video_play_urls(video_id):
                     )
                 ]
                 return success_response(
-                    _build_play_urls_payload(
+                    _with_last_episode(_build_play_urls_payload(
                         video_id=video_id,
                         code=code,
                         title=title,
                         playback_source="local",
                         provider_groups=local_provider_groups,
                         requested_provider_key="local",
-                    )
+                    ), video)
                 )
             return error_response(400, "本地播放源不可用")
 
@@ -4434,7 +4439,7 @@ def get_video_play_urls(video_id):
             remote_result = _resolve_remote_video_sources(video_id, video, remote_provider=remote_provider)
             if remote_result.success:
                 app_logger.info("[video-play] success scope=remote video_id=%s provider=%s", video_id, remote_provider or "auto")
-                return success_response(remote_result.data)
+                return success_response(_with_last_episode(remote_result.data, video))
             app_logger.warning("[video-play] unavailable scope=remote video_id=%s reason=%s", video_id, remote_result.message)
             return error_response(400, remote_result.message or "远程播放源不可用")
 
@@ -4451,14 +4456,14 @@ def get_video_play_urls(video_id):
                 )
             ]
             return success_response(
-                _build_play_urls_payload(
+                _with_last_episode(_build_play_urls_payload(
                     video_id=video_id,
                     code=code,
                     title=title,
                     playback_source="local",
                     provider_groups=local_provider_groups,
                     requested_provider_key="local",
-                )
+                ), video)
             )
 
         if not code:
@@ -4473,7 +4478,7 @@ def get_video_play_urls(video_id):
         remote_result = _resolve_remote_video_sources(video_id, video, remote_provider="")
         if remote_result.success:
             app_logger.info("[video-play] success scope=third_party video_id=%s provider=%s", video_id, remote_provider or "auto")
-            return success_response(remote_result.data)
+            return success_response(_with_last_episode(remote_result.data, video))
         app_logger.warning("[video-play] unavailable scope=third_party video_id=%s reason=%s", video_id, remote_result.message)
         return error_response(400, remote_result.message or "远程播放源不可用")
         

@@ -5,6 +5,7 @@
  * - media:          当前条目（ref），用于解析播放模型
  * - fetchPlayUrls:  (params) => Promise<response>，取播放地址
  * - canLoad:        () => boolean，可选；返回 false 时提示「视频没有番号信息」
+ * - onEpisode:      (index) => void，可选；开始放某一集时调用（只有分集的才调）
  * - logContext:     () => object，可选；播放失败时附加到日志
  */
 import { computed, nextTick, onUnmounted, ref } from 'vue'
@@ -29,7 +30,7 @@ export function sourceKey(source) {
   return String(source?.key || source?.source || source?.name || source?.url || '')
 }
 
-export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, logContext = () => ({}) }) {
+export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, onEpisode = () => {}, logContext = () => ({}) }) {
   const showPlayer = ref(false)
   const showQualityPicker = ref(false)
   const videoPlayer = ref(null)
@@ -209,7 +210,9 @@ export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, l
         showPlayer.value = true
         const providerGroup = providerGroups.find((group) => group.key === activeProviderKey.value) || providerGroups[0]
         await switchProviderGroup(providerGroup, {
-          episodeIndex: options.episodeIndex,
+          // 没指定就接着正在放的那集，再不然是上次看的那集（以电脑上最新的为准）
+          episodeIndex: Number(options.episodeIndex) || currentEpisodeIndex.value
+            || Number(response.data.current_unit) || Number(media.value?.current_unit) || 0,
           force: true
         })
       } else {
@@ -262,6 +265,7 @@ export function useVideoPlayback({ media, fetchPlayUrls, canLoad = () => true, l
 
   async function switchSource(source) {
     currentSource.value = sourceKey(source)
+    if (detailEpisodeList.value.length > 1 && currentEpisodeIndex.value > 0) onEpisode(currentEpisodeIndex.value)
     currentStreams.value = Array.isArray(source.streams) && source.streams.length
       ? source.streams
       : (source.url ? [{ url: source.url, resolution: source.currentResolution || '原始', type: source.type || 'direct' }] : [])
