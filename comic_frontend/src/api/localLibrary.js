@@ -1,5 +1,8 @@
 import request from './request'
 
+/** 清理了失效内容（detail: { contentType, result }） */
+export const MISSING_CLEANED_EVENT = 'ultimate:missing-cleaned'
+
 /** 本地库维护：监视文件夹自动导入 + 失效文件清理 */
 export const localLibraryApi = {
   getWatchOverview() {
@@ -76,9 +79,10 @@ export const localLibraryApi = {
     return request.delete(`/v1/local-library/watch/folders/${folderId}/comic-layout`)
   },
 
-  listMissing(contentType, { refresh = false } = {}) {
+  listMissing(contentType, { refresh = false, silent = false } = {}) {
     return request.get('/v1/local-library/missing', {
       params: { content_type: contentType, refresh: refresh ? 1 : undefined },
+      silentToast: silent,
       timeout: 5 * 60 * 1000
     })
   },

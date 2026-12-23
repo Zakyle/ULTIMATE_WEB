@@ -108,6 +108,7 @@ struct MainScreen: View {
             }
         }
         .tint(web.player.accent)
+        .watchMissingFiles(native)
         .animation(.spring(duration: 0.32), value: showTabs)
         .animation(.smooth(duration: 0.3), value: native.overlayRoot)
         .onChange(of: web.player.isOpen) { _, open in

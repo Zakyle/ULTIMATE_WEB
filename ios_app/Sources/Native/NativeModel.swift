@@ -81,6 +81,7 @@ final class NativeModel {
     let toast = NativeToast()
     /// 弹出的面板（筛选、清单、标签、预览图）
     var sheet: NativeSheet?
+    @ObservationIgnored let missingWatch = MissingWatch()
     /// 等确认移入回收站的视频
     var pendingTrash: [String] = []
     /// 全屏看的预览图
@@ -487,7 +488,8 @@ enum NativeSheet: Identifiable {
     case parts(String)
     case merge([String])
     case importVideos
-    case missing
+    /// auto：自动弹出来的
+    case missing(ContentKind = .video, auto: Bool = false)
 
     var id: String {
         switch self {
@@ -498,7 +500,7 @@ enum NativeSheet: Identifiable {
         case .parts(let id): "parts" + id
         case .merge(let ids): "merge" + ids.joined(separator: ",")
         case .importVideos: "import"
-        case .missing: "missing"
+        case .missing(let content, _): "missing" + content.rawValue
         case .lists(let ids, let content): "lists" + content.rawValue + ids.joined(separator: ",")
         case .tags(.video(let id), let content): "tags" + content.rawValue + id
         case .tags(.batch(let ids), let content): "tags" + content.rawValue + ids.joined(separator: ",")

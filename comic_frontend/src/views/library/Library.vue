@@ -48,21 +48,20 @@
     <MissingFilesDialog
       v-model:show="showMissingDialog"
       :content-type="isVideoMode ? 'video' : 'comic'"
-      @cleaned="onMissingCleaned"
     />
   </MediaBrowsePage>
 </template>
 
 <script setup>
 import { UiActionSheet, UiButton, UiIcon } from '@/components/ui'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onActivated, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { confirmAction, notify } from '@/composables/uiFeedback'
 // 提示和确认按界面选：桌面版 Fluent，手机版 Vant（调用方式和 Vant 一样）
 const showToast = (message) => notify(message, /失败|至少|没有|不能|无法/.test(String(message)) ? 'error' : 'info')
 const showConfirmDialog = (options) => confirmAction(options).then((ok) => { if (!ok) throw new Error('cancel') })
 import { useModeStore, useComicStore, useVideoStore, useImportTaskStore, useRuntimeStore } from '@/stores'
-import { localLibraryApi } from '@/api/localLibrary'
+import { localLibraryApi, MISSING_CLEANED_EVENT } from '@/api/localLibrary'
 import { videoApi } from '@/api/video'
 import MediaBrowsePage from '@/components/library/MediaBrowsePage.vue'
 import FButton from '@/desktop/ui/FButton.vue'
@@ -270,11 +269,22 @@ function dismissMissingBanner() {
   sessionStorage.setItem(missingDismissKey(), String(missingCount.value))
 }
 
-async function onMissingCleaned(result) {
-  missingCount.value = Number(result?.remaining || 0)
+// 在这页的弹窗或自动弹出的窗口里清理过
+async function onMissingCleaned({ detail }) {
+  if (detail?.contentType !== (isVideoMode.value ? 'video' : 'comic')) return
+  missingCount.value = Number(detail.result?.remaining || 0)
   clearSelection()
   await loadData(true)
 }
+window.addEventListener(MISSING_CLEANED_EVENT, onMissingCleaned)
+onBeforeUnmount(() => window.removeEventListener(MISSING_CLEANED_EVENT, onMissingCleaned))
+
+// 页面是缓存着的，再次进来要重新数（首次由 onReady 数）
+let activatedOnce = false
+onActivated(() => {
+  if (activatedOnce) void refreshMissingCount()
+  activatedOnce = true
+})
 
 // ---------- 合并分P
 

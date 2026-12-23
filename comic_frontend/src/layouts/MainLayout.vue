@@ -165,6 +165,7 @@
 
     <!-- 移动端内容类型切换：悬浮、可拖拽、四边吸附 -->
     <FloatingModeSwitch v-if="isMobile && mobileChromeEnabled && configStore.showFloatingModeSwitch && !nativeModeSwitch" />
+    <MissingFilesWatch />
   </div>
 </template>
 
@@ -173,6 +174,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useDevice } from '@/composables/useDevice'
 import { useJavdbCookieWatch } from '@/composables/useJavdbCookieWatch'
 import { useAppNav } from '@/composables/useAppNav'
+import MissingFilesWatch from '@/components/library/MissingFilesWatch.vue'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import FloatingModeSwitch from '@/components/common/FloatingModeSwitch.vue'
 import AppIcon from '@/components/common/AppIcon.vue'

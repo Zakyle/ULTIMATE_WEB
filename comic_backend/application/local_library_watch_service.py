@@ -7,7 +7,8 @@
 
 失效检测
     逐条检查本地库里引用本机文件的条目：文件 / 目录不在了就算失效；视频若只是部分分P丢失，
-    记为「部分失效」。清理只删库记录（以及视频里丢失的分P），绝不动磁盘上的任何文件。
+    记为「部分失效」。所在的磁盘 / 网络位置没连上时标 offline：不计数、不自动提醒，「清理全部」也跳过。
+    清理只删库记录（以及视频里丢失的分P），绝不动磁盘上的任何文件。
 
 导入后自动处理（视频）
     本地导入 / 文件夹同步新进来的视频排进后台队列逐个处理：有番号先按番号补全信息，
@@ -42,6 +43,7 @@ MAX_INTERVAL_MINUTES = 24 * 60
 LOOP_TICK_SECONDS = 60
 STARTUP_DELAY_SECONDS = 45
 MISSING_CACHE_SECONDS = 20
+OFFLINE_REASON = "所在磁盘或网络位置没连上"
 # 导入后处理的结果攒够这么多条 / 这么久写一次库
 PROCESS_BATCH_SIZE = 20
 PROCESS_BATCH_SECONDS = 5
@@ -761,19 +763,29 @@ class LocalLibraryWatchService:
         except Exception:
             return {}
 
-    def _comic_source_state(self, comic) -> Optional[str]:
-        """返回失效原因；文件正常返回空串；不是本地文件的条目返回 None。"""
+    @staticmethod
+    def _root_offline(path: str, roots: Dict[str, bool]) -> bool:
+        """文件所在的磁盘（D:\\）或网络共享现在连不上：多半是没插好 / 没开机，不能当成文件被删。roots 记住查过的。"""
+        drive = os.path.splitdrive(os.path.expandvars(str(path or "").strip()))[0]
+        if not drive:
+            return False
+        if drive not in roots:
+            roots[drive] = not os.path.exists(drive + os.sep)
+        return roots[drive]
+
+    def _comic_source_state(self, comic) -> Optional[tuple]:
+        """返回（失效原因，源文件路径）；文件正常时原因是空串；不是本地文件的条目返回 None。"""
         from application.persisted_content_metadata import resolve_data_relative_path
 
         if str(getattr(comic, "storage_mode", "") or "").strip().lower() == "soft_ref":
             locator = str(getattr(comic, "soft_ref_locator", "") or getattr(comic, "import_source", "") or "").strip()
             if not locator:
-                return "缺少源文件位置"
+                return "缺少源文件位置", ""
             if locator.startswith("softref://"):
                 payload = self._decode_softref(locator)
                 archive = str(payload.get("top_archive_path") or payload.get("source_path") or "").strip()
-                return "" if archive and os.path.isfile(archive) else "源压缩包已不存在"
-            return "" if os.path.exists(locator) else "源文件夹已不存在"
+                return ("" if archive and os.path.isfile(archive) else "源压缩包已不存在"), archive
+            return ("" if os.path.exists(locator) else "源文件夹已不存在"), locator
 
         relative = str(getattr(comic, "storage_path_relative", "") or "").strip()
         if not relative:
@@ -781,24 +793,27 @@ class LocalLibraryWatchService:
         absolute = resolve_data_relative_path(relative)
         if not absolute:
             return None
-        return "" if os.path.exists(absolute) else "漫画目录已不存在"
+        return ("" if os.path.exists(absolute) else "漫画目录已不存在"), absolute
 
     def _scan_comics(self) -> List[Dict[str, Any]]:
         from infrastructure.persistence.repositories import ComicJsonRepository
 
         items = []
+        roots: Dict[str, bool] = {}
         for comic in ComicJsonRepository().get_all():
             if getattr(comic, "is_deleted", False):
                 continue
-            reason = self._comic_source_state(comic)
-            if not reason:
+            state = self._comic_source_state(comic)
+            if not state or not state[0]:
                 continue
+            offline = self._root_offline(state[1], roots)
             items.append({
                 "id": comic.id,
                 "title": comic.title or comic.id,
                 "cover_path": getattr(comic, "cover_path", "") or "",
                 "status": "missing",
-                "reason": reason,
+                "reason": OFFLINE_REASON if offline else state[0],
+                "offline": offline,
                 "location": str(getattr(comic, "import_source", "") or getattr(comic, "storage_path_relative", "") or ""),
             })
         return items
@@ -818,6 +833,7 @@ class LocalLibraryWatchService:
 
         service = video_service or VideoAppService()
         items = []
+        roots: Dict[str, bool] = {}
         for video in service._video_repo.get_all():
             if getattr(video, "is_deleted", False) or not self._is_local_video(video):
                 continue
@@ -826,6 +842,7 @@ class LocalLibraryWatchService:
             missing_indexes: List[int] = []
             total = 0
             first_location = ""
+            offline = False
             if isinstance(stored_episodes, list) and stored_episodes:
                 for index, episode in enumerate(stored_episodes, start=1):
                     if not isinstance(episode, dict):
@@ -835,11 +852,13 @@ class LocalLibraryWatchService:
                         first_location = str(episode.get("source_path") or episode.get("relative_path") or "")
                     if not service._extract_local_episode_path(video, episode):
                         missing_indexes.append(index)
+                        offline = offline or self._root_offline(episode.get("source_path"), roots)
             else:
                 total = 1
                 first_location = str(getattr(video, "local_source_path", "") or getattr(video, "local_video_path", "") or "")
                 if not service.resolve_local_video_file_path(video.id):
                     missing_indexes.append(1)
+                    offline = self._root_offline(first_location, roots)
             if not missing_indexes:
                 continue
             all_missing = len(missing_indexes) >= total
@@ -848,7 +867,8 @@ class LocalLibraryWatchService:
                 "title": video.title or getattr(video, "code", "") or video.id,
                 "cover_path": getattr(video, "cover_path_local", "") or getattr(video, "cover_path", "") or "",
                 "status": "missing" if all_missing else "partial",
-                "reason": "视频文件已不存在" if all_missing else f"{len(missing_indexes)}/{total} 个分P文件已不存在",
+                "offline": offline,
+                "reason": OFFLINE_REASON if offline else "视频文件已不存在" if all_missing else f"{len(missing_indexes)}/{total} 个分P文件已不存在",
                 "missing_episodes": missing_indexes,
                 "episode_count": total,
                 "location": first_location,
@@ -865,7 +885,8 @@ class LocalLibraryWatchService:
         items = self._scan_videos() if content_type == "video" else self._scan_comics()
         payload = {
             "content_type": content_type,
-            "count": len(items),
+            "count": sum(1 for item in items if not item["offline"]),
+            "offline_count": sum(1 for item in items if item["offline"]),
             "items": items,
             "checked_at": _now(),
         }
@@ -876,8 +897,9 @@ class LocalLibraryWatchService:
         """删除失效条目的库记录；部分失效的视频只去掉丢失的分P。磁盘文件一律不动。"""
         content_type = str(content_type or "").strip().lower()
         fresh = self.scan_missing(content_type, use_cache=False)
-        wanted = {str(item) for item in ids} if ids else None
-        targets = [item for item in fresh["items"] if wanted is None or item["id"] in wanted]
+        wanted = {str(item) for item in ids} if ids is not None else None
+        # 清理全部时跳过磁盘没连上的；单独选中的照办
+        targets = [item for item in fresh["items"] if (not item["offline"] if wanted is None else item["id"] in wanted)]
 
         removed_ids: List[str] = []
         pruned_ids: List[str] = []

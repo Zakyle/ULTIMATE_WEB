@@ -196,7 +196,7 @@ private struct LibraryMenu: View {
             Divider()
             Button("导入视频", systemImage: "square.and.arrow.down") { model.sheet = .importVideos }
             Button(state.missingCount > 0 ? "失效的视频（\(state.missingCount)）" : "检查失效的视频", systemImage: "exclamationmark.triangle") {
-                model.sheet = .missing
+                model.sheet = .missing()
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -214,7 +214,7 @@ private struct MissingBanner: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             Text("有 \(model.library.missingCount) 个视频的本地文件已被移动或删除").font(.footnote)
             Spacer(minLength: 4)
-            Button("查看") { model.sheet = .missing }.font(.footnote.weight(.semibold))
+            Button("查看") { model.sheet = .missing() }.font(.footnote.weight(.semibold))
             Button { model.library.missingDismissed = true } label: {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
             }

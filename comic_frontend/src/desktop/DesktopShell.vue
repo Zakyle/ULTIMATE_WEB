@@ -156,6 +156,7 @@
       </router-view>
     </main>
     <FPageScrollbar />
+    <MissingFilesWatch />
     <FOverlayHost />
   </div>
 </template>
@@ -164,6 +165,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useJavdbCookieWatch } from '@/composables/useJavdbCookieWatch'
 import { useAppNav } from '@/composables/useAppNav'
+import MissingFilesWatch from '@/components/library/MissingFilesWatch.vue'
 import FOverlayHost from './ui/FOverlayHost.vue'
 import FPageScrollbar from './ui/FPageScrollbar.vue'
 import { syncTheme } from '@/runtime/androidShell'

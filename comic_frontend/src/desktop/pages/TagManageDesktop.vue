@@ -133,7 +133,7 @@
       <p class="f-dialog__hint">只改名称，已经打上这个标签的内容不变。</p>
       <FTextBox v-model="editTagName" label="标签名称" placeholder="输入标签名称" autofocus />
     </FDialog>
-    <FDialog v-model:open="showBatchFilterPanel" title="筛选" primary-text="应用" wide @primary="applyBatchFilterAndClose">
+    <FDialog v-model:open="showBatchFilterPanel" :focus-input="false" title="筛选" primary-text="应用" wide @primary="applyBatchFilterAndClose">
       <AdvancedFilter
         v-model:include-tags="tempBatchIncludeTags"
         v-model:exclude-tags="tempBatchExcludeTags"

@@ -287,6 +287,7 @@
     <FDialog
       v-if="desktopUi"
       v-model:open="showFilterPanel"
+      :focus-input="false"
       title="筛选"
       primary-text="应用"
       wide

@@ -26,7 +26,7 @@ private struct NativeSheets: ViewModifier {
                 case .parts(let id): PartsSheet(model: model, id: id)
                 case .merge(let ids): MergeSheet(model: model, ids: ids)
                 case .importVideos: ImportSheet(model: model)
-                case .missing: MissingSheet(model: model)
+                case .missing(let content, let auto): MissingSheet(model: model, content: content, auto: auto)
                 }
             }
             .fullScreenCover(item: active ? $model.gallery : .constant(nil)) { GalleryView(gallery: $0) }

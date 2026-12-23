@@ -753,11 +753,78 @@ struct DirectoryBrowser: View {
     }
 }
 
-// ---------- 本地文件失效的视频
+// ---------- 本地文件失效的视频、漫画
+
+/// 自动检查失效的本地文件，发现新的就弹出清理页。
+/// 打开 App、回到前台（最多 2 分钟一次）、每 10 分钟查一次；弹过的同一批不再弹。磁盘没连上的不算。
+@MainActor
+final class MissingWatch {
+    private var pending: [ContentKind: [String]] = [:]
+    private var lastCheck = Date.distantPast
+
+    /// App 在前台时一直运行，退到后台由外面取消
+    func run(_ model: NativeModel) async {
+        var gap: TimeInterval = 120
+        while true {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            if Date.now.timeIntervalSince(lastCheck) >= gap {
+                lastCheck = .now
+                await check(model)
+                guard !Task.isCancelled else { return }
+            }
+            gap = 600
+            show(model)
+        }
+    }
+
+    private func check(_ model: NativeModel) async {
+        for content in [ContentKind.comic, .video] {
+            // 没连上：下次再查
+            guard let data = try? await model.catalogFor(content).missing(refresh: false) else { continue }
+            if content == .video { model.library.missingCount = data.int("count") }
+            // 视频又丢了几个分P，也算新的失效
+            let marks = data.list("items").filter { !$0.bool("offline") }
+                .map { "\($0.str("id")):\(($0["missing_episodes"] as? [Any])?.count ?? 0)" }
+            let seen = Set(UserDefaults.standard.stringArray(forKey: key(content)) ?? [])
+            pending[content] = marks.allSatisfy(seen.contains) ? nil : marks
+        }
+    }
+
+    /// 停在原生首页第一层、没在看漫画、放视频、也没有别的面板时才弹
+    private func show(_ model: NativeModel) {
+        guard model.atRoot, model.overlayRoot == nil, model.reader == nil, !model.playerOpen(),
+              model.sheet == nil, model.gallery == nil, model.pendingTrash.isEmpty else { return }
+        let order: [ContentKind] = model.mode == "video" ? [.video, .comic] : [.comic, .video]
+        guard let content = order.first(where: { pending[$0] != nil }), let marks = pending[content] else { return }
+        pending[content] = nil
+        UserDefaults.standard.set(marks, forKey: key(content))
+        model.sheet = .missing(content, auto: true)
+    }
+
+    private func key(_ content: ContentKind) -> String { "native.missingSeen." + content.rawValue }
+}
+
+private struct MissingWatcher: ViewModifier {
+    let model: NativeModel
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content.task(id: phase) {
+            if phase == .active { await model.missingWatch.run(model) }
+        }
+    }
+}
+
+extension View {
+    func watchMissingFiles(_ model: NativeModel) -> some View { modifier(MissingWatcher(model: model)) }
+}
 
 struct MissingSheet: View {
     let model: NativeModel
     var content = ContentKind.video
+    /// 自动弹出来的
+    var auto = false
     @State private var items: [JSON] = []
     @State private var chosen: Set<String> = []
     @State private var loading = false
@@ -782,7 +849,7 @@ struct MissingSheet: View {
                                     .foregroundStyle(chosen.contains(id) ? Color.accentColor : Color.secondary)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.str("title")).foregroundStyle(Color.primary)
-                                    Text(item.str("reason")).font(.caption).foregroundStyle(.red)
+                                    Text(item.str("reason")).font(.caption).foregroundStyle(item.bool("offline") ? Color.secondary : Color.red)
                                     Text(item.str("location")).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                                 }
                             }
@@ -790,7 +857,9 @@ struct MissingSheet: View {
                     }
                 } footer: {
                     if !items.isEmpty {
-                        Text("清理只删除库里的记录。文件只是换了位置的话，可以重新导入新位置。")
+                        Text("清理只删除库里的记录。文件只是换了位置的话，可以重新导入新位置。"
+                            + (items.contains { $0.bool("offline") } ? "磁盘没连上的先接好再检查，全部清理会跳过它们。" : "")
+                            + (auto ? "关掉后不再提醒，直到又有新的失效文件。" : ""))
                     }
                 }
             }
@@ -805,6 +874,7 @@ struct MissingSheet: View {
                     Menu("清理") {
                         Button("清理选中的 \(chosen.count) 个") { confirming = .some(Array(chosen)) }.disabled(chosen.isEmpty)
                         Button("全部清理", role: .destructive) { confirming = .some(nil) }
+                            .disabled(items.allSatisfy { $0.bool("offline") })
                     }
                     .disabled(items.isEmpty || busy)
                 }

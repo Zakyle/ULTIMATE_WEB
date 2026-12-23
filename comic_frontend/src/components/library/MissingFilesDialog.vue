@@ -13,6 +13,7 @@
           <h3>本地文件已失效</h3>
           <p>
             以下{{ typeLabel }}引用的文件已被移动或删除。清理只会移除库里的记录，不会删除磁盘上的任何文件。
+            <template v-if="auto">关掉后不再提醒，直到又有新的失效文件。</template>
           </p>
         </div>
         <button type="button" class="missing-close" aria-label="关闭" @click="close">
@@ -24,7 +25,7 @@
         <UiCheckbox
           :model-value="allSelected"
           :indeterminate="someSelected"
-          :disabled="!items.length || !!busy"
+          :disabled="!cleanable.length || !!busy"
           @update:model-value="toggleAll"
         >
           全选（{{ selectedIds.length }}/{{ items.length }}）
@@ -52,8 +53,8 @@
             <span class="missing-main">
               <span class="missing-title">{{ item.title }}</span>
               <span class="missing-meta">
-                <span class="missing-badge" :class="item.status">
-                  {{ item.status === 'partial' ? '部分失效' : '已失效' }}
+                <span class="missing-badge" :class="item.offline ? 'offline' : item.status">
+                  {{ item.offline ? '未连接' : item.status === 'partial' ? '部分失效' : '已失效' }}
                 </span>
                 {{ item.reason }}
               </span>
@@ -66,6 +67,7 @@
       <footer class="missing-footer">
         <span class="missing-tip">
           「部分失效」的视频只会去掉丢失的分P，视频本身保留。
+          <template v-if="cleanable.length < items.length">「未连接」的先把磁盘接好再检查，一键清空会跳过它们。</template>
           <button v-if="showSyncLink" type="button" class="missing-link" @click="goSyncSettings">管理同步文件夹</button>
         </span>
         <div class="missing-actions">
@@ -75,7 +77,7 @@
           <UiButton
             size="small"
             type="danger"
-            :disabled="!items.length || !!busy"
+            :disabled="!cleanable.length || !!busy"
             :loading="busy === 'all'"
             @click="cleanAll"
           >
@@ -91,18 +93,21 @@
 import { UiButton, UiCheckbox, UiCheckboxGroup, UiIcon, UiLoading, UiModal } from '@/components/ui'
 /**
  * 失效本地文件清理弹窗（本地库漫画 / 视频通用）。
- * 打开时拉取失效列表；清理成功后 emit('cleaned', result)，由页面刷新列表。
+ * 打开时拉取失效列表；清理成功后 emit('cleaned', result)，并广播 MISSING_CLEANED_EVENT，由各页面刷新列表。
  */
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
-import { localLibraryApi } from '@/api/localLibrary'
+import { localLibraryApi, MISSING_CLEANED_EVENT } from '@/api/localLibrary'
+import { useCacheStore } from '@/stores'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
   contentType: { type: String, default: 'comic' },
   // 已经在「文件夹同步」页里打开时不需要再显示跳转链接
-  showSyncLink: { type: Boolean, default: true }
+  showSyncLink: { type: Boolean, default: true },
+  // 程序自动弹出来的
+  auto: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:show', 'cleaned'])
@@ -113,7 +118,9 @@ const loading = ref(false)
 const busy = ref('')
 
 const typeLabel = computed(() => (props.contentType === 'video' ? '视频' : '漫画'))
-const allSelected = computed(() => items.value.length > 0 && selectedIds.value.length === items.value.length)
+// 磁盘没连上的不参与全选和一键清空，免得误删
+const cleanable = computed(() => items.value.filter(item => !item.offline))
+const allSelected = computed(() => cleanable.value.length > 0 && cleanable.value.every(item => selectedIds.value.includes(item.id)))
 const someSelected = computed(() => selectedIds.value.length > 0 && !allSelected.value)
 
 watch(
@@ -124,6 +131,7 @@ watch(
 )
 
 const router = useRouter()
+const cacheStore = useCacheStore()
 
 function close() {
   emit('update:show', false)
@@ -148,7 +156,7 @@ async function load(refresh) {
 }
 
 function toggleAll(checked) {
-  selectedIds.value = checked ? items.value.map(item => item.id) : []
+  selectedIds.value = checked ? cleanable.value.map(item => item.id) : []
 }
 
 function toggleItem(id) {
@@ -173,7 +181,10 @@ async function runCleanup(mode, payload, message) {
     if (result.pruned_count) parts.push(`${result.pruned_count} 个视频去掉了失效分P`)
     showSuccessToast(parts.join('，') || '没有需要清理的内容')
     selectedIds.value = []
+    // 列表缓存里还有刚清掉的
+    if (props.contentType === 'comic') cacheStore.clearCache('list')
     emit('cleaned', result)
+    window.dispatchEvent(new CustomEvent(MISSING_CLEANED_EVENT, { detail: { contentType: props.contentType, result } }))
     await load(true)
     if (!items.value.length) close()
   } catch (error) {
@@ -189,7 +200,7 @@ function cleanSelected() {
 }
 
 function cleanAll() {
-  return runCleanup('all', { all: true }, `将从库中移除全部 ${items.value.length} 项失效${typeLabel.value}记录（不会删除任何文件），确定吗？`)
+  return runCleanup('all', { all: true }, `将从库中移除全部 ${cleanable.value.length} 项失效${typeLabel.value}记录（不会删除任何文件），确定吗？`)
 }
 </script>
 
@@ -353,6 +364,11 @@ function cleanAll() {
   font-weight: 650;
   background: rgba(229, 72, 77, 0.1);
   color: var(--danger-500);
+}
+
+.missing-badge.offline {
+  background: rgba(128, 128, 128, 0.16);
+  color: var(--text-secondary);
 }
 
 .missing-badge.partial {

@@ -225,6 +225,12 @@ html.ui-desktop :focus-visible {
   outline: 2px solid var(--f-text-1);
   outline-offset: 1px;
 }
+/* 对话框打开时焦点先放在面板上，面板自己不画焦点框 */
+html.ui-desktop .f-dialog:focus-visible {
+  border-radius: var(--f-radius-overlay);
+  outline: none;
+  box-shadow: var(--f-shadow-dialog);
+}
 /* 文本框用底边的强调色线表示焦点，不再套一圈框 */
 html.ui-desktop .f-textbox :is(input, textarea):focus-visible {
   border-radius: 0;

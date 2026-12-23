@@ -55,7 +55,9 @@ const props = defineProps({
   busy: { type: Boolean, default: false },
   danger: { type: Boolean, default: false },
   wide: { type: Boolean, default: false },
-  lightDismiss: { type: Boolean, default: false }
+  lightDismiss: { type: Boolean, default: false },
+  // 打开时把光标放进第一个输入框；筛选这类以点选为主的关掉，免得平板弹出键盘
+  focusInput: { type: Boolean, default: true }
 })
 const emit = defineEmits(['update:open', 'primary', 'close'])
 const dialogRef = ref(null)
@@ -78,7 +80,7 @@ watch(() => props.open, async (value) => {
   if (!value) return
   await nextTick()
   const root = dialogRef.value
-  const target = root?.querySelector('[autofocus], input, textarea, select') || root
+  const target = (props.focusInput && root?.querySelector('[autofocus], input, textarea, select')) || root
   target?.focus()
 })
 </script>
