@@ -1,5 +1,6 @@
 // iOS App 里换成原生界面的部分：视频本地库、视频详情、漫画阅读器（ios_app/Sources/Native/）。
 // 网页留在底下：原生详情页点播放时，网页静默打开这个视频（?native=1），沿用这里的字幕、续播、连播，再拉起原生播放器。
+import { readPosition, syncPositions } from './playbackPositions'
 import { iosFeatures, iosPost, isIosApp, onIosEvent } from './iosShell'
 import { readPlayerPrefs, resetPlayerPrefs, writePlayerPrefs } from '@/components/video/player/playerPrefs'
 
@@ -99,13 +100,19 @@ export function setupIosNative(router) {
         : type === 'native.playerPrefs.reset' ? resetPlayerPrefs() : readPlayerPrefs()
       iosPost('native.playerPrefs', { prefs })
     } else if (type === 'native.progress') {
-      // 原生首页的「继续看」：看到哪里存在网页的本地存储里
-      const positions = {}
-      for (const key of Array.isArray(data.keys) ? data.keys : []) {
-        const seconds = Number(localStorage.getItem(`ultimate.player.progress:video:${key}`)) || 0
-        if (seconds > 0) positions[key] = seconds
+      // 原生首页的「继续看」：看到哪里由网页管（playbackPositions.js）
+      const keys = Array.isArray(data.keys) ? data.keys : []
+      const send = () => {
+        const positions = {}
+        for (const key of keys) {
+          const seconds = readPosition(`video:${key}`)
+          if (seconds > 0) positions[key] = seconds
+        }
+        iosPost('native.progress', { positions })
       }
-      iosPost('native.progress', { positions })
+      // 先给本机的，取到别的设备的再更新
+      send()
+      syncPositions(keys.map((key) => `video:${key}`)).then(send)
     } else if (type === 'native.wallpaper') {
       document.documentElement.classList.toggle('ios-wallpaper', Boolean(data.on))
     } else if (type === 'native.readerClosed') {

@@ -223,6 +223,8 @@
 <script setup>
 // 桌面版首页：大图轮播 + 继续看 + 最近添加 + 评分最高 + 随便看看 + 我的清单 + 常用标签。
 // 内容跟着标题栏的「漫画 / 视频」开关走；各排都能用鼠标按住左右拖。
+import { useForeground } from '@/composables/useForeground'
+import { readPosition, syncPositions } from '@/runtime/playbackPositions'
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { historyApi } from '@/api/history'
@@ -248,7 +250,9 @@ const ROW_LIMIT = 16
 const HERO_LIMIT = 6
 const HERO_INTERVAL = 9000
 const TAG_LIMIT = 24
-const PROGRESS_PREFIX = 'ultimate.player.progress:video:'
+const positionKey = (item) => `video:${item.id}:${Number(item.current_unit) || 1}`
+// 从电脑取到新位置后加一，让进度条重算
+const positionsVersion = ref(0)
 
 const history = ref([])
 const recent = ref([])
@@ -298,7 +302,27 @@ async function load() {
   allLists.value = itemsOf(results[4], '清单')
   allTags.value = itemsOf(results[5], '标签')
   loaded.value = true
+  void loadPositions()
 }
+
+async function loadPositions() {
+  if (!isVideo.value) return
+  await syncPositions(continueItems.value.map(positionKey))
+  positionsVersion.value += 1
+}
+
+/** 回到窗口：别的设备可能看过了，只更新「继续看」 */
+useForeground(async () => {
+  const seq = loadSeq
+  try {
+    const response = await historyApi.list(isVideo.value ? 'video' : 'comic')
+    if (seq !== loadSeq || !loaded.value) return
+    history.value = response?.data?.items || []
+    void loadPositions()
+  } catch (error) {
+    console.warn('更新浏览历史失败:', error)
+  }
+})
 
 async function loadRandom() {
   randomLoading.value = true
@@ -495,11 +519,7 @@ function isWide(item) {
 }
 
 function videoPosition(item) {
-  try {
-    return Number(localStorage.getItem(`${PROGRESS_PREFIX}${item.id}:${Number(item.current_unit) || 1}`)) || 0
-  } catch {
-    return 0
-  }
+  return positionsVersion.value >= 0 ? readPosition(positionKey(item)) : 0
 }
 
 function progressOf(item) {

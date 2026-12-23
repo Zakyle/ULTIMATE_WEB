@@ -3,6 +3,7 @@
 // 普通浏览器里 window.UltimateAndroid 不存在，所有函数都是空操作。
 
 import { closeTopOverlay } from './overlayBack'
+import { setupAndroidKeyboard } from './androidKeyboard'
 
 const bridge = typeof window !== 'undefined' ? window.UltimateAndroid || null : null
 
@@ -159,6 +160,7 @@ function initAndroidShell() {
 
 if (bridge && typeof document !== 'undefined') {
   initAndroidShell()
+  setupAndroidKeyboard(bridge)
   // 接口连不上电脑：外壳看要不要换到备用地址（旧版外壳没有这个接口）
   window.addEventListener('ultimate:network-down', () => {
     if (typeof bridge.netDown === 'function') bridge.netDown()

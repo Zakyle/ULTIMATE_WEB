@@ -528,6 +528,8 @@
 </template>
 
 <script setup>
+import { useForeground } from '@/composables/useForeground'
+import { useCacheStore } from '@/stores/cache'
 import ComicEditDialog from '@/desktop/ComicEditDialog.vue'
 import ReadingStatusChip from '@/components/common/ReadingStatusChip.vue'
 import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
@@ -1007,6 +1009,17 @@ function getImageUrl(comicId, pageNum) {
   return buildImageUrl(comicId, pageNum)
 }
 
+let readingRefresh = null
+
+/** 只更新读到哪里：别的设备可能读过，缓存里的是旧的 */
+async function refreshReading() {
+  const comicId = comic.value?.id || route.params.id
+  if (isThirdPartyMode.value) return
+  const latest = await comicStore.fetchComicDetail(comicId, true)
+  if (latest && comic.value?.id === latest.id) applyReadingState(comic.value, latest)
+}
+useForeground(refreshReading)
+
 async function fetchComicDetail() {
   const comicId = route.params.id
   // 改标签、修封面之后的重新加载不收起页面，只有换了一本才显示占位
@@ -1018,7 +1031,9 @@ async function fetchComicDetail() {
   }
 
   try {
+    const cached = Boolean(useCacheStore().getDetailCache(comicId))
     const detail = await comicStore.fetchComicDetail(comicId)
+    if (cached) readingRefresh = refreshReading()
     if (detail) {
       comic.value = detail
       recordReadingHistory(detail)
@@ -1373,6 +1388,7 @@ onMounted(async () => {
   if (route.query.autoread === '1' && comic.value) {
     // 先 await 清除 autoread 参数（此时没有其他导航竞争），再跳转阅读器
     await router.replace({ query: { ...route.query, autoread: undefined } })
+    await readingRefresh
     startReading()
     return
   }
@@ -1387,7 +1403,7 @@ onUnmounted(() => {
 
 // iOS App 的原生阅读器关掉了：读到哪页要刷新
 function onReaderClosed(event) {
-  if (String(event.detail?.id || '') === String(comic.value?.id || '')) fetchComicDetail()
+  if (String(event.detail?.id || '') === String(comic.value?.id || '')) setTimeout(refreshReading, 400) // 等阅读器最后一次进度存好
 }
 window.addEventListener('ulw-reader-closed', onReaderClosed)
 

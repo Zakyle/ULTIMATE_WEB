@@ -7,6 +7,7 @@ import { uiStateApi } from '@/api'
 import { stepsBackTo } from '@/runtime/pageHistory'
 import { holdPage } from '@/runtime/pageReady'
 import { useDevice } from '@/composables/useDevice'
+import { useForeground } from '@/composables/useForeground'
 import { usePersistentPage } from '@/composables/useClientPagination'
 import { toBackendUrl } from '@/utils/url'
 import { getItem, setItem } from '@/utils/storage'
@@ -1145,6 +1146,17 @@ export function useMediaBrowse(config) {
     pageActive = true
     if (loadedMode !== modeStore.currentMode) applyMode()
     else onFolderChange()
+  })
+
+  // 回到窗口：别的设备可能读过，悄悄更新这一页的进度。随机排序再取一次顺序会变，不取
+  useForeground(async () => {
+    if (!pageActive || !pageWatchReady.value || initializing.value || isManageMode.value || currentStore.value.loading || currentSortField.value === 'random') return
+    keepContent.value = true
+    try {
+      await loadData()
+    } finally {
+      keepContent.value = false
+    }
   })
 
   // 来过的文件夹：列表、子文件夹、页码

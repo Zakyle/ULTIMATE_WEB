@@ -31,7 +31,8 @@ const reader = useReaderPage({
   isDirect: () => isThirdPartyMode.value,
   loadImages: (...args) => loadImages(...args),
   markRead: async () => Boolean(comicId.value && await comicStore.setReadingStatus(comicId.value, 'read')),
-  onHidden: () => flushReadTime()
+  onHidden: () => flushReadTime(),
+  fetchLatest: async () => (await comicApi.getDetail(comicId.value))?.data
 })
 const {
   route,
@@ -190,7 +191,8 @@ const loadImages = async () => {
       // 本地模式：从 store 加载；页面宽高与详情、图片列表并行请求
       const dimsComicId = comicId.value
       const dimsPromise = fetchPageDims(dimsComicId)
-      const comic = await comicStore.fetchComicDetail(comicId.value)
+      // 别的设备可能读过，进度要问电脑；连不上才用缓存
+      const comic = await comicStore.fetchComicDetail(comicId.value, true) || await comicStore.fetchComicDetail(comicId.value)
       readerMeta.title = comic?.title || ''
       readingStatus.value = comic ? comicReadingStatus(comic) : ''
       readerMeta.chapters = Array.isArray(comic?.chapters) ? comic.chapters : []

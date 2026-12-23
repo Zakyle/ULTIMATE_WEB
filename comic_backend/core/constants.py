@@ -89,6 +89,7 @@ _DYNAMIC_JSON_FILES = {
     "IMPORT_TASKS_JSON_FILE": "import_tasks.json",
     "RECOMMENDATION_CACHE_INDEX_FILE": "recommendation_cache_index.json",
     "UI_STATE_JSON_FILE": "ui_state_database.json",
+    "PLAYBACK_POSITION_JSON_FILE": "playback_positions.json",
 }
 
 
@@ -115,6 +116,7 @@ USER_CONFIG_JSON_FILE = _DynamicJsonPathProxy(_DYNAMIC_JSON_FILES["USER_CONFIG_J
 IMPORT_TASKS_JSON_FILE = _DynamicJsonPathProxy(_DYNAMIC_JSON_FILES["IMPORT_TASKS_JSON_FILE"])
 RECOMMENDATION_CACHE_INDEX_FILE = _DynamicJsonPathProxy(_DYNAMIC_JSON_FILES["RECOMMENDATION_CACHE_INDEX_FILE"])
 UI_STATE_JSON_FILE = _DynamicJsonPathProxy(_DYNAMIC_JSON_FILES["UI_STATE_JSON_FILE"])
+PLAYBACK_POSITION_JSON_FILE = _DynamicJsonPathProxy(_DYNAMIC_JSON_FILES["PLAYBACK_POSITION_JSON_FILE"])
 
 DATA_DIR = _DynamicPathProxy(get_data_dir)
 META_DIR = _DynamicPathProxy(get_meta_dir)

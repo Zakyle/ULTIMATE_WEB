@@ -26,7 +26,8 @@ const reader = useReaderPage({
   loadImages: (...args) => loadImages(...args),
   markRead: async () => Boolean(recommendationId.value && await recommendationStore.setReadingStatus(recommendationId.value, 'read')),
   canFinish: () => !activeDownloadInProgress.value && totalPage.value >= declaredTotalPage.value,
-  onDispose: () => clearCacheStatusPolling()
+  onDispose: () => clearCacheStatusPolling(),
+  fetchLatest: async () => (await recommendationApi.getDetail(recommendationId.value))?.data
 })
 const {
   route,
@@ -385,7 +386,8 @@ const loadImages = async () => {
   visiblePageTracker.disconnect()
 
   try {
-    const recommendation = await recommendationStore.fetchRecommendationDetail(recommendationId.value)
+    const recommendation = await recommendationStore.fetchRecommendationDetail(recommendationId.value, true)
+      || await recommendationStore.fetchRecommendationDetail(recommendationId.value)
     readingStatus.value = recommendation ? comicReadingStatus(recommendation) : ''
     const routePage = Number(route.query.page)
     const desiredPage =

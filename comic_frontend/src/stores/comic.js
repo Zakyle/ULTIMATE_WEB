@@ -195,6 +195,8 @@ export const useComicStore = defineStore('comic', () => {
       
       // 更新缓存
       cacheStore.setDetailCache(id, response.data)
+      // 别的设备读过：列表里的进度一起更新
+      syncReadingState(id, response.data)
       
       return response.data
     } catch (err) {

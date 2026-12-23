@@ -2507,6 +2507,30 @@ final class ReaderOverlay extends FrameLayout {
 
     private final Runnable saveSoon = this::save;
 
+    /** 开着没关，期间在别的设备上读到了后面：回来时跟过去。只往后跟，免得刚才没存上时又退回去 */
+    void onHostResume() {
+        if (closed || pages.isEmpty() || page != savedPage) return;
+        int from = page;
+        new Thread(() -> {
+            try {
+                JSONObject detail = Http.object(host, preview
+                        ? "/v1/recommendation/detail?recommendation_id=" + Http.encode(comicId)
+                        : "/v1/comic/detail?comic_id=" + Http.encode(comicId));
+                if ("read".equals(detail.optString("reading_status"))) return;
+                int latest = detail.optInt("current_page");
+                ui.post(() -> {
+                    int target = Math.min(latest, pages.size());
+                    if (closed || page != from || page != savedPage || target <= page) return;
+                    savedPage = target;
+                    jump(target);
+                    flash("已跳到别的设备读到的第 " + target + " 页");
+                });
+            } catch (Exception ignored) {
+                // 连不上就留在原处
+            }
+        }, "ulw-reader-resume").start();
+    }
+
     private void save() {
         if (pages.isEmpty() || page == savedPage) return;
         savedPage = page;

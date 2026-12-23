@@ -5,6 +5,7 @@
 from flask import Blueprint, request, jsonify, Response, make_response, send_file, stream_with_context
 from domain.video.entity import apply_source_rating_from_detail, video_maker_from_detail
 from application.video_app_service import VideoAppService
+from application.playback_position_service import PlaybackPositionService
 from application.actor_app_service import ActorAppService
 from application.catalog_query_service import CatalogQueryService
 from application.cover_thumbnail_service import warm_cover_thumbnails_for_items
@@ -63,6 +64,7 @@ from infrastructure.persistence.repositories.tag_repository_impl import TagJsonR
 
 video_bp = Blueprint('video', __name__)
 video_service = VideoAppService()
+playback_position_service = PlaybackPositionService()
 actor_service = ActorAppService()
 config_service = ConfigAppService()
 catalog_query_service = CatalogQueryService()
@@ -1080,6 +1082,28 @@ def update_progress():
             return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"更新进度失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/positions', methods=['GET'])
+def get_playback_positions():
+    """各视频看到第几秒：?keys=a&keys=b；没记过的不返回。"""
+    try:
+        return success_response({"items": playback_position_service.get(request.args.getlist('keys'))})
+    except Exception as e:
+        error_logger.error(f"读取播放进度失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@video_bp.route('/position', methods=['PUT'])
+def save_playback_position():
+    try:
+        data = request.get_json(silent=True) or {}
+        return success_response(playback_position_service.save(data.get('key'), data.get('seconds'), legacy=bool(data.get('legacy'))))
+    except ValueError as e:
+        return error_response(400, str(e))
+    except Exception as e:
+        error_logger.error(f"保存播放进度失败: {e}")
         return error_response(500, "服务器内部错误")
 
 

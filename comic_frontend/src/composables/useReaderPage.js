@@ -8,12 +8,14 @@ import {
 import { getVisibilityState } from '@/runtime/browser'
 import { useReaderEngine } from '@/composables/useReaderEngine'
 import { showToast } from '@/composables/vantFeedback'
+import { useForeground } from '@/composables/useForeground'
 
 /**
  * 两个阅读器（本地库 / 预览库）共用：在阅读引擎上补齐图片预加载队列和进度保存。
  * 界面在 components/reader/ReaderView.vue。
  *
  * - saveProgress(page)    保存进度，没有可保存的对象时什么都不做
+ * - fetchLatest()         取电脑上最新的详情，回到前台时看别的设备读到哪了
  * - pageUrl(page)         预加载用的图片地址
  * - animatedUrl(page)     这一页是动图时的原图地址；pageUrl 给的是第一帧静态图
  * - canLoadPage(page)     这一页现在能不能加载（预览库只加载已缓存的）
@@ -33,7 +35,8 @@ export function useReaderPage({
   markRead = async () => false,
   canFinish = () => true,
   onHidden,
-  onDispose
+  onDispose,
+  fetchLatest
 }) {
   const handleVisibilityChange = () => {
     if (isDirect() || getVisibilityState() !== 'hidden') return
@@ -77,6 +80,22 @@ export function useReaderPage({
     preloadImages,
     cancelProgressSaveTimer
   } = engine
+
+  // 开着没关，期间在别的设备上读到了后面：回来时跟过去。只往后跟，免得刚才没存上时又退回去
+  useForeground(async () => {
+    const page = currentPage.value
+    if (!fetchLatest || isDirect() || loading.value || page !== lastSavedPage.value) return
+    try {
+      const latest = await fetchLatest()
+      const target = Math.min(Number(latest?.current_page) || 0, totalPage.value)
+      if (latest?.reading_status === 'read' || target <= page || currentPage.value !== page) return
+      lastSavedPage.value = target
+      await engine.jumpToPage(target, false)
+      showToast(`已跳到别的设备读到的第 ${target} 页`)
+    } catch (_) {
+      // 连不上就留在原处
+    }
+  })
 
   const flushProgressSave = async (page) => {
     if (totalPage.value <= 0) return

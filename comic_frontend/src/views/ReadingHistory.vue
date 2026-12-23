@@ -65,6 +65,7 @@
 </template>
 
 <script setup>
+import { useForeground } from '@/composables/useForeground'
 import { computed, onMounted, watch } from 'vue'
 import { onPageReturn } from '@/composables/useKeptPage'
 import { useRouter } from 'vue-router'
@@ -112,6 +113,7 @@ async function reload() {
 
 onMounted(reload)
 onPageReturn(reload)
+useForeground(reload)
 
 watch(contentType, reload)
 </script>

@@ -277,6 +277,8 @@ import { desktopReady, openDesktopMiniPlayer, openLocalItem, openNvidiaApp, open
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
 // 原生播放器：iOS App 或安卓外壳（两边同一套消息）
 import { hasNativePlayer, nativePost, onHostEvent } from '@/runtime/nativeHost'
+import { readPosition, savePosition, syncPositions } from '@/runtime/playbackPositions'
+import { useForeground } from '@/composables/useForeground'
 import PlayerIcon from './player/PlayerIcon.vue'
 import PlayerPanel from './player/PlayerPanel.vue'
 import { HDR_LEVELS, hdrAvailable, hdrUnavailableReason } from './player/hdrVideo'
@@ -324,7 +326,6 @@ const ASPECTS = [
   { value: '1:1', label: '1:1' }
 ]
 const PREF_KEY = PLAYER_PREF_KEY
-const PROGRESS_PREFIX = 'ultimate.player.progress:'
 const SKIP_PREFIX = 'ultimate.player.skip:'
 const IDLE_MS = 2600
 const RESUME_MIN_SECONDS = 10
@@ -512,36 +513,53 @@ function togglePref(key) {
 
 /** 存进度用：换集途中放的还是上一集，位置要记在上一集上 */
 function progressKey() {
-  const key = props.storageKey && (nativeOn ? nativeKey : lastLoadedKey || props.storageKey)
-  return key ? PROGRESS_PREFIX + key : ''
+  return props.storageKey && (nativeOn ? nativeKey : lastLoadedKey || props.storageKey)
 }
 
 function readProgress() {
-  const key = props.storageKey ? PROGRESS_PREFIX + props.storageKey : ''
-  if (!key) return 0
-  const value = Number(localStorage.getItem(key))
-  return Number.isFinite(value) ? value : 0
+  return readPosition(props.storageKey)
+}
+
+// 正在从电脑取别的设备看到哪里：取到之前不存，免得用旧位置盖掉
+let pullingKey = ''
+let pulling = null
+
+function pullProgress() {
+  const key = props.storageKey
+  if (!key || pullingKey === key) return
+  const before = readPosition(key)
+  pullingKey = key
+  const task = syncPositions([key]).finally(() => {
+    if (pulling !== task) return
+    pullingKey = ''
+    applyPulled(key, before)
+  })
+  pulling = task
+}
+
+/** 别的设备看到了别处：这边还停在原来的位置（没接着放、没拖动过）就跟过去 */
+function applyPulled(key, before) {
+  const el = videoRef.value
+  const now = readPosition(key)
+  if (!el || now === before || props.storageKey !== key || !duration.value) return
+  if (nativeOn ? nativeKey !== key : (lastLoadedKey !== key || el.readyState < 1)) return
+  const at = nativeOn ? nativeTime : el.currentTime
+  if (Math.abs(at - before) > 5 && Math.abs(at - (skip.value.enabled ? skip.value.intro : 0)) > 5) return
+  seekTo(now)
+  if (now) flash(`从 ${formatTime(now)} 继续播放`)
 }
 
 function saveProgress(force = false) {
   const key = progressKey()
   const el = videoRef.value
-  if (!key || !el || !duration.value) return
+  if (!key || key === pullingKey || !el || !duration.value) return
   // 正在换成另一个视频，位置已经清零了
   if (!nativeOn && el.readyState < 1) return
   const now = Date.now()
   if (!force && now - lastSavedAt < 3000) return
   lastSavedAt = now
-  try {
-    const time = nativeOn ? nativeTime : el.currentTime
-    if (time < RESUME_MIN_SECONDS || time > duration.value - RESUME_TAIL_SECONDS) {
-      localStorage.removeItem(key)
-    } else {
-      localStorage.setItem(key, String(Math.floor(time)))
-    }
-  } catch (_) {
-    // 忽略
-  }
+  const time = nativeOn ? nativeTime : el.currentTime
+  savePosition(key, time < RESUME_MIN_SECONDS || time > duration.value - RESUME_TAIL_SECONDS ? 0 : time, force)
 }
 
 // ---------- 工具
@@ -2207,6 +2225,7 @@ function onMiniPlayerClosed() {
 const nativeFailed = new Set()
 let nativeSubTimer = 0
 let nativeAssKey = 0
+let openWaiting = null
 
 function onPlay() {
   if (openNative()) return
@@ -2228,6 +2247,18 @@ function openNative() {
   const url = String(el?.src || el?.currentSrc || '')
   if (!hasNativePlayer || !/^https?:/.test(url) || nativeFailed.has(url)) return false
   const key = props.storageKey || url
+  if (pullingKey && pullingKey === key && nativeKey !== key) {
+    // 先等一下别的设备看到哪里（最多 3 秒），再从那里开始放
+    el.pause()
+    if (openWaiting !== pulling) {
+      const task = openWaiting = pulling
+      task.finally(() => {
+        if (openWaiting === task) openWaiting = null
+        if (videoRef.value && props.storageKey === key) openNative()
+      })
+    }
+    return true
+  }
   let start = nativeKey === key ? (el.readyState ? el.currentTime : nativeTime) : readProgress()
   if (nativeKey !== key && skip.value.enabled && start < skip.value.intro) start = skip.value.intro
   if (nativeKey !== key) duration.value = 0
@@ -2526,10 +2557,7 @@ function onPause() {
 
 function onEnded() {
   playing.value = false
-  const key = progressKey()
-  if (key) {
-    try { localStorage.removeItem(key) } catch (_) { /* 忽略 */ }
-  }
+  savePosition(progressKey(), 0, true)
   if (!finishedHandled) {
     finishedHandled = true
     handleFinished()
@@ -2713,6 +2741,11 @@ watch(() => props.storageKey, (next, prev) => {
     watchLastTick = 0
     flushWatch()
   }
+})
+// 放在上面那个后面：先存好上一集的，再取这一集的
+watch(() => props.storageKey, pullProgress, { immediate: true })
+useForeground(() => {
+  if (!playing.value) pullProgress()
 })
 
 watch(effectiveSeriesKey, loadSkip, { immediate: true })

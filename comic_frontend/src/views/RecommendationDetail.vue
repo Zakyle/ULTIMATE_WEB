@@ -362,6 +362,8 @@
 </template>
 
 <script setup>
+import { useForeground } from '@/composables/useForeground'
+import { useCacheStore } from '@/stores/cache'
 import { UiActionSheet, UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiField, UiIcon, UiImage, UiImagePreview, UiLoading, UiNavBar, UiTag } from '@/components/ui'
 import { desktopUi } from '@/desktop/desktopUi'
 import { showActionMenu } from '@/desktop/ui/overlays'
@@ -545,12 +547,21 @@ const coverTint = useCoverTint(() => (desktopUi.value ? recommendationCoverUrl.v
 
 // ============ Methods ============
 
+/** 只更新读到哪里：别的设备可能读过，缓存里的是旧的 */
+async function refreshReading() {
+  const latest = await recommendationStore.fetchRecommendationDetail(recommendationId.value, true)
+  if (latest && recommendation.value?.id === latest.id) applyReadingState(recommendation.value, latest)
+}
+useForeground(refreshReading)
+
 async function fetchDetail() {
   const id = recommendationId.value
   isLoading.value = String(recommendation.value?.id ?? '') !== String(id)
 
   try {
+    const cached = Boolean(useCacheStore().getRecommendationDetailCache(id))
     const detail = await recommendationStore.fetchRecommendationDetail(id)
+    if (cached) void refreshReading()
     if (detail) {
       recommendation.value = detail
       recordReadingHistory(detail)
@@ -745,7 +756,7 @@ async function handleMigrateToLocal() {
 // ============ Lifecycle ============
 // App 的原生阅读器关掉了：进度和阅读状态要刷新
 function onReaderClosed(event) {
-  if (String(event.detail?.id || '') === String(recommendation.value?.id || '')) fetchDetail()
+  if (String(event.detail?.id || '') === String(recommendation.value?.id || '')) setTimeout(refreshReading, 400) // 等阅读器最后一次进度存好
 }
 window.addEventListener('ulw-reader-closed', onReaderClosed)
 onUnmounted(() => window.removeEventListener('ulw-reader-closed', onReaderClosed))

@@ -1777,3 +1777,12 @@ html.ulw-android body {
 .van-icon-logout {
   --extra-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9'/%3E%3C/svg%3E");
 }
+
+/* 安卓外壳弹出键盘（runtime/androidKeyboard.js）：网页不变矮，弹层自己让开键盘 */
+html.ulw-kb body { padding-bottom: var(--ulw-kb); }
+html.ulw-kb .f-dialog-smoke { box-sizing: border-box; padding-bottom: var(--ulw-kb); }
+html.ulw-kb .f-dialog { max-height: calc(100vh - var(--ulw-kb) - 32px); }
+html.ulw-kb .f-toasts { bottom: calc(var(--ulw-kb) + 16px); }
+html.ulw-kb .van-popup--bottom { bottom: var(--ulw-kb); max-height: calc(100vh - var(--ulw-kb) - 16px); }
+html.ulw-kb .van-popup--center,
+html.ulw-kb .van-dialog { top: calc((100vh - var(--ulw-kb)) / 2); max-height: calc(100vh - var(--ulw-kb) - 16px); }

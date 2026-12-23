@@ -751,7 +751,7 @@ struct PreviewDetailPage: View {
 
     @ViewBuilder private var actions: some View {
         if content == .comic {
-            Button { read(detail.current > 1 && detail.reading != .read ? detail.current : 1) } label: {
+            Button { read(detail.reading == .read ? 1 : 0) } label: {
                 Label(detail.reading.action(detail.current, detail.total), systemImage: "book.fill")
                     .font(.headline).frame(maxWidth: .infinity).frame(height: 30)
             }

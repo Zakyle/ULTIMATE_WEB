@@ -205,6 +205,7 @@ export const useRecommendationStore = defineStore('recommendation', () => {
       if (response.code === 200) {
         currentRecommendation.value = response.data
         cacheStore.setRecommendationDetailCache(recommendationId, response.data)
+        syncReadingState(recommendationId, response.data)
         return response.data
       } else {
         error.value = response.msg || '获取详情失败'

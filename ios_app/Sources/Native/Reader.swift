@@ -512,6 +512,21 @@ final class ReaderModel {
         }
     }
 
+    /// 开着没关，期间在别的设备上读到了后面：回来时跟过去。只往后跟，免得刚才没存上时又退回去
+    func followOthers() async {
+        guard !loading, count > 0, !closed, page == savedPage else { return }
+        let from = page
+        let detail = try? await (preview ? api.object("/v1/recommendation/detail", [("recommendation_id", id)])
+                                         : api.object("/v1/comic/detail", [("comic_id", id)]))
+        guard let detail, detail.str("reading_status") != ReadingState.read.rawValue else { return }
+        let target = min(detail.int("current_page"), count)
+        guard !closed, page == from, page == savedPage, target > page else { return }
+        jump(target)
+        // 本来就是电脑上存的，不用再存一遍
+        saveTask?.cancel()
+        savedPage = page
+    }
+
     func jump(_ number: Int, animated: Bool = false) {
         let target = min(max(1, number), count)
         if settings.mode == .paged {
@@ -707,6 +722,7 @@ struct ReaderScreen: View {
     @State private var sliderValue = 1.0
     @State private var sliding = false
     @State private var passwordText = ""
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ZStack {
@@ -768,6 +784,9 @@ struct ReaderScreen: View {
         .persistentSystemOverlays(model.menu ? .automatic : .hidden)
         .task { await model.load() }
         .task { await model.watchDone() }
+        .onChange(of: phase) { _, phase in
+            if phase == .active { Task { await model.followOthers() } }
+        }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = model.settings.keepAwake }
         .onDisappear { model.stopAuto() }
         .onChange(of: model.position) { _, value in

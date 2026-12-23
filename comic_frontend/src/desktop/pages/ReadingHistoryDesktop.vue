@@ -51,6 +51,7 @@
 
 <script setup>
 // 桌面版浏览历史：按访问日期分组的封面墙，右键可直接阅读
+import { useForeground } from '@/composables/useForeground'
 import { computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { onPageReturn } from '@/composables/useKeptPage'
@@ -151,6 +152,7 @@ async function reload() {
 
 onMounted(reload)
 onPageReturn(reload)
+useForeground(reload)
 watch(contentType, reload)
 </script>
 

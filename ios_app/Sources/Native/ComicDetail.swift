@@ -91,6 +91,7 @@ struct ComicDetailPage: View {
     @State private var previewLimit = 12
     /// 章节分页：nil 表示停在正在读的那一段
     @State private var chapterSegment: Int?
+    @Environment(\.scenePhase) private var phase
 
     init(model: NativeModel, id: String) {
         self.model = model
@@ -134,6 +135,10 @@ struct ComicDetailPage: View {
         }
         .task { if !detail.loaded { await detail.load() } }
         .onChange(of: model.revision) { Task { await detail.load() } }
+        .onChange(of: phase) { _, phase in
+            // 回到 App：别的设备可能读过了
+            if phase == .active, detail.loaded { Task { await detail.load() } }
+        }
         // 从阅读器回来，进度变了
         .onChange(of: model.reader == nil) { _, closed in
             if closed { Task { await detail.load() } }
@@ -172,7 +177,7 @@ struct ComicDetailPage: View {
             hero
             StatRow(items: stats)
             if detail.total > 0 { progressBar }
-            Button { read(detail.hasProgress ? detail.current : 1) } label: {
+            Button { read(detail.reading == .read ? 1 : 0) } label: {
                 Label(detail.reading.action(detail.current, detail.total), systemImage: "book.fill")
                     .font(.headline).frame(maxWidth: .infinity).frame(height: 30)
             }
@@ -196,7 +201,7 @@ struct ComicDetailPage: View {
 
     private var hero: some View {
         HStack(alignment: .top, spacing: 16) {
-            Button { read(detail.hasProgress ? detail.current : 1) } label: {
+            Button { read(detail.reading == .read ? 1 : 0) } label: {
                 RemoteImage(detail.cover, size: 600)
                     .frame(width: 128, height: 182)
                     .overlay(alignment: .bottom) {

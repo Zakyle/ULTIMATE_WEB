@@ -262,6 +262,7 @@ private struct HomeRoot: View {
     /// 刚点的是哪一排的哪一张：同一部作品可能出现在好几排，从点的那张放大
     @State private var tapped = ""
     @State private var heroId: String?
+    @Environment(\.scenePhase) private var phase
 
     private var content: ContentKind { model.mode == "video" ? .video : .comic }
     private var state: HomeState { model.home }
@@ -307,6 +308,10 @@ private struct HomeRoot: View {
             await loadCatalog(force: false)
         }
         .onChange(of: model.revision) { refresh() }
+        .onChange(of: phase) { _, phase in
+            // 回到 App：别的设备可能看过了
+            if phase == .active, model.shownPage == .home { refresh() }
+        }
         .onChange(of: model.homePath.isEmpty) { _, empty in
             if empty { refresh() }
         }
@@ -645,7 +650,7 @@ private struct HomeRoot: View {
             model.play(item.id)
         } else {
             withAnimation(.easeOut(duration: 0.22)) {
-                model.openReader(item.id, page: item.current > 1 && !item.finished ? item.current : 1)
+                model.openReader(item.id, page: item.finished ? 1 : 0)
             }
         }
     }

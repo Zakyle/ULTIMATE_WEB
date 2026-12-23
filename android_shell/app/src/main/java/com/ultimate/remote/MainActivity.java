@@ -140,7 +140,7 @@ public class MainActivity extends Activity implements NativeHost {
 
         content.setOnApplyWindowInsetsListener((v, insets) -> {
             applyInsets(insets);
-            return insets;
+            return withoutKeyboard(insets);
         });
 
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -171,6 +171,7 @@ public class MainActivity extends Activity implements NativeHost {
     protected void onStart() {
         super.onStart();
         if (player != null) player.onHostResume();
+        if (reader != null) reader.onHostResume();
         // 回到 App：主地址、备用地址哪个该用
         recheck(true);
     }
@@ -281,8 +282,30 @@ public class MainActivity extends Activity implements NativeHost {
 
     // ------------------------------------------------------------------ 系统栏
 
+    /** 网页自己让开键盘（不压缩网页，壁纸和侧边栏不跟着抬）。网页打开后告诉这边；旧版网页不支持，照旧压缩。 */
+    private boolean keyboardOverlay;
+    private int keyboardSent;
+
+    private boolean overlaysKeyboard() {
+        return keyboardOverlay && connectView != null && connectView.getVisibility() != View.VISIBLE;
+    }
+
+    /** 自己处理键盘时，不让网页再收到一遍（新版 WebView 收到会自己缩） */
+    private WindowInsets withoutKeyboard(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !overlaysKeyboard()) return insets;
+        return new WindowInsets.Builder(insets).setInsets(WindowInsets.Type.ime(), android.graphics.Insets.NONE).build();
+    }
+
+    private void sendKeyboard(int px) {
+        if (px == keyboardSent || web == null) return;
+        keyboardSent = px;
+        float css = px / getResources().getDisplayMetrics().density;
+        web.evaluateJavascript("window.__ulwKeyboard&&__ulwKeyboard(" + css + ")", null);
+    }
+
     @SuppressWarnings("deprecation")
     private void applyInsets(WindowInsets insets) {
+        int keyboard;
         int left;
         int top;
         int right;
@@ -293,14 +316,18 @@ public class MainActivity extends Activity implements NativeHost {
             left = bars.left;
             top = bars.top;
             right = bars.right;
-            bottom = Math.max(bars.bottom, ime.bottom);
+            bottom = bars.bottom;
+            keyboard = Math.max(0, ime.bottom - bars.bottom);
         } else {
             left = insets.getSystemWindowInsetLeft();
             top = insets.getSystemWindowInsetTop();
             right = insets.getSystemWindowInsetRight();
-            bottom = insets.getSystemWindowInsetBottom();
+            bottom = Math.min(insets.getSystemWindowInsetBottom(), insets.getStableInsetBottom());
+            keyboard = insets.getSystemWindowInsetBottom() - bottom;
         }
-        root.setPadding(left, top, right, bottom);
+        boolean overlay = overlaysKeyboard();
+        root.setPadding(left, top, right, overlay ? bottom : bottom + keyboard);
+        sendKeyboard(overlay ? keyboard : 0);
     }
 
     /** 状态栏 / 导航栏区域用网页背景色，图标深浅跟着主题。 */
@@ -413,6 +440,7 @@ public class MainActivity extends Activity implements NativeHost {
         store.setActive(server);
         hideConnect();
         wantedPath = path == null ? "/" : path;
+        keyboardOverlay = false;
         web.loadUrl(server + wantedPath);
     }
 
@@ -987,6 +1015,16 @@ public class MainActivity extends Activity implements NativeHost {
             ui.post(() -> applyTheme(parsed, dark));
         }
 
+        /** 网页会自己让开键盘 */
+        @JavascriptInterface
+        public void keyboardOverlay(boolean on) {
+            ui.post(() -> {
+                keyboardOverlay = on;
+                keyboardSent = 0;
+                root.requestApplyInsets();
+            });
+        }
+
         @JavascriptInterface
         public void keepScreenOn(boolean on) {
             ui.post(() -> {
@@ -1404,6 +1442,7 @@ public class MainActivity extends Activity implements NativeHost {
         }
         connectView.setVisibility(View.VISIBLE);
         web.setVisibility(View.INVISIBLE);
+        root.requestApplyInsets();
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         applyTheme(night ? Color.rgb(0x11, 0x11, 0x14) : Color.rgb(0xF5, 0xF5, 0xF7), night);
@@ -1413,6 +1452,7 @@ public class MainActivity extends Activity implements NativeHost {
         discoverRun.incrementAndGet();
         connectView.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
+        root.requestApplyInsets();
         web.evaluateJavascript("window.__ulwSyncTheme && __ulwSyncTheme()", null);
     }
 
