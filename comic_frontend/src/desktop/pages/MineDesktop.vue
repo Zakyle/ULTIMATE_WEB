@@ -29,6 +29,7 @@
       </FSettingsCard>
       <FSettingsCard glyph="&#xEA99;" title="数据库整理" description="修复封面、按标题去重、补全书目信息、规范作者名和标签" to="/organize" />
       <FSettingsCard glyph="&#xEDA2;" title="存储管理" description="各模块占用、大文件排行，清理缓存" to="/storage" />
+      <FSettingsCard glyph="&#xE777;" title="备份与恢复" description="自动备份库和进度，可以回到某个时间，也可以另存到别的硬盘" to="/backup" />
     </section>
 
     <section class="f-settings-group">

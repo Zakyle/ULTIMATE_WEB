@@ -8,9 +8,11 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  *   2. 预览视频详情：带 f-detail 外观，不显示手机顶栏。
  *   3. 「导入」默认打开文件夹同步，一次性导入排在最后；一次性导入还没有导入会话时不显示一排「-」；主按钮不横跨整行。
  *   4. TeleDrive：用桌面版页面标题，旧的标题块不出现。
+ *   （另）来源只能查资料的预览漫画（如 E-Hentai）：不给阅读和导入，改成去来源站看。
  *   5. 独立的本地视频导入地址转到「导入」页，并切到视频。
  * - 历史变更:
  *   - 2026-12-14: 新增。
+ *   - 2026-12-24: 加上只能查资料的来源。
  *   - 2026-12-19: 默认分栏改为文件夹同步，本地导入改名为一次性导入并放到最后。
  */
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -54,6 +56,33 @@ test("preview comic detail uses the desktop detail layout", async ({ page }) => 
   await expect(root.locator(".read-button")).toBeVisible();
   await expect(root.locator(".detail-side .info-grid")).toContainText(PREVIEW_COMIC_ID);
   await expect(root.getByRole("button", { name: "导入本地库" })).toBeVisible();
+});
+
+test("preview comic from a lookup-only source links to the source site", async ({ page, context }) => {
+  await context.route("https://e-hentai.org/**", (route) => route.fulfill({ contentType: "text/html", body: "ok" }));
+  await page.route("**/api/v1/recommendation/detail**", (route) =>
+    route.fulfill({
+      json: {
+        code: 200,
+        msg: "ok",
+        data: {
+          id: "EH1_abc", title: "只有资料的作品", author: "作者", platform: "E-Hentai", source: "preview",
+          total_page: 24, current_page: 1, tags: [], tag_ids: [], list_ids: [], preview_image_urls: [],
+          cover_path: "/static/cover/CA/100001.png",
+          can_read_online: false, source_page_url: "https://e-hentai.org/g/1/abc/", source_page_label: "E-Hentai",
+        },
+      },
+    })
+  );
+  await page.goto("/recommendation/EH1_abc");
+  const root = page.locator(".recommendation-detail");
+  await expect(root).toContainText("不能在这里看，也不能导入本地库");
+  await expect(root.getByRole("button", { name: "导入本地库" })).toHaveCount(0);
+  if (process.env.E2E_SHOT_DIR) await page.screenshot({ path: `${process.env.E2E_SHOT_DIR}/eh-detail.png` });
+  const popup = context.waitForEvent("page");
+  await root.getByRole("button", { name: "去 E-Hentai 看" }).click();
+  await expect(await popup).toHaveURL("https://e-hentai.org/g/1/abc/");
+  await expect(page).toHaveURL(/recommendation\/EH1_abc$/);
 });
 
 test("preview video detail uses the desktop detail look", async ({ page }) => {

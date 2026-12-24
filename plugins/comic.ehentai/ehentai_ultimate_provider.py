@@ -4,6 +4,7 @@
   catalog.search    关键词搜索：搜索页取画廊链接，再用官方 gdata 接口批量拿元数据
   catalog.detail    按 album_id（gid_token）或画廊链接取一本的元数据
   catalog.by_code   同上，额外接受任意画廊链接 / 关键词（关键词时取搜索第一条）
+  asset.cover.fetch  把一本的封面存成 JPEG（只有封面：本插件不能取正文图片）
   transport.http.request  宿主下载封面时借用本插件的请求栈（代理、Referer）
   health.query.status
 
@@ -16,13 +17,17 @@
 
 请求节流
   E-Hentai 对短时间内的密集请求会临时封 IP，所以所有请求共用一个节流器，默认间隔 1 秒。
+  真被封了就记下解封时间，到点之前直接报错、不再发请求（封禁期间继续访问会延长封禁）。
 """
 from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import json
+import math
 import os
+import re
 import sys
 import threading
 import time
@@ -75,6 +80,8 @@ SESSION_EXPIRED_HINT = (
 )
 
 MIRROR_RETRY_AFTER = 600.0
+# 被拦截但没说多久解封时，先停这么久
+BLOCKED_RETRY_AFTER = 600.0
 
 _THROTTLE_LOCK = threading.Lock()
 _LAST_REQUEST_AT = [0.0]
@@ -83,6 +90,38 @@ _EXPIRED_SESSIONS: set = set()
 _EXPIRED_SESSIONS_LOCK = threading.Lock()
 # 用不了的镜像站：{地址: (什么时候再试, 原因)}
 _MIRROR_DOWN: Dict[str, Tuple[float, str]] = {}
+# 被封到什么时候：site 是网页，api 是元数据接口
+_BLOCKED_UNTIL: Dict[str, float] = {}
+
+
+class BlockedError(RuntimeError):
+    """被 E-Hentai 拦截。宿主看到 retry_after_seconds 就会停下整批查询。"""
+
+    def __init__(self, seconds: float):
+        self.retry_after_seconds = max(1.0, float(seconds))
+        minutes = math.ceil(self.retry_after_seconds / 60)
+        super().__init__(f"请求过快，被 E-Hentai 临时拦截，约 {minutes} 分钟后再试")
+
+
+def ban_seconds(text: str) -> float:
+    """封禁页「The ban expires in 59 minutes and 30 seconds」→ 秒数；不是封禁页返回 0。"""
+    if "temporarily banned" not in (text or ""):
+        return 0.0
+    units = {"day": 86400, "hour": 3600, "minute": 60, "second": 1}
+    tail = text.split("ban expires in", 1)[1][:120] if "ban expires in" in text else ""
+    seconds = sum(int(count) * units[unit] for count, unit in re.findall(r"(\d+)\s*(day|hour|minute|second)", tail))
+    return float(seconds) or BLOCKED_RETRY_AFTER
+
+
+def _check_blocked(scope: str) -> None:
+    left = _BLOCKED_UNTIL.get(scope, 0.0) - time.monotonic()
+    if left > 0:
+        raise BlockedError(left)
+
+
+def _block(scope: str, seconds: float) -> BlockedError:
+    _BLOCKED_UNTIL[scope] = time.monotonic() + seconds
+    return BlockedError(seconds)
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -307,9 +346,11 @@ class EhentaiProvider(ProtocolProvider):
         if mirrored:
             # 作品的来源页仍记官方地址，镜像以后没了也还能打开
             return mirrored, self._site_base(config)
+        _check_blocked("site")
         cookies = dict(config.get("cookies") or {})
         base = self._site_base(config)
         last_error = ""
+        limited = False
         for attempt in range(int(config.get("retry_times") or DEFAULT_RETRY)):
             try:
                 response = self._send(config, "GET", f"{base}{path_and_query}", cookies=cookies, allow_redirects=True)
@@ -324,18 +365,24 @@ class EhentaiProvider(ProtocolProvider):
                 continue
             if status == 404:
                 raise LookupError("E-Hentai 上没有这个页面（404）")
-            if status in (403, 429, 503) or "This IP address has been temporarily banned" in text:
-                last_error = f"被 E-Hentai 拦截（HTTP {status}），可能请求过快，稍后再试"
+            banned = ban_seconds(text)
+            if banned:
+                raise _block("site", banned)
+            limited = status in (403, 429, 503)
+            if limited:
                 time.sleep(min(6.0, 2.0 * (attempt + 1)))
                 continue
             if status >= 400:
                 last_error = f"HTTP {status}"
                 continue
             return text, base
+        if limited:
+            raise _block("site", BLOCKED_RETRY_AFTER)
         raise RuntimeError(f"E-Hentai 请求失败：{last_error or '未知错误'}")
 
     def _gdata(self, config: Dict[str, Any], galleries: List[Tuple[int, str]], site_base: str) -> List[Dict[str, Any]]:
         albums: List[Dict[str, Any]] = []
+        _check_blocked("api")
         for start in range(0, len(galleries), GDATA_BATCH):
             batch = galleries[start:start + GDATA_BATCH]
             body = {"method": "gdata", "gidlist": [[gid, token] for gid, token in batch], "namespace": 1}
@@ -345,12 +392,17 @@ class EhentaiProvider(ProtocolProvider):
                 try:
                     response = self._send(config, "POST", API_URL, json=body)
                     status = int(getattr(response, "status_code", 0) or 0)
+                    banned = ban_seconds(getattr(response, "text", "") or "")
+                    if banned:
+                        raise _block("api", banned)
                     if status >= 400:
                         last_error = f"HTTP {status}"
                         time.sleep(min(6.0, 2.0 * (attempt + 1)))
                         continue
                     payload = response.json()
                     break
+                except BlockedError:
+                    raise
                 except Exception as exc:
                     last_error = str(exc)
             if payload is None:
@@ -404,6 +456,8 @@ class EhentaiProvider(ProtocolProvider):
             return self._detail(normalized, params)
         if capability == "catalog.by_code":
             return self._by_code(normalized, params)
+        if capability == "asset.cover.fetch":
+            return self._fetch_cover(normalized, params)
         if capability == "transport.http.request":
             url = str(params.get("url") or "").strip()
             if not url:
@@ -452,6 +506,28 @@ class EhentaiProvider(ProtocolProvider):
             raise ValueError("catalog.detail 需要 album_id（gid_token）或画廊链接")
         site_base = self._site_base(config)
         return {"albums": self._gdata(config, [gallery], site_base)}
+
+    def _fetch_cover(self, config: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+        from PIL import Image
+
+        save_path = str(params.get("save_path") or "").strip()
+        if not save_path:
+            raise ValueError("asset.cover.fetch 缺少 save_path")
+        albums = self._detail(config, {"album_id": params.get("album_id")})["albums"]
+        url = str(albums[0].get("cover_url") or "") if albums else ""
+        if not url:
+            return {"detail": {}, "success": False}
+        response = self._resource_request(config, url)
+        status = int(getattr(response, "status_code", 0) or 0)
+        if status != 200:
+            raise RuntimeError(f"封面下载失败：HTTP {status}")
+        os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
+        # 原图可能是 webp / png，宿主按 .jpg 提供
+        temp_path = f"{save_path}.part"
+        with Image.open(io.BytesIO(response.content)) as image:
+            image.convert("RGB").save(temp_path, "JPEG", quality=90)
+        os.replace(temp_path, save_path)
+        return {"detail": {"cover_url": url}, "success": True}
 
     def _by_code(self, config: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
         value = params.get("code") or params.get("url") or params.get("album_id") or params.get("keyword")

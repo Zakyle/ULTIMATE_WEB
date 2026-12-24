@@ -48,14 +48,14 @@
             fit="cover"
             class="cover"
             lazy-load
-            @click="startReading"
+            @click="canRead ? startReading() : openSource()"
           >
             <template #loading>
               <UiLoading class="loading" />
             </template>
           </UiImage>
           <span class="source-badge source-badge--preview">预览库</span>
-          <div v-if="progressPercent > 0" class="cover-progress" aria-hidden="true">
+          <div v-if="canRead && progressPercent > 0" class="cover-progress" aria-hidden="true">
             <i :style="{ width: `${progressPercent}%` }" />
           </div>
         </div>
@@ -102,7 +102,7 @@
             </div>
           </div>
 
-          <div class="hero-progress" :title="`阅读进度 ${progressPercent}%`">
+          <div v-if="canRead" class="hero-progress" :title="`阅读进度 ${progressPercent}%`">
             <div class="hero-progress__head">
               <span>阅读进度</span>
               <span class="hero-progress__text">
@@ -115,12 +115,21 @@
           </div>
 
           <div class="hero-actions">
-            <UiButton type="primary" class="read-button" @click="startReading">
+            <UiButton v-if="canRead" type="primary" class="read-button" @click="startReading">
               <span class="read-button__inner">
                 <AppIcon name="play" :size="14" />
                 {{ readButtonText }}
               </span>
             </UiButton>
+            <template v-else>
+              <UiButton v-if="sourcePageUrl" type="primary" class="read-button" @click="openSource">
+                <span class="read-button__inner">
+                  <AppIcon name="external" :size="14" />
+                  去 {{ sourceLabel }} 看
+                </span>
+              </UiButton>
+              <p class="read-note">{{ sourceLabel }} 只提供资料和封面，不能在这里看，也不能导入本地库</p>
+            </template>
             <div class="detail-action-strip">
               <UiButton
                 size="small"
@@ -136,7 +145,7 @@
               <UiButton size="small" plain icon="records-o" @click="openListManager">
                 加入清单
               </UiButton>
-              <UiButton size="small" plain icon="down" :loading="migratingToLocal" @click="handleMigrateToLocal">
+              <UiButton v-if="canRead" size="small" plain icon="down" :loading="migratingToLocal" @click="handleMigrateToLocal">
                 导入本地库
               </UiButton>
               <UiButton size="small" plain type="danger" icon="delete-o" @click="handleMoveToTrash">
@@ -452,10 +461,24 @@ const editForm = ref({
   readingStatus: 'unread'
 })
 
+// 来源只能查资料（如 E-Hentai）：取不到正文，改成去来源站看
+const canRead = computed(() => recommendation.value?.can_read_online !== false)
+const sourcePageUrl = computed(() => String(recommendation.value?.source_page_url || ''))
+const sourceLabel = computed(() => recommendation.value?.source_page_label || platformLabel.value || '来源站')
+
+function openSource() {
+  if (!sourcePageUrl.value) return
+  const link = document.createElement('a')
+  link.href = sourcePageUrl.value
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  link.click()
+}
+
 const actions = computed(() => [
-  { name: '检查更新', value: 'check_update', loading: updateLoading.value },
+  ...(canRead.value ? [{ name: '检查更新', value: 'check_update', loading: updateLoading.value }] : []),
   { name: '修复封面', value: 'repair_cover', loading: repairCoverLoading.value },
-  { name: '导入本地库', value: 'migrate_to_local', loading: migratingToLocal.value },
+  ...(canRead.value ? [{ name: '导入本地库', value: 'migrate_to_local', loading: migratingToLocal.value }] : []),
   { name: '移入回收站', value: 'trash', color: 'var(--danger-500)' }
 ])
 
@@ -774,3 +797,11 @@ watch(() => route.params.id, async (newId) => {
 </script>
 
 <style scoped src="@/styles/comic-detail.css"></style>
+<style scoped>
+.read-note {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+</style>

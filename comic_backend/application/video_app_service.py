@@ -4,6 +4,7 @@
 
 from typing import List, Dict, Iterable, Optional, Any, Tuple, Callable
 import base64
+import copy
 import math
 import os
 import re
@@ -934,7 +935,9 @@ class VideoAppService(BaseContentAppService):
             remote = [str(item or "").strip() for item in list((detail or {}).get("thumbnail_images") or [])]
             remote = [url for url in remote if url and not url.startswith("/media/")]
             if remote:
-                fresh = self._video_repo.get_by_id(video.id) or video
+                fresh = self._video_repo.get_by_id(video.id)
+                if not fresh:
+                    return False
                 fresh.thumbnail_images = remote
                 self._video_repo.save(fresh)
         if not remote:
@@ -1019,8 +1022,10 @@ class VideoAppService(BaseContentAppService):
                 if not default_cover_abs or not os.path.isfile(default_cover_abs):
                     return ServiceResult.error("生成的缩略图文件不可用")
 
-                # 截图耗时较长，期间记录可能被改过，取最新的再写
-                video = self._video_repo.get_by_id(normalized_video_id) or video
+                # 截图耗时较长，期间记录可能被改过，取最新的再写；已经删掉的不能又写回去
+                video = self._video_repo.get_by_id(normalized_video_id)
+                if not video:
+                    return ServiceResult.error("视频已被删除")
                 video.thumbnail_images_local = thumbnail_urls
                 if str(video.cover_path or "").strip():
                     # 已有站点封面：截图只当预览图，不换封面
@@ -2955,7 +2960,76 @@ class VideoAppService(BaseContentAppService):
             folder["covers"] = [url for url in (
                 card.get("cover_thumbnail_url") or card.get("cover_url") for card in cards
             ) if url]
+        watched = self._watched_in_folders(videos) if folders else []
+        for folder in folders:
+            folder["last_watched"] = self._last_watched_in(watched, folder["path"])
         return ServiceResult.ok(folders)
+
+    def general_folder_last_watched(self, folder: str) -> ServiceResult:
+        """直接放在这个文件夹里的视频，上次看到第几集；没看过的为 None。"""
+        watched = self._watched_in_folders(self._general_videos())
+        return ServiceResult.ok(self._last_watched_in(watched, video_kind.normalize_folder(folder), direct=True))
+
+    def _playback_positions(self) -> Dict[str, Dict[str, Any]]:
+        from application.playback_position_service import PlaybackPositionService
+
+        return PlaybackPositionService().all()
+
+    def _watched_in_folders(self, videos: List[Video]) -> List[Dict[str, Any]]:
+        """有播放记录的普通视频，最近看的在前，带上它是所在文件夹的第几集、接下来该看哪个。
+
+        看完或回到开头的记 0 秒（见 playback_position_service），当作这一集看完了，接着看下一集。
+        """
+        from application.content_sorting import natural_text_key
+
+        latest: Dict[str, tuple] = {}
+        for key, entry in self._playback_positions().items():
+            kind, _, rest = str(key).partition(":")
+            video_id, _, part = rest.rpartition(":")
+            if kind != "video" or not video_id or not part.isdigit() or not isinstance(entry, dict):
+                continue
+            # 老设备第一次传上来的不知道是什么时候看的，有正式记录就不看它
+            rank = (not entry.get("legacy"), int(entry.get("updated_at") or 0))
+            if video_id not in latest or rank > latest[video_id][0]:
+                latest[video_id] = (rank, int(part), int(entry.get("seconds") or 0))
+        by_folder: Dict[str, List[Video]] = {}
+        for video in videos:
+            by_folder.setdefault(video_kind.normalize_folder(video.library_folder), []).append(video)
+        result = []
+        for folder, items in by_folder.items():
+            if len(items) < 2 or not any(video.id in latest for video in items):
+                continue
+            items.sort(key=lambda v: (natural_text_key(v.title), v.id))
+            for index, video in enumerate(items):
+                if video.id not in latest:
+                    continue
+                rank, part, seconds = latest[video.id]
+                parts = len((getattr(video, "display", None) or {}).get("local_episodes") or []) or 1
+                result.append({
+                    "folder": folder, "rank": rank, "index": index + 1, "video": video,
+                    "finished": seconds <= 0 and part >= parts,
+                    "next": items[index + 1] if index + 1 < len(items) else None,
+                })
+        result.sort(key=lambda item: item["rank"], reverse=True)
+        return result
+
+    @staticmethod
+    def _last_watched_in(watched: List[Dict[str, Any]], folder: str, direct: bool = False) -> Optional[Dict[str, Any]]:
+        last = next((item for item in watched if video_kind.in_folder(item["folder"], folder, direct=direct)), None)
+        if last is None:
+            return None
+        target, index, text = last["video"], last["index"], f"上次看到第 {last['index']} 集"
+        if last["finished"]:
+            target, index = last["next"], last["index"] + 1
+            text = f"接着看第 {index} 集" if target else "已看到最后一集"
+        inside = last["folder"][len(folder):].strip("/")
+        return {
+            "text": f"{inside} · {text}" if inside else text,
+            # 点了放哪个；最后一集也看完了就没有
+            "video_id": target.id if target else "",
+            "title": target.title if target else "",
+            "index": index if target else last["index"],
+        }
 
     def general_folder_playlist(self, video_id: str) -> ServiceResult:
         """和这个普通视频在同一个文件夹里的视频，按名字排好；影片没有。"""
@@ -3066,6 +3140,10 @@ class VideoAppService(BaseContentAppService):
                         for tag in self._tag_repo.get_all(ContentType.VIDEO)
                         if str(tag.name or "").strip()
                     }
+                    video = self._video_repo.get_by_id(video.id)
+                    if not video:
+                        result["message"] = "deleted"
+                        return result
                     self._apply_remote_detail_to_video(video, detail, tag_name_to_id)
                     self._refresh_video_persisted_metadata(video, source="local")
                     if self._video_repo.save(video):
@@ -3084,6 +3162,10 @@ class VideoAppService(BaseContentAppService):
             try:
                 maker = video_maker_from_detail(self._fetch_remote_detail_for_code(str(video.code or ""), adapters))
                 if maker:
+                    video = self._video_repo.get_by_id(video.id)
+                    if not video:
+                        result["message"] = "deleted"
+                        return result
                     video.creator = maker
                     if self._video_repo.save(video):
                         result["enriched"] = True
@@ -3650,12 +3732,14 @@ class VideoAppService(BaseContentAppService):
             home_records = self._video_document_repo.read_items()
             recommendation_records = self._video_recommendation_document_repo.read_items()
 
+            home_before = copy.deepcopy(home_records)
+            recommendation_before = copy.deepcopy(recommendation_records)
             home_stats = self._deduplicate_video_collection(home_records)
             recommendation_stats = self._deduplicate_video_collection(recommendation_records)
 
-            if not self._video_document_repo.write_items(home_records):
+            if not self._video_document_repo.save_changes(home_before, home_records):
                 return ServiceResult.error("写入本地视频数据库失败")
-            if not self._video_recommendation_document_repo.write_items(recommendation_records):
+            if not self._video_recommendation_document_repo.save_changes(recommendation_before, recommendation_records):
                 return ServiceResult.error("写入预览库视频数据库失败")
 
             summary = (
@@ -4140,6 +4224,10 @@ class VideoAppService(BaseContentAppService):
                     stats["no_match_codes"].append(code)
                     continue
 
+                # 联网查的这几秒里可能看过、改过：以库里现在的为准
+                video = self._video_repo.get_by_id(video.id)
+                if video is None or bool(video.is_deleted):
+                    continue
                 update_stats = self._apply_remote_detail_to_video(video, detail, tag_name_to_id)
                 if self._refresh_video_persisted_metadata(video, source="local"):
                     update_stats["updated_fields"] = int(update_stats.get("updated_fields", 0)) + 1
@@ -4208,8 +4296,9 @@ class VideoAppService(BaseContentAppService):
                 "skipped_deleted": 0,
             }
 
-            updated_home = []
-            updated_recommendations = []
+            # 只写这次变了的字段：检查全部文件要一会儿，期间的进度和标签不能被盖掉
+            home_before, updated_home = [], []
+            recommendations_before, updated_recommendations = [], []
 
             # 批量补全期间延迟并合并 catalog index 同步；落库合并为每库一次写
             with JsonStorage.defer_catalog_index_sync():
@@ -4220,28 +4309,27 @@ class VideoAppService(BaseContentAppService):
                     if bool(video.is_deleted):
                         home_stats["skipped_deleted"] += 1
                         continue
+                    before = copy.deepcopy(video.to_dict())
                     if self._refresh_video_persisted_metadata(video, source="local"):
-                        updated_home.append(video)
+                        home_before.append(before)
+                        updated_home.append(video.to_dict())
 
                 for recommendation in self._video_rec_repo.get_all():
                     recommendation_stats["total_records"] += 1
                     if bool(getattr(recommendation, "is_deleted", False)):
                         recommendation_stats["skipped_deleted"] += 1
                         continue
+                    before = copy.deepcopy(recommendation.to_dict())
                     if self._refresh_video_persisted_metadata(recommendation, source="preview"):
-                        updated_recommendations.append(recommendation)
+                        recommendations_before.append(before)
+                        updated_recommendations.append(recommendation.to_dict())
 
-                if hasattr(self._video_repo, "save_many"):
-                    home_stats["updated_records"] = self._video_repo.save_many(updated_home)
-                else:
-                    home_stats["updated_records"] = sum(1 for v in updated_home if self._video_repo.save(v))
-
-                if hasattr(self._video_rec_repo, "save_many"):
-                    recommendation_stats["updated_records"] = self._video_rec_repo.save_many(updated_recommendations)
-                else:
-                    recommendation_stats["updated_records"] = sum(
-                        1 for r in updated_recommendations if self._video_rec_repo.save(r)
-                    )
+                if not self._video_document_repo.save_changes(home_before, updated_home):
+                    return ServiceResult.error("写入本地库数据库失败")
+                home_stats["updated_records"] = len(updated_home)
+                if not self._video_recommendation_document_repo.save_changes(recommendations_before, updated_recommendations):
+                    return ServiceResult.error("写入预览库数据库失败")
+                recommendation_stats["updated_records"] = len(updated_recommendations)
 
             summary = (
                 f"修复存储信息完成（视频）：本地库更新 {home_stats['updated_records']} 条，"
@@ -4317,6 +4405,10 @@ class VideoAppService(BaseContentAppService):
                 for tag in video_tags
                 if str(tag.name or "").strip()
             }
+            # 查的这几秒里可能看过、改过：重新读一遍再改
+            video = self._video_repo.get_by_id(target_video_id)
+            if not video or bool(video.is_deleted):
+                return ServiceResult.error("视频已被删除")
             update_stats = self._apply_remote_detail_to_video(video, detail, tag_name_to_id)
             if self._refresh_video_persisted_metadata(video, source="local"):
                 update_stats["updated_fields"] = int(update_stats.get("updated_fields", 0)) + 1

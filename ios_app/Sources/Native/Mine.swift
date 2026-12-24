@@ -79,6 +79,9 @@ private struct MineHome: View {
                 NavigationLink(value: NativeRoute.page(.storage)) {
                     row("存储管理", "internaldrive", detail: "占用空间、清理缓存、大文件排行", chevron: false)
                 }
+                NavigationLink(value: NativeRoute.page(.backup)) {
+                    row("备份与恢复", "clock.arrow.circlepath", detail: "自动备份库和进度，可以回到某个时间", chevron: false)
+                }
             }
             Section {
                 NavigationLink(value: NativeRoute.page(.settings)) { Label("系统设置", systemImage: "gearshape") }
@@ -215,6 +218,7 @@ struct MinePageView: View {
         case .settings: SettingsPage(model: model)
         case .organize(let content): OrganizePage(model: model, content: content)
         case .storage: StoragePage(model: model)
+        case .backup: BackupPage(model: model)
         case .imports(let content): ImportCenterPage(model: model, content: content)
         }
     }

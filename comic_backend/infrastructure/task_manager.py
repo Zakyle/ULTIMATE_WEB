@@ -812,7 +812,7 @@ class TaskManager:
             preview_storage = None
             preview_db_data = None
             preview_codes = set()
-            preview_dirty = False
+            preview_new = []
             if task.target == "recommendation":
                 preview_storage = JsonDocumentRepository(
                     VIDEO_RECOMMENDATION_JSON_FILE,
@@ -972,9 +972,8 @@ class TaskManager:
                         now = get_current_time()
                         video_data["create_time"] = now
                         video_data["last_access_time"] = now
-                        preview_db_data.setdefault("video_recommendations", []).append(video_data)
+                        preview_new.append(video_data)
                         preview_codes.add(video_code.upper())
-                        preview_dirty = True
                         schedule_video_asset_cache(
                             video_id=video_data["id"],
                             source="preview",
@@ -1066,8 +1065,9 @@ class TaskManager:
                             video_service=video_service,
                         )
 
-            if preview_dirty and preview_storage:
-                if not preview_storage.write_document(preview_db_data):
+            if preview_new and preview_storage:
+                # 整批导入要很久，期间预览库可能改过：只追加新的
+                if not preview_storage.add_items(preview_new):
                     return {"success": False, "error": "写入视频预览库失败"}
 
             if imported_ids:

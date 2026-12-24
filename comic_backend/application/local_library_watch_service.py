@@ -122,6 +122,11 @@ class LocalLibraryWatchService:
             json.dump(state, handle, ensure_ascii=False, indent=2)
         os.replace(temp_path, path)
 
+    def replace_state(self, state: Dict[str, Any]) -> None:
+        """恢复备份时整体换掉设置和已导入记录。"""
+        with self._state_lock:
+            self._write_state(state)
+
     def _update_folder(self, folder_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         with self._state_lock:
             state = self._read_state()

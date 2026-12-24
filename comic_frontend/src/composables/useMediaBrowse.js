@@ -1,4 +1,4 @@
-import { ref, computed, watch, onActivated, onDeactivated, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onActivated, onDeactivated, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { notify } from '@/composables/uiFeedback'
 import { askConfirm } from '@/utils/askConfirm'
@@ -92,6 +92,8 @@ export function useMediaBrowse(config) {
   const shownKind = ref('')
   const shownFolder = ref('')
   const folders = ref([])
+  // 当前文件夹里的视频上次看到第几集
+  const folderLastWatched = ref(null)
   // 每一类各记一份：条件（filters / page / folder）和列表
   let kindStates = {}
   const kindLists = {}
@@ -952,6 +954,32 @@ export function useMediaBrowse(config) {
     }
   }
 
+  async function fetchLastWatched(path) {
+    if (!path) return null
+    return videoApi.getFolderLastWatched(path).then((response) => response?.data || null, () => null)
+  }
+
+  /** 放完回来、别处刚停下：只更新「上次看到第几集」，不动列表 */
+  let lastWatchedTimer = 0
+  function refreshLastWatched() {
+    clearTimeout(lastWatchedTimer)
+    lastWatchedTimer = setTimeout(async () => {
+      if (!pageActive || !pageWatchReady.value || !isVideoMode.value || !folderView.value || currentStore.value.loading) return
+      const version = loadVersion
+      const path = folder.value
+      const [next, last] = await Promise.all([fetchFolders(path), fetchLastWatched(path)])
+      if (version !== loadVersion || path !== folder.value) return
+      const byPath = Object.fromEntries(next.map((item) => [item.path, item.last_watched]))
+      folders.value = folders.value.map((item) => ({ ...item, last_watched: byPath[item.path] || null }))
+      folderLastWatched.value = last
+    }, 300)
+  }
+  onMounted(() => window.addEventListener('ulw-position-saved', refreshLastWatched))
+  onUnmounted(() => {
+    clearTimeout(lastWatchedTimer)
+    window.removeEventListener('ulw-position-saved', refreshLastWatched)
+  })
+
   /** 记下当前这一类的条件、页码、文件夹和列表，切回来时原样恢复 */
   function stashKind() {
     if (!showKinds.value) return
@@ -959,7 +987,7 @@ export function useMediaBrowse(config) {
     kindStates[kind] = { filters: currentFilterState(), page: currentPage.value, folder: folder.value }
     // 列表还没换成这一类的（正在加载）就不记，下次重新取
     if (shownKind.value === kind && !currentStore.value.loading) {
-      kindLists[kind] = { list: currentStore.value.snapshotList(), folders: folders.value }
+      kindLists[kind] = { list: currentStore.value.snapshotList(), folders: folders.value, lastWatched: folderLastWatched.value }
     } else {
       delete kindLists[kind]
     }
@@ -987,6 +1015,8 @@ export function useMediaBrowse(config) {
       loadVersion += 1
       currentStore.value.restoreList(cached.list)
       folders.value = cached.folders
+      folderLastWatched.value = cached.lastWatched
+      refreshLastWatched()
       shownKind.value = kind
       shownFolder.value = kind === 'general' ? state.folder || '' : ''
       keepContent.value = true
@@ -1042,13 +1072,16 @@ export function useMediaBrowse(config) {
     const support = loadSupportData(force)
     support.catch(() => {})
     // 先拿到文件夹，再跟列表一起换上，免得列表出来后又被文件夹往下顶
-    const nextFolders = folderView.value ? await fetchFolders(path) : []
+    const [nextFolders, lastWatched] = folderView.value
+      ? await Promise.all([fetchFolders(path), fetchLastWatched(path)])
+      : [[], null]
     if (version !== loadVersion) return
     await config.fetchList(isVideo, force, params)
     // 看漫画时留着视频那边的，切回来不用重新生成
     if (version === loadVersion && isVideo) {
       // 没变就不换，文件夹不用重新渲染
       if (JSON.stringify(nextFolders) !== JSON.stringify(folders.value)) folders.value = nextFolders
+      folderLastWatched.value = lastWatched
       shownKind.value = kind
       shownFolder.value = path
       folderShown()
@@ -1145,7 +1178,10 @@ export function useMediaBrowse(config) {
   onActivated(() => {
     pageActive = true
     if (loadedMode !== modeStore.currentMode) applyMode()
-    else onFolderChange()
+    else {
+      onFolderChange()
+      refreshLastWatched()
+    }
   })
 
   // 回到窗口：别的设备可能读过，悄悄更新这一页的进度。随机排序再取一次顺序会变，不取
@@ -1168,6 +1204,7 @@ export function useMediaBrowse(config) {
     folderLists.set(path, {
       list: currentStore.value.snapshotList(),
       folders: folders.value,
+      lastWatched: folderLastWatched.value,
       page: currentPage.value,
       filters: JSON.stringify(currentFilterState())
     })
@@ -1190,6 +1227,8 @@ export function useMediaBrowse(config) {
       currentPage.value = cached.page
       currentStore.value.restoreList(cached.list)
       folders.value = cached.folders
+      folderLastWatched.value = cached.lastWatched
+      refreshLastWatched()
       shownFolder.value = path
       holdPage(nextTick())
       if (currentSortField.value === 'random') return
@@ -1322,6 +1361,7 @@ export function useMediaBrowse(config) {
     setVideoKind,
     mediaFilters,
     folders,
+    folderLastWatched,
     folderCrumbs,
     flatFolders,
     setFlatFolders,

@@ -1,4 +1,4 @@
-import json
+import os
 import subprocess
 
 import pytest
@@ -89,15 +89,16 @@ def test_failed_frame_is_not_retried(tmp_path, clip, monkeypatch):
 
 
 @needs_ffmpeg
-def test_existing_storyboard_is_still_used(clip, tmp_path):
-    key = sb.storyboard_key(str(clip))
-    folder = tmp_path / "storyboards" / key
+def test_old_storyboards_are_removed_and_frames_kept(clip, tmp_path):
+    folder = tmp_path / "storyboards" / sb.storyboard_key(str(clip))
     folder.mkdir(parents=True)
-    (folder / sb.MANIFEST_NAME).write_text(json.dumps({"key": key, "sheets": 1}), encoding="utf-8")
     (folder / "sheet-000.jpg").write_bytes(b"x")
     service = sb.VideoStoryboardService()
-    assert service.describe(str(clip))["status"] == "ready"
-    assert service.sheet_path(key, 0) and service.sheet_path("../x", 0) is None
+    frame = service.frame_path(str(clip), 0)
+    assert service.describe(str(clip))["status"] == "frames"
+    service.remove_old_storyboards()
+    assert not (tmp_path / "storyboards").exists() and os.path.isfile(frame)
+    service.remove_old_storyboards()  # 没有了也不报错
 
 
 def test_preview_count_setting():

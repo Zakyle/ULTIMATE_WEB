@@ -84,6 +84,60 @@ class JsonDocumentRepository:
 
         return self._storage.atomic_update(update_doc)
 
+    def add_items(self, items: List[dict]) -> bool:
+        """把新记录加到库里现有内容后面；已经有的 id 跳过。"""
+        def append(existing: List[dict]) -> List[dict]:
+            known = {str(item.get("id") or "") for item in existing if isinstance(item, dict)}
+            for item in items or []:
+                item_id = str(item.get("id") or "") if isinstance(item, dict) else ""
+                if item_id and item_id not in known:
+                    known.add(item_id)
+                    existing.append(item)
+            return existing
+
+        return self.update_items(append)
+
+    def save_changes(self, before: List[dict], after: List[dict]) -> bool:
+        """只把 before → after 之间变了的字段写进库里现有的记录。
+
+        处理一批记录要很久（联网、下封面）时用它而不是 write_items：期间别处改过的进度、标签、
+        新增和删除的记录都保留，不会被开头读到的旧内容盖掉。
+        """
+        if self._root_type != "list":
+            raise TypeError("save_changes is only available for list repositories")
+        missing = object()
+        old_by_id = {str(item.get("id") or ""): item for item in before or [] if isinstance(item, dict)}
+        changes: Dict[str, Dict[str, Any]] = {}
+        for item in after or []:
+            item_id = str(item.get("id") or "") if isinstance(item, dict) else ""
+            old = old_by_id.get(item_id)
+            if not item_id or old is None:
+                continue
+            changed = {
+                key: item.get(key, missing)
+                for key in {*old, *item}
+                if old.get(key, missing) != item.get(key, missing)
+            }
+            if changed:
+                changes[item_id] = changed
+        if not changes:
+            return True
+
+        def update_doc(payload: Dict) -> Dict:
+            payload = dict(payload or {})
+            items = []
+            for item in payload.get(self._root_key) or []:
+                changed = changes.get(str(item.get("id") or "")) if isinstance(item, dict) else None
+                if changed:
+                    item = {**item, **changed}
+                    item = {key: value for key, value in item.items() if value is not missing}
+                items.append(item)
+            payload[self._root_key] = items
+            payload["last_updated"] = get_current_time()
+            return payload
+
+        return self._storage.atomic_update(update_doc, catalog_index_changed_ids=list(changes))
+
     def update_items(self, update_func: Callable[[List[dict]], Optional[List[dict]]]) -> bool:
         if self._root_type != "list":
             raise TypeError("update_items is only available for list repositories")

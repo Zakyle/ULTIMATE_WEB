@@ -145,6 +145,8 @@ def fake_net(monkeypatch):
     monkeypatch.setattr(EhentaiProvider, "_send", send)
     monkeypatch.setattr(provider_module, "_EXPIRED_SESSIONS", set())
     monkeypatch.setattr(provider_module, "_MIRROR_DOWN", {})
+    monkeypatch.setattr(provider_module, "_BLOCKED_UNTIL", {})
+    monkeypatch.setattr(provider_module.time, "sleep", lambda _seconds: None)
     return calls, routes
 
 
@@ -229,6 +231,76 @@ def test_exhentai_without_login_uses_ehentai(fake_net):
     assert calls[0][1].startswith("https://e-hentai.org/")
     status = _provider().get_query_status({"use_exhentai": True})
     assert status["session_cookie_expired"] is False and "e-hentai" in status["message"]
+
+
+BAN_PAGE = (
+    "Your IP address has been temporarily banned for excessive pageloads which indicates that you are using "
+    "automated mirroring/harvesting software. The ban expires in 59 minutes and 30 seconds"
+)
+
+
+def test_ban_seconds():
+    assert provider_module.ban_seconds(BAN_PAGE) == 3570
+    assert provider_module.ban_seconds("temporarily banned ... The ban expires in 1 day and 2 hours") == 93600
+    assert provider_module.ban_seconds("temporarily banned") == provider_module.BLOCKED_RETRY_AFTER
+    assert provider_module.ban_seconds(SEARCH_HTML) == 0
+
+
+def test_ban_page_stops_further_requests_until_it_expires(fake_net, monkeypatch):
+    calls, routes = fake_net
+    clock = [1000.0]
+    monkeypatch.setattr(provider_module.time, "monotonic", lambda: clock[0])
+    routes["https://e-hentai.org/?"] = _Response(text=BAN_PAGE)
+    routes[provider_module.API_URL] = _gdata_response
+    provider = _provider()
+
+    with pytest.raises(provider_module.BlockedError, match="60 分钟") as caught:
+        provider.execute("catalog.search", {"keyword": "x", "fast_mode": True}, {}, {})
+    assert caught.value.retry_after_seconds == 3570
+    for _ in range(5):
+        with pytest.raises(provider_module.BlockedError):
+            provider.execute("catalog.search", {"keyword": "y", "fast_mode": True}, {}, {})
+    assert len(calls) == 1
+    # 只是网页被封，元数据接口没被封，照样能查
+    assert provider.execute("catalog.detail", {"album_id": "3011973_f392129a60"}, {}, {})["albums"]
+
+    clock[0] += 3571
+    routes["https://e-hentai.org/?"] = _Response(text=SEARCH_HTML)
+    assert provider.execute("catalog.search", {"keyword": "z", "fast_mode": True}, {}, {})["albums"]
+
+
+def test_repeated_429_is_treated_as_blocked(fake_net):
+    calls, routes = fake_net
+    routes["https://e-hentai.org/?"] = _Response(status=429)
+    with pytest.raises(provider_module.BlockedError):
+        _provider().execute("catalog.search", {"keyword": "x", "fast_mode": True}, {}, {})
+    tried = len(calls)
+    with pytest.raises(provider_module.BlockedError):
+        _provider().execute("catalog.search", {"keyword": "x", "fast_mode": True}, {}, {})
+    assert len(calls) == tried
+
+
+def test_cover_is_saved_as_jpeg(fake_net, tmp_path, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    _, routes = fake_net
+    routes[provider_module.API_URL] = _gdata_response
+    source = io.BytesIO()
+    Image.new("RGBA", (20, 30), (255, 0, 0, 255)).save(source, "WEBP")
+    image = _Response()
+    image.content = source.getvalue()
+    asked = []
+    monkeypatch.setattr(EhentaiProvider, "_resource_request", lambda _self, _config, url: asked.append(url) or image)
+    target = tmp_path / "covers" / "3011973_f392129a60.jpg"
+    result = _provider().execute(
+        "asset.cover.fetch", {"album_id": "3011973_f392129a60", "save_path": str(target)}, {}, {}
+    )
+    assert result["success"] and asked == [META["thumb"]]
+    with Image.open(target) as saved:
+        assert (saved.format, saved.size) == ("JPEG", (20, 30))
+    assert [path.name for path in target.parent.iterdir()] == [target.name]
 
 
 MIRROR = "https://mirror.example"

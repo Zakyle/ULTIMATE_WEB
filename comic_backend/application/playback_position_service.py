@@ -25,6 +25,9 @@ class PlaybackPositionService:
         positions = self._storage.read_document()["positions"]
         return {str(key): dict(positions[str(key)]) for key in keys if isinstance(positions.get(str(key)), dict)}
 
+    def all(self) -> Dict[str, Dict[str, Any]]:
+        return self._storage.read_document()["positions"]
+
     def save(self, key: Any, seconds: Any, *, legacy: bool = False) -> Dict[str, Any]:
         """返回存下来的那条（legacy 没被采用时是原有的）。"""
         key = str(key or "").strip()

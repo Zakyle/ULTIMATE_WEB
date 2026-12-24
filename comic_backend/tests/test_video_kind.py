@@ -139,6 +139,46 @@ def test_folder_playlist_lists_same_folder_in_name_order():
     assert service.general_folder_playlist("d").data == []
 
 
+def test_folder_last_watched_uses_shared_positions(monkeypatch):
+    from types import SimpleNamespace
+
+    from application.video_app_service import VideoAppService
+
+    videos = [
+        SimpleNamespace(id=f"{season}{n}", title=str(n), library_folder=f"剧/{season}", video_kind="general",
+                        is_deleted=False, media_duration=1.0)
+        for season in ("S1", "S2") for n in range(1, 13)
+    ]
+    service = VideoAppService.__new__(VideoAppService)
+    service._video_repo = SimpleNamespace(get_all=lambda: videos)
+    positions = {}
+    monkeypatch.setattr(service, "_playback_positions", lambda: positions, raising=False)
+
+    def last(folder):
+        return service.general_folder_last_watched(folder).data
+
+    def whole():
+        return service._last_watched_in(service._watched_in_folders(videos), "剧")
+
+    assert last("剧/S1") is None and whole() is None
+    positions["video:S110:1"] = {"seconds": 90, "updated_at": 100}
+    positions["video:S12:1"] = {"seconds": 40, "updated_at": 999, "legacy": True}  # 不知道什么时候看的，不算最近
+    assert last("剧/S1") == {"text": "上次看到第 10 集", "video_id": "S110", "title": "10", "index": 10}
+    assert last("剧") is None  # 直接放在里面的才算
+    assert whole()["text"] == "S1 · 上次看到第 10 集"
+
+    positions["video:S110:1"] = {"seconds": 0, "updated_at": 200}
+    assert (last("剧/S1")["text"], last("剧/S1")["video_id"]) == ("接着看第 11 集", "S111")
+    positions["video:S112:1"] = {"seconds": 0, "updated_at": 300}
+    assert (last("剧/S1")["text"], last("剧/S1")["video_id"]) == ("已看到最后一集", "")
+    positions["video:S23:1"] = {"seconds": 5, "updated_at": 400}
+    assert whole()["text"] == "S2 · 上次看到第 3 集" and last("剧/S1")["video_id"] == ""
+    # 别的键不会弄错
+    positions["video_recommendation:S11:1"] = {"seconds": 5, "updated_at": 500}
+    positions["video:坏的"] = {"seconds": 5, "updated_at": 600}
+    assert last("剧/S2")["index"] == 3
+
+
 def test_folder_list_fills_missing_file_sizes(tmp_path, monkeypatch):
     from application.video_app_service import VideoAppService
     from domain.video import Video
@@ -158,6 +198,7 @@ def test_folder_list_fills_missing_file_sizes(tmp_path, monkeypatch):
     service = VideoAppService.__new__(VideoAppService)
     service._video_repo = Repo()
     monkeypatch.setattr(service, "resolve_local_video_file_path", lambda *_a: str(clip), raising=False)
+    monkeypatch.setattr(service, "_playback_positions", lambda: {}, raising=False)
     folder = service.list_general_folders("home").data[0]
     assert (folder["name"], folder["count"], folder["size"]) == ("sub", 1, 100)
     assert (video.media_size, video.media_parts) == (100, 1)

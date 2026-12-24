@@ -124,6 +124,10 @@ class RecommendationCacheManager:
             )
             return ""
 
+        # 只能查资料的插件（如 E-Hentai）没有正文可缓存
+        if not manifest.has_capability("storage.comic_dir.resolve"):
+            return ""
+
         host_prefix = resolve_manifest_host_prefix(manifest, fallback=platform_key)
         base_dir = build_platform_root_dir(self.cache_dir, manifest=manifest, platform_name=platform_key)
         author = recommendation.get("author") or ""

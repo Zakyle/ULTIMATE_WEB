@@ -534,6 +534,8 @@ final class PreviewDetailModel {
     var total: Int { detail.int("total_page") }
     var current: Int { detail.int("current_page") }
     var reading: ReadingState { ReadingState(detail) }
+    /// 来源只能查资料的（如 E-Hentai）取不到正文，不能看也不能导入
+    var readable: Bool { detail["can_read_online"] == nil || detail.bool("can_read_online") }
 
     /// 能不能直接播放：有在线播放源或者网盘里的剧集
     var playable: Bool {
@@ -596,7 +598,9 @@ struct PreviewDetailPage: View {
             if detail.loaded {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("导入本地库", systemImage: "square.and.arrow.down") { Task { await migrate() } }
+                        if detail.readable {
+                            Button("导入本地库", systemImage: "square.and.arrow.down") { Task { await migrate() } }
+                        }
                         if let source = sourcePage(detail.detail, video: content == .video) {
                             Link(destination: source) { Label("在 \(sourceSite(source, video: content == .video)) 打开", systemImage: "safari") }
                         }
@@ -750,7 +754,18 @@ struct PreviewDetailPage: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if content == .comic {
+        if content == .comic, !detail.readable {
+            let site = detail.detail.str("source_page_label")
+            if let source = sourcePage(detail.detail, video: false) {
+                Link(destination: source) {
+                    Label("去 \(site.isEmpty ? sourceSite(source, video: false) : site) 看", systemImage: "safari")
+                        .font(.headline).frame(maxWidth: .infinity).frame(height: 30)
+                }
+                .buttonStyle(.glassProminent)
+            }
+            Text("\(site.isEmpty ? "这个来源" : site) 只提供资料和封面，不能在这里看，也不能导入本地库")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else if content == .comic {
             Button { read(detail.reading == .read ? 1 : 0) } label: {
                 Label(detail.reading.action(detail.current, detail.total), systemImage: "book.fill")
                     .font(.headline).frame(maxWidth: .infinity).frame(height: 30)
@@ -765,10 +780,12 @@ struct PreviewDetailPage: View {
             Text("这里只有信息和预览，导入本地库并挂上视频文件后才能播放正片")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        Button { Task { await migrate() } } label: {
-            Label("导入本地库", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity).frame(height: 26)
+        if detail.readable {
+            Button { Task { await migrate() } } label: {
+                Label("导入本地库", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity).frame(height: 26)
+            }
+            .buttonStyle(.glass)
         }
-        .buttonStyle(.glass)
     }
 
     private var rating: some View {

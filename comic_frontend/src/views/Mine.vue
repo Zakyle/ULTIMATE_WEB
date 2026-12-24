@@ -38,6 +38,7 @@
     <van-cell-group class="mine-menu" inset>
       <van-cell title="数据库整理" icon="brush-o" to="/organize" is-link />
       <van-cell title="存储管理" icon="tosend" to="/storage" is-link />
+      <van-cell title="备份与恢复" icon="replay" to="/backup" is-link />
     </van-cell-group>
 
     <van-cell-group class="mine-menu" inset>

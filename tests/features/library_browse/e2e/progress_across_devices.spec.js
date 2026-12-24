@@ -2,7 +2,7 @@ const { execFileSync, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
-const { test, expect } = require("../../../shared/e2e_helpers");
+const { test, expect, removeDir } = require("../../../shared/e2e_helpers");
 
 /**
  * 用例描述:
@@ -43,7 +43,7 @@ async function importFolder(request, type, dir) {
   await api(request, "POST", `/local-library/watch/folders/${folder.id}/sync`);
   return async () => {
     await request.delete(`${BACKEND_BASE_URL}/api/v1/local-library/watch/folders/${folder.id}`);
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    await removeDir(dir);
     const missing = (await api(request, "GET", `/local-library/missing?content_type=${type}&refresh=1`)).items;
     const ids = missing.filter((item) => item.location.includes("progress-sync-e2e")).map((item) => item.id);
     if (ids.length) await api(request, "POST", "/local-library/missing/cleanup", { content_type: type, ids });

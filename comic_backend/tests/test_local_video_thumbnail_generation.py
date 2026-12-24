@@ -137,6 +137,38 @@ def test_generate_local_video_thumbnails_persists_assets_and_cover_selection(tmp
     assert (asset_dir / "cover.jpg").read_bytes() == (asset_dir / "thumbs" / "thumb-0006.jpg").read_bytes()
 
 
+def test_video_deleted_while_generating_is_not_written_back(tmp_path, monkeypatch):
+    """截图时视频被删掉，截完不能把旧记录又写回库里。"""
+    source_file = tmp_path / "deleted.mp4"
+    source_file.write_bytes(b"x")
+    video = Video(id="LOCALV_THUMB009", code="", title="删掉的", local_source_path=str(source_file), source_origin="local_import")
+    service = _make_service(tmp_path, video, monkeypatch)
+    repo = service._video_repo
+    monkeypatch.setattr(
+        video_app_module,
+        "probe_local_video_thumbnail_runtime",
+        lambda: {"supported": True, "provider": "ffmpeg_seek", "reason": "", "ffmpeg_path": "fake-ffmpeg"},
+    )
+
+    class _DeletingGenerator:
+        def __init__(self, ffmpeg_path=""):
+            pass
+
+        def generate_thumbnails(self, *, video_path, output_dir, count, width):
+            (Path(output_dir) / "thumb-0001.jpg").write_bytes(b"thumb")
+            monkeypatch.setattr(repo, "get_by_id", lambda _video_id: None)
+            return {"thumbnail_count": 1, "default_cover_index": 0}
+
+    monkeypatch.setattr(video_app_module, "FFmpegLocalVideoThumbnailService", _DeletingGenerator)
+    before = repo.save_calls
+
+    result = service.generate_local_video_thumbnails(video.id)
+
+    assert result.success is False
+    assert result.message == "视频已被删除"
+    assert repo.save_calls == before
+
+
 def test_select_local_thumbnail_as_cover_copies_requested_thumbnail_and_updates_index(tmp_path, monkeypatch):
     source_file = tmp_path / "imports" / "select-source.mp4"
     source_file.parent.mkdir(parents=True, exist_ok=True)

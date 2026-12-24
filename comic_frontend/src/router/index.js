@@ -221,6 +221,12 @@ const routes = [
         meta: { title: '数据库整理' }
       },
       {
+        path: 'backup',
+        name: 'BackupPage',
+        component: desktopView('BackupPage', () => import('@/views/BackupPage.vue'), () => import('@/desktop/pages/BackupPageDesktop.vue')),
+        meta: { title: '备份与恢复' }
+      },
+      {
         path: 'search',
         name: 'GlobalSearch',
         component: () => import('@/views/search/GlobalSearch.vue'),

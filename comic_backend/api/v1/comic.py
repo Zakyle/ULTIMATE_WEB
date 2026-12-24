@@ -1,3 +1,5 @@
+import copy
+
 from flask import Blueprint, Response, request, jsonify, send_file, stream_with_context
 from application import animated_webp
 from application.comic_app_service import ComicAppService
@@ -1823,8 +1825,6 @@ def import_online():
         db_data = document_repo.read_document()
         
         comics_key = 'recommendations' if is_recommendation else 'comics'
-        total_key = 'total_recommendations' if is_recommendation else 'total_comics'
-        
         existing_ids = [c['id'] for c in db_data.get(comics_key, [])]
         checker = DuplicateChecker(existing_ids)
         
@@ -1950,26 +1950,10 @@ def import_online():
             except Exception as e:
                 error_logger.warning(f"无法导入下载模块: {e}")
         
-        if comics_key not in db_data:
-            db_data[comics_key] = []
-        db_data[comics_key].extend(new_comics)
-        db_data[total_key] = len(db_data[comics_key])
-        db_data['last_updated'] = time.strftime("%Y-%m-%d")
-        
-        # 保存新标签到主数据库
-        new_tags = converted_data.get("tags", [])
-        if new_tags:
-            existing_tag_ids = {t["id"] for t in tag_db_data.get("tags", [])}
-            for tag in new_tags:
-                if tag["id"] not in existing_tag_ids:
-                    tag_db_data.setdefault("tags", []).append(tag)
-                    existing_tag_ids.add(tag["id"])
-            # 保存主数据库
-            tag_db_data['last_updated'] = time.strftime("%Y-%m-%d")
-            tag_document_repo.write_document(tag_db_data)
-
-        if not document_repo.write_document(db_data):
+        # 下载要很久，期间库可能改过：只追加新的，不拿开头读到的整库写回去（新标签在最后写入）
+        if not document_repo.add_items(new_comics):
             return error_response(500, "数据写入失败")
+        saved_comics = copy.deepcopy(new_comics)
         
         if not is_recommendation and downloaded_comics:
             try:
@@ -1984,14 +1968,14 @@ def import_online():
                         if image_paths:
                             cover_path = image_handler.generate_cover(comic_id, image_paths[0])
                             if cover_path:
-                                for comic in db_data[comics_key]:
+                                for comic in new_comics:
                                     if comic['id'] == comic_id:
                                         comic['cover_path'] = cover_path
                                         break
                     except Exception as e:
                         error_logger.error(f"生成封面失败 {comic_id}: {e}")
                 
-                if not document_repo.write_document(db_data):
+                if not document_repo.save_changes(saved_comics, new_comics):
                     return error_response(500, "数据写入失败")
             except ImportError as e:
                 error_logger.warning(f"无法导入封面生成模块: {e}")
@@ -2069,7 +2053,7 @@ def import_online():
         # 对推荐页导入，持久化可能更新过的 cover_path
         if is_recommendation:
             try:
-                if not document_repo.write_document(db_data):
+                if not document_repo.save_changes(saved_comics, new_comics):
                     raise RuntimeError("数据写入失败")
             except Exception as e:
                 error_logger.error(f"写入推荐页封面更新失败: {e}")

@@ -47,6 +47,10 @@ class PlatformService:
             return plugin_id
         raise ValueError(f"未知平台: {platform}")
 
+    def supports(self, platform: Any, capability: str) -> bool:
+        """这个平台的插件有没有某项能力（只能查资料的插件没有下载、看图之类的）。"""
+        return bool(self._get_host_service().get_plugin_id(platform, capability=capability))
+
     def get_adapter(self, platform: Any) -> BaseAdapter:
         return self._get_host_service().get_comic_platform_client(platform)
 
@@ -124,6 +128,8 @@ class PlatformService:
         return self.get_adapter(platform).get_image_url(album_id, page)
 
     def get_preview_image_urls(self, platform: Any, album_id: str, preview_pages: List[int]) -> List[str]:
+        if not self.supports(platform, "asset.preview.resolve"):
+            return []
         return self._get_host_service().execute_comic_platform(
             platform,
             "asset.preview.resolve",

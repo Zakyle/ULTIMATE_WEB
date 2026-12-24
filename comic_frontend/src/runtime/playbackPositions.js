@@ -49,7 +49,10 @@ export function savePosition(key, seconds, force = false) {
   const meta = readMeta(key)
   if (value !== readPosition(key)) write(key, value, { changed: Date.now(), dirty: true })
   else if (!meta?.dirty) return
-  if (force || Date.now() - (lastPushed[key] || 0) >= PUSH_INTERVAL_MS) void push(key)
+  if (force || Date.now() - (lastPushed[key] || 0) >= PUSH_INTERVAL_MS) {
+    // 停下来的那次存好以后通知一声，文件夹上的「上次看到第几集」跟着变
+    void push(key).then(() => { if (force) window.dispatchEvent(new CustomEvent('ulw-position-saved')) })
+  }
 }
 
 async function push(key, legacy = false) {

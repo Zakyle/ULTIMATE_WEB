@@ -1,13 +1,12 @@
 """本地视频的进度条预览图，按需截取。
 
 播放时前端先要均匀分布的几十张（一批几张一起截），鼠标 / 手指停下来再要当前位置的那张。
-都是用 ffmpeg 跳过去截，只读那附近的数据，截过的存在缓存目录里。以前整片生成好的雪碧图（storyboards 目录）继续用。
+都是用 ffmpeg 跳过去截，只读那附近的数据，截过的存在缓存目录里。以前整片生成好的雪碧图（storyboards 目录）不再用，启动时删掉。
 结果按「文件路径 + 大小 + 修改时间」做缓存键，文件换了自动重新截。
 """
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import threading
@@ -15,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from core.constants import VIDEO_CACHE_DIR
 from core.runtime_profile import is_mobile_core_profile
-from infrastructure.logger import error_logger
+from infrastructure.logger import app_logger, error_logger
 
 from application.local_video_thumbnail_service import FFmpegLocalVideoThumbnailService, resolve_ffmpeg_path
 
@@ -27,7 +26,6 @@ MAX_FRAME_DIRS = 600
 CAPTURE_WAIT_SECONDS = 20
 # 一次最多一起截几张：再多省不了多少时间，4K 视频每多一张就多占约 200MB 内存
 FRAME_BATCH_SIZE = 6
-MANIFEST_NAME = "storyboard.json"
 STORYBOARD_VERSION = 2
 
 
@@ -60,31 +58,20 @@ class VideoStoryboardService:
         return not is_mobile_core_profile() and bool(resolve_ffmpeg_path())
 
     def describe(self, video_path: str) -> Dict[str, Any]:
-        """ready：有以前生成的雪碧图；frames：按需截图。"""
+        """frames：按需截图。"""
         if not video_path or not os.path.isfile(video_path):
             return {"status": "missing"}
-        key = storyboard_key(video_path)
-        manifest = self.load_manifest(key)
-        if manifest:
-            return {"status": "ready", **manifest}
         if not self.supported():
             return {"status": "unsupported"}
-        return {"status": "frames", "key": key, "count": FRAME_COUNT, "batch_size": FRAME_BATCH_SIZE}
+        return {"status": "frames", "key": storyboard_key(video_path), "count": FRAME_COUNT, "batch_size": FRAME_BATCH_SIZE}
 
-    def load_manifest(self, key: str) -> Optional[Dict[str, Any]]:
-        path = os.path.join(storyboard_root(), key, MANIFEST_NAME)
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) and data.get("sheets") else None
-
-    def sheet_path(self, key: str, index: int) -> Optional[str]:
-        if not key.isalnum():
-            return None
-        path = os.path.join(storyboard_root(), key, f"sheet-{int(index):03d}.jpg")
-        return path if os.path.isfile(path) else None
+    def remove_old_storyboards(self) -> None:
+        """删掉以前整片生成的雪碧图（每个视频几百 KB，加起来很占地方）。"""
+        root = storyboard_root()
+        if not os.path.isdir(root) or not self.supported():
+            return
+        shutil.rmtree(root, ignore_errors=True)
+        app_logger.info(f"已删除旧的进度条预览图: {root}")
 
     def frame_path(self, video_path: str, milliseconds: int, exact: bool = False) -> Optional[str]:
         """某个时间点的截图，没有就现截；截不到返回 None。"""

@@ -22,6 +22,9 @@ from .runtime_guard import require_third_party
 
 download_bp = Blueprint('download', __name__)
 
+# 任务列表页每几秒查一次：同一个引擎连续报同样的错只记一次日志
+_task_list_errors = {}
+
 
 def _sanitize_subfolder(segment: str) -> str:
     """净化用户输入的子文件夹名：仅保留单层目录名。
@@ -208,8 +211,11 @@ def task_list():
             engine, "download.task.list", {"status": status}
         )
     except Exception as exc:
-        error_logger.error(f"download task list failed: {exc}")
+        if _task_list_errors.get(engine) != str(exc):
+            _task_list_errors[engine] = str(exc)
+            error_logger.error(f"download task list failed: {exc}")
         return error_response(500, f"查询任务列表失败: {exc}")
+    _task_list_errors.pop(engine, None)
     return success_response(payload)
 
 

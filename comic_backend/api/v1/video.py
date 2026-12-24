@@ -821,6 +821,16 @@ def general_video_folders():
         return error_response(500, "服务器内部错误")
 
 
+@video_bp.route('/folder-last-watched', methods=['GET'])
+def general_folder_last_watched():
+    """这个文件夹上次看到第几集。"""
+    try:
+        return success_response(video_service.general_folder_last_watched(request.args.get('folder', '')).data)
+    except Exception as e:
+        error_logger.error(f"获取文件夹播放记录失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
 @video_bp.route('/folder-playlist', methods=['GET'])
 def general_folder_playlist():
     """和某个普通视频在同一个文件夹里的视频，播放时切换上一个 / 下一个用。"""
@@ -1484,17 +1494,14 @@ def stream_local_video(video_id):
 
 @video_bp.route('/local-storyboard/<video_id>', methods=['GET'])
 def get_local_video_storyboard(video_id):
-    """进度条预览图：以前生成过雪碧图就用，否则告诉前端按需取单张截图。"""
+    """进度条预览图：告诉前端去哪里按需取截图。"""
     try:
         from application.video_storyboard_service import video_storyboard_service
 
         episode_index = request.args.get("episode", default=0, type=int) or 0
         resolved = video_service.resolve_local_video_file_path(video_id, episode_index=episode_index)
         result = video_storyboard_service.describe(resolved or "")
-        if result.get("status") == "ready":
-            base = f"/api/v1/video/local-storyboard/{quote(str(video_id), safe='')}/{result['key']}"
-            result["sheet_urls"] = [f"{base}/{index}.jpg" for index in range(int(result.get("sheets") or 0))]
-        elif result.get("status") == "frames":
+        if result.get("status") == "frames":
             # 播放器在后面拼「/毫秒数.jpg」
             result["frame_base"] = f"/api/v1/video/local-frame/{quote(str(video_id), safe='')}/{result['key']}"
             # 一次要几张：后面拼「?at=毫秒数,毫秒数」
@@ -1652,19 +1659,6 @@ def get_subtitle_font(font_id):
         return make_response("Not Found", 404)
     resp = send_file(path, mimetype="font/ttf", conditional=True)
     # 地址里带了文件大小和修改时间，内容不会变
-    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
-    return resp
-
-
-@video_bp.route('/local-storyboard/<video_id>/<key>/<int:index>.jpg', methods=['GET'])
-def get_local_video_storyboard_sheet(video_id, key, index):
-    from application.video_storyboard_service import video_storyboard_service
-
-    path = video_storyboard_service.sheet_path(str(key or ""), index)
-    if not path:
-        return make_response("Not Found", 404)
-    resp = send_file(path, mimetype="image/jpeg", conditional=True)
-    # 缓存键里带了文件大小和修改时间，内容不会变
     resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
     return resp
 

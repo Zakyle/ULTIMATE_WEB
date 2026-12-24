@@ -99,6 +99,11 @@ export const videoApi = {
     return request.get('/v1/video/folders', { params: { parent } })
   },
 
+  /** 直接放在这个文件夹里的视频上次看到第几集，没看过为 null */
+  getFolderLastWatched(folder) {
+    return request.get('/v1/video/folder-last-watched', { params: { folder }, silentToast: true })
+  },
+
   /** 和这个普通视频在同一个文件夹里的视频 */
   getFolderPlaylist(videoId) {
     return request.get('/v1/video/folder-playlist', { params: { video_id: videoId } })

@@ -3,6 +3,8 @@ import os
 import re
 import shutil
 import threading
+from urllib.parse import quote
+
 from application.content_sorting import (
     normalize_custom_order_records,
     sort_content_items,
@@ -22,6 +24,7 @@ from application.comic_reading_status import (
     record_page,
     set_reading_status,
 )
+from application.comic_remote_metadata import sanitize_source_page_url
 from application.cover_thumbnail_service import warm_cover_thumbnails_for_items
 from application.cover_versioning import annotate_cover_url
 from application.list_query_support import (
@@ -456,6 +459,10 @@ class RecommendationAppService:
             detail["preview_pages"] = preview_pages
             detail["preview_image_urls"] = preview_image_urls
             detail["is_cached"] = is_cached
+            # 只能查资料的插件（如 E-Hentai）取不到正文，页面改为去来源站看
+            detail["can_read_online"] = bool(is_cached or (manifest and manifest.has_capability("asset.bundle.fetch")))
+            detail["source_page_url"] = self._source_page_url(original_id, manifest)
+            detail["source_page_label"] = str(getattr(manifest, "name", "") or "")
             detail["is_favorited"] = is_favorited
             detail["source"] = "preview"
             detail["reading_status"] = comic_reading_status(recommendation)
@@ -467,6 +474,21 @@ class RecommendationAppService:
         except Exception as e:
             error_logger.error(f"获取推荐详情失败: {e}")
             return ServiceResult.error("获取推荐详情失败")
+
+    @staticmethod
+    def _source_page_url(original_id: str, manifest) -> str:
+        """按插件清单里的网址模板拼来源页；模板里有 {gid} {token} 的，编号写成 gid_token。"""
+        policy = dict((getattr(manifest, "presentation", None) or {}).get("source_page") or {}) if manifest else {}
+        template = str(policy.get("url_template") or "")
+        if not template or not original_id:
+            return ""
+        gid, _, token = str(original_id).partition("_")
+        try:
+            return sanitize_source_page_url(
+                template.format(id=quote(original_id, safe=""), gid=quote(gid, safe=""), token=quote(token, safe=""))
+            )
+        except (KeyError, IndexError, ValueError):
+            return ""
 
     def update_progress(self, recommendation_id: str, current_page: int) -> ServiceResult:
         """更新阅读进度"""

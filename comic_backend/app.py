@@ -42,7 +42,7 @@ from core.storage_layout import (
 )
 from core.ssl_cert import get_ssl_context_tuple
 from infrastructure.archive import ensure_rar_backend_configured, probe_7z_encryption_capability
-from infrastructure.backup_manager import init_backup_system, shutdown_backup_system
+from application.backup_service import init_backup_system, shutdown_backup_system
 from infrastructure.logger import app_logger, access_logger, configure_debug_mode
 from infrastructure.performance.timing import request_elapsed_ms, start_request_timer
 from infrastructure.persistence.json_storage import JsonStorage
@@ -652,6 +652,19 @@ def init_backup_for_mode(mode: str):
         app_logger.error(f"Failed to initialize backup for {mode} mode: {e}")
 
 
+def init_old_cache_cleanup_for_mode(mode: str):
+    """删掉不再使用的旧缓存，文件多时要一会儿，放后台。"""
+    def run():
+        try:
+            set_current_space_mode(mode)
+            from application.video_storyboard_service import video_storyboard_service
+            video_storyboard_service.remove_old_storyboards()
+        except Exception as e:
+            app_logger.error(f"Failed to clean old cache for {mode} mode: {e}")
+
+    threading.Thread(target=run, name=f"old-cache-cleanup-{mode}", daemon=True).start()
+
+
 def init_temp_file_cleanup_for_mode(mode: str):
     try:
         set_current_space_mode(mode)
@@ -726,6 +739,7 @@ def run_space_init(mode: str):
     init_tag_schema_for_mode(mode)
     init_default_data_for_mode(mode)
     init_backup_for_mode(mode)
+    init_old_cache_cleanup_for_mode(mode)
     init_download_auto_import_for_mode(mode)
     init_local_library_watch_for_mode(mode)
 

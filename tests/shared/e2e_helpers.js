@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 
 const repoRoot = path.resolve(__dirname, "../..");
@@ -80,7 +81,13 @@ function buildPaginatedData(items = [], options = {}) {
   };
 }
 
+/** 删测试文件夹：刚放过的视频还会被占用一小会儿，等放开了再删（rmSync 自带的重试在这种情况下不管用） */
+async function removeDir(dir) {
+  await expect(async () => fs.rmSync(dir, { recursive: true, force: true })).toPass({ timeout: 20000, intervals: [100, 200, 400] });
+}
+
 module.exports = {
+  removeDir,
   test,
   expect,
   startApiRequestRecorder,

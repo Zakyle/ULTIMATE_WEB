@@ -148,6 +148,7 @@
           @click="openFolder(crumb.path)"
         >{{ crumb.name }}</button>
       </template>
+      <LastWatchedButton v-if="folderLastWatched && !isManageMode" :last="folderLastWatched" class="folder-crumbs__resume" @play="emit('play', $event)" />
     </nav>
 
     <!-- Active Filters -->
@@ -193,7 +194,7 @@
     <UiPullRefresh v-model="pullRefreshing" class="browse-pull" :disabled="desktopUi" :success-text="pullText" @refresh="emit('pull')">
     <div ref="contentEl" class="content-area" :class="{ 'is-refreshing': isRefreshing }">
       <KeepAlive>
-        <FolderGrid v-if="isVideoMode && folders.length" :folders="folders" :mode="mediaViewMode" @open="openFolder" />
+        <FolderGrid v-if="isVideoMode && folders.length" :folders="folders" :mode="mediaViewMode" @open="openFolder" @play="emit('play', $event)" />
       </KeepAlive>
 
       <!-- 漫画、各类视频各留一份网格，来回切换不用重新生成卡片和加载封面 -->
@@ -433,6 +434,7 @@
 import { UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiIcon, UiNavBar, UiPullRefresh, UiTag } from '@/components/ui'
 import SortPanel from '@/components/common/SortPanel.vue'
 import FolderGrid from '@/components/library/FolderGrid.vue'
+import LastWatchedButton from '@/components/library/LastWatchedButton.vue'
 import MediaGrid from '@/components/common/MediaGrid.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import AdvancedFilter from '@/components/filter/AdvancedFilter.vue'
@@ -490,6 +492,7 @@ const {
   setVideoKind,
   mediaFilters,
   folders,
+  folderLastWatched,
   folderCrumbs,
   flatFolders,
   setFlatFolders,
@@ -746,6 +749,10 @@ watch(mediaViewMode, async () => {
   color: var(--text-strong);
   font-weight: 600;
   cursor: default;
+}
+
+.folder-crumbs__resume {
+  margin-left: 8px;
 }
 
 .folder-crumbs__arrow {

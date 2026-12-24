@@ -386,15 +386,22 @@ private struct ListContent: View {
     let model: NativeModel
     let list: VideoList
     let zoom: Namespace.ID
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         let layout = model.library.layout
         VStack(alignment: .leading, spacing: 18) {
+            if let last = list.lastWatched, !model.library.selecting {
+                LastWatchedButton(model: model, last: last)
+            }
             if !list.folders.isEmpty, !model.library.selecting {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 12, alignment: .top)], spacing: 16) {
                     ForEach(list.folders) { folder in
-                        NavigationLink(value: NativeRoute.folder(folder.path)) { FolderTile(folder: folder) }
-                            .buttonStyle(.plain)
+                        VStack(alignment: .leading, spacing: 6) {
+                            NavigationLink(value: NativeRoute.folder(folder.path)) { FolderTile(folder: folder) }
+                                .buttonStyle(.plain)
+                            if let last = folder.lastWatched { LastWatchedButton(model: model, last: last) }
+                        }
                     }
                 }
             }
@@ -423,6 +430,18 @@ private struct ListContent: View {
             }
             if !list.items.isEmpty { PageBar(list: list) }
         }
+        .onChange(of: model.playerCloses) { Task { await refreshLastWatched(after: 0.5) } }
+        // 回到 App：别的设备可能看过了
+        .onChange(of: phase) { _, phase in
+            if phase == .active { Task { await refreshLastWatched(after: 0) } }
+        }
+    }
+
+    /// 等刚存的进度写进去再取
+    private func refreshLastWatched(after seconds: Double) async {
+        guard list.lastWatched != nil || !list.folders.isEmpty || list.folder?.isEmpty == false else { return }
+        if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+        await list.refreshLastWatched()
     }
 
     @ViewBuilder private var placeholder: some View {
@@ -699,6 +718,35 @@ struct VideoRowView: View {
             card.views > 0 ? "看过 \(card.views) 次" : "",
             card.added.isEmpty ? "" : card.added + (card.added.contains("-") || card.added == "刚刚" ? "入库" : "前入库")
         ].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// 「上次看到第 7 集」，点了接着放
+private struct LastWatchedButton: View {
+    let model: NativeModel
+    let last: LastWatched
+
+    var body: some View {
+        if last.videoId.isEmpty {
+            Text(last.text).font(.caption).foregroundStyle(.secondary)
+        } else {
+            // 先进这一集的详情再放：关掉播放器后停在详情，退回来网页才会一起退出
+            Button {
+                model.push(.video(last.videoId))
+                model.play(last.videoId)
+            } label: {
+                Label(last.text, systemImage: "play.fill")
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(Color.accentColor.opacity(0.14), in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .accessibilityLabel("\(last.text)，\(last.title)")
+        }
     }
 }
 

@@ -28,6 +28,7 @@ enum MinePage: Hashable {
     case settings
     case organize(ContentKind)
     case storage
+    case backup
     case imports(ContentKind)
 }
 
@@ -661,12 +662,27 @@ struct VideoCard: Identifiable, Equatable {
     }
 }
 
+/// 文件夹上次看到第几集（各设备共用），videoId 是接着放哪个；都看完了为空
+struct LastWatched: Hashable {
+    let text: String
+    let title: String
+    let videoId: String
+
+    init?(_ item: JSON) {
+        guard !item.str("text").isEmpty else { return nil }
+        text = item.str("text")
+        title = item.str("title")
+        videoId = item.str("video_id")
+    }
+}
+
 struct FolderItem: Identifiable, Hashable {
     let name: String
     let path: String
     let count: Int
     let size: Double
     let covers: [URL]
+    var lastWatched: LastWatched?
     var id: String { path }
 
     init(_ item: JSON, api: Api) {
@@ -675,6 +691,7 @@ struct FolderItem: Identifiable, Hashable {
         count = item.int("count")
         size = item.num("size")
         covers = item.strings("covers").compactMap { api.url($0) }
+        lastWatched = LastWatched(item.obj("last_watched"))
     }
 }
 
@@ -692,6 +709,8 @@ final class VideoList {
     @ObservationIgnored weak var catalog: Catalog?
     private(set) var items: [VideoCard] = []
     private(set) var folders: [FolderItem] = []
+    /// 直接放在这个文件夹里的视频上次看到第几集
+    private(set) var lastWatched: LastWatched?
     private(set) var total = 0
     private(set) var kindCounts: [String: Int] = [:]
     private(set) var loading = false
@@ -733,9 +752,11 @@ final class VideoList {
                 let list = try await api.call("/v1/video/folders", [("parent", folder)]) as? [JSON] ?? []
                 found = list.map { FolderItem($0, api: api) }
             }
+            let last = await fetchLastWatched()
             let data = try await fetch(1)
             guard mine == generation else { return }
             folders = found
+            lastWatched = last
             apply(data, append: false)
             loaded = true
         } catch {
@@ -743,6 +764,23 @@ final class VideoList {
             self.error = error.localizedDescription
         }
         loading = false
+    }
+
+    private func fetchLastWatched() async -> LastWatched? {
+        guard let folder, !folder.isEmpty, keyword.isEmpty else { return nil }
+        return LastWatched((try? await api.object("/v1/video/folder-last-watched", [("folder", folder)])) ?? [:])
+    }
+
+    /// 放完回来：只更新「上次看到第几集」，列表不动
+    func refreshLastWatched() async {
+        guard loaded, !loading, let folder, keyword.isEmpty else { return }
+        let mine = generation
+        guard let list = try? await api.call("/v1/video/folders", [("parent", folder)]) as? [JSON] else { return }
+        let last = await fetchLastWatched()
+        guard mine == generation else { return }
+        let fresh = Dictionary(list.map { ($0.str("path"), LastWatched($0.obj("last_watched"))) }, uniquingKeysWith: { $1 })
+        for index in folders.indices { folders[index].lastWatched = fresh[folders[index].path] ?? nil }
+        lastWatched = last
     }
 
     /// 分页模式：直接换到第几页

@@ -3,7 +3,7 @@
   "plugin": {
     "id": "comic.ehentai",
     "name": "E-Hentai",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "entrypoint": "./ehentai_ultimate_provider.py:EhentaiProvider",
     "config_key": "ehentai"
   },
@@ -50,6 +50,9 @@
     },
     {
       "key": "catalog.by_code"
+    },
+    {
+      "key": "asset.cover.fetch"
     },
     {
       "key": "transport.http.request"

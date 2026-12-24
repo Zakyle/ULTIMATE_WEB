@@ -1,6 +1,8 @@
 from typing import Any, Dict, List, Optional, Tuple
 import base64
+import copy
 import json
+import math
 import os
 import re
 import threading
@@ -21,6 +23,7 @@ from application.comic_remote_metadata import (
     pick_best_remote_album,
 )
 from application.comic_name_badges import title_marker_tag_names
+from application.metadata_refetch_state import MetadataRefetchState, blocked_seconds
 from application.comic_reading_status import comic_reading_status, normalize_read_mark, record_reading, set_reading_status
 from application.catalog_filters import (
     build_filter_facets,
@@ -1784,13 +1787,15 @@ class ComicAppService:
     def organize_deduplicate_by_title(self) -> ServiceResult:
         try:
             home_records = self._comic_document_repo.read_items()
+            home_before = copy.deepcopy(home_records)
             home_stats = self._deduplicate_records_by_title(home_records)
-            if not self._comic_document_repo.write_items(home_records):
+            if not self._comic_document_repo.save_changes(home_before, home_records):
                 return ServiceResult.error("写入本地库数据库失败")
 
             rec_records = self._recommendation_document_repo.read_items()
+            rec_before = copy.deepcopy(rec_records)
             rec_stats = self._deduplicate_records_by_title(rec_records)
-            if not self._recommendation_document_repo.write_items(rec_records):
+            if not self._recommendation_document_repo.save_changes(rec_before, rec_records):
                 return ServiceResult.error("写入预览库数据库失败")
 
             moved_total = int(home_stats.get("moved_to_trash", 0)) + int(rec_stats.get("moved_to_trash", 0))
@@ -1956,14 +1961,27 @@ class ComicAppService:
         )
         return {"platform": platform_value, "album_id": remote_album_id, "detail": detail, "score": score}
 
-    def _find_remote_album(self, platform_service, search_platforms: List[str], title: str, errors: List[str]) -> Dict[str, Any]:
+    def _find_remote_album(
+        self,
+        platform_service,
+        search_platforms: List[str],
+        title: str,
+        errors: List[str],
+        blocked: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        """blocked：记下已经把我们拦住的网站（平台 → 多少秒后再试），同一批里不再去问它。"""
         for platform_key in search_platforms:
+            if blocked and platform_key in blocked:
+                continue
             try:
                 matched = self._match_remote_album(platform_service, platform_key, title)
                 if matched:
                     return matched
             except Exception as match_error:
                 errors.append(str(match_error).strip() or platform_key)
+                wait = blocked_seconds(match_error)
+                if wait and blocked is not None:
+                    blocked[platform_key] = wait
                 error_logger.error(f"Match on comic platform failed: platform={platform_key}, title={title[:60]}, error={match_error}")
         return {}
 
@@ -1990,10 +2008,10 @@ class ComicAppService:
         if not pending:
             return stats
 
+        before = copy.deepcopy(pending)
         tags_data = self._tag_document_repo.read_document()
         tag_name_to_id, max_tag_num = self._build_comic_tag_lookup(tags_data)
         max_tag_num_holder = [max_tag_num]
-        records_changed = False
         for comic in pending:
             stats["checked"] += 1
             created, bound = self._ensure_comic_tags_for_record(
@@ -2007,14 +2025,11 @@ class ComicAppService:
             stats["bound_tags"] += bound
             if bound:
                 stats["updated"] += 1
-            if not comic.get("title_marker_tags_applied"):
-                comic["title_marker_tags_applied"] = True
-                records_changed = True
-            records_changed = records_changed or bool(bound)
+            comic["title_marker_tags_applied"] = True
 
         if stats["created_tags"] and not self._tag_document_repo.write_items(tags_data.get("tags", [])):
             raise RuntimeError("写入标签数据库失败")
-        if records_changed and not self._comic_document_repo.write_items(home_records):
+        if not self._comic_document_repo.save_changes(before, pending):
             raise RuntimeError("写入本地库数据库失败")
         if stats["updated"]:
             app_logger.info(f"标题标记转标签完成: {stats}")
@@ -2049,6 +2064,9 @@ class ComicAppService:
                 "updated_tag_bindings": 0,
                 "created_tags": 0,
                 "failed_records": 0,
+                "resumed_skipped": 0,
+                "blocked_minutes": 0,
+                "remaining": 0,
                 "updated_ids": [],
                 "no_match_titles": [],
             }
@@ -2071,11 +2089,12 @@ class ComicAppService:
             from protocol.platform_service import get_platform_service
 
             platform_service = get_platform_service()
-            tags_data = self._tag_document_repo.read_document()
-            tag_name_to_id, max_tag_num = self._build_comic_tag_lookup(tags_data)
-            max_tag_num_holder = [max_tag_num]
-            tag_changed = False
             match_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+            failed_titles = set()
+            blocked: Dict[str, float] = {}
+            resume = MetadataRefetchState() if force else None
+            done = resume.done_ids("comic") if resume else set()
+            candidates: List[Tuple[str, str]] = []
 
             for comic in home_records:
                 if not isinstance(comic, dict):
@@ -2096,18 +2115,32 @@ class ComicAppService:
                 if not comic_search_keyword(title):
                     stats["skipped_invalid_title"] += 1
                     continue
+                if comic_id in done:
+                    stats["resumed_skipped"] += 1
+                    continue
+                candidates.append((comic_id, title))
 
+            for index, (comic_id, title) in enumerate(candidates):
                 if title in match_cache:
                     matched = dict(match_cache[title] or {})
                 else:
                     if force and stats["processed_candidates"] > 0 and self.REFETCH_INTERVAL_SECONDS > 0:
                         time.sleep(self.REFETCH_INTERVAL_SECONDS)
                     errors: List[str] = []
-                    matched = self._find_remote_album(platform_service, search_platforms, title, errors)
+                    matched = self._find_remote_album(platform_service, search_platforms, title, errors, blocked)
+                    if not matched and all(platform in blocked for platform in search_platforms):
+                        # 再问下去只会把封禁时间拖得更长
+                        stats["blocked_minutes"] = max(1, math.ceil(min(blocked.values()) / 60))
+                        stats["remaining"] = len(candidates) - index
+                        break
                     if not matched and errors:
                         stats["failed_records"] += 1
+                        failed_titles.add(title)
                     match_cache[title] = dict(matched) if matched else None
                 stats["processed_candidates"] += 1
+                if resume and title not in failed_titles:
+                    done.add(comic_id)
+                    resume.save("comic", done)
 
                 if not matched:
                     stats["skipped_no_match"] += 1
@@ -2117,6 +2150,14 @@ class ComicAppService:
                 matched_platform = str(matched.get("platform") or "").strip().upper()
                 self._count_platform_match(stats["matched_by_platform"], matched_platform)
                 detail = matched.get("detail") if isinstance(matched.get("detail"), dict) else {}
+
+                # 联网查一本要好几秒，期间可能翻过页、改过标签：以库里现在的为准，只写这次变了的字段
+                comic = self._comic_document_repo.find_item(comic_id)
+                if not comic or bool(comic.get("is_deleted", False)):
+                    continue
+                before = copy.deepcopy(comic)
+                tags_data = self._tag_document_repo.read_document()
+                tag_name_to_id, max_tag_num = self._build_comic_tag_lookup(tags_data)
 
                 previous_author = str(comic.get("author") or "").strip()
                 changed_fields = apply_remote_album(comic, detail)
@@ -2133,12 +2174,13 @@ class ComicAppService:
                     [*remote_tag_names, *marker_tag_names],
                     tags_data,
                     tag_name_to_id,
-                    max_tag_num_holder,
+                    [max_tag_num],
                 )
                 comic["title_marker_tags_applied"] = True
                 if created_count > 0:
+                    if not self._tag_document_repo.write_items(tags_data.get("tags", [])):
+                        return ServiceResult.error("写入标签数据库失败")
                     stats["created_tags"] += created_count
-                    tag_changed = True
                     updated = True
                 if bound_count > 0:
                     stats["updated_tag_bindings"] += bound_count
@@ -2153,16 +2195,14 @@ class ComicAppService:
                     updated = True
 
                 comic["local_metadata_enriched"] = True
+                if not self._comic_document_repo.save_changes([before], [comic]):
+                    return ServiceResult.error("写入本地库数据库失败")
                 if updated:
                     stats["updated_records"] += 1
                     stats["updated_ids"].append(comic_id)
 
-            if tag_changed:
-                if not self._tag_document_repo.write_items(tags_data.get("tags", [])):
-                    return ServiceResult.error("写入标签数据库失败")
-
-            if not self._comic_document_repo.write_items(home_records):
-                return ServiceResult.error("写入本地库数据库失败")
+            if resume and not stats["remaining"]:
+                resume.clear("comic")
 
             platform_summary = "，".join(
                 f"{platform} 命中 {int(stats['matched_by_platform'].get(platform, 0))}" for platform in search_platforms
@@ -2178,6 +2218,13 @@ class ComicAppService:
                     f"{platform_summary + '，' if platform_summary else ''}"
                     f"无匹配 {stats['skipped_no_match']}，已补全跳过 {stats['skipped_already_enriched']}，"
                     f"新增标签 {stats['created_tags']}"
+                )
+            if stats["resumed_skipped"]:
+                stats["summary"] += f"，上次查过的跳过 {stats['resumed_skipped']}"
+            if stats["remaining"]:
+                stats["summary"] = (
+                    f"被网站拦截，已停下，还剩 {stats['remaining']} 本没查。约 {stats['blocked_minutes']} 分钟后再点一次，"
+                    f"会从没查过的接着来。{stats['summary'].replace('完成：', '：', 1)}"
                 )
             return ServiceResult.ok(stats, "本地详情补全完成")
         except Exception as e:
@@ -2286,6 +2333,10 @@ class ComicAppService:
             matched_platform = str(matched.get("platform") or "").strip().upper()
             detail = matched.get("detail") if isinstance(matched.get("detail"), dict) else {}
 
+            # 查的这几秒里可能翻过页：重新读一遍再改
+            comic = self._comic_repo.get_by_id(target_comic_id)
+            if not comic or bool(comic.is_deleted):
+                return ServiceResult.error("漫画已被删除")
             record = comic.to_dict()
             changed_fields = apply_remote_album(record, detail)
             updated_fields = len(changed_fields)
@@ -2445,6 +2496,10 @@ class ComicAppService:
             if local_page_count <= 0:
                 return ServiceResult.error("下载后没有找到本地页面")
 
+            # 下载要很久，期间的阅读进度别被开头读到的盖掉
+            comic = self._comic_repo.get_by_id(comic_id)
+            if not comic:
+                return ServiceResult.error("漫画已被删除")
             old_total_page = normalize_total_page(comic.total_page, default=0)
             old_current_page = normalize_total_page(comic.current_page, default=1)
             comic.total_page = local_page_count
@@ -2483,6 +2538,7 @@ class ComicAppService:
 
             # Home DB
             home_comics = self._comic_document_repo.read_items()
+            home_before = copy.deepcopy(home_comics)
 
             home_stats = {
                 "total_comics": len(home_comics),
@@ -2539,11 +2595,12 @@ class ComicAppService:
                     home_stats["failed_comics"] += 1
                     error_logger.error(f"Organize home comic failed: {comic_id}, {item_error}")
 
-            if not self._comic_document_repo.write_items(home_comics):
+            if not self._comic_document_repo.save_changes(home_before, home_comics):
                 return ServiceResult.error("写入本地库数据库失败")
 
             # Recommendation DB (cover repair only)
             rec_comics = self._recommendation_document_repo.read_items()
+            rec_before = copy.deepcopy(rec_comics)
 
             rec_stats = {
                 "total_comics": len(rec_comics),
@@ -2564,7 +2621,7 @@ class ComicAppService:
                     rec_stats["failed_comics"] += 1
                     error_logger.error(f"Organize recommendation comic failed: {comic_id}, {item_error}")
 
-            if not self._recommendation_document_repo.write_items(rec_comics):
+            if not self._recommendation_document_repo.save_changes(rec_before, rec_comics):
                 return ServiceResult.error("写入预览库数据库失败")
 
             return ServiceResult.ok({
@@ -2654,8 +2711,9 @@ class ComicAppService:
                 "skipped_deleted": 0,
             }
 
-            updated_home = []
-            updated_recommendations = []
+            # 只写这次变了的字段：检查全部文件要一会儿，期间的进度和标签不能被盖掉
+            home_before, updated_home = [], []
+            recommendations_before, updated_recommendations = [], []
 
             # 批量补全期间延迟并合并 catalog index 同步；落库合并为每库一次写
             with JsonStorage.defer_catalog_index_sync():
@@ -2666,28 +2724,27 @@ class ComicAppService:
                     if bool(comic.is_deleted):
                         home_stats["skipped_deleted"] += 1
                         continue
+                    before = copy.deepcopy(comic.to_dict())
                     if self._refresh_comic_persisted_metadata(comic, source="local"):
-                        updated_home.append(comic)
+                        home_before.append(before)
+                        updated_home.append(comic.to_dict())
 
                 for recommendation in recommendation_repo.get_all():
                     recommendation_stats["total_records"] += 1
                     if bool(getattr(recommendation, "is_deleted", False)):
                         recommendation_stats["skipped_deleted"] += 1
                         continue
+                    before = copy.deepcopy(recommendation.to_dict())
                     if self._refresh_comic_persisted_metadata(recommendation, source="recommendation"):
-                        updated_recommendations.append(recommendation)
+                        recommendations_before.append(before)
+                        updated_recommendations.append(recommendation.to_dict())
 
-                if hasattr(self._comic_repo, "save_many"):
-                    home_stats["updated_records"] = self._comic_repo.save_many(updated_home)
-                else:
-                    home_stats["updated_records"] = sum(1 for c in updated_home if self._comic_repo.save(c))
-
-                if hasattr(recommendation_repo, "save_many"):
-                    recommendation_stats["updated_records"] = recommendation_repo.save_many(updated_recommendations)
-                else:
-                    recommendation_stats["updated_records"] = sum(
-                        1 for r in updated_recommendations if recommendation_repo.save(r)
-                    )
+                if not self._comic_document_repo.save_changes(home_before, updated_home):
+                    return ServiceResult.error("写入本地库数据库失败")
+                home_stats["updated_records"] = len(updated_home)
+                if not self._recommendation_document_repo.save_changes(recommendations_before, updated_recommendations):
+                    return ServiceResult.error("写入预览库数据库失败")
+                recommendation_stats["updated_records"] = len(updated_recommendations)
 
             summary = (
                 f"修复存储信息完成（漫画）：本地库更新 {home_stats['updated_records']} 条，"

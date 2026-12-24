@@ -436,8 +436,8 @@ tests/
 #### integration: test_backup_contract.py
 | 用例名称 | 用例目的 | 测试内容 |
 |---------|---------|---------|
-| test_backup_create_returns_valid_structure | 验证备份创建返回正确结构 | 调用 `/api/v1/backup/create` 创建备份，验证返回数据结构 |
-| test_backup_restore_returns_valid_structure | 验证备份恢复返回正确结构 | 调用 `/api/v1/backup/restore` 恢复备份，验证返回数据结构 |
+| test_backup_create_list_and_restore | 验证能整体恢复到某个时间，也能再恢复回来 | 手动备份后改播放位置，恢复后回到备份时的值，再恢复「恢复前自动存的」那份 |
+| test_backup_rejects_invalid_input | 验证恢复和另存位置的参数校验 | 名称无效、另存文件夹不存在时返回 400 |
 
 #### integration: test_cache_contract.py
 | 用例名称 | 用例目的 | 测试内容 |

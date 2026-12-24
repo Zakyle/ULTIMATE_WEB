@@ -13,6 +13,9 @@ class _Repo:
     def get_all(self, *args, **kwargs):
         return list(self.videos)
 
+    def get_by_id(self, video_id):
+        return next((video for video in self.videos if video.id == video_id), None)
+
     def save(self, video):
         self.saved.append(video.id)
         return True

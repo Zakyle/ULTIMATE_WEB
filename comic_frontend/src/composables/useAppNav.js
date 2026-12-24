@@ -42,7 +42,7 @@ export const NAV_ITEMS = [
 const MINE_CHILD_ROUTES = new Set([
   'TagManage', 'VideoTagManage', 'TagDetail', 'VideoTagDetail', 'ListManage', 'ReadingHistory', 'ListDetail',
   'SystemConfig', 'ThirdPartyConfig', 'ThirdPartyPluginConfig', 'Trash', 'ImportTasks',
-  'ImportCenter', 'ComicLocalImport', 'VideoLocalImport', 'StorageManage', 'OrganizePage', 'ServiceSettings'
+  'ImportCenter', 'ComicLocalImport', 'VideoLocalImport', 'StorageManage', 'OrganizePage', 'BackupPage', 'ServiceSettings'
 ])
 
 // 只属于某一种内容类型的页面：进入时把「漫画/视频」开关同步成页面类型；

@@ -78,9 +78,9 @@ export const useDownloadTaskStore = defineStore('downloadTask', () => {
     engines.value.filter((engine) => engineSupports(engine, 'submit_magnet'))
   )
 
-  // 只有声明了 download.task.list 的引擎才能拉任务列表
+  // 只有声明了 download.task.list 的引擎才能拉任务列表；停用或没配好的不去问，问了只会报错
   const taskListEngines = computed(() =>
-    engines.value.filter((engine) => engineSupports(engine, 'task_list'))
+    engines.value.filter((engine) => engineSupports(engine, 'task_list') && engine.status?.configured !== false)
   )
 
   const selectedEngine = computed(

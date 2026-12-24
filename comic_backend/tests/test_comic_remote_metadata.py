@@ -1,4 +1,6 @@
 """漫画从视频迁移过来的功能：标题拆分、版本标签、系列、综合评分、按标题匹配远端并回写。"""
+import copy
+
 import application.comic_app_service as comic_app_module
 import core.runtime_profile as runtime_profile
 import protocol.platform_service as platform_service_module
@@ -194,6 +196,16 @@ class _DocRepo:
         self.written = items
         return True
 
+    def find_item(self, item_id):
+        item = next((item for item in self.items if item["id"] == item_id), None)
+        return copy.deepcopy(item) if item else None
+
+    def save_changes(self, before, after):
+        for old, new in zip(before, after):
+            target = next(item for item in self.items if item["id"] == new["id"])
+            target.update({key: value for key, value in new.items() if old.get(key) != value})
+        return True
+
 
 class _FakePlatform:
     def __init__(self, albums):
@@ -208,11 +220,27 @@ class _FakePlatform:
         return {"albums": []}
 
 
+class _RefetchState:
+    def __init__(self):
+        self.done = set()
+
+    def done_ids(self, kind):
+        return set(self.done)
+
+    def save(self, kind, done):
+        self.done = set(done)
+
+    def clear(self, kind):
+        self.done = set()
+
+
 def _service(monkeypatch, records, albums):
     monkeypatch.setattr(runtime_profile, "is_third_party_enabled", lambda: True)
     platform = _FakePlatform(albums)
     monkeypatch.setattr(platform_service_module, "get_platform_service", lambda: platform)
     monkeypatch.setattr(comic_app_module, "resolve_platform_manifest", lambda *a, **k: None)
+    state = _RefetchState()
+    monkeypatch.setattr(comic_app_module, "MetadataRefetchState", lambda: state)
     service = object.__new__(ComicAppService)
     service._comic_document_repo = _DocRepo(records)
     service._tag_document_repo = _DocRepo([])
@@ -270,6 +298,53 @@ def test_normal_enrich_skips_enriched_comics(monkeypatch):
     assert len(platform.searched) == 1
     assert "source_rating" not in records[0]
     assert result.data["skipped_already_enriched"] == 1
+
+
+def test_enrich_keeps_changes_made_while_searching(monkeypatch):
+    records = [{**_records()[0], "current_page": 3, "tag_ids": ["旧标签"]}]
+    service, platform = _service(monkeypatch, records, _remote())
+    search = platform.search_albums
+
+    def slow_search(*args, **kwargs):
+        # 查的时候：读到了第 50 页、手动加了标签、同步进来一本新的
+        records[0]["current_page"] = 50
+        records[0]["tag_ids"] = ["旧标签", "刚加的"]
+        records.append({"id": "LOCAL9", "title": "新同步的"})
+        return search(*args, **kwargs)
+
+    platform.search_albums = slow_search
+    assert service.organize_enrich_local_metadata(force=True).success
+    assert records[0]["current_page"] == 50
+    assert records[0]["tag_ids"][:2] == ["旧标签", "刚加的"] and len(records[0]["tag_ids"]) == 4
+    assert records[0]["source_rating"] == 4.46
+    assert [item["id"] for item in records] == ["LOCAL1", "LOCAL9"]
+
+
+def test_blocked_site_stops_the_batch_and_next_run_continues(monkeypatch):
+    class _Blocked(RuntimeError):
+        retry_after_seconds = 3541
+
+    records = [{"id": f"LOCAL{i}", "title": f"[作者] 作品标题{i}", "author": "x"} for i in range(6)]
+    service, platform = _service(monkeypatch, records, [])
+    calls = []
+
+    def search(*args, **kwargs):
+        calls.append(args[1])
+        if len(calls) == 3:
+            raise _Blocked("被拦截")
+        return {"albums": []}
+
+    platform.search_albums = search
+    data = service.organize_enrich_local_metadata(force=True).data
+    assert len(calls) == 3
+    assert data["remaining"] == 4 and data["blocked_minutes"] == 60
+    assert "还剩 4 本" in data["summary"]
+
+    data = service.organize_enrich_local_metadata(force=True).data
+    assert len(calls) == 7  # 从第 3 本接着查，前两本不再查
+    assert data["resumed_skipped"] == 2 and data["remaining"] == 0
+    service.organize_enrich_local_metadata(force=True)
+    assert len(calls) == 13  # 查完一轮后重新开始
 
 
 def test_organize_lists_and_dispatches_comic_refetch():
