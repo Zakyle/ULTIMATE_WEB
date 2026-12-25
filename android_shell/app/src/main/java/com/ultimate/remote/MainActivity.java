@@ -457,7 +457,8 @@ public class MainActivity extends Activity implements NativeHost {
             }
         });
         root.addView(web, 0, match());
-        // 系统栏出现 / 收起、转屏后网页的位置会变，窗口里的播放器跟着挪
+        // 窗口里的播放器跟着网页滚；系统栏出现 / 收起、转屏后网页的位置会变，也要重摆
+        web.setOnScrollChangeListener((v, x, y, ox, oy) -> playerWindow.follow());
         web.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (l != ol || t != ot || r != or || b != ob) ui.post(playerWindow::place);
         });
@@ -1217,10 +1218,10 @@ public class MainActivity extends Activity implements NativeHost {
             io.execute(() -> AppUpdater.run(MainActivity.this, origin + path, store.pin(origin)));
         }
 
-        /** 外壳带的原生能力：player = 原生播放器，inline = 它能放在详情页的窗口里，reader = 原生漫画查看器 */
+        /** 外壳带的原生能力：player = 原生播放器，window = 它能放在详情页的窗口里、跟着页面滚（0.99.12 的 inline 是钉住不动的，不再用），reader = 原生漫画查看器 */
         @JavascriptInterface
         public String features() {
-            return "player,inline,reader";
+            return "player,window,reader";
         }
 
         /** 网页发给原生播放器 / 查看器的消息 {type, ...} */

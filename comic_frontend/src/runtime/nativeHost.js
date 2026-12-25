@@ -18,7 +18,7 @@ export const androidFeatures = new Set(isIosApp ? [] : readAndroidFeatures())
 /** 安卓外壳带原生播放器（Media3 / mpv） */
 export const androidNativePlayer = androidFeatures.has('player')
 /** 原生播放器能放在详情页的窗口位置里（iOS 的详情页是原生的，由 App 自己排） */
-export const nativeInlinePlayer = androidNativePlayer && androidFeatures.has('inline')
+export const nativeInlinePlayer = androidNativePlayer && androidFeatures.has('window')
 /** 安卓外壳带原生漫画查看器 */
 export const androidNativeReader = androidFeatures.has('reader')
 

@@ -8,17 +8,18 @@ const { test, expect, removeDir } = require("../../../shared/e2e_helpers");
  * 用例描述:
  * - 用例目的: 看护详情页窗口播放：安卓外壳的原生播放器该放在哪里，手机浏览器转屏进出全屏。
  * - 测试步骤:
- *   1. 模拟带 inline 能力的安卓外壳（平板、手机两种尺寸），在详情页点播放、滚动页面、打开对话框、换集、关掉播放器。
- *   2. 模拟旧版外壳（没有 inline）点播放。
+ *   1. 模拟带 window 能力的安卓外壳（平板、手机两种尺寸），在详情页点播放、滚动页面、打开对话框、换集、关掉播放器。
+ *   2. 模拟旧版外壳（没有 window，或只有钉住不动的 inline）点播放。
  *   3. 模拟手机浏览器，放着视频把屏幕横过来、再转回来。
  *   4. 放一个小时长的视频，在进度条上停住，那张预览图第一次取失败，再停一次。
  * - 预期结果:
- *   1. 位置和页面上留的那块一致，滚动后钉在顶栏下面、不再变；对话框盖住画面时通知让开，关掉后恢复；没碰到画面的底部面板不让开；播放器关掉后页面还原。
+ *   1. 点播放前后封面和窗口一样大、位置不变；窗口跟着页面滚走，报给外壳的页面位置不变；在下面的列表里点一集会滚回来；对话框盖住画面时通知让开，关掉后恢复；没碰到画面的底部面板不让开；播放器关掉后页面还原。
  *   2. 不带位置，页面不留窗口。
  *   3. 横过来进全屏，转回来退出。
  *   4. 铺底 120 张；第二次停住时重新去取。
  * - 历史变更:
  *   - 2026-12-26: 新增。
+ *   - 2026-12-26: 窗口改成和封面一样大、跟着页面滚走，不再钉住。
  */
 const BACKEND_BASE_URL = process.env.E2E_BACKEND_BASE_URL || "http://127.0.0.1:5010";
 const ROOT = path.join(__dirname, "../../../../tests/.runtime/e2e/sources/window-playback-e2e");
@@ -79,23 +80,35 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
     const context = await browser.newContext({ baseURL, viewport, deviceScaleFactor: scale, hasTouch: true, isMobile: true });
     try {
       const page = await context.newPage();
-      await page.addInitScript(mockShell, "player,inline,reader");
-      await page.goto(`/video/${id}?autoplay=1`);
+      await page.addInitScript(mockShell, "player,window,reader");
+      await page.goto(`/video/${id}`);
+      const cover = page.locator(".video-preview");
+      await expect(cover).toBeVisible();
+      await page.waitForTimeout(700);
+      const before = await cover.boundingBox();
+      await shot(page, `inline-${name}-cover`);
+      await cover.click();
       await expect.poll(async () => (await posts(page, "player.open")).length).toBeGreaterThan(0);
       const open = (await posts(page, "player.open")).at(-1);
       expect(open.videoId).toBe(id);
       expect(open.inline.w).toBeGreaterThan(0);
-      const stage = page.locator(".video-stage");
-      await expect(stage).toHaveClass(/is-native-inline/);
-
       const player = page.locator(".vp");
+      await expect(player).toHaveClass(/vp--native/);
+
+      // 点播放前后：大小和位置都不变
+      await page.waitForTimeout(500);
+      const after = await player.boundingBox();
+      for (const k of ["x", "y", "width", "height"]) expect(Math.abs(after[k] - before[k]), k).toBeLessThanOrEqual(1);
+      await shot(page, `inline-${name}-top`);
+
       const current = async () => {
         const list = await posts(page, "player.layout");
         return list.length ? list.at(-1) : open.inline;
       };
       const expected = async () => {
         const box = await player.boundingBox();
-        return { x: Math.round(box.x * scale), y: Math.round(box.y * scale), w: Math.round(box.width * scale), h: Math.round(box.height * scale) };
+        const y = await page.evaluate(() => window.scrollY);
+        return { x: Math.round(box.x * scale), y: Math.round((box.y + y) * scale), w: Math.round(box.width * scale), h: Math.round(box.height * scale) };
       };
       const matches = async () => {
         const [a, b] = [rect(await current()), await expected()];
@@ -103,24 +116,21 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
       };
       await expect.poll(matches).toBe(true);
       expect((await current()).hidden).toBe(false);
-      await shot(page, `inline-${name}-top`);
+      expect((await current()).clip).toBeGreaterThan(30 * scale);
+      expect((await current()).radius).toBeGreaterThan(0);
 
-      // 滚下去：钉在顶栏下面，不跟着走；下面的内容从它下面过
-      await page.evaluate(() => window.scrollTo(0, 260));
-      await page.waitForTimeout(500);
-      await expect.poll(matches).toBe(true);
-      const pinned = rect(await current());
-      const scrolled = await page.evaluate(() => window.scrollY);
-      expect(scrolled).toBeGreaterThan(80);
-      await page.evaluate(() => window.scrollTo(0, 400));
-      await page.waitForTimeout(500);
+      // 滚下去：窗口跟着页面走；一半在顶栏下面、全滚出去都不算被弹层盖住，位置也不用重报
       const count = (await posts(page, "player.layout")).length;
-      expect(rect(await current())).toEqual(pinned);
-      expect(pinned.y).toBeGreaterThanOrEqual(0);
-      expect(pinned.y).toBeLessThan(110 * scale);
-      await shot(page, `inline-${name}-scrolled`);
-      await page.waitForTimeout(700);
+      for (const top of [120, before.height + 80]) {
+        await page.evaluate((y) => window.scrollTo(0, y), top);
+        await page.waitForTimeout(450);
+        const y = await page.evaluate(() => window.scrollY);
+        expect(Math.abs((await player.boundingBox()).y - (before.y - y))).toBeLessThanOrEqual(1);
+        expect(await matches()).toBe(true);
+        await shot(page, `inline-${name}-scrolled-${top === 120 ? "half" : "away"}`);
+      }
       expect((await posts(page, "player.layout")).length).toBe(count);
+      expect((await current()).hidden).toBe(false);
 
       // 弹出对话框：让开；关掉：回来
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -144,10 +154,15 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
       await page.evaluate(() => window.__ulwApp.emit("player.prev", {}));
       await expect.poll(async () => (await posts(page, "player.open")).at(-1).videoId).not.toBe(id);
       expect((await posts(page, "player.open")).at(-1).inline.w).toBeGreaterThan(0);
-      await expect(stage).toHaveClass(/is-native-inline/);
+      await expect(player).toHaveClass(/vp--native/);
+
+      // 滚到下面，在列表里点一集：换过去并滚回播放器
+      await page.evaluate((y) => window.scrollTo(0, y), before.height + 30);
+      await page.locator(".episode-card:not(.is-active)").first().evaluate((el) => el.click());
+      await expect.poll(async () => (await posts(page, "player.open")).at(-1).videoId).toBe(id);
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 
       await page.evaluate(() => window.__ulwApp.emit("player.close", { time: 3 }));
-      await expect(stage).not.toHaveClass(/is-native-inline/);
       await expect(page.locator(".vp")).not.toHaveClass(/vp--native/);
 
       // 离开页面：通知外壳关掉
@@ -159,16 +174,16 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
   });
 }
 
-test("older android shell keeps opening full screen", async ({ page, request }) => {
+test("android shells without the scrolling window open full screen", async ({ page, request }) => {
   test.skip(!hasFfmpeg, "没有 ffmpeg，生成不了测试视频");
   test.setTimeout(90000);
   const { id, cleanup } = await prepare(request);
   try {
-    await page.addInitScript(mockShell, "player,reader");
+    await page.addInitScript(mockShell, "player,inline,reader");
     await page.goto(`/video/${id}?autoplay=1`);
     await expect.poll(async () => (await posts(page, "player.open")).length).toBeGreaterThan(0);
     expect((await posts(page, "player.open")).at(-1).inline).toBeUndefined();
-    await expect(page.locator(".video-stage")).not.toHaveClass(/is-native-inline/);
+    await expect(page.locator(".vp")).not.toHaveClass(/vp--native/);
     await page.waitForTimeout(500);
     expect(await posts(page, "player.layout")).toEqual([]);
   } finally {

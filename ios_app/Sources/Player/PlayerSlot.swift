@@ -17,48 +17,62 @@ struct PlayButton: View {
     }
 }
 
-/// 详情页里的窗口播放：画面钉在顶栏下面，下面的内容照常滚。
+extension EnvironmentValues {
+    /// 这个详情页现在露在最上面（被别的页面盖住的那层不能抢画面）
+    @Entry var playerPageVisible = true
+}
+
+/// 详情页封面位置上的播放窗口，和封面一样大，跟着页面一起滚。
 /// 点全屏按钮、手机横过来时画面搬到 PlayerScreen，播放器还是同一个，不重新加载。
+struct PlayerWindow: View {
+    let player: PlayerModel
+    var ratio: CGFloat = 16 / 9
+    let radius: CGFloat
+    @Environment(\.playerPageVisible) private var visible
+
+    var body: some View {
+        Color.black
+            .aspectRatio(ratio, contentMode: .fit)
+            .overlay {
+                // 全屏时画面不在这里；回来时重新建一个，画面跟着搬回来
+                if visible, !player.fullscreen { InlinePlayer(model: player) }
+            }
+            .clipShape(.rect(cornerRadius: radius, style: .continuous))
+    }
+}
+
+/// 能放视频的详情页：离开时关掉窗口里的播放器，在下面点了播放就滚回最上面
 struct PlayerSlot<Content: View>: View {
     let model: NativeModel
     /// 这一页的名字；换了电脑地址、界面重建后还是同一个
     let key: String
     @ViewBuilder let content: Content
     @State private var visible = false
-    @State private var size = CGSize.zero
+    @State private var position = ScrollPosition(edge: .top)
+    /// 封面位置大半滚出去了
+    @State private var away = false
 
     var body: some View {
         let player = model.player
-        let playing = visible && player.inSlot(key)
-        ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Section {
-                    content
-                } header: {
-                    if playing {
-                        ZStack {
-                            Color.black
-                            // 全屏时画面不在这里；回来时重新建一个，画面跟着搬回来
-                            if !player.fullscreen { InlinePlayer(model: player) }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: min(size.width * 9 / 16, size.height * 0.45))
-                    }
-                }
+        ScrollView { content }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 120 } action: { _, far in away = far }
+            .environment(\.playerPageVisible, visible)
+            // 在下面的列表里点了一集
+            .onChange(of: player.starts) {
+                guard visible, away, player.inSlot(key) else { return }
+                withAnimation(.smooth(duration: 0.35)) { position.scrollTo(edge: .top) }
             }
-        }
-        .scrollEdgeEffectStyle(playing ? ScrollEdgeEffectStyle.hard : ScrollEdgeEffectStyle.automatic, for: .top)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .onAppear {
-            guard !visible else { return }
-            visible = true
-            player.pageShown(key)
-        }
-        .onDisappear {
-            // 全屏看预览图时这一页还在
-            guard visible, model.gallery == nil else { return }
-            visible = false
-            player.pageHidden(key)
-        }
+            .onAppear {
+                guard !visible else { return }
+                visible = true
+                player.pageShown(key)
+            }
+            .onDisappear {
+                // 全屏看预览图时这一页还在
+                guard visible, model.gallery == nil else { return }
+                visible = false
+                player.pageHidden(key)
+            }
     }
 }

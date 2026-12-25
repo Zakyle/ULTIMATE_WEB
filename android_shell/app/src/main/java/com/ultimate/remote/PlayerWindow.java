@@ -16,7 +16,8 @@ import org.json.JSONObject;
 
 /**
  * 原生播放器放在详情页的窗口里，还是铺满全屏。
- * - 窗口的位置由网页给（player.open 的 inline、player.layout），网页把那块地方钉在顶栏下面，不跟着滚动
+ * - 窗口的位置由网页给（player.open 的 inline、player.layout），是在整个页面里的位置；网页滚动时这边跟着挪，
+ *   滚到顶栏下面的部分裁掉。画面比整个窗口低一层，靠在上面挖洞露出来，裁剪和圆角对它一样有效
  * - 手机横过来进全屏、转回来退出；平板常横着用，只听按钮的
  * - 用按钮进全屏时先锁成横屏，等手机真的横过来再放开，之后转回竖屏就能退出；退出时反过来
  */
@@ -43,10 +44,13 @@ final class PlayerWindow {
     private final Activity activity;
     private final Page page;
     private PlayerOverlay player;
-    /** 横屏、竖屏时网页给的位置（设备像素） */
+    /** 横屏、竖屏时网页给的位置（设备像素，从页面最上面算起） */
     private Rect landscapeSlot;
     private Rect portraitSlot;
     private boolean slotHidden;
+    /** 顶栏下沿，相对网页左上角 */
+    private int clipTop;
+    private int radius;
     private boolean full = true;
     /** 这次全屏是转屏进来的 */
     private boolean byRotation;
@@ -110,6 +114,8 @@ final class PlayerWindow {
         if (landscape()) landscapeSlot = rect;
         else portraitSlot = rect;
         slotHidden = data.optBoolean("hidden");
+        clipTop = data.optInt("clip");
+        radius = data.optInt("radius");
         place();
     }
 
@@ -124,27 +130,47 @@ final class PlayerWindow {
         View web = page.web();
         Rect slot = slot();
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) player.getLayoutParams();
-        float shift = 0;
-        if (full || page.inPip() || slot == null || web == null) {
-            // 网页还没重新给位置时留在原处
-            if (!full && slot == null && !page.inPip()) return;
-            if (lp.width == ViewGroup.LayoutParams.MATCH_PARENT && lp.height == ViewGroup.LayoutParams.MATCH_PARENT
-                    && lp.leftMargin == 0 && lp.topMargin == 0 && player.getTranslationY() == 0) return;
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            lp.leftMargin = 0;
-            lp.topMargin = 0;
-        } else {
-            lp.width = slot.width();
-            lp.height = slot.height();
-            lp.leftMargin = web.getLeft() + slot.left;
-            lp.topMargin = web.getTop() + slot.top;
-            // 网页弹出菜单、对话框：整个挪出屏幕让开。不用隐藏，隐藏会拆掉画面，回来要黑一下
-            if (slotHidden || page.covered()) shift = -100_000f;
+        boolean window = !full && !page.inPip();
+        // 网页还没重新给位置时留在原处
+        if (window && (slot == null || web == null)) return;
+        int width = window ? slot.width() : ViewGroup.LayoutParams.MATCH_PARENT;
+        int height = window ? slot.height() : ViewGroup.LayoutParams.MATCH_PARENT;
+        int left = window ? web.getLeft() + slot.left : 0;
+        int top = window ? web.getTop() : 0;
+        if (lp.width != width || lp.height != height || lp.leftMargin != left || lp.topMargin != top
+                || lp.gravity != (Gravity.TOP | Gravity.LEFT)) {
+            lp.width = width;
+            lp.height = height;
+            lp.leftMargin = left;
+            lp.topMargin = top;
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            player.setLayoutParams(lp);
         }
-        lp.gravity = Gravity.TOP | Gravity.LEFT;
-        player.setLayoutParams(lp);
-        player.setTranslationY(shift);
+        player.setCorner(window ? radius : 0);
+        if (window) {
+            follow();
+        } else {
+            player.setTranslationY(0);
+            player.setClipBounds(null);
+        }
+    }
+
+    /** 网页滚动了：窗口跟着走，和网页在同一帧里动 */
+    void follow() {
+        if (player == null || full || page.inPip()) return;
+        View web = page.web();
+        Rect slot = slot();
+        if (slot == null || web == null) return;
+        // 网页弹出菜单、对话框：整个挪出屏幕让开。不用隐藏，隐藏会拆掉画面，回来要黑一下
+        if (slotHidden || page.covered()) {
+            player.setTranslationY(-100_000f);
+            return;
+        }
+        int y = slot.top - web.getScrollY();
+        player.setTranslationY(y);
+        int from = Math.max(0, Math.min(slot.height(), clipTop - y));
+        int to = Math.max(from, Math.min(slot.height(), web.getHeight() - y));
+        player.setClipBounds(from == 0 && to == slot.height() ? null : new Rect(0, from, slot.width(), to));
     }
 
     // ---------------------------------------------------------------- 进出全屏
@@ -259,7 +285,7 @@ final class PlayerWindow {
         View web = page.web();
         if (web == null || player == null) return;
         MotionEvent copy = MotionEvent.obtain(e.getDownTime(), e.getEventTime(), action,
-                player.getLeft() + x - web.getLeft(), player.getTop() + y - web.getTop(), 0);
+                player.getLeft() + x - web.getLeft(), player.getTop() + player.getTranslationY() + y - web.getTop(), 0);
         web.dispatchTouchEvent(copy);
         copy.recycle();
     }

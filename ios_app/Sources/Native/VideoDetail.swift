@@ -295,7 +295,8 @@ struct VideoDetailPage: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if !model.player.inSlot(key) { hero }
+            // 和封面一样大，点了播放页面不会动
+            if model.player.inSlot(key) { PlayerWindow(player: model.player, radius: 18) } else { hero }
             head
             StatRow(items: stats)
             if !otherFacts.isEmpty { facts }

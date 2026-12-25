@@ -705,7 +705,9 @@ struct PreviewDetailPage: View {
 
     private var videoHero: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !model.player.inSlot(key) {
+            if model.player.inSlot(key) {
+                PlayerWindow(player: model.player, ratio: 16 / 10, radius: 14)
+            } else {
                 ZStack {
                     Color.black
                     RemoteImage(detail.cover, size: 900, mode: .fit)

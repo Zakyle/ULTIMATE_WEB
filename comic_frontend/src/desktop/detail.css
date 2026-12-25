@@ -261,17 +261,6 @@ html.ui-desktop .video-detail.f-detail .video-player-section {
   box-shadow: 0 28px 70px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.06);
 }
 
-/* 安卓平板窗口播放：画面钉在上面，留出一半以上给下面的内容；底色不能透，内容从下面滚过去 */
-html.ui-desktop .video-detail.f-detail .video-stage.is-native-inline {
-  padding-block: 12px;
-  background: var(--f-layer-solid);
-}
-html.ui-desktop .video-detail.f-detail .video-stage.is-native-inline .video-player-section {
-  max-width: min(100%, calc(46vh * 16 / 9));
-  border-radius: 0;
-  box-shadow: none;
-}
-
 html.ui-desktop .video-detail.f-detail .video-info {
   margin-top: 8px;
   padding: 8px 16px 0;
