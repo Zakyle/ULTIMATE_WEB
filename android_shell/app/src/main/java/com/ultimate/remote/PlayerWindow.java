@@ -16,8 +16,9 @@ import org.json.JSONObject;
 
 /**
  * 原生播放器放在详情页的窗口里，还是铺满全屏。
- * - 窗口的位置由网页给（player.open 的 inline、player.layout），是在整个页面里的位置；网页滚动时这边跟着挪，
- *   滚到顶栏下面的部分裁掉。画面比整个窗口低一层，靠在上面挖洞露出来，裁剪和圆角对它一样有效
+ * - 窗口的位置由网页给（player.open 的 inline、player.layout），是在整个页面里的位置。
+ *   往下滚时上沿停在顶栏下面，下沿继续跟着页面走，画面随之缩小，缩到最小就固定住。
+ *   只改缩放不改尺寸：改尺寸每一帧都要重新分配画面，会卡、会闪黑
  * - 手机横过来进全屏、转回来退出；平板常横着用，只听按钮的
  * - 用按钮进全屏时先锁成横屏，等手机真的横过来再放开，之后转回竖屏就能退出；退出时反过来
  */
@@ -48,8 +49,9 @@ final class PlayerWindow {
     private Rect landscapeSlot;
     private Rect portraitSlot;
     private boolean slotHidden;
-    /** 顶栏下沿，相对网页左上角 */
-    private int clipTop;
+    /** 往下滚时上沿停在哪里（相对网页左上角）、最小缩到多高 */
+    private int pinTop;
+    private int minHeight;
     private int radius;
     private boolean full = true;
     /** 这次全屏是转屏进来的 */
@@ -114,7 +116,8 @@ final class PlayerWindow {
         if (landscape()) landscapeSlot = rect;
         else portraitSlot = rect;
         slotHidden = data.optBoolean("hidden");
-        clipTop = data.optInt("clip");
+        pinTop = data.optInt("pin");
+        minHeight = data.optInt("min");
         radius = data.optInt("radius");
         place();
     }
@@ -151,11 +154,12 @@ final class PlayerWindow {
             follow();
         } else {
             player.setTranslationY(0);
-            player.setClipBounds(null);
+            player.setScaleX(1);
+            player.setScaleY(1);
         }
     }
 
-    /** 网页滚动了：窗口跟着走，和网页在同一帧里动 */
+    /** 网页滚动了：窗口跟着缩小、停住，和网页在同一帧里动 */
     void follow() {
         if (player == null || full || page.inPip()) return;
         View web = page.web();
@@ -166,11 +170,18 @@ final class PlayerWindow {
             player.setTranslationY(-100_000f);
             return;
         }
-        int y = slot.top - web.getScrollY();
-        player.setTranslationY(y);
-        int from = Math.max(0, Math.min(slot.height(), clipTop - y));
-        int to = Math.max(from, Math.min(slot.height(), web.getHeight() - y));
-        player.setClipBounds(from == 0 && to == slot.height() ? null : new Rect(0, from, slot.width(), to));
+        int top = slot.top - web.getScrollY();
+        float scale = 1;
+        if (top < pinTop) {
+            int height = Math.max(Math.max(1, Math.min(minHeight, slot.height())), slot.height() - (pinTop - top));
+            scale = height / (float) slot.height();
+            top = pinTop;
+        }
+        player.setPivotX(slot.width() / 2f);
+        player.setPivotY(0);
+        player.setScaleX(scale);
+        player.setScaleY(scale);
+        player.setTranslationY(top);
     }
 
     // ---------------------------------------------------------------- 进出全屏
@@ -284,8 +295,10 @@ final class PlayerWindow {
     void scrollPage(MotionEvent e, int action, float x, float y) {
         View web = page.web();
         if (web == null || player == null) return;
+        float px = player.getPivotX() + (x - player.getPivotX()) * player.getScaleX();
+        float py = player.getTranslationY() + y * player.getScaleY();
         MotionEvent copy = MotionEvent.obtain(e.getDownTime(), e.getEventTime(), action,
-                player.getLeft() + x - web.getLeft(), player.getTop() + player.getTranslationY() + y - web.getTop(), 0);
+                player.getLeft() + px - web.getLeft(), player.getTop() + py - web.getTop(), 0);
         web.dispatchTouchEvent(copy);
         copy.recycle();
     }

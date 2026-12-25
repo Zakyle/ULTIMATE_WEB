@@ -9,17 +9,17 @@ const { test, expect, removeDir } = require("../../../shared/e2e_helpers");
  * - 用例目的: 看护详情页窗口播放：安卓外壳的原生播放器该放在哪里，手机浏览器转屏进出全屏。
  * - 测试步骤:
  *   1. 模拟带 window 能力的安卓外壳（平板、手机两种尺寸），在详情页点播放、滚动页面、打开对话框、换集、关掉播放器。
- *   2. 模拟旧版外壳（没有 window，或只有钉住不动的 inline）点播放。
+ *   2. 模拟旧版外壳（没有 window，或只有不会缩小的 inline）点播放。
  *   3. 模拟手机浏览器，放着视频把屏幕横过来、再转回来。
  *   4. 放一个小时长的视频，在进度条上停住，那张预览图第一次取失败，再停一次。
  * - 预期结果:
- *   1. 点播放前后封面和窗口一样大、位置不变；窗口跟着页面滚走，报给外壳的页面位置不变；在下面的列表里点一集会滚回来；对话框盖住画面时通知让开，关掉后恢复；没碰到画面的底部面板不让开；播放器关掉后页面还原。
+ *   1. 点播放前后封面和窗口一样大、位置不变；往下滚时窗口缩小并停在顶栏下面，后面垫着不透明的底板（设了壁纸也一样），不会误判成被盖住，位置不用重报；对话框盖住画面时通知让开，关掉后恢复；没碰到画面的底部面板不让开；播放器关掉后页面还原。
  *   2. 不带位置，页面不留窗口。
  *   3. 横过来进全屏，转回来退出。
  *   4. 铺底 120 张；第二次停住时重新去取。
  * - 历史变更:
  *   - 2026-12-26: 新增。
- *   - 2026-12-26: 窗口改成和封面一样大、跟着页面滚走，不再钉住。
+ *   - 2026-12-26: 窗口改成和封面一样大，往下滚时缩小、停在顶栏下面，后面垫不透明的底板。
  */
 const BACKEND_BASE_URL = process.env.E2E_BACKEND_BASE_URL || "http://127.0.0.1:5010";
 const ROOT = path.join(__dirname, "../../../../tests/.runtime/e2e/sources/window-playback-e2e");
@@ -72,12 +72,31 @@ const shot = async (page, name) => {
 };
 const rect = ({ x, y, w, h }) => ({ x, y, w, h });
 
+/** 按外壳的算法（PlayerWindow.follow）算出窗口现在在哪，并画一块假的画面，截图里看得到 */
+const drawWindow = (page, data) => page.evaluate((d) => {
+  const k = window.devicePixelRatio;
+  let top = d.y / k - window.scrollY;
+  const [pin, min, w, h] = [d.pin / k, d.min / k, d.w / k, d.h / k];
+  let scale = 1;
+  if (top < pin) {
+    scale = Math.max(min, h - (pin - top)) / h;
+    top = pin;
+  }
+  let el = document.querySelector("#fake-window");
+  if (!el) document.body.append(el = Object.assign(document.createElement("div"), { id: "fake-window" }));
+  el.style.cssText = `position:fixed;z-index:9999;pointer-events:none;transform-origin:50% 0;left:${d.x / k}px;top:0;width:${w}px;height:${h}px;`
+    + `border-radius:${d.radius / k}px;background:linear-gradient(135deg,#246,#a63);transform:translateY(${top}px) scale(${scale})`;
+  return { top, scale, height: h * scale };
+}, data);
+
 for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 1.5], ["phone", { width: 390, height: 800 }, 3]]) {
   test(`android shell gets the window position on ${name}`, async ({ browser, request, baseURL }) => {
     test.skip(!hasFfmpeg, "没有 ffmpeg，生成不了测试视频");
     test.setTimeout(90000);
     const { id, cleanup } = await prepare(request);
-    const context = await browser.newContext({ baseURL, viewport, deviceScaleFactor: scale, hasTouch: true, isMobile: true });
+    // 手机这条顺便开着系统的「减少动画」：底板跟着滚动走，不能被全局的动画设置弄坏
+    const reducedMotion = name === "phone" ? "reduce" : "no-preference";
+    const context = await browser.newContext({ baseURL, viewport, deviceScaleFactor: scale, hasTouch: true, isMobile: true, reducedMotion });
     try {
       const page = await context.newPage();
       await page.addInitScript(mockShell, "player,window,reader");
@@ -116,21 +135,66 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
       };
       await expect.poll(matches).toBe(true);
       expect((await current()).hidden).toBe(false);
-      expect((await current()).clip).toBeGreaterThan(30 * scale);
+      expect((await current()).pin).toBeGreaterThan(30 * scale);
+      const shrunk = (await current()).min / (await current()).h;
+      expect(shrunk).toBeGreaterThan(0.5);
+      expect(shrunk).toBeLessThanOrEqual(0.71);
       expect((await current()).radius).toBeGreaterThan(0);
 
-      // 滚下去：窗口跟着页面走；一半在顶栏下面、全滚出去都不算被弹层盖住，位置也不用重报
+      // 一开始底板看不见，页面和点播放之前一样
+      const shade = page.locator(".video-shade");
+      const shadeStyle = () => shade.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { opacity: Number(s.opacity), color: s.backgroundColor };
+      });
+      expect((await shadeStyle()).opacity).toBe(0);
+      expect((await drawWindow(page, await current())).scale).toBe(1);
+
+      // 滚下去：窗口一路缩小，停在顶栏下面；底板不透明，把两边和上面都挡住
       const count = (await posts(page, "player.layout")).length;
-      for (const top of [120, before.height + 80]) {
+      const { pin, min, h } = await current();
+      const range = (h - min) / scale;
+      let last = 1;
+      for (const [step, top] of [["third", range * 0.6], ["pinned", range + 40], ["away", before.height + 260]]) {
         await page.evaluate((y) => window.scrollTo(0, y), top);
         await page.waitForTimeout(450);
-        const y = await page.evaluate(() => window.scrollY);
-        expect(Math.abs((await player.boundingBox()).y - (before.y - y))).toBeLessThanOrEqual(1);
+        const now = await drawWindow(page, await current());
+        expect(now.scale).toBeLessThanOrEqual(last);
+        last = now.scale;
         expect(await matches()).toBe(true);
-        await shot(page, `inline-${name}-scrolled-${top === 120 ? "half" : "away"}`);
+        await shot(page, `inline-${name}-scrolled-${step}`);
+        const style = await shadeStyle();
+        expect(style.opacity, step).toBe(1);
+        expect(style.color).toMatch(/^rgb\(/);
+        const box = await shade.boundingBox();
+        expect(box.y).toBeLessThanOrEqual(0);
+        // 底板下沿跟着窗口下沿走，正好垫住整个窗口
+        expect(Math.abs(box.y + box.height - (now.top + now.height + 10)), step).toBeLessThanOrEqual(2);
+        // 窗口左右两边点到的是底板，不是后面的内容
+        for (const x of [box.x + 5, viewport.width - (name === "tablet" ? 44 : 5)]) {
+          expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py).className, [x, pin / scale + 20]), `${step} ${x} ${JSON.stringify(box)}`).toBe("video-shade");
+        }
+      }
+      expect(last).toBeCloseTo(min / h, 2);
+      if (name === "tablet") {
+        // 设了壁纸：内容区的底色变半透明，底板还得是实色
+        for (const theme of ["light", "dark", "sepia"]) {
+          const color = await page.evaluate((value) => {
+            const root = document.documentElement;
+            const old = root.getAttribute("data-theme");
+            root.classList.add("has-backdrop");
+            root.setAttribute("data-theme", value);
+            const found = getComputedStyle(document.querySelector(".video-shade")).backgroundColor;
+            root.classList.remove("has-backdrop");
+            if (old === null) root.removeAttribute("data-theme"); else root.setAttribute("data-theme", old);
+            return found;
+          }, theme);
+          expect(color, theme).toMatch(/^rgb\(/);
+        }
       }
       expect((await posts(page, "player.layout")).length).toBe(count);
       expect((await current()).hidden).toBe(false);
+      await page.evaluate(() => document.querySelector("#fake-window").remove());
 
       // 弹出对话框：让开；关掉：回来
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -156,14 +220,10 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
       expect((await posts(page, "player.open")).at(-1).inline.w).toBeGreaterThan(0);
       await expect(player).toHaveClass(/vp--native/);
 
-      // 滚到下面，在列表里点一集：换过去并滚回播放器
-      await page.evaluate((y) => window.scrollTo(0, y), before.height + 30);
-      await page.locator(".episode-card:not(.is-active)").first().evaluate((el) => el.click());
-      await expect.poll(async () => (await posts(page, "player.open")).at(-1).videoId).toBe(id);
-      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-
       await page.evaluate(() => window.__ulwApp.emit("player.close", { time: 3 }));
       await expect(page.locator(".vp")).not.toHaveClass(/vp--native/);
+      await expect(shade).toHaveCount(0);
+      await expect(page.locator(".video-stage")).not.toHaveClass(/is-native-inline/);
 
       // 离开页面：通知外壳关掉
       await page.goto("about:blank");
@@ -174,7 +234,7 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
   });
 }
 
-test("android shells without the scrolling window open full screen", async ({ page, request }) => {
+test("android shells without the shrinking window open full screen", async ({ page, request }) => {
   test.skip(!hasFfmpeg, "没有 ffmpeg，生成不了测试视频");
   test.setTimeout(90000);
   const { id, cleanup } = await prepare(request);

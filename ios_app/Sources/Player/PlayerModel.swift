@@ -61,8 +61,6 @@ final class PlayerModel: NSObject {
     private(set) var slot = ""
     /// 铺满全屏，还是放在详情页的窗口里
     private(set) var fullscreen = true
-    /// 用户在 App 里点了几次播放（自动放下一个不算）
-    private(set) var starts = 0
     /// 正在放的视频，详情页据此跟着换
     private(set) var videoId = ""
     var accent = Color(red: 0.42, green: 0.41, blue: 0.94)
@@ -1348,7 +1346,6 @@ extension PlayerModel {
     func reserve(_ page: String) { reserved = page }
 
     private func placeForOpen() {
-        if reserved != nil { starts += 1 }
         // 换集、网页那边关了马上又开：窗口还是全屏都不变
         if reserved == nil, isOpen || CACurrentMediaTime() - closedAt < 3 { return }
         let page = reserved ?? ""

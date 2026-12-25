@@ -2363,16 +2363,6 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         setClipToOutline(radius > 0);
     }
 
-    /** 滚到顶栏下面、被裁掉的部分点不到，交给下面的网页 */
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            android.graphics.Rect shown = getClipBounds();
-            if (shown != null && !shown.contains((int) e.getX(), (int) e.getY())) return false;
-        }
-        return super.dispatchTouchEvent(e);
-    }
-
     /** 放进窗口 / 铺满全屏：同一个播放器，只是换一套按钮，不重新加载 */
     void setInline(boolean on) {
         inline = on;

@@ -1749,3 +1749,51 @@ html[data-theme='dark'] .video-stage .hero-backdrop {
   color: var(--text-tertiary);
   font-size: 13px;
 }
+
+/* ---------- 安卓 App 窗口播放：原生画面往下滚时缩小、停在顶栏下面，这层不透明的底色垫在它后面 ----------
+   元素和位置都由 nativeInline.js 给，所以要 :deep。一开始看不见（点播放时页面不变样），内容滚到它后面之前已经完全盖住 */
+.video-detail :deep(.video-shade) {
+  position: fixed;
+  top: 0;
+  z-index: 15;
+  height: var(--shade-height);
+  background: var(--surface-0);
+}
+
+/* 设了壁纸时 --f-layer-solid 是半透明的，这里要实色 */
+html.ui-desktop .video-detail :deep(.video-shade) { background: #f9f9f9; }
+html.ui-desktop[data-theme='dark'] .video-detail :deep(.video-shade) { background: #141414; }
+html.ui-desktop[data-theme='sepia'] .video-detail :deep(.video-shade) { background: #f4eddf; }
+
+.video-stage.is-native-inline .video-player-section {
+  background: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  .video-detail :deep(.video-shade) {
+    /* 下沿一直比画面下沿低一点，跟着它一起往上走 */
+    height: calc(var(--shade-height) + var(--shade-range));
+    opacity: 0;
+    animation: video-shade-in linear both, video-shade-up linear both;
+    animation-timeline: scroll(root), scroll(root);
+    animation-range: 0px calc(var(--shade-range) * 0.4), 0px var(--shade-range);
+  }
+
+  /* 画面缩小后不能露出网页上原来那块黑底和阴影 */
+  .video-stage.is-native-inline .video-wrapper {
+    animation: video-shade-out linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0px 12px;
+  }
+
+  .video-stage.is-native-inline .video-player-section {
+    animation: video-shadow-out linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0px 60px;
+  }
+}
+
+@keyframes video-shade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes video-shade-up { from { transform: none; } to { transform: translateY(calc(var(--shade-range) * -1)); } }
+@keyframes video-shade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes video-shadow-out { to { box-shadow: 0 0 0 transparent; } }

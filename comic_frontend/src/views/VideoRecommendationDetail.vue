@@ -138,7 +138,7 @@
             type="button"
             class="episode-card"
             :class="{ 'is-active': shownEpisodeIndex === episode.index }"
-            @click="revealPlayer(), playEpisode(episode)"
+            @click="playEpisode(episode)"
           >
             <span class="episode-index">{{ episode.index }}</span>
             <span class="episode-name">{{ episode.name }}</span>
@@ -815,12 +815,6 @@ async function loadVideo() {
 }
 
 // 原生详情页又点了一次播放
-// 在下面的列表里点了一集：播放器已经滚出去了就滚回来
-function revealPlayer() {
-  const box = document.querySelector('.video-detail .video-stage')?.getBoundingClientRect()
-  if (box && box.bottom < box.height / 2 + 60) window.scrollTo({ top: 0, behavior: 'smooth' })
-}
-
 function onNativeReplay() {
   const el = videoPlayer.value
   const episodeIndex = Number(route.query.ep) || 0

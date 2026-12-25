@@ -157,7 +157,7 @@
               class="episode-card"
               :class="{ 'is-active': shownEpisodeIndex === episode.index }"
               :title="episode.name"
-              @click="revealPlayer(), playEpisode(episode)"
+              @click="playEpisode(episode)"
             >
               <span class="episode-index">{{ isLocalPartsList ? `P${episode.index}` : episode.index }}</span>
               <span class="episode-name">{{ episode.name }}</span>
@@ -188,7 +188,7 @@
               class="episode-card"
               :class="{ 'is-active': item.id === videoId }"
               :title="item.name"
-              @click="revealPlayer(), playFolderItem(item)"
+              @click="playFolderItem(item)"
             >
               <span class="episode-index">{{ item.index }}</span>
               <span class="episode-name">{{ item.name }}</span>
@@ -1423,12 +1423,6 @@ function onNativeReplay() {
 }
 onMounted(() => window.addEventListener('ulw-native-replay', onNativeReplay))
 onUnmounted(() => window.removeEventListener('ulw-native-replay', onNativeReplay))
-
-// 在下面的列表里点了一集：播放器已经滚出去了就滚回来
-function revealPlayer() {
-  const box = document.querySelector('.video-detail .video-stage')?.getBoundingClientRect()
-  if (box && box.bottom < box.height / 2 + 60) window.scrollTo({ top: 0, behavior: 'smooth' })
-}
 
 async function playFolderItem(item) {
   if (item.id === videoId.value) {

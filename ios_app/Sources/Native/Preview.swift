@@ -639,7 +639,7 @@ struct PreviewDetailPage: View {
     private var page: some View {
         let d = detail.detail
         return VStack(alignment: .leading, spacing: 22) {
-            if content == .video { videoHero } else { comicHero }
+            if content == .video { videoHero.zIndex(1) } else { comicHero }
             StatRow(items: stats)
             actions
             rating
@@ -706,7 +706,7 @@ struct PreviewDetailPage: View {
     private var videoHero: some View {
         VStack(alignment: .leading, spacing: 12) {
             if model.player.inSlot(key) {
-                PlayerWindow(player: model.player, ratio: 16 / 10, radius: 14)
+                PlayerWindow(player: model.player, ratio: 16 / 10, radius: 14).zIndex(1)
             } else {
                 ZStack {
                     Color.black
