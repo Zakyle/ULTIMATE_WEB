@@ -575,8 +575,11 @@ struct PreviewDetailPage: View {
         _detail = State(initialValue: PreviewDetailModel(api: model.api, id: id, content: content))
     }
 
+    /// 这一页的名字：窗口播放认它
+    private var key: String { "preview:" + id }
+
     var body: some View {
-        ScrollView {
+        PlayerSlot(model: model, key: key) {
             if detail.loaded {
                 page
             } else if !detail.error.isEmpty {
@@ -702,12 +705,14 @@ struct PreviewDetailPage: View {
 
     private var videoHero: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ZStack {
-                Color.black
-                RemoteImage(detail.cover, size: 900, mode: .fit)
+            if !model.player.inSlot(key) {
+                ZStack {
+                    Color.black
+                    RemoteImage(detail.cover, size: 900, mode: .fit)
+                }
+                .aspectRatio(16 / 10, contentMode: .fit)
+                .clipShape(.rect(cornerRadius: 14, style: .continuous))
             }
-            .aspectRatio(16 / 10, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 14, style: .continuous))
             chips
             Text(detail.title).font(.title3.weight(.bold)).textSelection(.enabled)
             let actors = detail.detail.strings("actors")
@@ -772,10 +777,7 @@ struct PreviewDetailPage: View {
             }
             .buttonStyle(.glassProminent)
         } else if detail.playable {
-            Button { model.play(id, preview: true) } label: {
-                Label("播放", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
-            }
-            .buttonStyle(.glassProminent)
+            PlayButton(player: model.player, key: key, label: "播放") { model.play(id, preview: true, slot: key) }
         } else {
             Text("这里只有信息和预览，导入本地库并挂上视频文件后才能播放正片")
                 .font(.footnote).foregroundStyle(.secondary)

@@ -29,6 +29,9 @@ interface NativeHost {
     /** 请求屏幕方向（ActivityInfo.SCREEN_ORIENTATION_*），关掉原生页面时恢复 */
     void requestOrientation(int orientation);
 
+    /** 播放器在窗口和全屏之间怎么切 */
+    PlayerWindow playerWindow();
+
     void toast(String text);
 
     /** 能不能开小窗 */

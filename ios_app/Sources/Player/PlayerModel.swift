@@ -57,6 +57,12 @@ final class PlayerModel: NSObject {
     private(set) var thumbnail: UIImage?
     private(set) var toast: Toast?
     private(set) var networkSpeed = ""
+    /// 哪个详情页给它留了窗口（空的：没有，一直全屏）；关掉以后还记着，马上又打开的话接着用
+    private(set) var slot = ""
+    /// 铺满全屏，还是放在详情页的窗口里
+    private(set) var fullscreen = true
+    /// 正在放的视频，详情页据此跟着换
+    private(set) var videoId = ""
     var accent = Color(red: 0.42, green: 0.41, blue: 0.94)
     var enhance = EnhanceSettings.load() {
         didSet {
@@ -137,7 +143,22 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var cues: [Cue] = []
     @ObservationIgnored private var thumbBase = ""
     @ObservationIgnored private var thumbQuery = ""
+    @ObservationIgnored private var thumbBatch = ""
+    @ObservationIgnored private var thumbBatchSize = 1
     @ObservationIgnored private var thumbTask: Task<Void, Never>?
+    @ObservationIgnored private let seekFrames = SeekFrames()
+    /// 正拖到哪里、显示的是哪一张
+    @ObservationIgnored private var thumbAt: Double?
+    @ObservationIgnored private var thumbShown: Int?
+    /// 这次播放是从哪个详情页点的，"" 是不从详情页来的
+    @ObservationIgnored private var reserved: String?
+    @ObservationIgnored private var pages: Set<String> = []
+    @ObservationIgnored private var closedAt = -100.0
+    @ObservationIgnored private var landscape = false
+    /// 这次全屏是转屏进来的
+    @ObservationIgnored private var byRotation = false
+    /// 用户按了「旋转屏幕」：横竖由他定，不跟着退出
+    @ObservationIgnored private var byHand = false
     @ObservationIgnored private var storyboard: Storyboard?
     @ObservationIgnored private var sheets: [URL: UIImage] = [:]
 
@@ -156,7 +177,13 @@ final class PlayerModel: NSObject {
         stage.surface.settings = enhance
         stage.surface.onStatus = { [weak self] in self?.status = $0 }
         applyBackgroundAudio()
+        seekFrames.loader = { [weak self] points, exact in await self?.loadFrames(points, exact) ?? SeekFrames.Answer() }
+        seekFrames.onChange = { [weak self] in self?.showNearestFrame() }
         let center = NotificationCenter.default
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        center.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.deviceTurned() }
+        }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isOpen, !self.pictureInPicture else { return }
@@ -210,6 +237,7 @@ final class PlayerModel: NSObject {
             }
         }
         reattachUntil = 0
+        placeForOpen()
         closedEarly = false
         heldFailure = nil
         offline = false
@@ -239,9 +267,12 @@ final class PlayerModel: NSObject {
         assWanted = 0
         updateAss()
         thumbBase = ""
+        thumbBatch = ""
+        seekFrames.reset()
         storyboard = nil
         sheets = [:]
         thumbnail = nil
+        thumbShown = nil
         audioTracks = []
         activeAudio = nil
         rotation = 0
@@ -287,6 +318,8 @@ final class PlayerModel: NSObject {
         request = next
         fallback = fallback.map { moved($0) }
         thumbBase = movedText(thumbBase)
+        thumbBatch = movedText(thumbBatch)
+        seekFrames.restart()
         if var board = storyboard {
             board.urls = board.urls.map { moved($0) }
             storyboard = board
@@ -338,6 +371,7 @@ final class PlayerModel: NSObject {
     /// 标题、分集、设置等，可以只给一部分。
     func update(_ data: [String: Any]) {
         if let v = data["title"] as? String { title = v }
+        if let v = data["videoId"] as? String, !v.isEmpty, v != videoId { videoId = v }
         if let v = data["hasPrev"] as? Bool { hasPrev = v }
         if let v = data["hasNext"] as? Bool { hasNext = v }
         updateTrackCommands()
@@ -357,8 +391,12 @@ final class PlayerModel: NSObject {
         if let v = data["gestures"] as? Bool { gestures = v }
         if let v = data["subPrefs"] as? [String: Any] { subtitleStyle = SubtitleStyle(v) }
         if data["sleep"] as? String == "off" { sleep = .off }
+        let thumbs = (thumbBase, thumbQuery)
         if let v = data["thumbBase"] as? String { thumbBase = v }
         if let v = data["thumbQuery"] as? String { thumbQuery = v }
+        if let v = data["thumbBatch"] as? String { thumbBatch = v }
+        if let v = data["thumbBatchSize"] as? Int { thumbBatchSize = v }
+        if thumbs != (thumbBase, thumbQuery) { seekFrames.reset() }
         if let v = Storyboard(data["storyboard"] as? [String: Any]) { storyboard = v }
         if let list = data["qualities"] as? [[String: Any]] {
             qualities = list.enumerated().map { Quality(value: $1["value"] as? Int ?? $0, name: $1["name"] as? String ?? "画质 \($0 + 1)") }
@@ -370,6 +408,7 @@ final class PlayerModel: NSObject {
             }
         }
         details.merge(data)
+        prepareFrames()
     }
 
     func setSubtitles(_ data: [String: Any]) {
@@ -439,6 +478,10 @@ final class PlayerModel: NSObject {
         guard isOpen else { return }
         notifyTime(force: true)
         isOpen = false
+        closedAt = CACurrentMediaTime()
+        thumbAt = nil
+        thumbnail = nil
+        seekFrames.reset()
         heldFailure = nil
         closedEarly = CACurrentMediaTime() < reattachUntil
         timer?.invalidate()
@@ -746,6 +789,7 @@ final class PlayerModel: NSObject {
     }
 
     func toggleOrientation() {
+        byHand = true
         Orientation.lock(stage.bounds.width > stage.bounds.height ? .portrait : .landscape)
     }
 
@@ -891,6 +935,7 @@ final class PlayerModel: NSObject {
     /// 拖动进度条时的预览图，由电脑截好。
     func loadThumbnail(at t: Double?) {
         thumbTask?.cancel()
+        thumbAt = t
         guard let t, hoverPreview, let request else {
             thumbnail = nil
             return
@@ -909,15 +954,46 @@ final class PlayerModel: NSObject {
             return
         }
         guard !thumbBase.isEmpty else { return }
-        let step = max(1, duration / 300)
-        let ms = Int((t / step).rounded() * step * 1000)
-        guard let url = URL(string: "\(thumbBase)/\(ms).jpg?exact=0\(thumbQuery)") else { return }
-        thumbTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(80))
-            guard !Task.isCancelled, let data = await Self.fetch(url, request),
-                  !Task.isCancelled, let image = UIImage(data: data) else { return }
-            self?.thumbnail = image
+        prepareFrames()
+        seekFrames.want(t)
+        showNearestFrame()
+    }
+
+    /// 开始放就在后台铺一批预览图，拖到哪里都马上有相近的
+    private func prepareFrames() {
+        guard isOpen, ready, hoverPreview, storyboard == nil, !thumbBase.isEmpty else { return }
+        seekFrames.prepare(duration: duration, batchSize: thumbBatch.isEmpty ? 1 : thumbBatchSize)
+    }
+
+    private func showNearestFrame() {
+        guard let t = thumbAt, storyboard == nil, let ms = seekFrames.nearest(t), let data = seekFrames.images[ms] else { return }
+        if ms == thumbShown, thumbnail != nil { return }
+        guard let image = UIImage(data: data) else { return }
+        thumbShown = ms
+        thumbnail = image
+    }
+
+    private struct FrameBatch: Decodable {
+        struct Frame: Decodable {
+            let ms: Int
+            let data: Data
         }
+        struct Body: Decodable { let frames: [Frame] }
+        let data: Body
+    }
+
+    private func loadFrames(_ points: [Int], _ exact: Bool) async -> SeekFrames.Answer {
+        guard let request else { return SeekFrames.Answer() }
+        let tail = "exact=\(exact ? 1 : 0)\(thumbQuery)"
+        if points.count > 1 {
+            let at = points.map(String.init).joined(separator: ",")
+            guard let url = URL(string: "\(thumbBatch)?at=\(at)&\(tail)"), let (data, status) = await Self.get(url, request), status == 200,
+                  let batch = try? JSONDecoder().decode(FrameBatch.self, from: data) else { return SeekFrames.Answer() }
+            return SeekFrames.Answer(images: Dictionary(batch.data.frames.map { ($0.ms, $0.data) }) { a, _ in a }, answered: true)
+        }
+        guard let ms = points.first, let url = URL(string: "\(thumbBase)/\(ms).jpg?\(tail)"),
+              let (data, status) = await Self.get(url, request) else { return SeekFrames.Answer() }
+        return SeekFrames.Answer(images: status == 200 ? [ms: data] : [:], answered: status == 200 || status == 404)
     }
 
     private func sheetImage(_ url: URL, _ request: MediaRequest) async -> UIImage? {
@@ -928,12 +1004,17 @@ final class PlayerModel: NSObject {
     }
 
     private static func fetch(_ url: URL, _ request: MediaRequest) async -> Data? {
+        guard let (data, status) = await get(url, request), status == 200 else { return nil }
+        return data
+    }
+
+    private static func get(_ url: URL, _ request: MediaRequest) async -> (Data, Int)? {
         var get = URLRequest(url: url)
         HTTPCookie.requestHeaderFields(with: request.cookies.filter { $0.matches(url) })
             .forEach { get.setValue($1, forHTTPHeaderField: $0) }
         guard let (data, response) = try? await Net.session(pin: request.server.pin).data(for: get),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return data
+              let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+        return (data, status)
     }
 
     // ---------- 内部
@@ -1018,7 +1099,8 @@ final class PlayerModel: NSObject {
     private func orient(_ w: Int, _ h: Int) {
         guard !oriented, UIDevice.current.userInterfaceIdiom == .phone else { return }
         oriented = true
-        if w > h { Orientation.lock(.landscape) }
+        // 从详情页点的先在窗口里放，按全屏或转屏时再说
+        if w > h, slot.isEmpty { Orientation.lock(.landscape) }
     }
 
     private func setupRemote() {
@@ -1091,7 +1173,10 @@ final class PlayerModel: NSObject {
         lastTick = now
         if ready {
             let total = kernel.duration
-            if total > 0, abs(total - duration) > 0.05 { duration = total }
+            if total > 0, abs(total - duration) > 0.05 {
+                duration = total
+                prepareFrames()
+            }
             if !seeking, seekTarget == nil {
                 position = kernel.time
                 if let b = loop.b, loop.active, loopTask == nil, isPlaying, position >= b - 0.05 { loopBack() }
@@ -1148,6 +1233,7 @@ extension PlayerModel: KernelDelegate {
         ready = true
         rate = min(rate, kernel.maxRate)
         if kernel.duration > 0 { duration = kernel.duration }
+        prepareFrames()
         attach(kernel)
         loadInfo()
         kernelChanged(kernel)
@@ -1234,7 +1320,11 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
         // 回到进小窗之前的横竖屏；还在别的应用里就等回来再转
         let mask = pipOrientation
         pipOrientation = nil
-        guard isOpen, let mask, mask != .allButUpsideDown, mask != .all else { return }
+        guard isOpen, let mask, mask != .allButUpsideDown, mask != .all else {
+            // 小窗期间转过屏：现在补上
+            rotated(landscape)
+            return
+        }
         if UIApplication.shared.applicationState == .background { pendingOrientation = mask } else { Orientation.lock(mask) }
     }
 
@@ -1242,6 +1332,90 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) { completionHandler(true) }
+}
+
+// ---------- 窗口 / 全屏：从详情页点的先放在页面上面的窗口里，点全屏按钮或把手机横过来才铺满；平板常横着用，只听按钮的
+
+extension PlayerModel {
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    /// 正在这一页的窗口里放（或者从这一页进的全屏）
+    func inSlot(_ key: String) -> Bool { isOpen && slot == key }
+
+    /// 要播放了：page 是点播放的那个详情页，空的表示不从详情页来
+    func reserve(_ page: String) { reserved = page }
+
+    private func placeForOpen() {
+        // 换集、网页那边关了马上又开：窗口还是全屏都不变
+        if reserved == nil, isOpen || CACurrentMediaTime() - closedAt < 3 { return }
+        let page = reserved ?? ""
+        reserved = nil
+        if isOpen, page == slot { return }
+        slot = page
+        byHand = false
+        // 横着拿手机点播放：窗口在横屏里太小，直接全屏
+        byRotation = !page.isEmpty && isPhone && landscape
+        fullscreen = page.isEmpty || byRotation
+    }
+
+    func setFullscreen(_ on: Bool) {
+        guard isOpen, on != fullscreen, on || !slot.isEmpty else { return }
+        byRotation = false
+        byHand = false
+        fullscreen = on
+        guard isPhone else { return }
+        if on {
+            // 竖版视频竖着全屏
+            if stage.videoSize.width >= stage.videoSize.height { Orientation.lock(.landscape) }
+        } else if landscape || Orientation.mask != .allButUpsideDown {
+            Orientation.portrait()
+        }
+    }
+
+    /// 播放器上的关闭：有窗口就回到窗口接着放，没有就关掉
+    func leave() {
+        if fullscreen, !slot.isEmpty { setFullscreen(false) } else { close() }
+    }
+
+    /// 界面横过来 / 竖过来了
+    func rotated(_ value: Bool) {
+        landscape = value
+        guard isOpen, !slot.isEmpty, isPhone, !pictureInPicture else { return }
+        if value {
+            guard !fullscreen else { return }
+            byRotation = true
+            byHand = false
+            fullscreen = true
+        } else if fullscreen, !byHand, byRotation || stage.videoSize.width >= stage.videoSize.height {
+            byRotation = false
+            fullscreen = false
+        }
+    }
+
+    /// 按按钮进的全屏锁着横屏；手机真的横过来以后放开，再转回竖屏就能退出。开着系统的方向锁定时收不到这个，用按钮退出
+    private func deviceTurned() {
+        guard isOpen, !slot.isEmpty, fullscreen, !byHand, isPhone, !pictureInPicture,
+              Orientation.mask == .landscape, UIDevice.current.orientation.isLandscape else { return }
+        Orientation.widen()
+    }
+
+    func pageShown(_ key: String) { pages.insert(key) }
+
+    /// 离开了详情页：窗口没了就关掉，小窗接着放
+    func pageHidden(_ key: String) {
+        pages.remove(key)
+        Task { @MainActor [weak self] in
+            // 换电脑地址时界面会重建，同一页马上又出来
+            try? await Task.sleep(for: .seconds(0.4))
+            guard let self, self.inSlot(key), !self.pages.contains(key) else { return }
+            if self.pictureInPicture || self.fullscreen {
+                self.slot = ""
+                self.fullscreen = true
+            } else {
+                self.close()
+            }
+        }
+    }
 }
 
 // ---------- 小窗字幕：系统只把视频画面放进小窗，字幕要自己加到小窗的窗口上
@@ -1281,6 +1455,18 @@ enum Orientation {
     static func unlock() {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return apply(.all) }
         guard mask != .allButUpsideDown else { return }
+        portrait()
+    }
+
+    /// 允许自由旋转，已经横着的不动
+    static func widen() {
+        mask = .allButUpsideDown
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+    }
+
+    static func portrait() {
         apply(.portrait)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(0.6))

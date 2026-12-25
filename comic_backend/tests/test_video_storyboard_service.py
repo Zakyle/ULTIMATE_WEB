@@ -84,8 +84,47 @@ def test_failed_frame_is_not_retried(tmp_path, clip, monkeypatch):
     broken.write_bytes(b"x")
     service = sb.VideoStoryboardService()
     assert service.frame_path(str(broken), 0) is None
+    real = service._capture
     monkeypatch.setattr(service, "_capture", lambda *a: pytest.fail("不该再截"))
     assert service.frame_path(str(broken), 0) is None
+    # 过了一阵子再试一次：上次可能只是硬盘太忙
+    tries = []
+    monkeypatch.setattr(service, "_capture", lambda *a: (tries.append(1), real(*a)))
+    monkeypatch.setattr(sb, "FAILED_RETRY_SECONDS", 0)
+    assert service.frame_path(str(broken), 0) is None and tries == [1]
+
+
+@needs_ffmpeg
+def test_hdr_frames_are_converted_to_normal_brightness(tmp_path, clip, monkeypatch):
+    from PIL import Image, ImageStat
+
+    video = tmp_path / "hdr.mp4"
+    # 标成 HDR（PQ、BT.2020）的纯色：直接当普通视频看颜色会发灰
+    subprocess.run(
+        [resolve_ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+         "-i", "color=c=0x906050:size=320x180:rate=10", "-t", "2",
+         "-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv",
+         "-c:v", "libx265", "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+         "-tag:v", "hvc1", str(video)],
+        check=True,
+    )
+    service = sb.VideoStoryboardService()
+    assert service._is_hdr(str(video)) and not service._is_hdr(str(clip))
+    path = service.frame_path(str(video), 1000)
+    batch = service.frame_paths(str(video), [500, 1500])
+    assert path.endswith("h.jpg") and len(batch) == 2
+
+    def saturation(file):
+        with Image.open(file) as image:
+            return ImageStat.Stat(image.convert("HSV")).mean[1]
+
+    monkeypatch.setattr(service, "_is_hdr", lambda _p: False)
+    plain = service.frame_path(str(video), 1000)
+    assert saturation(path) > saturation(plain) + 15 and abs(saturation(path) - saturation(batch[500])) < 3
+    # 换不了的按原样截，不能没有图
+    monkeypatch.setattr(service, "_is_hdr", lambda _p: True)
+    monkeypatch.setattr(sb, "HDR_TO_SDR", ",nosuchfilter")
+    assert service.frame_path(str(video), 200)
 
 
 @needs_ffmpeg

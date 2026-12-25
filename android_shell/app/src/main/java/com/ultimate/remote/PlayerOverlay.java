@@ -166,6 +166,11 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     private final Vp.Btn fwdStepBtn;
     private final Vp.Btn nextBtn;
     private final TextView qualityBtn;
+    // 窗口里只有这一行：播放、时间、进度条、全屏
+    private final LinearLayout meta;
+    private final LinearLayout main;
+    private final Vp.Btn inlinePlay;
+    private final Vp.Btn inlineFull;
     private final Vp.Btn playlistBtn;
     private final Vp.Btn lockFloat;
     private final FrameLayout panelWrap;
@@ -175,6 +180,8 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     private boolean locked;
     private boolean scrubbing;
     private boolean pip;
+    /** 放在详情页的窗口里：只留播放 / 暂停、进度条和全屏 */
+    private boolean inline;
     private boolean loading = true;
     private int padSide;
     private int padTop;
@@ -273,7 +280,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setPadding(0, Vp.dp(c, 4), 0, 0);
         LinearLayout tl = group(c);
-        tl.addView(btn(R.drawable.vp_close, v -> close(true)));
+        tl.addView(btn(R.drawable.vp_close, v -> leave()));
         tl.addView(btn(R.drawable.vp_aspect, v -> cycleAspect()));
         tl.addView(btn(R.drawable.vp_rotate, v -> rotateScreen()));
         toolbar.addView(tl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -296,7 +303,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         // 缩略图画在控制区外面；默认半透明时会先合成一层再按控制区裁掉，淡入时缩略图就缺一截
         bottom.forceHasOverlappingRendering(false);
 
-        LinearLayout meta = new LinearLayout(c);
+        meta = new LinearLayout(c);
         meta.setOrientation(LinearLayout.HORIZONTAL);
         meta.setGravity(Gravity.CENTER_VERTICAL);
         chips = new LinearLayout(c);
@@ -320,6 +327,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         progressRow.setGravity(Gravity.CENTER_VERTICAL);
         progressRow.setPadding(Vp.dp(c, 4), Vp.dp(c, 2), Vp.dp(c, 4), Vp.dp(c, 2));
         progressRow.setClipChildren(false);
+        inlinePlay = btn(R.drawable.vp_pause, v -> togglePlay());
+        inlinePlay.setVisibility(GONE);
+        progressRow.addView(inlinePlay);
         timeView = Vp.text(c, "0:00", 13, Vp.TEXT_92);
         timeView.setMinWidth(Vp.dp(c, 42));
         progressRow.addView(timeView);
@@ -350,9 +360,13 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         durationView.setMinWidth(Vp.dp(c, 42));
         durationView.setGravity(Gravity.END);
         progressRow.addView(durationView);
+        inlineFull = btn(R.drawable.vp_fullscreen, v -> host.playerWindow().setFull(true));
+        inlineFull.setVisibility(GONE);
+        inlineFull.setContentDescription("全屏");
+        progressRow.addView(inlineFull);
         bottom.addView(progressRow);
 
-        LinearLayout main = new LinearLayout(c);
+        main = new LinearLayout(c);
         main.setOrientation(LinearLayout.HORIZONTAL);
         main.setGravity(Gravity.CENTER_VERTICAL);
         main.setMinimumHeight(Vp.dp(c, 52));
@@ -385,7 +399,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         mEnd.addView(qualityBtn);
         playlistBtn = btn(R.drawable.vp_playlist, v -> openPanel("playlist", false));
         mEnd.addView(playlistBtn);
-        mEnd.addView(btn(R.drawable.vp_exit_fullscreen, v -> close(true)));
+        mEnd.addView(btn(R.drawable.vp_exit_fullscreen, v -> leave()));
         main.addView(mEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bottom.addView(main);
         addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -459,7 +473,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     private void applyLayout() {
         Context c = getContext();
         top.setPadding(padSide, padTop, padSide, 0);
-        bottom.setPadding(padSide, 0, padSide, padBottom);
+        // 窗口不挨着屏幕边，不用让开系统栏
+        if (inline && !pip) bottom.setPadding(Vp.dp(c, 6), 0, Vp.dp(c, 6), Vp.dp(c, 2));
+        else bottom.setPadding(padSide, 0, padSide, padBottom);
         FrameLayout.LayoutParams lock = (FrameLayout.LayoutParams) lockFloat.getLayoutParams();
         lock.leftMargin = padSide;
         lockFloat.setLayoutParams(lock);
@@ -985,9 +1001,16 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         panel.refresh();
     }
 
+    /** 进了全屏：横版视频转横屏 */
+    void orientForVideo() {
+        float ratio = videoRatio();
+        orient(Math.round(ratio * 1000), 1000);
+    }
+
     private void orient(int width, int height) {
-        host.requestOrientation(width >= height ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        if (inline) return;
+        host.playerWindow().requestOrientation(width >= height ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, false);
     }
 
     double duration() {
@@ -1136,8 +1159,8 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     /** 旋转屏幕：横竖屏切换 */
     private void rotateScreen() {
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        host.requestOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        host.playerWindow().requestOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, true);
         wake();
     }
 
@@ -1798,13 +1821,13 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     private void applyVisibility() {
         boolean chrome = !idle && !locked && !pip;
-        fade(top, chrome, -1);
+        fade(top, chrome && !inline, -1);
         fade(bottom, chrome, 1);
-        fade(shadeTop, chrome, 0);
+        fade(shadeTop, chrome && !inline, 0);
         fade(shadeBottom, chrome, 0);
         lockFloat.setVisibility(locked && !idle && !pip ? VISIBLE : GONE);
         refreshPlayState();
-        subtitles.setMinBottom(chrome && !"subtitleStyle".equals(panel.page()) ? Vp.dp(getContext(), 150) : 0);
+        subtitles.setMinBottom(chrome && !"subtitleStyle".equals(panel.page()) ? Vp.dp(getContext(), inline ? 52 : 150) : 0);
     }
 
     /** 渐隐 + 往外移 8dp（网页 260ms） */
@@ -1833,6 +1856,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
     private void refreshPlayState() {
         boolean playing = kernel != null && kernel.isPlaying();
         playBtn.setIcon(playing ? R.drawable.vp_pause : R.drawable.vp_play);
+        inlinePlay.setIcon(playing ? R.drawable.vp_pause : R.drawable.vp_play);
+        // 窗口里暂停着看下面的内容时，屏幕照常会自动熄灭
+        setKeepScreenOn(!inline || playing || loading);
         // 暂停且控制栏收起时，中间出一个大播放键
         boolean big = !playing && !loading && !locked && idle && hud.getVisibility() != VISIBLE && !pip;
         bigPlay.setVisibility(big ? VISIBLE : GONE);
@@ -1973,9 +1999,11 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
                 onMove(e);
                 return true;
             case MotionEvent.ACTION_UP:
+                if ("scroll".equals(mode)) host.playerWindow().scrollPage(e, MotionEvent.ACTION_UP, e.getX(), e.getY());
                 finish(e.getX(), e.getY(), false);
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                if ("scroll".equals(mode)) host.playerWindow().scrollPage(e, MotionEvent.ACTION_CANCEL, e.getX(), e.getY());
                 finish(e.getX(), e.getY(), true);
                 return true;
             default:
@@ -2016,8 +2044,11 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             moved = true;
             ui.removeCallbacks(startPress);
             // 屏幕最上 / 最下一条留给系统手势
-            float edge = Vp.dp(getContext(), 24);
-            if (!gesturesOn || downY < edge || downY > getHeight() - edge) {
+            float edge = inline ? 0 : Vp.dp(getContext(), 24);
+            if (inline && Math.abs(dy) > Math.abs(dx)) {
+                mode = "scroll";
+                host.playerWindow().scrollPage(e, MotionEvent.ACTION_DOWN, downX, downY);
+            } else if (!gesturesOn || downY < edge || downY > getHeight() - edge) {
                 mode = "none";
             } else if (Math.abs(dx) >= Math.abs(dy)) {
                 mode = duration() > 0 ? "seek" : "none";
@@ -2028,7 +2059,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             if ("brightness".equals(mode)) startValue = brightness();
             if ("volume".equals(mode)) startValue = volume();
         }
-        if ("seek".equals(mode)) {
+        if ("scroll".equals(mode)) {
+            host.playerWindow().scrollPage(e, MotionEvent.ACTION_MOVE, e.getX(), e.getY());
+        } else if ("seek".equals(mode)) {
             double dur = duration();
             double span = Math.min(dur, SEEK_SPAN_SECONDS);
             double time = Math.max(0, Math.min(Math.max(0, dur - 0.5), startValue + dx / getWidth() * span));
@@ -2304,8 +2337,38 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             flash("已锁定，点左侧锁图标解锁");
             return true;
         }
-        close(true);
+        leave();
         return true;
+    }
+
+    /** 退出全屏：详情页里有窗口就回到窗口接着放，没有就关掉 */
+    private void leave() {
+        PlayerWindow window = host.playerWindow();
+        if (window.isFull() && window.hasSlot()) window.setFull(false);
+        else close(true);
+    }
+
+    /** 放进窗口 / 铺满全屏：同一个播放器，只是换一套按钮，不重新加载 */
+    void setInline(boolean on) {
+        inline = on;
+        if (on) {
+            locked = false;
+            closePanel();
+        }
+        int full = on ? GONE : VISIBLE;
+        int small = on ? VISIBLE : GONE;
+        meta.setVisibility(full);
+        main.setVisibility(full);
+        inlinePlay.setVisibility(small);
+        inlineFull.setVisibility(small);
+        ViewGroup.LayoutParams shade = shadeBottom.getLayoutParams();
+        shade.height = Vp.dp(getContext(), on ? 80 : 190);
+        shadeBottom.setLayoutParams(shade);
+        bigPlay.setScaleX(on ? 0.78f : 1);
+        bigPlay.setScaleY(on ? 0.78f : 1);
+        applyLayout();
+        refreshPlayState();
+        wake();
     }
 
     boolean isPlaying() {
@@ -2323,6 +2386,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         applyEnhance();
         if (on) closePanel();
         subtitles.setSmall(on);
+        applyLayout();
         applyVisibility();
         if (!on) wake();
     }

@@ -98,7 +98,8 @@ struct MainScreen: View {
                     .transition(.opacity)
                     .zIndex(4)
             }
-            if web.player.isOpen {
+            // 从详情页点的先在那一页的窗口里放（PlayerSlot），全屏时才到这里
+            if web.player.isOpen, web.player.fullscreen {
                 // 小窗播放时让出界面，可以接着浏览
                 PlayerScreen(model: web.player)
                     .opacity(web.player.pictureInPicture ? 0 : 1)
@@ -116,6 +117,8 @@ struct MainScreen: View {
         }
         .animation(.spring(duration: 0.28, bounce: 0.2), value: showMode)
         .animation(.smooth(duration: 0.25), value: web.player.isOpen)
+        .animation(.smooth(duration: 0.25), value: web.player.fullscreen)
+        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { web.player.rotated($0) }
         .preferredColorScheme(web.dark.map { $0 ? ColorScheme.dark : ColorScheme.light })
         .onChange(of: wallpaper) { _, on in web.emit("native.wallpaper", ["on": on]) }
         .onAppear {
@@ -358,7 +361,7 @@ final class WebModel: NSObject {
     init(server: Server, previous: WebModel? = nil) {
         self.server = server
         player = previous?.player ?? PlayerModel()
-        native = NativeModel(server: server)
+        native = NativeModel(server: server, player: player)
         super.init()
         if let previous {
             native.restore(previous.native)
@@ -368,7 +371,6 @@ final class WebModel: NSObject {
             background = previous.background
         }
         native.emit = { [weak self] type, data in self?.emit(type, data) }
-        native.playerOpen = { [weak self] in self?.player.isOpen ?? false }
         native.switchServer = { [weak self] in self?.onSwitchServer?() }
     }
 

@@ -99,10 +99,12 @@ final class NativeModel {
     @ObservationIgnored var switchServer: (() -> Void)?
     /// 连过的电脑（设置备用地址用）
     @ObservationIgnored var servers: ServerStore?
-    @ObservationIgnored var playerOpen: () -> Bool = { false }
+    @ObservationIgnored let player: PlayerModel
+    func playerOpen() -> Bool { player.isOpen }
     @ObservationIgnored private var releaseWanted = false
 
-    init(server: Server) {
+    init(server: Server, player: PlayerModel) {
+        self.player = player
         api = Api(server: server)
         catalog = Catalog(api: api)
         comicCatalog = Catalog(api: api, content: .comic)
@@ -393,8 +395,10 @@ final class NativeModel {
         }
     }
 
-    func play(_ id: String, episode: Int = 0, preview: Bool = false) {
+    /// slot：从哪个详情页点的，先在那一页的窗口里放；不从详情页来的直接全屏
+    func play(_ id: String, episode: Int = 0, preview: Bool = false, slot: String = "") {
         releaseWanted = false
+        player.reserve(slot)
         emit?("native.play", ["id": id, "episode": episode, "preview": preview])
     }
 

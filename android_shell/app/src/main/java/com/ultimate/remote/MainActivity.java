@@ -79,6 +79,32 @@ public class MainActivity extends Activity implements NativeHost {
     private FrameLayout fullscreenHost;  // 网页全屏时铺满整个屏幕
     private FrameLayout nativeLayer;     // 原生播放器 / 漫画查看器
     private PlayerOverlay player;
+    private final PlayerWindow playerWindow = new PlayerWindow(this, new PlayerWindow.Page() {
+        @Override
+        public View web() {
+            return web;
+        }
+
+        @Override
+        public boolean covered() {
+            return connectView != null && connectView.getVisibility() == View.VISIBLE;
+        }
+
+        @Override
+        public boolean tablet() {
+            return isTablet();
+        }
+
+        @Override
+        public void setImmersive(boolean on) {
+            MainActivity.this.setImmersive(on);
+        }
+
+        @Override
+        public boolean inPip() {
+            return isInPictureInPictureMode() || android.os.SystemClock.elapsedRealtime() - pipLeftAt < 800;
+        }
+    });
     private ReaderOverlay reader;
     private WebView web;
     private WebView connectView;
@@ -171,6 +197,7 @@ public class MainActivity extends Activity implements NativeHost {
     protected void onStart() {
         super.onStart();
         if (player != null) player.onHostResume();
+        playerWindow.setActive(true);
         if (reader != null) reader.onHostResume();
         // 回到 App：主地址、备用地址哪个该用
         recheck(true);
@@ -180,6 +207,7 @@ public class MainActivity extends Activity implements NativeHost {
     protected void onStop() {
         super.onStop();
         if (player != null) player.onHostPause(pipDismissed());
+        playerWindow.setActive(false);
     }
 
     private long pipLeftAt;
@@ -429,6 +457,10 @@ public class MainActivity extends Activity implements NativeHost {
             }
         });
         root.addView(web, 0, match());
+        // 系统栏出现 / 收起、转屏后网页的位置会变，窗口里的播放器跟着挪
+        web.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (l != ol || t != ot || r != or || b != ob) ui.post(playerWindow::place);
+        });
     }
 
     private void loadServer(String origin) {
@@ -613,7 +645,10 @@ public class MainActivity extends Activity implements NativeHost {
         }
         String resume = path;
         if (player != null) {
-            if (player.retarget(from, to)) resume = withAutoplay(withEpisode(path, player.episodeInAddress()));
+            if (player.retarget(from, to)) {
+                resume = withAutoplay(withEpisode(path, player.episodeInAddress()));
+                playerWindow.forgetSlot();
+            }
             else player.close(false);
         }
         String readerId = null;
@@ -900,6 +935,9 @@ public class MainActivity extends Activity implements NativeHost {
             // 网页进程被系统回收（内存紧张时常见）：重建 WebView 再打开
             if (view == web) {
                 exitFullscreen();
+                // 窗口所在的那一页没了
+                if (player != null && !playerWindow.isFull()) player.close(false);
+                else playerWindow.forgetSlot();
                 createWebView();
                 if (server != null) web.loadUrl(server + "/");
             } else {
@@ -1179,10 +1217,10 @@ public class MainActivity extends Activity implements NativeHost {
             io.execute(() -> AppUpdater.run(MainActivity.this, origin + path, store.pin(origin)));
         }
 
-        /** 外壳带的原生能力：player = 原生播放器，reader = 原生漫画查看器 */
+        /** 外壳带的原生能力：player = 原生播放器，inline = 它能放在详情页的窗口里，reader = 原生漫画查看器 */
         @JavascriptInterface
         public String features() {
-            return "player,reader";
+            return "player,inline,reader";
         }
 
         /** 网页发给原生播放器 / 查看器的消息 {type, ...} */
@@ -1220,9 +1258,22 @@ public class MainActivity extends Activity implements NativeHost {
                     }
                 }
                 if (reader != null) reader.close();
+                playerWindow.setSlot(data.optJSONObject("inline"));
                 player = new PlayerOverlay(this);
-                showOverlay(player);
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                playerWindow.attach(player);
+                exitFullscreen();
+                nativeLayer.addView(player, match());
+                playerWindow.place();
+                if (playerWindow.isFull()) {
+                    player.requestFocus();
+                    setImmersive(true);
+                }
+            } else if ("player.open".equals(type)) {
+                playerWindow.setSlot(data.optJSONObject("inline"));
+            }
+            if ("player.layout".equals(type)) {
+                playerWindow.setSlot(data);
+                return;
             }
             player.handle(type, data);
         } else if ("native.reader".equals(type)) {
@@ -1272,6 +1323,7 @@ public class MainActivity extends Activity implements NativeHost {
             closedEarlyAt = player.closedEarlyAt;
             closedEarlyUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
             player = null;
+            playerWindow.detach();
             // 播放器里调过的亮度交回系统
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
@@ -1294,6 +1346,17 @@ public class MainActivity extends Activity implements NativeHost {
     @Override
     public void requestOrientation(int orientation) {
         setRequestedOrientation(orientation);
+    }
+
+    @Override
+    public PlayerWindow playerWindow() {
+        return playerWindow;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        playerWindow.onRotated();
     }
 
     private boolean orientationByPage;
@@ -1347,6 +1410,9 @@ public class MainActivity extends Activity implements NativeHost {
         super.onPictureInPictureModeChanged(inPip, newConfig);
         if (!inPip) pipLeftAt = android.os.SystemClock.elapsedRealtime();
         if (player != null) player.setPictureInPicture(inPip);
+        playerWindow.place();
+        // 刚出小窗的那一下横竖屏变化不算数，过后再按真正的位置摆一次
+        if (!inPip) ui.postDelayed(playerWindow::place, 850);
         if (web != null) {
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('ulw-pip',{detail:" + inPip + "}))", null);
         }
@@ -1442,6 +1508,7 @@ public class MainActivity extends Activity implements NativeHost {
         }
         connectView.setVisibility(View.VISIBLE);
         web.setVisibility(View.INVISIBLE);
+        playerWindow.place();
         root.requestApplyInsets();
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -1452,6 +1519,7 @@ public class MainActivity extends Activity implements NativeHost {
         discoverRun.incrementAndGet();
         connectView.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
+        playerWindow.place();
         root.requestApplyInsets();
         web.evaluateJavascript("window.__ulwSyncTheme && __ulwSyncTheme()", null);
     }
@@ -1688,7 +1756,8 @@ public class MainActivity extends Activity implements NativeHost {
     }
 
     private void handleBack() {
-        if (player != null) {
+        // 播放器在窗口里：返回键归网页（先关弹层，再离开这一页）
+        if (player != null && (playerWindow.isFull() || !playerWindow.hasSlot())) {
             player.onBack();
             return;
         }

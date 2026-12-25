@@ -10,6 +10,7 @@ import hashlib
 import os
 import shutil
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 from core.constants import VIDEO_CACHE_DIR
@@ -21,11 +22,15 @@ from application.local_video_thumbnail_service import FFmpegLocalVideoThumbnailS
 FRAME_COUNT = 30
 # 横屏 320×180，竖屏 180×320
 FRAME_SCALE = "320:320:force_original_aspect_ratio=decrease:force_divisible_by=2"
+# HDR 画面直接存成 jpg 会发灰：先换成普通亮度范围
+HDR_TO_SDR = ",zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
 # 最多留多少个视频的截图
 MAX_FRAME_DIRS = 600
 CAPTURE_WAIT_SECONDS = 20
 # 一次最多一起截几张：再多省不了多少时间，4K 视频每多一张就多占约 200MB 内存
 FRAME_BATCH_SIZE = 6
+# 截不出来的位置过多久再试：可能只是当时硬盘太忙、超时了
+FAILED_RETRY_SECONDS = 600
 STORYBOARD_VERSION = 2
 
 
@@ -47,7 +52,8 @@ class VideoStoryboardService:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._frame_locks: Dict[str, threading.Lock] = {}
-        self._failed: set = set()
+        # 截不出来的位置和记下它的时间
+        self._failed: Dict[str, float] = {}
         # 机械硬盘同时跳好几个位置反而更慢
         self._slots = threading.BoundedSemaphore(2)
         # 一批要占不少内存，同一时间只截一批
@@ -63,7 +69,13 @@ class VideoStoryboardService:
             return {"status": "missing"}
         if not self.supported():
             return {"status": "unsupported"}
-        return {"status": "frames", "key": storyboard_key(video_path), "count": FRAME_COUNT, "batch_size": FRAME_BATCH_SIZE}
+        key = storyboard_key(video_path)
+        try:
+            # 清理时先删最久没看过的，不是最久没截过的
+            os.utime(os.path.join(frame_root(), key))
+        except OSError:
+            pass
+        return {"status": "frames", "key": key, "count": FRAME_COUNT, "batch_size": FRAME_BATCH_SIZE}
 
     def remove_old_storyboards(self) -> None:
         """删掉以前整片生成的雪碧图（每个视频几百 KB，加起来很占地方）。"""
@@ -79,11 +91,11 @@ class VideoStoryboardService:
             return None
         folder = os.path.join(frame_root(), storyboard_key(video_path))
         tick = self._tick(milliseconds)
-        path = self._frame_file(folder, tick, exact)
+        path = self._frame_file(folder, tick, exact, self._is_hdr(video_path))
         if os.path.isfile(path):
             return path
         with self._lock:
-            if path in self._failed:
+            if self._gave_up(path):
                 return None
             frame_lock = self._frame_locks.setdefault(path, threading.Lock())
         try:
@@ -99,7 +111,7 @@ class VideoStoryboardService:
                 except Exception as exc:  # noqa: BLE001
                     error_logger.warning(f"截取进度条预览图失败 {video_path} @{tick / 10}s: {exc}")
                     with self._lock:
-                        self._failed.add(path)
+                        self._failed[path] = time.monotonic()
                     return None
                 finally:
                     self._slots.release()
@@ -113,21 +125,43 @@ class VideoStoryboardService:
         return max(0, int(milliseconds)) // 100
 
     @staticmethod
-    def _frame_file(folder: str, tick: int, exact: bool) -> str:
-        return os.path.join(folder, f"{tick:07d}{'x' if exact else ''}.jpg")
+    def _frame_file(folder: str, tick: int, exact: bool, hdr: bool = False) -> str:
+        # 带 h 的是换过亮度范围的，以前截的发灰的那些不再用
+        return os.path.join(folder, f"{tick:07d}{'x' if exact else ''}{'h' if hdr else ''}.jpg")
+
+    def _gave_up(self, path: str) -> bool:
+        """不久前刚试过、截不出来。调用时要拿着 _lock。"""
+        failed_at = self._failed.get(path)
+        if failed_at is None:
+            return False
+        if time.monotonic() - failed_at < FAILED_RETRY_SECONDS:
+            return True
+        del self._failed[path]
+        return False
+
+    @staticmethod
+    def _is_hdr(video_path: str) -> bool:
+        from application.video_media_info_service import video_media_info_service
+
+        try:
+            # 看过的有缓存；播放时播放器也会取一次
+            return bool((video_media_info_service.probe(video_path).get("video") or {}).get("hdr"))
+        except Exception:  # noqa: BLE001 - 认不出来就当普通视频
+            return False
 
     def frame_paths(self, video_path: str, milliseconds: List[int], exact: bool = False) -> Dict[int, str]:
         """一次要几张：没截过的一起截。返回「毫秒数 → 文件」，截不到的不在里面。"""
         if not video_path or not os.path.isfile(video_path) or not self.supported():
             return {}
         folder = os.path.join(frame_root(), storyboard_key(video_path))
-        wanted = {ms: self._frame_file(folder, self._tick(ms), exact) for ms in milliseconds[:FRAME_BATCH_SIZE]}
+        hdr = self._is_hdr(video_path)
+        wanted = {ms: self._frame_file(folder, self._tick(ms), exact, hdr) for ms in milliseconds[:FRAME_BATCH_SIZE]}
 
         def missing() -> Dict[str, float]:
             with self._lock:
                 return {
                     path: self._tick(ms) / 10 for ms, path in wanted.items()
-                    if path not in self._failed and not os.path.isfile(path)
+                    if not self._gave_up(path) and not os.path.isfile(path)
                 }
 
         if missing() and self._batch_lock.acquire(timeout=CAPTURE_WAIT_SECONDS):
@@ -157,12 +191,20 @@ class VideoStoryboardService:
     def _capture_batch(self, video_path: str, todo: Dict[str, float], folder: str, exact: bool) -> None:
         self._prepare_folder(folder)
         FFmpegLocalVideoThumbnailService().capture_frames(
-            video_path, [(seconds, path) for path, seconds in todo.items()], scale=FRAME_SCALE, exact=exact
+            video_path, [(seconds, path) for path, seconds in todo.items()],
+            scale=FRAME_SCALE + (HDR_TO_SDR if self._is_hdr(video_path) else ""), exact=exact
         )
 
     def _capture(self, video_path: str, seconds: float, folder: str, path: str, exact: bool) -> None:
         self._prepare_folder(folder)
-        FFmpegLocalVideoThumbnailService().capture_frame(video_path, seconds, path, scale=FRAME_SCALE, exact=exact)
+        service = FFmpegLocalVideoThumbnailService()
+        if self._is_hdr(video_path):
+            try:
+                service.capture_frame(video_path, seconds, path, scale=FRAME_SCALE + HDR_TO_SDR, exact=exact)
+                return
+            except RuntimeError:
+                pass  # 有些只是广色域、没标亮度曲线，换不了，按原样截
+        service.capture_frame(video_path, seconds, path, scale=FRAME_SCALE, exact=exact)
 
     @staticmethod
     def _prune(root: str) -> None:

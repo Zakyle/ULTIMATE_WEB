@@ -285,6 +285,7 @@ import { HDR_LEVELS, hdrAvailable, hdrUnavailableReason } from './player/hdrVide
 import { smoothAvailable, smoothUnavailableReason } from './player/smoothVideo'
 import { useVideoCanvas } from './player/videoCanvas'
 import { hdrScreen, rtxGpuName, rtxStatus, srSwitch } from './player/rtxVideo'
+import { useNativeInline } from './player/nativeInline'
 import { useTouchGestures } from './player/useTouchGestures'
 import { activeCues, assFonts, cueText, parseSubtitles, pickDefaultSubtitle, readSubtitleFile } from './player/subtitles'
 
@@ -303,6 +304,8 @@ const props = defineProps({
   titleSuffix: { type: Boolean, default: true },
   // 正在放的文件名，iOS App 按它选播放内核
   fileName: { type: String, default: '' },
+  /** 正在放的视频，原生详情页据此跟着换 */
+  videoId: { type: String, default: '' },
   currentEpisode: { type: Number, default: 0 },
   /** 系统媒体控制（媒体键、Win11 音量弹窗）里显示的标题 / 演员 / 封面；全屏时顶部也显示标题 */
   mediaTitle: { type: String, default: '' },
@@ -430,6 +433,9 @@ let lastKnownTime = 0
 let lastLoadedKey = ''
 // iOS App：正在用原生播放器放，以及放到了哪
 let nativeOn = false
+// 原生播放器正盖在这个位置上：网页这边的画面和按钮都收起来
+const nativeShown = ref(false)
+const inline = useNativeInline(rootRef)
 let nativeTime = 0
 let nativeKey = ''
 let lastPointerType = ''
@@ -612,7 +618,8 @@ const rootClasses = computed(() => ({
   'vp--paused': !playing.value,
   'vp--compact': compact.value,
   'vp--touch': isTouch,
-  'vp--locked': locked.value
+  'vp--locked': locked.value,
+  'vp--native': nativeShown.value
 }))
 
 // ---------- 播放控制
@@ -784,6 +791,30 @@ async function enterFullscreen() {
     // 部分 WebView 不支持全屏 API，退回到原生视频全屏
     videoRef.value?.webkitEnterFullscreen?.()
   }
+}
+
+// ---------- 手机横过来进全屏，转回来退出。平板常横着用，不跟着转；安卓 / iOS App 的原生播放器自己处理
+
+const isPhone = isTouch && typeof screen !== 'undefined' && Math.min(screen.width, screen.height) < 600
+const screenOrientation = typeof screen !== 'undefined' && screen.orientation?.addEventListener ? screen.orientation : null
+/** 这次全屏是转屏进来的：不锁方向，转回来才收得到 */
+let rotatedIn = false
+
+function screenIsLandscape() {
+  if (screenOrientation) return String(screenOrientation.type).startsWith('landscape')
+  return Math.abs(Number(window.orientation) || 0) === 90
+}
+
+async function onScreenRotate() {
+  if (nativeOn || props.miniMode) return
+  if (!screenIsLandscape()) {
+    if (rotatedIn && fullscreen.value) await toggleFullscreen()
+    return
+  }
+  if (fullscreen.value || !playing.value || !rootRef.value?.getClientRects().length) return
+  rotatedIn = true
+  await enterFullscreen()
+  if (!pageFullscreen && !document.fullscreenElement) rotatedIn = false
 }
 
 async function toggleFullscreen() {
@@ -1413,7 +1444,10 @@ function storyboardStyleAt(time, width) {
 
 // 短视频可能整段只有一两个关键帧，每张都要精确到帧
 const EXACT_FRAME_MAX_DURATION = 120
-const FRAME_REST_MS = 160
+const FRAME_REST_MS = 100
+// 铺底的张数：至少后端说的 30 张；能一批批截时，长片按 30 秒一张加密，最多 120 张（和安卓、iOS 一样）
+const SPREAD_INTERVAL = 30
+const SPREAD_MAX = 120
 const framesMode = ref(false)
 // 已经下好的截图，按时间排好
 const frames = ref([])
@@ -1465,9 +1499,9 @@ function loadFrame(time, exact) {
         frameImages.push(img)
         frames.value = [...frames.value, { time, url }]
       }
-      resolve()
+      resolve(true)
     }
-    img.onerror = () => resolve()
+    img.onerror = () => resolve(false)
     img.src = url
   })
 }
@@ -1488,10 +1522,11 @@ async function startFrames() {
   framesStarted = true
   const token = storyboardToken
   const total = duration.value
-  const count = Math.max(1, Math.min(framesInfo.count, Math.floor(total)))
+  const { batch, batchSize } = framesInfo
+  const dense = batch && batchSize > 1 ? Math.min(SPREAD_MAX, Math.floor(total / SPREAD_INTERVAL)) : 0
+  const count = Math.max(1, Math.min(Math.max(framesInfo.count, dense), Math.floor(total)))
   const exact = total <= EXACT_FRAME_MAX_DURATION
   const times = spreadOrder(count).map((index) => (index + 0.5) * total / count)
-  const { batch, batchSize } = framesInfo
   for (const [order, time] of times.entries()) {
     // 一张一张来：视频多半在机械硬盘上，不能抢正在播放的视频；指针停着要看的那张先截
     while (exactLoading && token === storyboardToken) await new Promise((resolve) => setTimeout(resolve, 100))
@@ -1519,9 +1554,11 @@ async function loadExactFrame(time) {
   exactTried.add(snapped)
   const token = storyboardToken
   exactLoading = true
-  await loadFrame(snapped, true)
+  const found = await loadFrame(snapped, true)
   if (token !== storyboardToken) return
   exactLoading = false
+  // 没取到（网络断了一下、硬盘太忙）：下次停在这里再要，真截不出来的电脑那边记着，不会重复截
+  if (!found) exactTried.delete(snapped)
   if (exactPending >= 0) {
     const next = exactPending
     exactPending = -1
@@ -2263,6 +2300,8 @@ function openNative() {
   if (nativeKey !== key && skip.value.enabled && start < skip.value.intro) start = skip.value.intro
   if (nativeKey !== key) duration.value = 0
   nativeOn = true
+  const slot = inline.start()
+  nativeShown.value = Boolean(slot)
   nativeKey = key
   nativeTime = start
   nativeAssKey = 0
@@ -2272,7 +2311,7 @@ function openNative() {
   // 系统播放器放不了的格式（mkv / avi 等），App 会改用这个地址：电脑实时换封装
   const local = localStreamInfo(url)
   const fallback = local ? `${local.base}/local-hls/${local.rawId}/index.m3u8${local.query}` : ''
-  nativePost('player.open', { ...nativeInfo(), url, fallback, videoKey: effectiveSeriesKey.value || key, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
+  nativePost('player.open', { ...nativeInfo(), ...(slot ? { inline: slot } : {}), url, fallback, videoKey: effectiveSeriesKey.value || key, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
   pushNativeSubs()
   return true
 }
@@ -2280,6 +2319,7 @@ function openNative() {
 function nativeInfo() {
   return {
     title: displayTitle.value,
+    videoId: props.videoId,
     artist: props.mediaArtist,
     hasPrev: props.hasPrev,
     hasNext: props.hasNext,
@@ -2359,6 +2399,12 @@ function pushNativeSubs() {
 
 function closeNative() {
   if (nativeOn) nativePost('player.close')
+  leaveInline()
+}
+
+function leaveInline() {
+  inline.stop()
+  nativeShown.value = false
 }
 
 function onNativeEvent(type, data) {
@@ -2414,12 +2460,14 @@ function onNativeEvent(type, data) {
       // 原生放不了这个视频：网页接着放
       nativeFailed.add(String(el?.src || el?.currentSrc || ''))
       nativeOn = false
+      leaveInline()
       console.warn('原生播放器放不了，改用网页播放:', data.message)
       if (el && nativeTime > 1) el.currentTime = nativeTime
       el?.play().catch(() => {})
       break
     case 'player.close':
       nativeOn = false
+      leaveInline()
       playing.value = false
       loading.value = false
       nativeTime = data.time
@@ -2460,7 +2508,7 @@ function onNativeSet(key, value) {
 }
 
 watch(() => [
-  props.mediaTitle, props.hasPrev, props.hasNext, props.currentEpisode, props.episodes,
+  props.mediaTitle, props.videoId, props.hasPrev, props.hasNext, props.currentEpisode, props.episodes,
   props.qualityOptions, props.currentQuality, mediaInfo.value, storyboard.value
 ], pushNativeInfo)
 onDeactivated(closeNative)
@@ -2722,9 +2770,10 @@ function onFullscreenChange() {
     }
     // 手机浏览器里横版视频全屏时转横屏（安卓版外壳由原生处理）
     const { w, h } = naturalSize.value
-    if (isTouch && !isAndroidShell && w > h * 1.1) screen.orientation?.lock?.('landscape').catch(() => {})
+    if (isTouch && !isAndroidShell && !rotatedIn && w > h * 1.1) screen.orientation?.lock?.('landscape').catch(() => {})
   } else {
     stopNetSpeed()
+    rotatedIn = false
     if (isTouch && !isAndroidShell) screen.orientation?.unlock?.()
     locked.value = false
   }
@@ -2866,6 +2915,7 @@ onMounted(() => {
   window.addEventListener('keyup', onKeyup)
   window.addEventListener('blur', onWindowBlur)
   document.addEventListener('fullscreenchange', onFullscreenChange)
+  if (isPhone) (screenOrientation || window).addEventListener(screenOrientation ? 'change' : 'orientationchange', onScreenRotate)
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
   wake()
 })
@@ -2908,6 +2958,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keyup', onKeyup)
   window.removeEventListener('blur', onWindowBlur)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
+  if (isPhone) (screenOrientation || window).removeEventListener(screenOrientation ? 'change' : 'orientationchange', onScreenRotate)
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
   emit('element', null)
 })
@@ -2946,6 +2997,12 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   border-radius: 0;
+}
+
+/* 安卓 App 的原生播放器盖在上面：网页这边只留一块黑底，手指的滑动用来滚页面 */
+.vp--native > * {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .vp--fullscreen .vp-top { padding-top: max(6px, env(safe-area-inset-top, 0px)); }

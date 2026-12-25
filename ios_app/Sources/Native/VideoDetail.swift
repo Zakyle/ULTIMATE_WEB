@@ -164,7 +164,8 @@ final class VideoDetailModel {
 
 struct VideoDetailPage: View {
     let model: NativeModel
-    let id: String
+    /// 这一页的名字：窗口播放认它
+    private let key: String
     @State private var detail: VideoDetailModel
     @State private var episodeSegment = 0
     @Environment(\.scenePhase) private var phase
@@ -173,12 +174,28 @@ struct VideoDetailPage: View {
 
     init(model: NativeModel, id: String) {
         self.model = model
-        self.id = id
+        key = "video:" + id
         _detail = State(initialValue: VideoDetailModel(api: model.api, id: id))
     }
 
+    /// 在播放列表里换了视频时，这一页跟着换
+    private var id: String { detail.id }
+
+    private func play(_ id: String, episode: Int = 0) { model.play(id, episode: episode, slot: key) }
+
+    /// 播放器自动放下一个、或点了列表里的另一个视频
+    private func follow(_ video: String) async {
+        guard !video.isEmpty, video != id, model.player.inSlot(key) else { return }
+        let next = VideoDetailModel(api: model.api, id: video)
+        await next.load()
+        guard next.loaded, model.player.videoId == video else { return }
+        detail = next
+        playlistSegment = nil
+        await next.loadSubscriptions()
+    }
+
     var body: some View {
-        ScrollView {
+        PlayerSlot(model: model, key: key) {
             if detail.loaded {
                 content
             } else if !detail.error.isEmpty {
@@ -223,6 +240,7 @@ struct VideoDetailPage: View {
                 await detail.load()
             }
         }
+        .task(id: model.player.videoId) { await follow(model.player.videoId) }
         .onChange(of: phase) { _, phase in
             if phase == .active, detail.loaded, !model.playerOpen() { Task { await detail.load() } }
         }
@@ -277,15 +295,12 @@ struct VideoDetailPage: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
-            hero
+            if !model.player.inSlot(key) { hero }
             head
             StatRow(items: stats)
             if !otherFacts.isEmpty { facts }
-            Button { model.play(id) } label: {
-                Label(detail.playLabel, systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
-            }
-            .buttonStyle(.glassProminent)
-            .disabled(!detail.playable)
+            PlayButton(player: model.player, key: key, label: detail.playLabel) { play(id) }
+                .disabled(!detail.playable)
             rating
             if detail.episodes.count > 1 { episodes }
             if detail.playlist.count > 1 { playlist }
@@ -340,7 +355,7 @@ struct VideoDetailPage: View {
             }
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
             .contentShape(.rect)
-            .onTapGesture { if detail.playable { model.play(id) } }
+            .onTapGesture { if detail.playable { play(id) } }
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("播放")
     }
@@ -458,13 +473,16 @@ struct VideoDetailPage: View {
     }
 
     private var episodes: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // 正在这一页放：标出正在放的那一集
+        let playing = model.player.inSlot(key) && model.player.videoId == id
+        let current = playing ? model.player.currentEpisode : detail.lastEpisode > 1 ? detail.lastEpisode : 0
+        return VStack(alignment: .leading, spacing: 10) {
             Text("分集 · \(detail.episodes.count)").font(.headline)
             SegmentBar(count: detail.episodes.count, size: EpisodePaging.size, segment: $episodeSegment)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
                 ForEach(SegmentBar.slice(detail.episodes, segment: episodeSegment, size: EpisodePaging.size)) { episode in
-                    let last = detail.lastEpisode > 1 && episode.index == detail.lastEpisode
-                    Button { model.play(id, episode: episode.index) } label: {
+                    let last = episode.index == current
+                    Button { play(id, episode: episode.index) } label: {
                         HStack(spacing: 8) {
                             Text("\(episode.index)").font(.subheadline.weight(.semibold)).monospacedDigit()
                             Text(episode.name).font(.subheadline).lineLimit(1)
@@ -500,7 +518,7 @@ struct VideoDetailPage: View {
             SegmentBar(count: all.count, size: size, segment: Binding(get: { segment }, set: { playlistSegment = $0 }))
             LazyVStack(spacing: 0) {
                 ForEach(shown, id: \.element.id) { index, item in
-                    Button { model.play(item.id) } label: {
+                    Button { play(item.id) } label: {
                         HStack(spacing: 12) {
                             Text("\(index + 1)").font(.footnote).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 24)
                             Text(item.title)

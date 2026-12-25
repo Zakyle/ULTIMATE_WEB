@@ -1749,3 +1749,25 @@ html[data-theme='dark'] .video-stage .hero-backdrop {
   color: var(--text-tertiary);
   font-size: 13px;
 }
+
+/* ---------- 安卓 App 窗口播放：画面是盖在网页上的原生层，钉在顶栏下面不动，内容从它下面滚过去 ---------- */
+.video-stage.is-native-inline {
+  position: sticky;
+  top: var(--inline-top, 0px);
+  z-index: 15;
+}
+
+.video-stage.is-native-inline .video-player-section {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.video-stage.is-native-inline .hero-backdrop {
+  display: none;
+}
+
+.video-detail-mobile .video-stage.is-native-inline {
+  margin: -10px -10px 0;
+  padding: 0;
+  background: #000;
+}

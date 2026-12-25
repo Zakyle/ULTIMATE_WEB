@@ -51,6 +51,7 @@
             :current-episode="inFolderPlaylist ? folderIndex + 1 : currentEpisodeIndex || 0"
             :title-suffix="!inFolderPlaylist"
             :file-name="playingFileName"
+            :video-id="String(videoId || '')"
             :media-title="video?.title || ''"
             :media-artist="(video?.actors || []).join(' / ')"
             :media-artwork="preferredCoverUrl || ''"

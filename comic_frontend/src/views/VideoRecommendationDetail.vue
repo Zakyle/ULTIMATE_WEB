@@ -49,6 +49,7 @@
             :has-next="adjacentEpisode(1) !== null"
             :episodes="playerEpisodes"
             :current-episode="currentEpisodeIndex || 0"
+            :video-id="String(recommendationId || '')"
             :media-title="recommendation?.title || ''"
             @element="videoPlayer = $event"
             @error="handlePlayerElementError"

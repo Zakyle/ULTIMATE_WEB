@@ -163,7 +163,11 @@ struct PlayerScreen: View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: wide ? 12 : 6) {
                 group {
-                    icon("xmark", "关闭") { model.close() }
+                    if model.slot.isEmpty {
+                        icon("xmark", "关闭") { model.leave() }
+                    } else {
+                        icon("arrow.down.right.and.arrow.up.left", "退出全屏") { model.leave() }
+                    }
                     RoutePicker(accent: model.accent).frame(width: 40, height: 40).accessibilityLabel("投屏")
                     icon("aspectratio", "画面比例") { model.cycleAspect() }
                     icon("rectangle.landscape.rotate", "旋转屏幕") { model.toggleOrientation() }
@@ -352,6 +356,93 @@ struct PlayerScreen: View {
     }
 }
 
+/// 详情页窗口里的播放器：只有播放 / 暂停、进度条和全屏，其他的进了全屏才有
+struct InlinePlayer: View {
+    let model: PlayerModel
+    @State private var controls = true
+    @State private var hud: Hud?
+    @State private var scrub: Double?
+    @State private var hideTask: Task<Void, Never>?
+
+    private var shown: Bool { controls || scrub != nil }
+
+    var body: some View {
+        ZStack {
+            SurfaceView(model: model, locked: false, onTap: tap, hud: $hud, scrub: $scrub, dragDown: .constant(0), inline: true)
+            SubtitleLayer(model: model, raised: shown ? 48 : 0, preview: false)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom).frame(height: 76)
+            }
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(false)
+            if model.buffering, hud == nil {
+                ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false)
+            }
+            if let hud { HudView(hud: hud, accent: model.accent, top: 10).allowsHitTesting(false).transition(.blurReplace) }
+            if let toast = model.toast, hud == nil { ToastView(text: toast.text, top: 10).id(toast.id).transition(.blurReplace) }
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    button(model.isPlaying ? "pause.fill" : "play.fill", model.isPlaying ? "暂停" : "播放") { model.toggle() }
+                    ProgressRow(model: model, scrub: $scrub, small: true)
+                    button("arrow.up.left.and.arrow.down.right", "全屏") { model.setFullscreen(true) }
+                }
+                .padding(.horizontal, 4)
+            }
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .simultaneousGesture(TapGesture().onEnded { scheduleHide() })
+            if model.pictureInPicture {
+                Color.black
+                Label("正在小窗播放", systemImage: "pip").font(.subheadline.weight(.medium)).opacity(0.8)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
+        .tint(model.accent)
+        .animation(.smooth(duration: 0.22), value: shown)
+        .animation(.snappy(duration: 0.18), value: hud?.kind)
+        .animation(.snappy(duration: 0.2), value: model.toast)
+        .onAppear(perform: scheduleHide)
+        .onChange(of: model.isPlaying) { _, playing in
+            if !playing { controls = true }
+            scheduleHide()
+        }
+        .onChange(of: shown, initial: true) { model.controlsVisible = shown }
+        .onChange(of: scrub) { _, value in
+            model.loadThumbnail(at: value)
+            if value == nil { scheduleHide() }
+        }
+    }
+
+    private func button(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 17, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+    }
+
+    private func tap() {
+        controls.toggle()
+        scheduleHide()
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        guard controls, model.isPlaying else { return }
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled, scrub == nil { controls = false }
+        }
+    }
+}
+
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -366,6 +457,9 @@ struct PressStyle: ButtonStyle {
 private struct ProgressRow: View {
     let model: PlayerModel
     @Binding var scrub: Double?
+    /// 窗口里的，预览图也小一些
+    var small = false
+    @GestureState private var dragging = false
 
     var body: some View {
         let shown = scrub ?? model.time
@@ -374,7 +468,7 @@ private struct ProgressRow: View {
             GeometryReader { geo in track(shown, geo.size.width) }.frame(height: 32)
             Text(clock(model.duration))
         }
-        .font(.system(size: 13, weight: .semibold))
+        .font(.system(size: small ? 12 : 13, weight: .semibold))
         .monospacedDigit()
     }
 
@@ -406,12 +500,17 @@ private struct ProgressRow: View {
         .animation(.spring(duration: 0.28), value: scrub == nil)
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($dragging) { _, state, _ in state = true }
                 .onChanged { scrub = Double(max(0, min(1, $0.location.x / max(1, width)))) * total }
-                .onEnded { _ in
-                    if let t = scrub { model.seek(t) }
+                .onEnded {
+                    model.seek(Double(max(0, min(1, $0.location.x / max(1, width)))) * total)
                     scrub = nil
                 }
         )
+        // 被页面滚动等打断时没有 onEnded：不跳，收起预览图
+        .onChange(of: dragging) { _, on in
+            if !on { scrub = nil }
+        }
         .disabled(total <= 0)
         .overlay(alignment: .bottomLeading) {
             if scrub != nil { preview(shown, width * ratio, width) }
@@ -421,7 +520,8 @@ private struct ProgressRow: View {
     private func previewSize(_ image: UIImage?) -> CGSize {
         guard let image, image.size.width > 0, image.size.height > 0 else { return CGSize(width: 76, height: 0) }
         let ratio = image.size.width / image.size.height
-        return ratio >= 1 ? CGSize(width: 190, height: 190 / ratio) : CGSize(width: 150 * ratio, height: 150)
+        let long: CGFloat = small ? 150 : 190, tall: CGFloat = small ? 112 : 150
+        return ratio >= 1 ? CGSize(width: long, height: long / ratio) : CGSize(width: tall * ratio, height: tall)
     }
 
     private func preview(_ time: Double, _ x: CGFloat, _ width: CGFloat) -> some View {
@@ -555,6 +655,7 @@ enum Hud: Equatable {
 private struct HudView: View {
     let hud: Hud
     let accent: Color
+    var top: CGFloat = 72
 
     var body: some View {
         VStack {
@@ -564,7 +665,7 @@ private struct HudView: View {
                 .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
             Spacer()
         }
-        .padding(.top, 72)
+        .padding(.top, top)
     }
 
     @ViewBuilder private var content: some View {
@@ -610,6 +711,7 @@ private struct HudView: View {
 
 private struct ToastView: View {
     let text: String
+    var top: CGFloat = 72
 
     var body: some View {
         VStack {
@@ -619,7 +721,7 @@ private struct ToastView: View {
                 .glassEffect(.regular, in: .capsule)
             Spacer()
         }
-        .padding(.top, 72)
+        .padding(.top, top)
         .allowsHitTesting(false)
     }
 }

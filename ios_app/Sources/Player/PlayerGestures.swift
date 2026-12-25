@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 /// 画面和上面的手势，规则跟网页播放器（useTouchGestures.js）一致：
-/// 单击显示控制栏，双击两侧快进快退、中间暂停；左右滑拖进度，左边上下滑调亮度、右边调音量，中间往下滑关闭；
+/// 单击显示控制栏，双击两侧快进快退、中间暂停；左右滑拖进度，左边上下滑调亮度、右边调音量，中间往下滑退出；
 /// 长按临时倍速，按住左右移动换倍数；双指张开 / 捏合切换填满。
 struct SurfaceView: UIViewRepresentable {
     let model: PlayerModel
@@ -13,6 +13,8 @@ struct SurfaceView: UIViewRepresentable {
     @Binding var hud: Hud?
     @Binding var scrub: Double?
     @Binding var dragDown: CGFloat
+    /// 在详情页的窗口里：上下滑留给页面滚动，只管点、双击、长按和左右拖进度
+    var inline = false
 
     static let pressRates: [Float] = [1.5, 2, 3, 4]
 
@@ -30,8 +32,9 @@ struct SurfaceView: UIViewRepresentable {
         pan.delegate = c
         let press = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.press(_:)))
         press.minimumPressDuration = 0.4
-        let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
-        [double, single, pan, press, pinch].forEach(host.addGestureRecognizer)
+        [double, single, pan, press].forEach(host.addGestureRecognizer)
+        if inline { return host }
+        host.addGestureRecognizer(UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:))))
         // 藏起来的系统音量条：能调系统音量，也避免弹系统的音量提示
         c.volumeView.frame = CGRect(x: -2000, y: -2000, width: 100, height: 40)
         host.addSubview(c.volumeView)
@@ -140,9 +143,20 @@ struct SurfaceView: UIViewRepresentable {
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer, let view = pan.view else { return true }
             guard !parent.locked else { return false }
+            if parent.inline {
+                // 左边缘留给返回手势
+                let v = pan.velocity(in: view)
+                let from = pan.location(in: view).x - pan.translation(in: view).x
+                return abs(v.x) > abs(v.y) && from > 30 && model.duration > 0 && model.gestures
+            }
             // 让开屏幕上下边缘的系统手势
             let y = pan.location(in: view).y
             return y > 30 && y < view.bounds.height - 40
+        }
+
+        /// 窗口里左右拖进度时，页面的滚动、往右滑返回都先让着；一看不是左右拖就马上放给它们
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            parent.inline && other is UIPanGestureRecognizer && other.view !== g.view
         }
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
@@ -154,7 +168,7 @@ struct SurfaceView: UIViewRepresentable {
                 let v = g.velocity(in: view)
                 let x = g.location(in: view).x / max(1, view.bounds.width)
                 mode = nil
-                if abs(v.x) > abs(v.y) {
+                if parent.inline || abs(v.x) > abs(v.y) {
                     guard model.duration > 0, model.gestures else { return }
                     mode = .seek
                     start = model.time
@@ -211,7 +225,7 @@ struct SurfaceView: UIViewRepresentable {
         private func dismiss(_ height: CGFloat) {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             let model = model
-            withAnimation(.easeOut(duration: 0.18)) { parent.dragDown = height } completion: { model.close() }
+            withAnimation(.easeOut(duration: 0.18)) { parent.dragDown = height } completion: { model.leave() }
         }
     }
 }
