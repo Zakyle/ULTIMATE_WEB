@@ -237,6 +237,12 @@ html.ui-desktop .f-textbox :is(input, textarea):focus-visible {
   outline: none;
   box-shadow: none;
 }
+/* 自己有聚焦样式的输入框（翻页跳转、插件设置的多行框）同样不再套框 */
+html.ui-desktop :is(.jump-input, .pc-textarea):focus-visible {
+  border-radius: var(--f-radius-control);
+  outline: none;
+  box-shadow: none;
+}
 
 /* Fluent 字形图标（Win11 自带 Segoe Fluent Icons，Win10 退到 MDL2） */
 .f-glyph {

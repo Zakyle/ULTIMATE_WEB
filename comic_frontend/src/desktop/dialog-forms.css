@@ -2,6 +2,8 @@
    只作用在这些容器里面，手机版的底部弹层不受影响。 */
 .f-dialog .adaptive-sheet { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .f-dialog .adaptive-sheet > div { padding: 0 !important; background: transparent; height: auto; }
+/* 手机版这一层自己滚动；桌面版滚动的是外面的对话框，留着的话滚轮会停在这一层，滚不动 */
+.f-dialog .adaptive-sheet > .edit-popup { overflow: visible; overscroll-behavior: auto; }
 
 :is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-cell-group,
 :is(.f-dialog, html.ui-desktop .ic-panel, html.ui-desktop .teledrive-page) .van-cell-group--inset {
@@ -125,8 +127,8 @@
 html.ui-desktop :not(.ui-cell-group__body, .f-dialog__body) > .ui-field + .ui-field { margin-top: 12px; }
 
 /* 编辑信息弹层底部「按标题更新信息」：手机版两侧留白，桌面对话框里和字段对齐 */
-.edit-refresh-row { padding: 0 16px 16px; }
-.f-dialog .edit-refresh-row { padding: 0; }
+.edit-refresh-row { padding: 16px; }
+.f-dialog .edit-refresh-row { padding: 20px 0 0; }
 
 /* ---------- 桌面版：Vant 开关换成 Fluent 的拨动开关 ---------- */
 html.ui-desktop .van-switch {

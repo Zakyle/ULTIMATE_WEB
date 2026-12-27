@@ -84,6 +84,12 @@ test("comic folder is replaced by an archive and keeps its record", async ({ bro
     await page.getByText("替换文件", { exact: true }).click();
     const dialog = page.locator(".replace-source");
     await expect(dialog.getByText(old)).toBeVisible();
+    // 地址栏用统一的文本框样式，聚焦时不套粗框
+    const address = dialog.getByLabel("电脑上的路径");
+    await address.click();
+    expect(await address.evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).boxShadow])).toEqual(["none", "none"]);
+    await expect(dialog.locator(".f-textbox")).toHaveCount(1);
+    await shot(page, "replace-focus-desktop");
     await dialog.getByRole("button", { name: /替换测试高清\.zip/ }).click();
     await shot(page, "replace-comic-desktop");
     await page.getByRole("button", { name: "替换", exact: true }).click();
@@ -135,6 +141,7 @@ test("video file is replaced from a phone by pasting the path", async ({ browser
     const sheet = page.locator(".replace-source");
     await expect(sheet.getByRole("button", { name: /替换测试视频\.mp4/ })).toBeVisible();
     await sheet.getByLabel("电脑上的路径").fill(`"${fresh}"`);
+    await shot(page, "replace-focus-phone");
     await sheet.getByRole("button", { name: "打开" }).click();
     await expect(sheet.getByRole("button", { name: /remux 2160p\.mkv/ })).toHaveClass(/is-on/);
     await shot(page, "replace-video-phone");

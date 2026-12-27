@@ -136,6 +136,9 @@ onUnmounted(() => {
   z-index: 3100;
   display: grid;
   place-items: center;
+  /* 在对话框上滚到头时，后面的页面不要跟着滚 */
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: var(--f-smoke);
 }
 .f-dialog-smoke.is-ask { z-index: 3250; }
@@ -153,7 +156,7 @@ onUnmounted(() => {
   flex-direction: column;
   max-height: calc(100vh - 48px);
 }
-.f-dialog__body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 24px; }
+.f-dialog__body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 24px; }
 .f-dialog__footer { flex: none; }
 .f-dialog__title {
   margin: 0 0 12px;

@@ -46,16 +46,17 @@
             :disabled="parent === null || browsing"
             @click="open(parent)"
           >上一级</button>
-          <input
-            v-model="pathText"
-            class="replace-source__path"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            aria-label="电脑上的路径"
-            placeholder="电脑上的路径，可以直接粘贴"
-            @keydown.enter.stop.prevent="openTyped"
-          >
+          <span class="replace-source__field" :class="{ 'f-textbox': desktopUi }">
+            <input
+              v-model="pathText"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              aria-label="电脑上的路径"
+              placeholder="电脑上的路径，可以直接粘贴"
+              @keydown.enter.stop.prevent="openTyped"
+            >
+          </span>
           <button type="button" class="replace-source__go" :disabled="browsing" @click="openTyped">打开</button>
         </div>
 
@@ -93,15 +94,16 @@
         </div>
 
         <div v-if="askPassword" class="replace-source__bar">
-          <input
-            v-model="password"
-            class="replace-source__path"
-            type="text"
-            autocomplete="off"
-            aria-label="压缩包密码"
-            :placeholder="askPassword"
-            @keydown.enter.stop.prevent="submit()"
-          >
+          <span class="replace-source__field" :class="{ 'f-textbox': desktopUi }">
+            <input
+              v-model="password"
+              type="text"
+              autocomplete="off"
+              aria-label="压缩包密码"
+              :placeholder="askPassword"
+              @keydown.enter.stop.prevent="submit()"
+            >
+          </span>
         </div>
         <div v-if="picked" class="replace-source__current">
           <span>换成</span>
@@ -131,6 +133,8 @@
 import { computed, ref, watch } from 'vue'
 import AdaptiveSheet from '@/components/common/AdaptiveSheet.vue'
 import { desktopUi } from '@/desktop/desktopUi'
+// 只为了 .f-textbox 的样式
+import '@/desktop/ui/FTextBox.vue'
 import { localLibraryApi, MISSING_CLEANED_EVENT } from '@/api/localLibrary'
 import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 
@@ -352,9 +356,11 @@ function close() {
 
 .replace-source__bar { display: flex; gap: 8px; }
 
-.replace-source__path {
-  flex: 1;
-  min-width: 0;
+.replace-source__field { flex: 1; min-width: 0; }
+
+.replace-source__field:not(.f-textbox) input {
+  width: 100%;
+  box-sizing: border-box;
   padding: 0 12px;
   height: 38px;
   border: 1px solid var(--border-soft);
@@ -364,9 +370,13 @@ function close() {
   /* 小于 16px 时 iOS 点输入框会把整页放大 */
   font: inherit;
   font-size: 16px;
+  outline: none;
 }
 
-.adaptive-sheet .replace-source__path { height: 32px; font-size: 14px; }
+.replace-source__field:not(.f-textbox) input:focus {
+  border-color: var(--brand-500);
+  box-shadow: none;
+}
 
 .replace-source__up,
 .replace-source__go,
