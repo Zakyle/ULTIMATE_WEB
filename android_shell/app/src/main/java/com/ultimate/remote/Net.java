@@ -37,6 +37,15 @@ final class Net {
     private Net() {
     }
 
+    /** 现在用的是按流量计费的网络（移动数据、别人开的热点）：少提前下，省流量 */
+    static boolean metered(Context context) {
+        try {
+            return ((ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE)).isActiveNetworkMetered();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static final class Probe {
         boolean ok;
         String url;          // 实际连通的 scheme://host:port

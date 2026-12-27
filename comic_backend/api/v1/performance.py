@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import os
+from urllib.parse import urlsplit
+
 from flask import Blueprint, jsonify, make_response, request, send_file
 
 from application.cover_thumbnail_service import CoverThumbnailError, build_cover_thumbnail
+from application.cover_versioning import resolve_local_media_file
 from core.constants import CACHE_MAX_AGE
 from infrastructure.persistence.catalog_index import CatalogIndex
 
@@ -49,6 +53,13 @@ def cover_thumbnail():
         response.headers["X-Cover-Thumbnail-Cache"] = "miss" if generated else "hit"
         return response
     except CoverThumbnailError as exc:
+        # 这张图缩不了（格式特殊、文件略有损坏），浏览器多半还能显示：给原图，别让封面空着
+        original = resolve_local_media_file(urlsplit(request.args.get("src", "")).path) if exc.status_code >= 415 else ""
+        if original and os.path.isfile(original):
+            response = make_response(send_file(original))
+            response.headers["Cache-Control"] = "public, max-age=3600"
+            response.headers["X-Cover-Thumbnail-Cache"] = "original"
+            return response
         return make_response(exc.message, exc.status_code)
     except Exception as exc:
         return make_response(f"thumbnail generation failed: {exc}", 500)

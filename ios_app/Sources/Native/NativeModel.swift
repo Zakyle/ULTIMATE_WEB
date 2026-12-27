@@ -496,6 +496,7 @@ enum NativeSheet: Identifiable {
     case crop(String)
     case parts(String)
     case merge([String])
+    case replace(String, ContentKind = .video)
     case importVideos
     /// auto：自动弹出来的
     case missing(ContentKind = .video, auto: Bool = false)
@@ -508,6 +509,7 @@ enum NativeSheet: Identifiable {
         case .crop(let id): "crop" + id
         case .parts(let id): "parts" + id
         case .merge(let ids): "merge" + ids.joined(separator: ",")
+        case .replace(let id, let content): "replace" + content.rawValue + id
         case .importVideos: "import"
         case .missing(let content, _): "missing" + content.rawValue
         case .lists(let ids, let content): "lists" + content.rawValue + ids.joined(separator: ",")

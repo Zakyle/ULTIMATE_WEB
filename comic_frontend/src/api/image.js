@@ -61,6 +61,21 @@ export function buildCoverUrl(coverPath) {
   return toBackendUrl(normalizedPath)
 }
 /**
+ * 详情页那张封面：用电脑缩好的（640 宽），原图可能有十几 MB。没有缩略图（网上的封面）返回空
+ */
+export function detailCoverThumbnail(item) {
+  const url = String(item?.cover_thumbnail_url || '').trim()
+  return url ? toBackendUrl(url.replace(/([?&]w=)\d+/, '$1640')) : ''
+}
+
+/**
+ * 详情页的「内容预览」：自己后端的页面图要小图，点开看大图时才下原图。第三方地址没有小图
+ */
+export function pagePreviewUrl(url) {
+  return /\/v1\/(comic\/image|recommendation\/cache\/image)\?/.test(url || '') ? `${url}&thumb=2` : url
+}
+
+/**
  * 构建缩略图 URL
  * @param {string} comicId - 漫画ID
  * @param {number} pageNum - 页码

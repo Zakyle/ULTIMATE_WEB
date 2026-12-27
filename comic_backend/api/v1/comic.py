@@ -524,16 +524,26 @@ def third_party_comic_detail():
         return error_response(500, "服务器内部错误")
 
 
-def _comic_page_urls(comic_id, names):
+def _page_version(name, source_version=""):
+    return f"{zlib.crc32(f'{source_version}{name}'.encode('utf-8', 'replace')):08x}"
+
+
+def _source_version(comic_id):
+    """「替换文件」过的引用漫画才有。"""
+    record = softref_comic_reader._get_raw_comic_record(comic_id) or {}
+    return str(record.get("source_version") or "")
+
+
+def _comic_page_urls(comic_id, names, source_version=""):
     """每页的地址。names 是能认出这张图的名字（路径）：
 
-    - v：名字变了地址就变。中间加减图片后页码会移位，客户端按地址缓存，没有它会显示成旧的那张；
+    - v：名字变了、或者替换过文件，地址就变。中间加减图片后页码会移位，客户端按地址缓存，没有它会显示成旧的那张；
     - anim=1：这一页是动图，这个地址给原图；去掉它给第一帧静态图（动图常有几十上百 MB，只在看到那页时才下）。
     """
     urls = []
     for index, name in enumerate(names):
         text = str(name or "")
-        url = f"/api/v1/comic/image?comic_id={comic_id}&page_num={index + 1}&v={zlib.crc32(text.encode('utf-8', 'replace')):08x}"
+        url = f"/api/v1/comic/image?comic_id={comic_id}&page_num={index + 1}&v={_page_version(text, source_version)}"
         if text.lower().endswith(".gif"):
             url += "&anim=1"
         urls.append(url)
@@ -544,6 +554,7 @@ def _gif_page_keys(comic_id, names):
     """一本里动图页的 (页码, 转换用的 key, 读图的函数)，打开时在后台先转好。"""
     out = []
     soft = softref_comic_reader.is_soft_ref_content(comic_id)
+    source_version = _source_version(comic_id) if soft else ""
     for index, name in enumerate(names):
         text = str(name or "")
         if not text.lower().endswith(".gif"):
@@ -551,8 +562,7 @@ def _gif_page_keys(comic_id, names):
         page_num = index + 1
         try:
             if soft:
-                version = f"{zlib.crc32(text.encode('utf-8', 'replace')):08x}"
-                key = animated_webp.softref_key(comic_id, page_num, version)
+                key = animated_webp.softref_key(comic_id, page_num, _page_version(text, source_version))
                 out.append((page_num, key, _softref_loader(comic_id, page_num)))
             elif os.path.isfile(text):
                 out.append((page_num, animated_webp.file_key(text), lambda path=text: (path, 'image/gif')))
@@ -590,7 +600,7 @@ def _send_comic_image(source, mimetype, animated=None):
     pending = False
     prefetch = bool(request.args.get('prefetch'))
     if request.args.get('thumb'):
-        converted = build_page_thumbnail(source)
+        converted = build_page_thumbnail(source, request.args.get('thumb'))
     elif mimetype == 'image/gif' and not request.args.get('anim'):
         converted = build_still_frame(source)
     elif mimetype == 'image/gif' and animated and 'image/webp' in (request.headers.get('Accept') or ''):
@@ -653,7 +663,7 @@ def comic_images():
             except ValueError as exc:
                 return error_response(404, str(exc))
             names = [entry.get("sort_path", "") for entry in entries]
-            relative_paths = _comic_page_urls(comic_id, names)
+            relative_paths = _comic_page_urls(comic_id, names, _source_version(comic_id))
             _prepare_animated(comic_id, names)
             app_logger.info(f"获取引用漫画图片列表成功: {comic_id}, 共 {len(relative_paths)} 张图片")
             return success_response(relative_paths)

@@ -25,6 +25,7 @@ private struct NativeSheets: ViewModifier {
                 case .crop(let id): CoverCropSheet(model: model, id: id)
                 case .parts(let id): PartsSheet(model: model, id: id)
                 case .merge(let ids): MergeSheet(model: model, ids: ids)
+                case .replace(let id, let content): ReplaceSheet(model: model, id: id, content: content)
                 case .importVideos: ImportSheet(model: model)
                 case .missing(let content, let auto): MissingSheet(model: model, content: content, auto: auto)
                 }

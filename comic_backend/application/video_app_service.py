@@ -1751,7 +1751,7 @@ class VideoAppService(BaseContentAppService):
     @staticmethod
     def _natural_filename_key(value: str) -> List[Any]:
         return [
-            int(part) if part.isdigit() else part.lower()
+            int(part) if part.isdecimal() else part.lower()
             for part in re.split(r"(\d+)", str(value or ""))
         ]
 
@@ -1965,8 +1965,11 @@ class VideoAppService(BaseContentAppService):
         *,
         grouping_mode: str,
         exclude_dirs: Iterable[str] = (),
+        exclude_files: Iterable[str] = (),
     ) -> Dict[str, Any]:
         excluded = {os.path.normcase(os.path.abspath(path)) for path in exclude_dirs}
+        # 「替换文件」换下来的旧文件
+        replaced = {os.path.normcase(os.path.abspath(path)) for path in exclude_files}
         scanned_files = 0
         scanned_video_files = 0
         skipped_count = 0
@@ -1976,6 +1979,8 @@ class VideoAppService(BaseContentAppService):
         for root, dirs, files in os.walk(source_dir):
             root_abs = os.path.abspath(root)
             dirs[:] = [name for name in dirs if os.path.normcase(os.path.join(root_abs, name)) not in excluded]
+            if replaced:
+                files = [name for name in files if os.path.normcase(os.path.join(root_abs, name)) not in replaced]
             sorted_files = sorted(files, key=self._natural_filename_key)
             video_files: List[str] = []
 
@@ -2494,6 +2499,7 @@ class VideoAppService(BaseContentAppService):
         grouping_mode: str = "",
         kind: str = "",
         exclude_dirs: Iterable[str] = (),
+        exclude_files: Iterable[str] = (),
     ) -> ServiceResult:
         """kind=general：当普通视频导入，每个文件一条，不识别番号、不联网。"""
         try:
@@ -2511,7 +2517,10 @@ class VideoAppService(BaseContentAppService):
                 normalized_grouping_mode = self.LOCAL_IMPORT_GROUPING_PER_FILE
 
             import_plan = self._build_video_import_units(
-                source_dir, grouping_mode=normalized_grouping_mode, exclude_dirs=exclude_dirs
+                source_dir,
+                grouping_mode=normalized_grouping_mode,
+                exclude_dirs=exclude_dirs,
+                exclude_files=exclude_files,
             )
             scanned_files = int(import_plan.get("scanned_files") or 0)
             scanned_video_files = int(import_plan.get("scanned_video_files") or 0)

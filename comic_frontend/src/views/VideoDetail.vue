@@ -429,7 +429,7 @@
       
       <MagnetList v-if="!isGeneral" :key="`magnets-${video.id}`" :magnets="video.magnets || []" :code="video.code || ''" />
 
-      <div v-if="!isGeneral" class="preview-video-section">
+      <div v-if="!isGeneral && !behindNative" class="preview-video-section">
         <UiCellGroup title="预览视频">
           <div class="preview-video-actions">
             <UiButton
@@ -460,7 +460,8 @@
               ref="previewVideoPlayer"
               controls
               playsinline
-              preload="metadata"
+              preload="none"
+              :poster="preferredCoverUrl || undefined"
               @error="handlePreviewVideoError"
               class="preview-video-player"
             ></video>
@@ -472,7 +473,7 @@
       </div>
       
       <div
-        v-if="(isThirdParty && showPreviewImages && preferredThumbnailImages.length > 0) || (!isThirdParty && (preferredThumbnailImages.length > 0 || (isLocalVideo && localThumbnailCapability.show_generate_action)))"
+        v-if="!behindNative && ((isThirdParty && showPreviewImages && preferredThumbnailImages.length > 0) || (!isThirdParty && (preferredThumbnailImages.length > 0 || (isLocalVideo && localThumbnailCapability.show_generate_action))))"
         class="thumbnails-section"
       >
         <div class="thumbnail-section-heading">
@@ -722,6 +723,13 @@
       :saving="coverCropSaving"
       @save="saveCoverCrop"
     />
+
+    <ReplaceSourceSheet
+      v-model:show="showReplaceSource"
+      content-type="video"
+      :item-id="videoId"
+      @replaced="onSourceReplaced"
+    />
   </div>
 </template>
 
@@ -742,6 +750,7 @@ import { videoApi } from '@/api/video'
 import { EmptyState } from '@/components'
 import AppIcon from '@/components/common/AppIcon.vue'
 import CoverCropEditor from '@/components/common/CoverCropEditor.vue'
+import ReplaceSourceSheet from '@/components/library/ReplaceSourceSheet.vue'
 import { formatClock, isGeneralVideo } from '@/utils/videoKind'
 import { cardCoverAspect } from '@/utils/coverCrop'
 import SegmentTabs from '@/components/common/SegmentTabs.vue'
@@ -753,12 +762,15 @@ import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 import { isLocalPreviewAssetPath } from '@/utils/videoStream'
 import { desktopCaps, openLocalItem, chooseExternalPlayer, resetExternalPlayer } from '@/runtime/desktopShell'
+import { isNativeRoute, keepPlayingInAddress, nativeUi } from '@/runtime/iosNative'
 import { desktopUi } from '@/desktop/desktopUi'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
 import { showActionMenu, showMenu } from '@/desktop/ui/overlays'
 import { UiActionSheet, UiButton, UiCell, UiCellGroup, UiCheckbox, UiCheckboxGroup, UiField, UiIcon, UiImage, UiNavBar, UiTag } from '@/components/ui'
 
 const route = useRoute()
+// iOS App 的原生详情页盖在上面，这一页只管放视频：看不见的预览视频、预览图不加载
+const behindNative = computed(() => nativeUi && isNativeRoute(route))
 const router = useRouter()
 const videoStore = useVideoStore()
 const listStore = useListStore()
@@ -844,6 +856,7 @@ const {
   showQualityPicker,
   videoPlayer,
   playSources,
+  currentSource,
   currentQuality,
   activePrimarySourceKey,
   activeProviderKey,
@@ -965,6 +978,7 @@ const actions = computed(() => {
     menuActions.push({ name: '调整封面显示区域', value: 'cover_crop' })
   }
   if (isLocalVideo.value && isLocalVideoCandidateId(videoId.value)) {
+    menuActions.push({ name: '替换文件', value: 'replace_source' })
     menuActions.push({ name: isGeneral.value ? '改为影片' : '改为普通视频', value: 'kind' })
   }
   menuActions.push(
@@ -1423,6 +1437,9 @@ function onNativeReplay() {
 }
 onMounted(() => window.addEventListener('ulw-native-replay', onNativeReplay))
 onUnmounted(() => window.removeEventListener('ulw-native-replay', onNativeReplay))
+watch([videoId, currentEpisodeIndex, showPlayer], () => {
+  if (showPlayer.value) keepPlayingInAddress(route, currentEpisodeIndex.value)
+}, { flush: 'post' })
 
 async function playFolderItem(item) {
   if (item.id === videoId.value) {
@@ -1646,6 +1663,8 @@ async function handleAction(action) {
     openThumbnailPicker()
   } else if (action.value === 'cover_crop') {
     showCoverCrop.value = true
+  } else if (action.value === 'replace_source') {
+    showReplaceSource.value = true
   } else if (action.value === 'kind') {
     await switchKind()
   } else if (action.value === 'trash') {
@@ -1653,6 +1672,25 @@ async function handleAction(action) {
   } else if (action.value === 'delete') {
     await handleDeletePermanently()
   }
+}
+
+const showReplaceSource = ref(false)
+
+async function onSourceReplaced() {
+  // 正在放的是旧文件
+  showPlayer.value = false
+  editingParts.value = false
+  await loadVideo()
+  videoStore.patchCachedVideo(videoId.value, {
+    cover_url: video.value?.cover_url,
+    cover_thumbnail_url: video.value?.cover_thumbnail_url,
+    cover_path_local: video.value?.cover_path_local,
+    local_cover_asset_version: video.value?.local_cover_asset_version,
+    media_duration: video.value?.media_duration,
+    media_width: video.value?.media_width,
+    media_height: video.value?.media_height,
+    media_size: video.value?.media_size
+  })
 }
 
 async function switchKind() {

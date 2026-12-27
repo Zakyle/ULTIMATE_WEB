@@ -494,9 +494,7 @@ final class ReaderModel {
     /// 页面缩略图：电脑上的页面图要小图
     func thumbnail(_ number: Int) -> URL? {
         guard number >= 1, number <= pages.count else { return nil }
-        let url = pages[number - 1]
-        guard url.absoluteString.contains("/v1/comic/image?") else { return url }
-        return URL(string: url.absoluteString + "&thumb=1")
+        return pageThumbnail(pages[number - 1])
     }
 
     /// 滚动停在了哪一页

@@ -620,7 +620,7 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
         int h = info.optInt("height");
         if (w > 0 && h > 0) orient(w, h);
         String wanted = "mpv".equals(prefs.getString("kernel", "auto")) ? "mpv" : "media3";
-        if (kernel == null || !kernel.name().equals(wanted)) {
+        if (kernel == null || !kernel.name().equals(wanted) || kernelAhead != aheadSeconds(wanted)) {
             useKernel(wanted, start);
         } else {
             setLoading(true);
@@ -677,6 +677,16 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     // ================================================================ 内核
 
+    private int kernelAhead;
+
+    /** 提前下多少秒：设置里选的；自动时局域网带宽够就多缓一些，移动数据只下 30 秒，看一半退出时少浪费 */
+    private int aheadSeconds(String name) {
+        int chosen = info.optInt("bufferAhead", 0);
+        if (chosen > 0) return Math.max(20, chosen);
+        if (Net.metered(getContext())) return 30;
+        return "mpv".equals(name) ? 60 : 90;
+    }
+
     private void useKernel(String name, double start) {
         // 正拖着时换内核：旧内核的拖动状态作废，松手照常跳过去
         liveScrub = false;
@@ -686,7 +696,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
             kernel.release();
         }
         Context c = getContext();
-        kernel = "mpv".equals(name) ? new MpvKernel(c, fontsDir, host.pin(), this) : new Media3Kernel(c, host.pin(), this);
+        kernelAhead = aheadSeconds(name);
+        kernel = "mpv".equals(name) ? new MpvKernel(c, fontsDir, host.pin(), kernelAhead, this)
+                : new Media3Kernel(c, host.pin(), kernelAhead, this);
         videoHost.addView(kernel.view(), match());
         if (hidden) kernel.setBackground(true);
         kernel.setAspect(aspect);
@@ -1045,7 +1057,9 @@ final class PlayerOverlay extends FrameLayout implements Kernel.Listener {
 
     private void follow(double time, double tolerance) {
         // HLS 不跟：电脑实时转封装的每跳一下都要重新切一段，在线视频则会一直去请求网站
+        // 移动数据默认也不跟（设置里能打开）：每跳一下都要重新下一段，拖几下就是几十 MB，看小预览图就行
         if (kernel == null || closed || !followEnabled() || url.contains(".m3u8")) return;
+        if (!liveScrub && !info.optBoolean("meteredFollow") && Net.metered(getContext())) return;
         double dur = duration();
         if (dur <= 0) return;
         if (!liveScrub) {

@@ -79,6 +79,28 @@ export const localLibraryApi = {
     return request.delete(`/v1/local-library/watch/folders/${folderId}/comic-layout`)
   },
 
+  /** 替换文件：现在用的是哪个文件，选文件从哪个文件夹开始 */
+  getSource(contentType, id) {
+    return request.get('/v1/local-library/source', { params: { content_type: contentType, id } })
+  },
+
+  /** 列出电脑上一个文件夹里的子文件夹和视频 / 压缩包；path 为空时列盘符 */
+  browse(contentType, path = '') {
+    return request.get('/v1/local-library/browse', { params: { content_type: contentType, path }, timeout: 60 * 1000 })
+  },
+
+  /** 记录不动，换成新的文件。返回 replaced，或者要先问用户的 duplicates / password_required */
+  replaceSource({ contentType, id, path, episodeIndex = 0, password = '', confirm = false }) {
+    return request.post('/v1/local-library/source/replace', {
+      content_type: contentType,
+      id,
+      path,
+      episode_index: episodeIndex,
+      password,
+      confirm
+    }, { timeout: 10 * 60 * 1000 })
+  },
+
   listMissing(contentType, { refresh = false, silent = false } = {}) {
     return request.get('/v1/local-library/missing', {
       params: { content_type: contentType, refresh: refresh ? 1 : undefined },

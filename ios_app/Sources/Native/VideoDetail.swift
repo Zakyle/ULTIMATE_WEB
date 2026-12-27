@@ -279,6 +279,7 @@ struct VideoDetailPage: View {
                 }
             }
             Section {
+                Button("替换文件", systemImage: "arrow.left.arrow.right") { model.sheet = .replace(id) }
                 Button(detail.general ? "改为影片" : "改为普通视频", systemImage: "film") {
                     Task {
                         await model.setKind([id], kind: detail.general ? .movie : .general)

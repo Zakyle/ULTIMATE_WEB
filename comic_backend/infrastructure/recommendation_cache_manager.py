@@ -397,7 +397,7 @@ class RecommendationCacheManager:
         - 再在每一层中使用数字感知的自然排序
         """
         def alphanum_key(s):
-            return [int(c) if c.isdigit() else c for c in re.split(r'([0-9]+)', s)]
+            return [int(c) if c.isascii() and c.isdigit() else c for c in re.split(r'([0-9]+)', s)]
         
         def sort_key(path):
             rel = os.path.relpath(path, base_dir)

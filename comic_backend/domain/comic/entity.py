@@ -61,6 +61,8 @@ class Comic(BaseContent):
     read_mark: str = ""
     # 标题里的 [DL版] / [フルカラー] 已经转成过普通标签（只转一次，用户删掉标签后不会再加回来）
     title_marker_tags_applied: bool = False
+    # 替换过文件就有：图片地址带上它，各设备不会再显示缓存的旧图
+    source_version: str = ""
 
     @property
     def author(self) -> str:
@@ -136,6 +138,7 @@ class Comic(BaseContent):
             last_view_time=str(data.get("last_view_time") or ""),
             read_mark=str(data.get("read_mark") or ""),
             title_marker_tags_applied=bool(data.get("title_marker_tags_applied", False)),
+            source_version=str(data.get("source_version") or ""),
             content_type=ContentType.COMIC
         )
     
@@ -181,6 +184,7 @@ class Comic(BaseContent):
             "last_view_time": self.last_view_time,
             "read_mark": self.read_mark,
             "title_marker_tags_applied": bool(self.title_marker_tags_applied),
+            "source_version": self.source_version,
         }
 
     def update_meta(self, meta: dict):

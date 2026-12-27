@@ -140,8 +140,11 @@ export function usePreviewVideo({ media, loading }) {
     if (Hls.isSupported()) {
       const instance = createAuthedHls(Hls)
       previewHls = instance
-      instance.loadSource(playableSrc)
       instance.attachMedia(videoEl)
+      // 点了播放才开始下，光打开详情页不下视频
+      videoEl.addEventListener('play', () => {
+        if (previewHls === instance) instance.loadSource(playableSrc)
+      }, { once: true })
       instance.on(Hls.Events.ERROR, (event, data) => {
         console.error('预览视频 HLS 错误:', event, data)
         if (data?.fatal) {

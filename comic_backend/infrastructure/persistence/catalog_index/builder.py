@@ -158,7 +158,7 @@ def _title_sort_key(*values: Any) -> str:
     for chunk in _NATURAL_TOKEN_RE.split(text):
         if not chunk:
             continue
-        if chunk.isdigit():
+        if chunk.isdecimal():
             parts.append(f"0{int(chunk):020d}")
         else:
             parts.append(f"1{chunk}")

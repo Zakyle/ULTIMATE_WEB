@@ -54,7 +54,8 @@ final class Media3Kernel implements Kernel, Player.Listener {
     private float videoRatio = 16 / 9f;
     private String aspect = "fit";
 
-    Media3Kernel(Context context, String pin, Listener listener) {
+    /** ahead：提前下多少秒 */
+    Media3Kernel(Context context, String pin, int ahead, Listener listener) {
         this.listener = listener;
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
         // 带上标记：电脑对浏览器的开放 Range 只给 8MB，系统播放器会当成文件被截断
@@ -62,9 +63,8 @@ final class Media3Kernel implements Kernel, Player.Listener {
                 .setUserAgent("UltimateAndroid Media3")
                 .setDefaultRequestProperties(java.util.Collections.singletonMap("X-Ultimate-Native", "1"));
         DefaultMediaSourceFactory sources = new DefaultMediaSourceFactory(new DefaultDataSource.Factory(context, http));
-        // 局域网带宽够：多缓一些，拖动后起播也快
         DefaultLoadControl load = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20_000, 90_000, 1_000, 2_000)
+                .setBufferDurationsMs(20_000, ahead * 1000, 1_000, 2_000)
                 .build();
         player = new ExoPlayer.Builder(context)
                 .setRenderersFactory(renderers)

@@ -890,6 +890,13 @@ private struct PlayerSettings: View {
                     toggle("显示视频参数", "showInfo")
                 }
                 Section {
+                    select("提前缓冲", "bufferAhead", [("auto", "自动"), ("30", "30 秒"), ("60", "1 分钟"), ("120", "2 分钟")])
+                } header: {
+                    Text("流量")
+                } footer: {
+                    Text("自动：Wi-Fi 下提前下 40 秒，移动数据 30 秒。越长越不容易卡，中途退出或跳转时浪费的流量也越多。从下一个视频开始生效。")
+                }
+                Section {
                     toggle("自动显示字幕", "subAuto")
                     select("首选语言", "subLang", [("zh", "中文"), ("ja", "日语"), ("en", "英语"), ("", "不限")])
                     toggle("显示特效", "subEffects")

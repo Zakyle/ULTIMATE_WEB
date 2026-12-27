@@ -39,12 +39,12 @@
     />
 
     <div v-else class="detail-content">
-      <section class="hero" :style="{ '--hero-cover': recommendationCoverUrl ? `url(&quot;${recommendationCoverUrl}&quot;)` : 'none' }">
+      <section class="hero" :style="{ '--hero-cover': heroCoverUrl ? `url(&quot;${heroCoverUrl}&quot;)` : 'none' }">
         <div class="hero-backdrop" aria-hidden="true" />
 
         <div class="hero-cover">
           <UiImage
-            :src="recommendationCoverUrl"
+            :src="heroCoverUrl"
             fit="cover"
             class="cover"
             lazy-load
@@ -225,7 +225,7 @@
                 class="preview-item"
                 @click="previewImage(index)"
               >
-                <img :src="url" class="preview-image" loading="lazy" />
+                <img :src="pagePreviewUrl(url)" class="preview-image" loading="lazy" />
                 <span class="preview-page">P{{ recommendation.preview_pages?.[index] ?? index + 1 }}</span>
               </div>
             </div>
@@ -388,6 +388,7 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRecommendationStore, useTagStore, useListStore } from '@/stores'
 import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
+import { detailCoverThumbnail, pagePreviewUrl } from '@/api/image'
 import { applyReadingState, getCoverUrl, comicReadingStatus, READING_STATUS_LABELS, READING_ACTION_LABELS, readingAction, formatDateTime, formatRelativeTime } from '@/utils'
 import { useCoverTint, tintStyle } from '@/desktop/coverTint'
 
@@ -494,6 +495,7 @@ const recommendationCoverUrl = computed(() => {
   if (!recommendation.value) return ''
   return getCoverUrl(recommendation.value.cover_url || recommendation.value.cover_path)
 })
+const heroCoverUrl = computed(() => detailCoverThumbnail(recommendation.value) || recommendationCoverUrl.value)
 
 const readButtonText = computed(() => {
   const action = readingAction(recommendation.value)
@@ -566,7 +568,7 @@ const infoRows = computed(() => {
   return rows
 })
 
-const coverTint = useCoverTint(() => (desktopUi.value ? recommendationCoverUrl.value : ''))
+const coverTint = useCoverTint(() => (desktopUi.value ? heroCoverUrl.value : ''))
 
 // ============ Methods ============
 

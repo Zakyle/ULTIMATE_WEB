@@ -494,9 +494,14 @@ class ComicAppService:
             detail = comic.to_dict()
             detail.update(self._storage_fields_from_item(comic))
             detail["tags"] = [{"id": tid, "name": tag_map.get(tid, tid)} for tid in comic.tag_ids]
-            detail["preview_images"] = [f"/api/v1/comic/image?comic_id={comic_id}&page_num={p}" for p in preview_pages]
+            # 替换过文件的带上版本，不然各设备还显示缓存的旧图
+            version = f"&v={comic.source_version}" if comic.source_version else ""
+            detail["preview_images"] = [
+                f"/api/v1/comic/image?comic_id={comic_id}&page_num={p}{version}" for p in preview_pages
+            ]
             detail["preview_pages"] = preview_pages
             detail["is_favorited"] = is_favorited
+            annotate_cover_url(detail, preferred_keys=("cover_path",))
             decorate_comic_payload(detail)
             detail["source"] = "local"
             detail["storage_path"] = storage_path

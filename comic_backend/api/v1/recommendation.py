@@ -638,7 +638,7 @@ def get_cached_image():
         
         if image_path and os.path.exists(image_path):
             if request.args.get('thumb'):
-                thumbnail = build_page_thumbnail(image_path)
+                thumbnail = build_page_thumbnail(image_path, request.args.get('thumb'))
                 if thumbnail is not None:
                     response = send_file(thumbnail, mimetype='image/jpeg')
                     response.headers['Cache-Control'] = f'public, max-age={IMAGE_CACHE_MAX_AGE}'

@@ -17,6 +17,8 @@ struct MediaRequest {
     var cookies: [HTTPCookie] = []
     var server: Server
     var nowPlaying: [String: Any] = [:]
+    /// 提前下多少秒
+    var ahead = 40
 
     var headers: [String: String] { HTTPCookie.requestHeaderFields(with: cookies.filter { $0.matches(url) }) }
 }
@@ -145,6 +147,8 @@ final class SystemKernel: Kernel {
             let asset = AVURLAsset(url: target, options: [AVURLAssetHTTPCookiesKey: request.cookies])
             let item = AVPlayerItem(asset: asset)
             item.audioTimePitchAlgorithm = .timeDomain
+            // 不设的话由系统决定，看一半退出时可能白下很多
+            item.preferredForwardBufferDuration = Double(request.ahead)
             item.nowPlayingInfo = request.nowPlaying
             self.watch(item, start: request.start)
             self.player.replaceCurrentItem(with: item)
@@ -406,6 +410,8 @@ final class FFmpegKernel: Kernel {
         var options = LoadOptions()
         options.httpHeaders = request.headers
         options.generatesBackgroundScrubPreviews = false
+        // 一段约 4 秒
+        options.forwardBufferSegments = max(4, (request.ahead + 3) / 4)
         // 字幕和字体由电脑给
         options.skipsContainerAttachments = true
         engine.setNowPlayingInfo(request.nowPlaying)

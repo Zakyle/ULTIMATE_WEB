@@ -11,14 +11,17 @@ const { test, expect, removeDir } = require("../../../shared/e2e_helpers");
  *   1. 模拟带 window 能力的安卓外壳（平板、手机两种尺寸），在详情页点播放、滚动页面、打开对话框、换集、关掉播放器。
  *   2. 模拟旧版外壳（没有 window，或只有不会缩小的 inline）点播放。
  *   3. 模拟手机浏览器，放着视频把屏幕横过来、再转回来。
+ *   5. 模拟 iOS App 打开放视频用的那一页，关掉原生播放器再点播放；再把网页重新打开（系统收走网页进程后 App 会这么做）。
  *   4. 放一个小时长的视频，在进度条上停住，那张预览图第一次取失败，再停一次。
  * - 预期结果:
  *   1. 点播放前后封面和窗口一样大、位置不变；往下滚时窗口缩小并停在顶栏下面，后面垫着不透明的底板（设了壁纸也一样），不会误判成被盖住，位置不用重报；对话框盖住画面时通知让开，关掉后恢复；没碰到画面的底部面板不让开；播放器关掉后页面还原。
  *   2. 不带位置，页面不留窗口。
  *   3. 横过来进全屏，转回来退出。
  *   4. 铺底 120 张；第二次停住时重新去取。
+ *   5. 原生播放器在放时网页的 <video> 不占着视频（不然会把整个文件下载进内存）；关掉后还能再放；重新打开后给的还是同一个地址、同一集。
  * - 历史变更:
  *   - 2026-12-26: 新增。
+ *   - 2026-12-28: 新增 iOS App 里网页不下载视频、网页重新打开后能接上。
  *   - 2026-12-26: 窗口改成和封面一样大，往下滚时缩小、停在顶栏下面，后面垫不透明的底板。
  */
 const BACKEND_BASE_URL = process.env.E2E_BACKEND_BASE_URL || "http://127.0.0.1:5010";
@@ -100,6 +103,7 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
     try {
       const page = await context.newPage();
       await page.addInitScript(mockShell, "player,window,reader");
+      await page.addInitScript(() => localStorage.setItem("ultimate.player.prefs", JSON.stringify({ bufferAhead: "60", meteredFollow: true })));
       await page.goto(`/video/${id}`);
       const cover = page.locator(".video-preview");
       await expect(cover).toBeVisible();
@@ -111,6 +115,7 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
       const open = (await posts(page, "player.open")).at(-1);
       expect(open.videoId).toBe(id);
       expect(open.inline.w).toBeGreaterThan(0);
+      expect(open).toMatchObject({ bufferAhead: "60", meteredFollow: true });
       const player = page.locator(".vp");
       await expect(player).toHaveClass(/vp--native/);
 
@@ -225,6 +230,22 @@ for (const [name, viewport, scale] of [["tablet", { width: 1280, height: 800 }, 
       await expect(shade).toHaveCount(0);
       await expect(page.locator(".video-stage")).not.toHaveClass(/is-native-inline/);
 
+      // 原生播放器在放时网页不下视频；关掉后放回去也不自己下，再点播放从刚才的位置接着放
+      const media = () => page.evaluate(() => {
+        const el = document.querySelector(".vp-video");
+        return { src: el.getAttribute("src"), ready: el.readyState, poster: Boolean(el.poster) };
+      });
+      const last2 = (await posts(page, "player.open")).at(-1);
+      await expect.poll(media).toEqual({ src: last2.url, ready: 0, poster: true });
+      await page.waitForTimeout(500);
+      expect((await media()).ready).toBe(0);
+      await shot(page, `inline-${name}-closed`);
+      const opened = (await posts(page, "player.open")).length;
+      await page.evaluate(() => document.querySelector(".vp-video").play().catch(() => {}));
+      await expect.poll(async () => (await posts(page, "player.open")).length).toBe(opened + 1);
+      expect((await posts(page, "player.open")).at(-1)).toMatchObject({ url: last2.url, start: 3 });
+      await expect.poll(media).toEqual({ src: null, ready: 0, poster: false });
+
       // 离开页面：通知外壳关掉
       await page.goto("about:blank");
     } finally {
@@ -332,6 +353,75 @@ test("long video gets dense previews and retries a failed one", async ({ page, r
     await expect.poll(() => wanted.filter((url) => url === target).length).toBeGreaterThan(1);
   } finally {
     await page.goto("about:blank");
+    await cleanup();
+  }
+});
+
+test("ios app: the page lets go of the video while the native player has it", async ({ page, request }) => {
+  test.skip(!hasFfmpeg, "没有 ffmpeg，生成不了测试视频");
+  test.setTimeout(60000);
+  const { id, cleanup } = await prepare(request);
+  try {
+    await page.addInitScript(() => {
+      window.__posts = [];
+      window.__ulwFeatures = ["modeSwitch", "native", "nativeComic", "nativeMine", "nativeTabs", "nativeHome"];
+      window.webkit = { messageHandlers: {
+        ultimate: { postMessage: (body) => window.__posts.push(body) },
+        ultimateCall: { postMessage: () => Promise.resolve() },
+      } };
+    });
+    const opens = async (count) => {
+      await expect.poll(async () => (await posts(page, "player.open")).length).toBe(count);
+      return (await posts(page, "player.open")).at(-1);
+    };
+    const media = () => page.evaluate(() => {
+      const el = document.querySelector(".vp-video");
+      return { src: el.getAttribute("src"), network: el.networkState, ready: el.readyState };
+    });
+    const emit = (type, data) => page.evaluate(([t, d]) => window.__ulwApp.emit(t, d), [type, data]);
+
+    await page.goto(`/video/${id}?native=1&autoplay=1`);
+    const first = await opens(1);
+    expect(first.url).toContain("/local-stream/");
+    expect(first.videoId).toBe(id);
+    // 源拿下来了，什么都不下载
+    await expect.poll(media).toEqual({ src: null, network: 0, ready: 0 });
+    await emit("player.time", { time: 12, duration: 60, playing: true, watched: 1, loop: false });
+    await page.waitForTimeout(500);
+    expect(await media()).toEqual({ src: null, network: 0, ready: 0 });
+
+    // 关掉后放回去，但不自己加载；原生详情页再点播放，从刚才的位置接着放
+    await emit("player.close", { time: 20 });
+    await expect.poll(async () => (await media()).src).toBe(first.url);
+    expect((await media()).ready).toBe(0);
+    await emit("native.play", { id });
+    const again = await opens(2);
+    expect(again.url).toBe(first.url);
+    expect(again.start).toBe(20);
+    await expect.poll(media).toEqual({ src: null, network: 0, ready: 0 });
+
+    // 网页重新打开：给的是同一个地址，App 认得出来，接着放
+    await emit("player.time", { time: 25, duration: 60, playing: false, watched: 1, loop: false });
+    await page.reload();
+    const reopened = await opens(1);
+    expect(reopened.url).toBe(first.url);
+    expect(reopened.videoId).toBe(id);
+    await expect.poll(media).toEqual({ src: null, network: 0, ready: 0 });
+
+    // 播放列表里换了一个再重新打开：接的是换过去的那个
+    const neighbour = () => page.evaluate(() => {
+      const info = window.__posts.filter((p) => /player\.(open|update)/.test(p.type)).at(-1);
+      return info.hasNext ? "player.next" : info.hasPrev ? "player.prev" : "";
+    });
+    await expect.poll(neighbour).not.toBe("");
+    await emit(await neighbour(), {});
+    const next = await opens(2);
+    expect(next.videoId).not.toBe(id);
+    await page.reload();
+    const last = await opens(1);
+    expect(last.videoId).toBe(next.videoId);
+    expect(last.url).toBe(next.url);
+  } finally {
     await cleanup();
   }
 });

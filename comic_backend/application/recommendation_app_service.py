@@ -458,6 +458,7 @@ class RecommendationAppService:
             detail["tags"] = [{"id": tid, "name": tag_map.get(tid, tid)} for tid in recommendation.tag_ids]
             detail["preview_pages"] = preview_pages
             detail["preview_image_urls"] = preview_image_urls
+            annotate_cover_url(detail, preferred_keys=("cover_path",))
             detail["is_cached"] = is_cached
             # 只能查资料的插件（如 E-Hentai）取不到正文，页面改为去来源站看
             detail["can_read_online"] = bool(is_cached or (manifest and manifest.has_capability("asset.bundle.fetch")))

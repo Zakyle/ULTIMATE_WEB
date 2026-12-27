@@ -84,6 +84,7 @@ final class ServerStore {
             MainActor.assumeIsolated { self?.networkChanged() }
         }
         monitor.start(queue: .main)
+        _ = Net.metered
     }
 
     func connect(_ server: Server) {
@@ -321,6 +322,15 @@ enum Net {
         guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else { return nil }
         return SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
     }
+
+    private static let path: NWPathMonitor = {
+        let monitor = NWPathMonitor()
+        monitor.start(queue: .global(qos: .utility))
+        return monitor
+    }()
+
+    /// 现在用的是移动数据或别人开的热点。第一次问时系统还没给结果，ServerStore 启动时先问一次
+    static var metered: Bool { path.currentPath.isExpensive }
 
     private static var sessions: [String: URLSession] = [:]
     private static let lock = NSLock()

@@ -141,5 +141,5 @@ def list_folders(items: Iterable[Any], parent: str = "") -> List[Dict[str, Any]]
             entry["items"].append(item)
     return sorted(
         folders.values(),
-        key=lambda entry: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", entry["name"].lower())],
+        key=lambda entry: [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", entry["name"].lower())],
     )

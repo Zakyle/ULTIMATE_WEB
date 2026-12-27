@@ -51,6 +51,8 @@ final class PlayerModel: NSObject {
     private(set) var hoverPreview = true
     private(set) var showInfo = true
     private(set) var gestures = true
+    /// 设置里选的提前缓冲秒数，0 是自动
+    private var bufferAhead = 0
     /// 退出应用后只放声音；关着时退出应用会变成小窗
     private(set) var backgroundAudio = UserDefaults.standard.bool(forKey: "backgroundAudio")
     private(set) var subtitleStyle = SubtitleStyle()
@@ -236,6 +238,8 @@ final class PlayerModel: NSObject {
                 return reattach(data)
             }
         }
+        // 网页重新打开后给的地址变了（比如没记住选的画质）：换过去，暂停着的还是暂停
+        let keepPaused = CACurrentMediaTime() < reattachUntil && isOpen && ready && !isPlaying && data["videoId"] as? String == videoId
         reattachUntil = 0
         placeForOpen()
         closedEarly = false
@@ -243,7 +247,7 @@ final class PlayerModel: NSObject {
         offline = false
         let start = data["start"] as? Double ?? 0
         request = MediaRequest(url: url, start: start, cookies: cookies, server: server)
-        wantsPlay = true
+        wantsPlay = !keepPaused
         fallback = (data["fallback"] as? String).flatMap { URL(string: $0) }
         videoKey = ""
         let key = data["videoKey"] as? String ?? ""
@@ -334,13 +338,20 @@ final class PlayerModel: NSObject {
         restart()
     }
 
+    /// 网页的进程被系统收走、正在重新打开：放着的不受影响，等网页打开了再接上（见 open）
+    func pageRestarting() {
+        guard isOpen else { return }
+        closedEarly = false
+        reattachUntil = CACurrentMediaTime() + 90
+    }
+
     /// 从现在的位置重新打开；之前能放的那种方式先试
     private func restart() {
         attempts = plan.firstIndex(of: attempt).map { ready ? Array(plan[$0...]) : plan } ?? plan
         startNext(at: position)
     }
 
-    /// 换地址后网页重新打开了同一个视频：接着放，只更新网页给的信息
+    /// 换地址后、网页重新打开后又打开了同一个视频：接着放，只更新网页给的信息
     private func reattach(_ data: [String: Any]) {
         var data = data
         // 倍速以正在放的为准
@@ -389,6 +400,7 @@ final class PlayerModel: NSObject {
         if let v = data["hoverPreview"] as? Bool { hoverPreview = v }
         if let v = data["showInfo"] as? Bool { showInfo = v }
         if let v = data["gestures"] as? Bool { gestures = v }
+        if let v = data["bufferAhead"] as? String { bufferAhead = Int(v) ?? 0 }
         if let v = data["subPrefs"] as? [String: Any] { subtitleStyle = SubtitleStyle(v) }
         if data["sleep"] as? String == "off" { sleep = .off }
         let thumbs = (thumbBase, thumbQuery)
@@ -1048,6 +1060,8 @@ final class PlayerModel: NSObject {
         seeking = false
         seekTarget = nil
         next.start = start
+        // 自动：移动数据少下一些
+        next.ahead = bufferAhead > 0 ? bufferAhead : Net.metered ? 30 : 40
         next.nowPlaying = nowPlayingInfo
         if picked === system { setupRemote() } else { nowPlaying = nil }
         updateTrackCommands()

@@ -294,7 +294,7 @@
       
       <MagnetList :key="`magnets-${recommendation.id}`" :magnets="recommendation.magnets || []" :code="recommendation.code || ''" />
 
-      <div v-if="recommendation" class="preview-video-section">
+      <div v-if="recommendation && !behindNative" class="preview-video-section">
         <UiCellGroup title="预览视频">
           <div class="preview-video-actions">
             <UiButton
@@ -325,7 +325,8 @@
               ref="previewVideoPlayer"
               controls
               playsinline
-              preload="metadata"
+              preload="none"
+              :poster="preferredCoverUrl || undefined"
               @error="handlePreviewVideoError"
               class="preview-video-player"
             ></video>
@@ -336,7 +337,7 @@
         </UiCellGroup>
       </div>
       
-      <div v-if="preferredThumbnailImages.length > 0" class="thumbnails-section">
+      <div v-if="preferredThumbnailImages.length > 0 && !behindNative" class="thumbnails-section">
         <UiCellGroup title="预览图">
           <div class="thumbnail-grid">
             <UiImage 
@@ -520,6 +521,7 @@ import { compositeScoreHint } from '@/components/video/videoStats'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { isNativeRoute, keepPlayingInAddress, nativeUi } from '@/runtime/iosNative'
 import { useRoute, useRouter } from 'vue-router'
 import {  showSuccessToast, showFailToast, showConfirmDialog,  showLoadingToast, closeToast } from '@/composables/vantFeedback'
 import { useVideoRecommendationStore, useListStore, useActorStore } from '@/stores'
@@ -536,6 +538,8 @@ import { useVideoPlayback } from '@/composables/useVideoPlayback'
 import { usePreviewVideo, hasPendingPreviewAssetDownload } from '@/composables/usePreviewVideo'
 
 const route = useRoute()
+// iOS App 的原生详情页盖在上面，这一页只管放视频：看不见的预览视频、预览图不加载
+const behindNative = computed(() => nativeUi && isNativeRoute(route))
 const router = useRouter()
 const videoRecommendationStore = useVideoRecommendationStore()
 const listStore = useListStore()
@@ -825,6 +829,9 @@ function onNativeReplay() {
 }
 onMounted(() => window.addEventListener('ulw-native-replay', onNativeReplay))
 onUnmounted(() => window.removeEventListener('ulw-native-replay', onNativeReplay))
+watch([() => route.params.id, currentEpisodeIndex, showPlayer], () => {
+  if (showPlayer.value) keepPlayingInAddress(route, currentEpisodeIndex.value)
+}, { flush: 'post' })
 
 async function openEdit() {
   editForm.value = {

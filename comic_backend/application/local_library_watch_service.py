@@ -98,6 +98,8 @@ class LocalLibraryWatchService:
             "last_auto_sync_at": "",
             "auto_process_videos": True,
             "folders": [],
+            # 「替换文件」换下来的旧文件：[{content_type, path}]，同步时不再导入
+            "replaced_sources": [],
         }
 
     def _read_state(self) -> Dict[str, Any]:
@@ -112,6 +114,10 @@ class LocalLibraryWatchService:
         except Exception as exc:
             error_logger.error(f"读取监视文件夹配置失败: {exc}")
         state["folders"] = [folder for folder in state.get("folders") or [] if isinstance(folder, dict)]
+        state["replaced_sources"] = [
+            item for item in state.get("replaced_sources") or []
+            if isinstance(item, dict) and item.get("content_type") in CONTENT_TYPES and item.get("path")
+        ]
         return state
 
     def _write_state(self, state: Dict[str, Any]) -> None:
@@ -121,6 +127,38 @@ class LocalLibraryWatchService:
         with open(temp_path, "w", encoding="utf-8") as handle:
             json.dump(state, handle, ensure_ascii=False, indent=2)
         os.replace(temp_path, path)
+
+    def remember_replaced(self, content_type: str, old_paths: List[str], new_paths: List[str]) -> None:
+        """换下来的旧文件以后同步不再导入；又换回来用的从名单里去掉。"""
+        used = {os.path.normcase(os.path.abspath(path)) for path in new_paths if path}
+        with self._state_lock:
+            state = self._read_state()
+            kept = {
+                (item["content_type"], os.path.normcase(item["path"])): item
+                for item in state["replaced_sources"]
+                if os.path.normcase(item["path"]) not in used
+            }
+            for path in old_paths:
+                full = os.path.abspath(path)
+                kept[(content_type, os.path.normcase(full))] = {"content_type": content_type, "path": full}
+            if list(kept.values()) != state["replaced_sources"]:
+                state["replaced_sources"] = list(kept.values())
+                self._write_state(state)
+        self._missing_cache.clear()
+
+    def _replaced_paths(self, content_type: str) -> List[str]:
+        """同步时要跳过的旧文件。已经删掉的顺便从名单里去掉（磁盘没连上的留着），以后同一位置放了新文件还能导入。"""
+        roots: Dict[str, bool] = {}
+        with self._state_lock:
+            state = self._read_state()
+            kept = [
+                item for item in state["replaced_sources"]
+                if os.path.exists(item["path"]) or self._root_offline(item["path"], roots)
+            ]
+            if len(kept) != len(state["replaced_sources"]):
+                state["replaced_sources"] = kept
+                self._write_state(state)
+        return [item["path"] for item in kept if item["content_type"] == content_type]
 
     def replace_state(self, state: Dict[str, Any]) -> None:
         """恢复备份时整体换掉设置和已导入记录。"""
@@ -308,9 +346,12 @@ class LocalLibraryWatchService:
                     str(folder.get("grouping_mode") or "smart"),
                     str(folder.get("video_kind") or ""),
                     self._nested_video_folders(path),
+                    self._replaced_paths("video"),
                 )
             else:
-                imported, message, skipped = self._sync_comic_folder(path, folder.get("layer_marks"))
+                imported, message, skipped = self._sync_comic_folder(
+                    path, folder.get("layer_marks"), self._replaced_paths("comic")
+                )
             status = "ok"
         except Exception as exc:
             imported, message, status = 0, str(exc) or "同步失败", "error"
@@ -334,7 +375,9 @@ class LocalLibraryWatchService:
         return {"folder_id": folder_id, "status": status, "imported": imported, "message": message}
 
     @staticmethod
-    def _sync_video_folder(path: str, grouping_mode: str, kind: str = "", exclude_dirs: List[str] = ()) -> tuple:
+    def _sync_video_folder(
+        path: str, grouping_mode: str, kind: str = "", exclude_dirs: List[str] = (), exclude_files: List[str] = ()
+    ) -> tuple:
         from application.video_app_service import VideoAppService
 
         result = VideoAppService().import_local_videos_from_path(
@@ -343,6 +386,7 @@ class LocalLibraryWatchService:
             grouping_mode=grouping_mode,
             kind=kind,
             exclude_dirs=exclude_dirs,
+            exclude_files=exclude_files,
         )
         if not result.success:
             raise RuntimeError(result.message or "视频导入失败")
@@ -377,7 +421,9 @@ class LocalLibraryWatchService:
         ]
 
     @classmethod
-    def _sync_comic_folder(cls, path: str, layer_marks: Optional[Dict[str, Any]] = None) -> tuple:
+    def _sync_comic_folder(
+        cls, path: str, layer_marks: Optional[Dict[str, Any]] = None, exclude_sources: List[str] = ()
+    ) -> tuple:
         from application.local_comic_import_service import local_comic_import_service
 
         session = local_comic_import_service.create_session_from_path(path, import_mode="softlink_ref")
@@ -390,7 +436,9 @@ class LocalLibraryWatchService:
                 return 0, "没有可导入的漫画" + cls._skipped_text(skipped), skipped
             items, _tree, _map = local_comic_import_service._build_session_export_payload(session_id, assignments, tag_assignments)
             skipped = cls._skipped_archives(path, tree, items)
-            result = local_comic_import_service.commit_session_import(session_id, assignments, tag_assignments)
+            result = local_comic_import_service.commit_session_import(
+                session_id, assignments, tag_assignments, exclude_sources=exclude_sources
+            )
         except ValueError as exc:
             # 例如目录里一张图片都没有
             return 0, str(exc), skipped

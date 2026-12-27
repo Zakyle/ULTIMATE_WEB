@@ -2453,7 +2453,11 @@ class LocalComicImportService:
         session_id: str,
         raw_assignments: Optional[Dict[str, str]] = None,
         raw_tag_assignments: Optional[Any] = None,
+        exclude_sources: Iterable[str] = (),
     ) -> Dict[str, Any]:
+        """exclude_sources：「替换文件」换下来的旧文件夹 / 压缩包，不再导入。"""
+        from application.source_replace_service import comic_source_path, is_covered, path_key
+
         started_at = time.perf_counter()
         meta = self._load_meta(session_id)
         effective_mode = self._normalize_import_mode(meta.get("effective_mode", IMPORT_MODE_COPY_SAFE))
@@ -2511,6 +2515,14 @@ class LocalComicImportService:
             for item in comics
             if str(item.get("import_source", "")).strip()
         }
+        skip_roots = {path_key(path) for path in exclude_sources}
+        # 替换过文件的漫画正在用的：里面不管怎么分层，都已经在库里了
+        skip_roots.update(
+            path_key(comic_source_path(item.get("import_source")))
+            for item in comics
+            if isinstance(item, dict) and item.get("source_version")
+        )
+        skip_roots.discard("")
         reserved_local_dir_names = {
             os.path.normcase(path.name)
             for path in Path(LOCAL_PICTURES_DIR).iterdir()
@@ -2547,6 +2559,8 @@ class LocalComicImportService:
             work_path = str(entry.get("作品文件地址") or "").strip()
             key = self._normalize_existing_source(work_path)
             if not key:
+                continue
+            if skip_roots and key not in existing_source_map and is_covered(comic_source_path(work_path), skip_roots):
                 continue
 
             record = records.get(key, {})

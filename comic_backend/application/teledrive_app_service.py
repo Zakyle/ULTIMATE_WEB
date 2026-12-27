@@ -146,7 +146,7 @@ def _is_supported_video(item: Dict[str, Any]) -> bool:
 
 
 def _natural_key(value: str) -> List[Any]:
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", str(value or ""))]
+    return [int(part) if part.isdecimal() else part.lower() for part in re.split(r"(\d+)", str(value or ""))]
 
 
 def _get_protocol_platform_segments() -> set[str]:

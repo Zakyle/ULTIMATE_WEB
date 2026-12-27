@@ -315,6 +315,8 @@ final class WebModel: NSObject {
     @ObservationIgnored private var held: [[String: Any]] = []
     @ObservationIgnored fileprivate var downloads: [ObjectIdentifier: URL] = [:]
     @ObservationIgnored fileprivate var retriedCrash = Date.distantPast
+    /// 网页意外退出后重新打开的是一个带自动播放的页面，而那时没在放视频：在这之前的那一次播放不理
+    @ObservationIgnored fileprivate var ignoreOpenUntil = Date.distantPast
 
     @ObservationIgnored lazy var webView: WKWebView = {
         let config = WKWebViewConfiguration()
@@ -370,7 +372,11 @@ final class WebModel: NSObject {
             dark = previous.dark
             background = previous.background
         }
-        native.emit = { [weak self] type, data in self?.emit(type, data) }
+        native.emit = { [weak self] type, data in
+            // 用户自己点了播放
+            if type == "native.play" { self?.ignoreOpenUntil = .distantPast }
+            self?.emit(type, data)
+        }
         native.switchServer = { [weak self] in self?.onSwitchServer?() }
     }
 
@@ -544,6 +550,10 @@ final class WebModel: NSObject {
             // 网页的接口连不上电脑
             Net.reportUnreachable()
         case "player.open":
+            if Date.now < ignoreOpenUntil, !player.isOpen {
+                ignoreOpenUntil = .distantPast
+                return emit("player.close", ["time": body["start"] as? Double ?? 0])
+            }
             opening = true
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
                 guard let self, !self.handedOver else { return }
@@ -650,8 +660,24 @@ extension WebModel: WKNavigationDelegate, WKUIDelegate {
         navVisible = false
         modeVisible = false
         stage.reset()
+        opening = false
+        held = []
+        // 视频是原生播放器放的，不用跟着停；没在放的话，重新打开的网页也别自己放起来
+        player.pageRestarting()
+        ignoreOpenUntil = player.isOpen ? Date.distantPast : Date.now.addingTimeInterval(30)
         guard Date.now.timeIntervalSince(retriedCrash) > 10 else {
-            error = "页面意外退出"
+            guard player.isOpen else {
+                error = "页面意外退出"
+                return
+            }
+            // 正在看视频：别盖上出错页，过一会儿再试
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self else { return }
+                self.retriedCrash = .now
+                self.player.pageRestarting()
+                self.webView.reload()
+            }
             return
         }
         retriedCrash = .now

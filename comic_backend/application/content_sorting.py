@@ -38,7 +38,7 @@ def natural_text_key(value: Any) -> Tuple[Any, ...]:
     for chunk in _NATURAL_TOKEN_RE.split(text):
         if not chunk:
             continue
-        if chunk.isdigit():
+        if chunk.isdecimal():
             key.append((0, int(chunk)))
         else:
             key.append((1, chunk))

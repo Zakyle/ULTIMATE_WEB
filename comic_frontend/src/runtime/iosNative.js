@@ -18,6 +18,19 @@ export const nativeHome = isIosApp && iosFeatures.has('nativeHome')
 /** 给原生页面放视频用的路由，不算一页 */
 export const isNativeRoute = (route) => route?.query?.native === '1'
 
+/**
+ * 网址里记着正在放哪一集。系统内存紧张时会收走网页的进程，App 重新打开这个网址，
+ * 网页要认得出放的还是同一集，才能接上正在放的，而不是从头打开。
+ */
+export function keepPlayingInAddress(route, episode) {
+  if (!nativeUi || !isNativeRoute(route)) return
+  const url = new URL(window.location.href)
+  url.searchParams.set('autoplay', '1')
+  if (episode > 0) url.searchParams.set('ep', String(episode))
+  else url.searchParams.delete('ep')
+  if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
+}
+
 export function setupIosNative(router) {
   if (!nativeUi) return
   let releasing = false

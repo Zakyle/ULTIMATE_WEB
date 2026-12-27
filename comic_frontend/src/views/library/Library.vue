@@ -272,7 +272,8 @@ function dismissMissingBanner() {
 // 在这页的弹窗或自动弹出的窗口里清理过
 async function onMissingCleaned({ detail }) {
   if (detail?.contentType !== (isVideoMode.value ? 'video' : 'comic')) return
-  missingCount.value = Number(detail.result?.remaining || 0)
+  // 替换文件去掉重复条目时也会广播，那时没有 remaining
+  if (detail.result?.remaining != null) missingCount.value = Number(detail.result.remaining) || 0
   clearSelection()
   await loadData(true)
 }

@@ -67,7 +67,8 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
 
     private final LocalProxy proxy;
 
-    MpvKernel(Context context, File fontsDir, String pin, Listener listener) {
+    /** ahead：提前下多少秒 */
+    MpvKernel(Context context, File fontsDir, String pin, int ahead, Listener listener) {
         this.listener = listener;
         mpv = MPVLib.create(context.getApplicationContext());
         mpv.setOptionString("config", "no");
@@ -88,7 +89,9 @@ final class MpvKernel implements Kernel, MPVLib.EventObserver, SurfaceHolder.Cal
         mpv.setOptionString("cache", "yes");
         mpv.setOptionString("demuxer-max-bytes", "150MiB");
         mpv.setOptionString("demuxer-max-back-bytes", "50MiB");
-        mpv.setOptionString("demuxer-readahead-secs", "60");
+        // 开着 cache 时提前下多少秒看的是 cache-secs，默认等于不限：不设的话每次打开、每次跳转都会下满 150MB
+        mpv.setOptionString("cache-secs", String.valueOf(ahead));
+        mpv.setOptionString("demuxer-readahead-secs", String.valueOf(ahead));
         mpv.setOptionString("stream-buffer-size", "1MiB");
         // 等够 3 秒数据再继续播，不要攒一点播一点反复转圈
         mpv.setOptionString("cache-pause-wait", "3");

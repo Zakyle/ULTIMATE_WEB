@@ -40,12 +40,12 @@
     </div>
     
     <div v-else class="detail-content">
-      <section class="hero" :style="{ '--hero-cover': coverUrl ? `url(&quot;${coverUrl}&quot;)` : 'none' }">
+      <section class="hero" :style="{ '--hero-cover': heroCoverUrl ? `url(&quot;${heroCoverUrl}&quot;)` : 'none' }">
         <div class="hero-backdrop" aria-hidden="true" />
 
         <div class="hero-cover">
           <UiImage
-            :src="coverUrl"
+            :src="heroCoverUrl"
             fit="cover"
             class="cover"
             lazy-load
@@ -301,7 +301,7 @@
                 class="preview-item"
                 @click="previewImage(index)"
               >
-                <img :src="item.url" class="preview-image" loading="lazy" />
+                <img :src="pagePreviewUrl(item.url)" class="preview-image" loading="lazy" />
                 <div class="preview-hover-overlay">
                   <button class="preview-jump-btn" @click.stop="goToPreviewPage(item.pageNum)">
                     跳转到此页
@@ -524,6 +524,13 @@
       :saving="coverCropSaving"
       @save="saveCoverCrop"
     />
+
+    <ReplaceSourceSheet
+      v-model:show="showReplaceSource"
+      content-type="comic"
+      :item-id="String(comic?.id || '')"
+      @replaced="onSourceReplaced"
+    />
   </div>
 </template>
 
@@ -537,6 +544,7 @@ import { useComicDetail } from '@/composables/useComicDetail'
 import TagAddPopup from '@/components/tag/TagAddPopup.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import CoverCropEditor from '@/components/common/CoverCropEditor.vue'
+import ReplaceSourceSheet from '@/components/library/ReplaceSourceSheet.vue'
 import { cardCoverAspect, patchItemDisplay } from '@/utils/coverCrop'
 import VersionBadgeEditor from '@/components/video/VersionBadgeEditor.vue'
 import MyScoreRate from '@/components/common/MyScoreRate.vue'
@@ -546,7 +554,7 @@ import { useSegmentedList } from '@/composables/useSegmentedList'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useComicStore, useTagStore, useListStore, useRuntimeStore } from '@/stores'
-import { buildCoverUrl, buildImageUrl } from '@/api/image'
+import { buildCoverUrl, buildImageUrl, detailCoverThumbnail, pagePreviewUrl } from '@/api/image'
 import {  comicApi,  semanticApi } from '@/api'
 import { showSuccessToast, showFailToast, showConfirmDialog } from '@/composables/vantFeedback'
 import { desktopCaps, openLocalItem } from '@/runtime/desktopShell'
@@ -723,12 +731,16 @@ const actions = computed(() => {
       loading: refreshingLocalMetadata.value
     })
   }
+  if (isLocalImportedComic.value && (comic.value?.storage_is_soft_ref || comic.value?.storage_mode === 'soft_ref')) {
+    menuActions.push({ name: '替换文件', value: 'replace_source' })
+  }
   menuActions.push({ name: '移入回收站', value: 'trash', color: 'var(--danger-500)' })
   return menuActions
 })
 const coverUrl = computed(() => {
   return comic.value ? buildCoverUrl(comic.value.cover_url || comic.value.cover_path) : ''
 })
+const heroCoverUrl = computed(() => detailCoverThumbnail(comic.value) || coverUrl.value)
 
 const previewImages = computed(() => {
   if (!comic.value) return []
@@ -744,7 +756,9 @@ const previewImages = computed(() => {
     })
   }
   if (!comic.value.preview_pages) return []
-  return comic.value.preview_pages.map(page => getImageUrl(comic.value.id, page))
+  // 替换过文件的带上版本，不然还显示浏览器缓存的旧图
+  const version = comic.value.source_version ? `&v=${comic.value.source_version}` : ''
+  return comic.value.preview_pages.map(page => getImageUrl(comic.value.id, page) + version)
 })
 
 function updatePreviewColumns() {
@@ -1187,7 +1201,7 @@ function openEdit() {
 }
 
 // 桌面版：封面主色做页面氛围色；「更多」弹下拉菜单
-const coverTint = useCoverTint(() => (desktopUi.value ? coverUrl.value : ''))
+const coverTint = useCoverTint(() => (desktopUi.value ? heroCoverUrl.value : ''))
 
 function openMoreMenu(event) {
   showActionMenu(event.currentTarget, actions.value, onActionSelect)
@@ -1205,6 +1219,8 @@ function onActionSelect(action) {
     showCoverCrop.value = true
   } else if (action.value === 'refresh_local_metadata') {
     refreshLocalMetadata()
+  } else if (action.value === 'replace_source') {
+    showReplaceSource.value = true
   } else if (action.value === 'trash') {
     handleMoveToTrash()
   }
@@ -1240,6 +1256,14 @@ async function saveCoverCrop(crop) {
 function invalidateComicCache() {
   comicStore.clearCache('detail', comic.value.id)
   comicStore.clearCache('list')
+}
+
+const showReplaceSource = ref(false)
+
+async function onSourceReplaced() {
+  comicStore.clearCache('images', comic.value.id)
+  invalidateComicCache()
+  await fetchComicDetail()
 }
 
 async function refreshLocalMetadata() {

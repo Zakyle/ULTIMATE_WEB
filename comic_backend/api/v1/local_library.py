@@ -3,6 +3,7 @@
 from flask import Blueprint, jsonify, request
 
 from application.local_library_watch_service import get_local_library_watch_service
+from application.source_replace_service import source_replace_service
 from infrastructure.logger import error_logger
 
 local_library_bp = Blueprint("local_library", __name__)
@@ -146,6 +147,39 @@ def process_existing_videos():
         return {"queued": queued, "processing": _service().get_processing_status()}
 
     return _handle(action, "处理现有本地视频")
+
+
+@local_library_bp.route("/browse", methods=["GET"])
+def browse_source():
+    """替换文件时选文件：列出电脑上一个文件夹里的子文件夹和视频 / 压缩包。"""
+    return _handle(
+        lambda: source_replace_service.browse(request.args.get("content_type", ""), request.args.get("path", "")),
+        "列出文件夹",
+    )
+
+
+@local_library_bp.route("/source", methods=["GET"])
+def describe_source():
+    return _handle(
+        lambda: source_replace_service.describe(request.args.get("content_type", ""), request.args.get("id", "")),
+        "读取当前文件",
+    )
+
+
+@local_library_bp.route("/source/replace", methods=["POST"])
+def replace_source():
+    data = request.json or {}
+    return _handle(
+        lambda: source_replace_service.replace(
+            data.get("content_type", ""),
+            str(data.get("id") or ""),
+            data.get("path", ""),
+            episode_index=int(data.get("episode_index") or 0),
+            password=str(data.get("password") or ""),
+            confirm=bool(data.get("confirm")),
+        ),
+        "替换文件",
+    )
 
 
 @local_library_bp.route("/missing", methods=["GET"])

@@ -18,7 +18,7 @@
       @pause="onPause"
       @ended="onEnded"
       @timeupdate="onTimeUpdate"
-      @durationchange="duration = videoRef?.duration || 0"
+      @durationchange="onDurationChange"
       @loadstart="onLoadStart"
       @emptied="onEmptied"
       @loadedmetadata="onLoadedMetadata"
@@ -271,7 +271,7 @@
  * 「更多」里：视频信息、播放模式、片头片尾、画质增强（HDR、插帧）、画面（比例 / 旋转 / 镜像）、字幕、音轨、定时关闭、更多设置。
  * 触屏手势见 player/useTouchGestures.js；在安卓版外壳里亮度 / 音量 / 方向 / 小窗走原生接口。
  */
-import { PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePrefs } from './player/playerPrefs'
+import { BUFFER_OPTIONS, PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePrefs } from './player/playerPrefs'
 import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import { desktopReady, openDesktopMiniPlayer, openLocalItem, openNvidiaApp, openWindowsDisplaySettings } from '@/runtime/desktopShell'
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
@@ -391,6 +391,9 @@ const playMode = ref('next')
 const hoverPreview = ref(true)
 const showInfo = ref(true)
 const gesturesOn = ref(true)
+// 在设置页里改，只有 App 的原生播放器用
+const bufferAhead = ref('auto')
+const meteredFollow = ref(false)
 const pressRate = ref(2)
 const seekStep = ref(10)
 const aspect = ref('fit')
@@ -438,6 +441,10 @@ const nativeShown = ref(false)
 const inline = useNativeInline(rootRef)
 let nativeTime = 0
 let nativeKey = ''
+// 交给原生播放器后从 <video> 上拿下来的地址（见 parkSource）
+let parkedSrc = ''
+// 原生播放器关了以后放回去的地址：还没加载，再点播放才会下（见 restoreSource）
+let restingSrc = ''
 let lastPointerType = ''
 let lastTouchAt = 0
 
@@ -467,6 +474,8 @@ function writePrefs() {
       hdr: hdrOn.value,
       hdrLevel: hdrLevel.value,
       smooth: smoothOn.value,
+      bufferAhead: bufferAhead.value,
+      meteredFollow: meteredFollow.value,
       ...subPrefs.value
     }))
   } catch (_) {
@@ -490,6 +499,8 @@ function applyPrefs() {
   hdrOn.value = Boolean(prefs.hdr)
   if (HDR_LEVELS[prefs.hdrLevel]) hdrLevel.value = prefs.hdrLevel
   smoothOn.value = Boolean(prefs.smooth)
+  bufferAhead.value = BUFFER_OPTIONS.some((o) => o.value === prefs.bufferAhead) ? prefs.bufferAhead : 'auto'
+  meteredFollow.value = prefs.meteredFollow === true
   subPrefs.value = pickSubtitlePrefs(prefs)
 }
 
@@ -650,7 +661,9 @@ function seekTo(time, showFeedback = false) {
   const el = videoRef.value
   if (!el || !duration.value) return
   const target = Math.max(0, Math.min(duration.value - 0.1, time))
-  el.currentTime = target
+  // 源还没加载（原生播放器刚关）：记下来，再点播放从这里开始
+  if (el.readyState) el.currentTime = target
+  else nativeTime = target
   currentTime.value = target
   if (showFeedback) flash(formatTime(target))
 }
@@ -658,7 +671,7 @@ function seekTo(time, showFeedback = false) {
 function seekBy(delta) {
   const el = videoRef.value
   if (!el) return
-  seekTo(el.currentTime + delta)
+  seekTo((el.readyState ? el.currentTime : currentTime.value) + delta)
   flash(`${delta > 0 ? '快进' : '快退'} ${Math.abs(delta)} 秒`)
 }
 
@@ -1262,7 +1275,7 @@ const previewLeft = computed(() => {
 })
 
 function syncPreviewSource() {
-  const src = String(videoRef.value?.currentSrc || videoRef.value?.src || '')
+  const src = sourceUrl()
   // hls.js 走 MediaSource（blob:），第二个 video 无法复用，只显示时间
   const usable = src && !src.startsWith('blob:') && !src.startsWith('mediasource:')
   const next = usable ? src : ''
@@ -2272,21 +2285,58 @@ function onPlay() {
 function onVideoError(event) {
   const el = videoRef.value
   // 有原生播放器在，网页放不了不要紧
-  if (hasNativePlayer && el && !nativeFailed.has(String(el.src || el.currentSrc || ''))) {
+  if (hasNativePlayer && el && !nativeFailed.has(sourceUrl())) {
     loading.value = false
     return
   }
   emit('error', event)
 }
 
+/** 正在放的地址：拿下来了的也算 */
+function sourceUrl() {
+  const el = videoRef.value
+  if (parkedSrc && !el?.getAttribute('src')) return parkedSrc
+  return String(el?.src || el?.currentSrc || '')
+}
+
+/**
+ * 原生播放器在放，网页的 <video> 要把视频源整个放掉，光暂停不够：安卓上每次会白下 8MB 左右；
+ * iOS 更糟，WebKit 放 mkv / webm 时会不停地把整个文件读进内存，几 GB 的片子十几秒就让系统杀掉网页进程，
+ * 网页跟着重新打开、又自动播放，看起来就是隔一会儿黑一下。
+ */
+function parkSource() {
+  const el = videoRef.value
+  if (!hasNativePlayer || !el?.getAttribute('src')) return
+  parkedSrc = el.src
+  restingSrc = ''
+  el.removeAttribute('poster')
+  el.removeAttribute('src')
+  el.load()
+}
+
+/** 原生播放器关了：放回去，等点了播放再加载 */
+function restoreSource() {
+  const el = videoRef.value
+  if (!parkedSrc) return
+  if (el && !el.getAttribute('src')) {
+    // 不加载就没有画面，先用封面垫着
+    const artwork = absoluteUrl(props.mediaArtwork)
+    if (artwork) el.poster = artwork
+    el.preload = 'none'
+    el.src = restingSrc = parkedSrc
+  }
+  parkedSrc = ''
+}
+
 function openNative() {
   const el = videoRef.value
-  const url = String(el?.src || el?.currentSrc || '')
+  const url = sourceUrl()
   if (!hasNativePlayer || !/^https?:/.test(url) || nativeFailed.has(url)) return false
   const key = props.storageKey || url
   if (pullingKey && pullingKey === key && nativeKey !== key) {
     // 先等一下别的设备看到哪里（最多 3 秒），再从那里开始放
     el.pause()
+    parkSource()
     if (openWaiting !== pulling) {
       const task = openWaiting = pulling
       task.finally(() => {
@@ -2304,6 +2354,8 @@ function openNative() {
   nativeShown.value = Boolean(slot)
   nativeKey = key
   nativeTime = start
+  lastLoadedKey = key
+  lastKnownTime = start
   nativeAssKey = 0
   finishedHandled = false
   el.pause()
@@ -2312,6 +2364,7 @@ function openNative() {
   const local = localStreamInfo(url)
   const fallback = local ? `${local.base}/local-hls/${local.rawId}/index.m3u8${local.query}` : ''
   nativePost('player.open', { ...nativeInfo(), ...(slot ? { inline: slot } : {}), url, fallback, videoKey: effectiveSeriesKey.value || key, start, file: props.fileName, rate: rate.value, artwork: absoluteUrl(props.mediaArtwork) })
+  parkSource()
   pushNativeSubs()
   return true
 }
@@ -2335,6 +2388,8 @@ function nativeInfo() {
     hoverPreview: hoverPreview.value,
     showInfo: showInfo.value,
     gestures: gesturesOn.value,
+    bufferAhead: bufferAhead.value,
+    meteredFollow: meteredFollow.value,
     subPrefs: subPrefs.value,
     // 主题色（设置里选的强调色），原生界面跟着用
     accent: getComputedStyle(document.documentElement).getPropertyValue('--brand-rgb').trim(),
@@ -2458,8 +2513,9 @@ function onNativeEvent(type, data) {
       break
     case 'player.error':
       // 原生放不了这个视频：网页接着放
-      nativeFailed.add(String(el?.src || el?.currentSrc || ''))
+      nativeFailed.add(sourceUrl())
       nativeOn = false
+      restoreSource()
       leaveInline()
       console.warn('原生播放器放不了，改用网页播放:', data.message)
       if (el && nativeTime > 1) el.currentTime = nativeTime
@@ -2467,6 +2523,7 @@ function onNativeEvent(type, data) {
       break
     case 'player.close':
       nativeOn = false
+      restoreSource()
       leaveInline()
       playing.value = false
       loading.value = false
@@ -2543,8 +2600,14 @@ function onLoadStart() {
   if (elementHasSource(videoRef.value)) hasSource.value = true
 }
 
+function onDurationChange() {
+  // 源拿下来以后、放回去还没加载时，时长以原生播放器报的为准
+  const el = videoRef.value
+  if (!parkedSrc && !(restingSrc && el?.src === restingSrc && !el.readyState)) duration.value = el?.duration || 0
+}
+
 function onEmptied() {
-  hasSource.value = elementHasSource(videoRef.value)
+  hasSource.value = Boolean(parkedSrc) || elementHasSource(videoRef.value)
   loading.value = false
 }
 
@@ -2561,6 +2624,7 @@ function onLoadedMetadata() {
   const el = videoRef.value
   if (!el) return
   hasSource.value = true
+  restingSrc = ''
   duration.value = el.duration || 0
   naturalSize.value = { w: el.videoWidth || 0, h: el.videoHeight || 0 }
   if (el.videoWidth && el.videoHeight) androidPlayer.setVideoSize(el.videoWidth, el.videoHeight)

@@ -526,6 +526,8 @@ final class PreviewDetailModel {
         let raw = detail.str("cover_url").isEmpty ? (local.isEmpty ? detail.str("cover_path") : local) : detail.str("cover_url")
         return api.url(raw)
     }
+    /// 页面上那张小封面：用电脑缩好的，原图可能有十几 MB
+    var smallCover: URL? { coverThumbnail(detail, api: api) ?? cover }
     var score: Double { detail.num("score") }
     var scale: Double { max(1, detail.num("score_scale") > 0 ? detail.num("score_scale") : 5) }
     var tags: [TagItem] { detail.list("tags").map { TagItem(id: $0.str("id"), name: $0.str("name"), count: 0) } }
@@ -664,7 +666,7 @@ struct PreviewDetailPage: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: content == .video ? 150 : 96), spacing: 8)], spacing: 8) {
                         ForEach(Array(shots.prefix(30).enumerated()), id: \.offset) { index, url in
                             Button { model.gallery = Gallery(urls: shots, start: index) } label: {
-                                RemoteImage(url, size: 360)
+                                RemoteImage(pageThumbnail(url), size: 360)
                                     .aspectRatio(content == .video ? 16 / 9 : 0.7, contentMode: .fit)
                                     .clipShape(.rect(cornerRadius: 8, style: .continuous))
                             }
@@ -681,7 +683,7 @@ struct PreviewDetailPage: View {
 
     private var comicHero: some View {
         HStack(alignment: .top, spacing: 16) {
-            RemoteImage(detail.cover, size: 600)
+            RemoteImage(detail.smallCover, size: 600)
                 .frame(width: 128, height: 182)
                 .clipShape(.rect(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 8, y: 4)

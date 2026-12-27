@@ -31,6 +31,8 @@ final class ComicDetailModel {
         return jp == title ? "" : jp
     }
     var cover: URL? { api.url(detail.str("cover_url").isEmpty ? detail.str("cover_path") : detail.str("cover_url")) }
+    /// 页面上那张小封面：用电脑缩好的，原图可能有十几 MB
+    var smallCover: URL? { coverThumbnail(detail, api: api) ?? cover }
     var scale: Double { detail.num("score_scale") > 0 ? detail.num("score_scale") : 5 }
     var listIds: [String] { detail.strings("list_ids") }
     var tags: [TagItem] { detail.list("tags").map { TagItem(id: $0.str("id"), name: $0.str("name"), count: 0) }.filter { !$0.name.isEmpty } }
@@ -164,6 +166,9 @@ struct ComicDetailPage: View {
                 }
             }
             Section {
+                if detail.softRef {
+                    Button("替换文件", systemImage: "arrow.left.arrow.right") { model.sheet = .replace(id, .comic) }
+                }
                 Button("移入回收站", systemImage: "trash", role: .destructive) { model.confirmTrash([id], content: .comic) }
             }
         } label: {
@@ -202,7 +207,7 @@ struct ComicDetailPage: View {
     private var hero: some View {
         HStack(alignment: .top, spacing: 16) {
             Button { read(detail.reading == .read ? 1 : 0) } label: {
-                RemoteImage(detail.cover, size: 600)
+                RemoteImage(detail.smallCover, size: 600)
                     .frame(width: 128, height: 182)
                     .overlay(alignment: .bottom) {
                         if detail.progress > 0 {
@@ -366,7 +371,7 @@ struct ComicDetailPage: View {
                         Button {
                             model.gallery = Gallery(urls: all.map { $0.url }, start: index)
                         } label: {
-                            RemoteImage(thumb(item.url), size: 360)
+                            RemoteImage(pageThumbnail(item.url), size: 360)
                                 .aspectRatio(0.7, contentMode: .fit)
                                 .overlay(alignment: .bottomTrailing) { CoverTag(text: "P\(item.page)").padding(4) }
                                 .clipShape(.rect(cornerRadius: 8, style: .continuous))
@@ -382,12 +387,6 @@ struct ComicDetailPage: View {
                 }
             }
         }
-    }
-
-    /// 预览图用小图
-    private func thumb(_ url: URL) -> URL {
-        guard url.absoluteString.contains("/comic/image"), !url.absoluteString.contains("thumb=") else { return url }
-        return URL(string: url.absoluteString + "&thumb=1") ?? url
     }
 
     private var info: [InfoLine] {

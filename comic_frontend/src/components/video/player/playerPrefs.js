@@ -1,4 +1,5 @@
 import { isIosApp } from '@/runtime/iosShell'
+import { androidNativePlayer, hasNativePlayer } from '@/runtime/nativeHost'
 
 // 播放器偏好的设置页入口：和播放器写同一份 localStorage，改完发事件让已打开的播放器重新读取
 export const PLAYER_PREF_KEY = 'ultimate.player.prefs'
@@ -58,6 +59,14 @@ export function pickSubtitlePrefs(raw) {
   return prefs
 }
 
+// 流量：只对 App 的原生播放器有用，浏览器自己决定下多少
+export const BUFFER_OPTIONS = [opt('auto', '自动'), opt('30', '30 秒'), opt('60', '1 分钟'), opt('120', '2 分钟')]
+
+const TRAFFIC_ITEMS = [
+  { key: 'bufferAhead', label: '提前缓冲', desc: '自动：Wi-Fi 下多缓一些，移动数据只提前下 30 秒。越长越不容易卡，中途退出或跳转时浪费的流量也越多。从下一个视频开始生效', type: 'select', options: BUFFER_OPTIONS },
+  ...(androidNativePlayer ? [{ key: 'meteredFollow', label: '移动数据下拖动时画面跟手', desc: '每拖到一处都要重新下一段，拖几下可能就是几十 MB；关掉时只显示小预览图，松手再跳', type: 'switch' }] : [])
+]
+
 export const PLAYER_DEFAULTS = Object.freeze({
   volume: 1,
   muted: false,
@@ -72,6 +81,8 @@ export const PLAYER_DEFAULTS = Object.freeze({
   hdr: false,
   hdrLevel: 'standard',
   smooth: false,
+  bufferAhead: 'auto',
+  meteredFollow: false,
   ...SUBTITLE_DEFAULTS
 })
 
@@ -99,6 +110,7 @@ export const PLAYER_SCHEMA = [
       { key: 'showInfo', label: '显示视频参数', desc: '全屏时左下角显示编码、分辨率、帧率、码率', type: 'switch' }
     ]
   },
+  ...(hasNativePlayer ? [{ title: '流量', items: TRAFFIC_ITEMS }] : []),
   { title: '字幕', items: SUBTITLE_ITEMS }
 ]
 

@@ -930,3 +930,18 @@ struct ComicFilterSheet: View {
     private func summary(_ count: Int) -> String { count > 0 ? "已选 \(count)" : "不限" }
     private func label(_ text: String, _ count: Int?) -> String { count.map { "\(text) \($0)" } ?? text }
 }
+
+// ---------- 小图：省流量
+
+/// 详情页那张封面：电脑缩好的（640 宽）。没有缩略图（网上的封面）是 nil
+func coverThumbnail(_ item: JSON, api: Api) -> URL? {
+    let thumb = item.str("cover_thumbnail_url")
+    return thumb.isEmpty ? nil : api.url(thumb.replacingOccurrences(of: "w=360", with: "w=640"))
+}
+
+/// 漫画某一页的小图：电脑上的页面图要小图，别的网站的没有小图，用原地址
+func pageThumbnail(_ url: URL) -> URL {
+    let text = url.absoluteString
+    guard text.contains("/v1/comic/image?") || text.contains("/v1/recommendation/cache/image?"), !text.contains("thumb=") else { return url }
+    return URL(string: text + "&thumb=1") ?? url
+}
