@@ -23,6 +23,8 @@ import { vTip } from './desktop/ui/overlays'
 import { installTouchPress } from './desktop/touchPress'
 import { vCoverCrop } from '@/utils/coverCrop'
 import '@/runtime/androidShell'
+import { appLock, whenUnlocked } from '@/runtime/appLock'
+import AppLock from '@/components/AppLock.vue'
 import { setupAndroidUpdate } from '@/runtime/androidUpdate'
 import { setupIosFeel } from '@/runtime/iosFeel'
 import { setupHomeScreen } from '@/runtime/homeScreen'
@@ -87,7 +89,6 @@ const app = createApp(App)
 setupHomeScreen(router)
 setupIosFeel()
 installTouchPress()
-app.use(router)
 app.use(pinia)
 const configStore = useConfigStore(pinia)
 configStore.applyAppTheme()
@@ -95,7 +96,17 @@ app.use(Lazyload)
 // 封面显示区域（详情页「调整封面显示区域」里框选的部分）
 app.directive('cover-crop', vCoverCrop)
 app.directive('tip', vTip)
-app.mount('#app')
-setupAndroidUpdate()
+// 锁屏单独挂在最外层，盖住弹层和对话框；没解锁前主界面不加载
+if (appLock.available && !appLock.native) {
+  const lockRoot = document.createElement('div')
+  lockRoot.className = 'app-lock-root'
+  document.body.appendChild(lockRoot)
+  createApp(AppLock).mount(lockRoot)
+}
+whenUnlocked(() => {
+  app.use(router)
+  app.mount('#app')
+  setupAndroidUpdate()
+})
 
 // 启动时不访问 GitHub 检查更新；安卓 App 只向自己连接的电脑查询配套的安装包（androidUpdate.js）。

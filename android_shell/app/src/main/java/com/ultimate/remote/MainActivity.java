@@ -128,6 +128,16 @@ public class MainActivity extends Activity implements NativeHost {
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
 
+    private AppLock lock;
+    private LockView lockView;           // 锁屏，或者正在设置锁屏码
+    private FrameLayout content;
+    private long leftAt;                 // 离开 App 的时间，0 = 没离开过
+    private long pickingAt;              // 刚打开了选文件、扫码，回来时不锁
+    private boolean resumed;
+    private boolean started;
+    private boolean biometricAsked;      // 这次锁上后已经自动弹过指纹
+    private android.os.CancellationSignal biometricPrompt;
+
     private int barColor;
     private boolean darkBars;
     private long lastBackAt;
@@ -139,6 +149,7 @@ public class MainActivity extends Activity implements NativeHost {
         super.onCreate(savedInstanceState);
         recordCrashes();
         store = new ServerStore(this);
+        lock = new AppLock(this);
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
 
         Window window = getWindow();
@@ -153,7 +164,7 @@ public class MainActivity extends Activity implements NativeHost {
             window.setStatusBarContrastEnforced(false);
         }
 
-        FrameLayout content = new FrameLayout(this);
+        content = new FrameLayout(this);
         root = new FrameLayout(this);
         content.addView(root, match());
         fullscreenHost = new FrameLayout(this);
@@ -176,6 +187,8 @@ public class MainActivity extends Activity implements NativeHost {
         createWebView();
         createConnectView();
         setupBack();
+        if (lock.enabled()) showLock(LockView.UNLOCK);
+        hideFromRecents();
 
         watchNetwork();
         String saved = store.current();
@@ -187,8 +200,21 @@ public class MainActivity extends Activity implements NativeHost {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (Build.VERSION.SDK_INT < 33) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        checkLock();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
+        // 旧系统没有单独的开关：离开时临时禁止截屏，最近任务里就看不到画面
+        if (Build.VERSION.SDK_INT < 33 && lock.enabled() && lock.hideRecents() && !isInPictureInPictureMode()) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         CookieManager.getInstance().flush();
         snapshotStorage();
     }
@@ -196,6 +222,7 @@ public class MainActivity extends Activity implements NativeHost {
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
         if (player != null) player.onHostResume();
         playerWindow.setActive(true);
         if (reader != null) reader.onHostResume();
@@ -206,8 +233,10 @@ public class MainActivity extends Activity implements NativeHost {
     @Override
     protected void onStop() {
         super.onStop();
+        started = false;
         if (player != null) player.onHostPause(pipDismissed());
         playerWindow.setActive(false);
+        leaveForLock();
     }
 
     private long pipLeftAt;
@@ -363,6 +392,7 @@ public class MainActivity extends Activity implements NativeHost {
     private void applyTheme(int color, boolean dark) {
         barColor = color;
         darkBars = dark;
+        if (lockView != null) lockView.setDark(dark);
         root.setBackgroundColor(color);
         getWindow().getDecorView().setBackgroundColor(color);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1218,6 +1248,23 @@ public class MainActivity extends Activity implements NativeHost {
             io.execute(() -> AppUpdater.run(MainActivity.this, origin + path, store.pin(origin)));
         }
 
+        /** 锁屏码的设置项：state 只查，其他的改；返回最新状态，之后有变化用 ulw-lock-state 通知网页 */
+        @JavascriptInterface
+        public String lock(String json) {
+            try {
+                JSONObject data = new JSONObject(json);
+                String type = data.optString("type");
+                if ("timeout".equals(type)) lock.setTimeout(data.optInt("value"));
+                else if ("biometric".equals(type)) lock.setBiometric(data.optBoolean("value"));
+                else if ("hideRecents".equals(type)) {
+                    lock.setHideRecents(data.optBoolean("value"));
+                    ui.post(MainActivity.this::hideFromRecents);
+                } else if (!"state".equals(type)) ui.post(() -> onLockAction(type));
+            } catch (Exception ignored) {
+            }
+            return lock.state();
+        }
+
         /** 外壳带的原生能力：player = 原生播放器，window = 它能放在详情页的窗口里、往下滚时缩小（0.99.12 的 inline 不会缩小，不再用），reader = 原生漫画查看器 */
         @JavascriptInterface
         public String features() {
@@ -1402,6 +1449,8 @@ public class MainActivity extends Activity implements NativeHost {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        // 锁着时小窗里只会是锁屏
+        if (lockView != null) return;
         // 全屏播放中按 Home：自动转小窗接着放
         if ((customView != null && keepAwake) || (player != null && player.isPlaying())) enterPip();
     }
@@ -1410,6 +1459,7 @@ public class MainActivity extends Activity implements NativeHost {
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
         if (!inPip) pipLeftAt = android.os.SystemClock.elapsedRealtime();
+        else if (leftAt == 0) leftAt = android.os.SystemClock.elapsedRealtime();
         if (player != null) player.setPictureInPicture(inPip);
         playerWindow.place();
         // 刚出小窗的那一下横竖屏变化不算数，过后再按真正的位置摆一次
@@ -1417,6 +1467,167 @@ public class MainActivity extends Activity implements NativeHost {
         if (web != null) {
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('ulw-pip',{detail:" + inPip + "}))", null);
         }
+        if (!inPip) checkLock();
+    }
+
+    // ------------------------------------------------------------------ 锁屏码
+
+    /** 盖住整个 App。UNLOCK 是锁上，其他的是在设置里改 */
+    private void showLock(int mode) {
+        if (lockView != null) {
+            if (lockView.mode() == LockView.UNLOCK) return;
+            removeLock();
+        }
+        if (reader != null) reader.dismissDialog();
+        android.view.inputmethod.InputMethodManager keyboard =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(content.getWindowToken(), 0);
+        biometricAsked = false;
+        lockView = new LockView(this, mode, mode == LockView.SET ? 4 : lock.length(), darkBars, lock.biometric(), new LockView.Host() {
+            @Override
+            public void check(String pin, java.util.function.Consumer<Boolean> result) {
+                io.execute(() -> {
+                    boolean ok = lock.check(pin);
+                    ui.post(() -> result.accept(ok));
+                });
+            }
+
+            @Override
+            public int waitSeconds() {
+                return lock.waitSeconds();
+            }
+
+            @Override
+            public void done(String pin) {
+                if (pin == null) {
+                    if (mode == LockView.DISABLE) lock.clear();
+                    removeLock();
+                    lockChanged();
+                    return;
+                }
+                io.execute(() -> {
+                    boolean ok = lock.save(pin);
+                    ui.post(() -> {
+                        removeLock();
+                        lockChanged();
+                        toast(ok ? "锁屏码已设好" : "没保存成功，再试一次");
+                    });
+                });
+            }
+
+            @Override
+            public void cancel() {
+                removeLock();
+                lockChanged();
+            }
+
+            @Override
+            public void biometric() {
+                askBiometric();
+            }
+        });
+        // 后面的页面读屏读不到，外接键盘也选不到
+        blockBehind(true);
+        content.addView(lockView, match());
+        lockView.requestFocus();
+        if (mode == LockView.UNLOCK && resumed) askBiometric();
+    }
+
+    private void removeLock() {
+        if (lockView == null) return;
+        dropBiometric();
+        content.removeView(lockView);
+        lockView = null;
+        blockBehind(false);
+        if (player != null && playerWindow.isFull()) player.requestFocus();
+        else if (reader != null) reader.requestFocus();
+        else if (web != null) web.requestFocus();
+    }
+
+    private void blockBehind(boolean on) {
+        for (ViewGroup layer : new ViewGroup[]{root, fullscreenHost, nativeLayer}) {
+            layer.setImportantForAccessibility(on ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            layer.setDescendantFocusability(on ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        }
+    }
+
+    private void askBiometric() {
+        if (biometricPrompt != null || lockView == null || lockView.mode() != LockView.UNLOCK) return;
+        biometricAsked = true;
+        final LockView asking = lockView;
+        biometricPrompt = lock.ask(this, (ok, message) -> {
+            biometricPrompt = null;
+            if (lockView != asking) return;
+            if (ok) {
+                lock.passed();
+                removeLock();
+            } else if (!message.isEmpty()) {
+                lockView.say(message, true);
+            }
+        });
+    }
+
+    private void dropBiometric() {
+        android.os.CancellationSignal prompt = biometricPrompt;
+        biometricPrompt = null;
+        if (prompt != null) prompt.cancel();
+    }
+
+    /** 离开 App（onStop）。小窗还在放时先不锁，不然小窗里会变成锁屏 */
+    private void leaveForLock() {
+        dropBiometric();
+        biometricAsked = false;
+        if (lockView != null && lockView.mode() != LockView.UNLOCK) removeLock();
+        if (!lock.enabled() || isChangingConfigurations()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (leftAt == 0) leftAt = now;
+        // 现在就盖上，回来时不会闪一下里面的内容
+        if (lock.timeout() == 0 && !isInPictureInPictureMode() && (pickingAt == 0 || now - pickingAt > 60_000)) showLock(LockView.UNLOCK);
+    }
+
+    /** 回到 App：离开得够久就锁上 */
+    private void checkLock() {
+        // 小窗被划掉时 App 其实在后台：离开的时间留着，真的回来时再算
+        if (isInPictureInPictureMode() || !started) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long left = leftAt;
+        boolean picking = pickingAt > 0 && now - pickingAt < 60_000;
+        leftAt = 0;
+        pickingAt = 0;
+        if (lockView == null && lock.enabled() && left > 0 && !picking && now - left >= lock.timeout() * 60_000L) {
+            showLock(LockView.UNLOCK);
+        } else if (lockView != null && resumed && !biometricAsked) {
+            askBiometric();
+        }
+    }
+
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+        super.startActivityForResult(intent, requestCode, options);
+        // 自己打开的选文件、扫码：一分钟内回来不用再解锁
+        pickingAt = android.os.SystemClock.elapsedRealtime();
+    }
+
+    private void onLockAction(String type) {
+        if (lockView != null) return;
+        if ("set".equals(type) && !lock.enabled()) showLock(LockView.SET);
+        else if (!lock.enabled()) return;
+        else if ("change".equals(type)) showLock(LockView.CHANGE);
+        else if ("disable".equals(type)) showLock(LockView.DISABLE);
+        else if ("now".equals(type)) showLock(LockView.UNLOCK);
+    }
+
+    private void lockChanged() {
+        hideFromRecents();
+        if (web != null) {
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('ulw-lock-state',{detail:" + lock.state() + "}))", null);
+        }
+    }
+
+    /** 设了锁屏码，而且设置里开着：最近任务里不显示画面 */
+    private void hideFromRecents() {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lock.enabled() || !lock.hideRecents());
     }
 
     private void openExternal(String url) {
@@ -1757,6 +1968,14 @@ public class MainActivity extends Activity implements NativeHost {
     }
 
     private void handleBack() {
+        if (lockView != null) {
+            if (lockView.mode() == LockView.UNLOCK) moveTaskToBack(true);
+            else {
+                removeLock();
+                lockChanged();
+            }
+            return;
+        }
         // 播放器在窗口里：返回键归网页（先关弹层，再离开这一页）
         if (player != null && (playerWindow.isFull() || !playerWindow.hasSlot())) {
             player.onBack();
@@ -1795,6 +2014,7 @@ public class MainActivity extends Activity implements NativeHost {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
+        if (lockView != null) return lockView.onKey(event) || super.dispatchKeyEvent(event);
         if (reader != null && reader.onKey(event)) return true;
         if (player == null && reader == null && volumeKeys && connectView.getVisibility() != View.VISIBLE
                 && (key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_UP)) {

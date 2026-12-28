@@ -1277,7 +1277,9 @@ class TrayMenu:
 
 
 class DesktopApp:
-    def __init__(self, root: Path, mode: str, *, attach_url: str = "", start_minimized: bool = False, debug: bool = False):
+    def __init__(self, root: Path, mode: str, *, attach_url: str = "", start_minimized: bool = False, debug: bool = False,
+                 reset_lock: bool = False):
+        self.reset_lock = reset_lock
         self.root = root.resolve()
         self.mode = mode
         self.debug = debug
@@ -1394,10 +1396,25 @@ class DesktopApp:
             threading.Thread(target=self.quit, daemon=True).start()
             return False
         self.window.hide()
+        self._notify_away("tray")
         if not self.settings.get("tray_hint_shown"):
             self.settings.set("tray_hint_shown", True)
             self._notify("Ultimate 仍在后台运行", "手机和平板可以继续访问。要彻底退出，请右键托盘图标选择「退出」。")
         return False
+
+    def _notify_away(self, how: str) -> None:
+        """告诉网页窗口收起来了（tray / minimize），设了锁屏码的由它决定锁不锁。"""
+        if self.window is None or not self.app_loaded:
+            return
+
+        def push() -> None:
+            try:
+                self.window.evaluate_js(f"window.dispatchEvent(new CustomEvent('ulw-desktop-away', {{ detail: {json.dumps(how)} }}))")
+            except Exception as exc:  # noqa: BLE001
+                log.debug("通知窗口收起失败: %s", exc)
+
+        # 在关闭事件里直接执行会和界面线程互相等
+        threading.Thread(target=push, name="window-away", daemon=True).start()
 
     # ---- 启动流程
     def _splash(self) -> str:
@@ -1528,6 +1545,14 @@ class DesktopApp:
     # ---- 从资源管理器拖进窗口：把真实路径转给网页（导入页用来填路径）
     def _on_page_loaded(self) -> None:
         if not self.app_loaded or self.window is None:
+            return
+        if self.reset_lock:
+            # 忘了锁屏码：带 --reset-lock 启动，清掉再重新加载
+            self.reset_lock = False
+            log.info("清除锁屏码")
+            self.window.evaluate_js(
+                "['ulw.lock','ulw.lock.fail'].forEach(function (key) { localStorage.removeItem(key) }); location.reload()"
+            )
             return
         try:
             from webview.dom import DOMEventHandler
@@ -1899,6 +1924,7 @@ class DesktopApp:
         self.window.events.loaded += self._on_page_loaded
         self.window.events.maximized += lambda *_: self._push_window_state()
         self.window.events.restored += lambda *_: self._push_window_state()
+        self.window.events.minimized += lambda *_: self._notify_away("minimize")
 
         self.tray = self._build_tray()
         threading.Thread(target=self.tray.run, name="tray", daemon=True).start()
@@ -2221,6 +2247,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mode", choices=("dev", "packaged"), default="packaged" if getattr(sys, "frozen", False) else "dev")
     parser.add_argument("--url", default="", help="Attach to an already running frontend URL instead of starting services")
     parser.add_argument("--minimized", action="store_true", help="Start in the tray without showing the window")
+    parser.add_argument("--reset-lock", action="store_true", help="Remove the lock screen code of the desktop window")
     parser.add_argument("--debug", action="store_true")
     return parser.parse_args()
 
@@ -2243,7 +2270,8 @@ def main() -> int:
     args = parse_args()
     log.info("桌面端启动 root=%s mode=%s attach=%s", args.root, args.mode, args.url or "-")
     try:
-        app = DesktopApp(Path(args.root), args.mode, attach_url=args.url, start_minimized=args.minimized, debug=args.debug)
+        app = DesktopApp(Path(args.root), args.mode, attach_url=args.url, start_minimized=args.minimized, debug=args.debug,
+                         reset_lock=args.reset_lock)
         return app.run()
     except Exception:
         log.exception("桌面端异常退出")

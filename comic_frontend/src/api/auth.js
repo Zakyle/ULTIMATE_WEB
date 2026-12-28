@@ -24,6 +24,16 @@ export function logout() {
   })
 }
 
+/** 只核对项目密码，不改变登录状态 */
+export function verifyProjectPassword(password) {
+  return request({
+    url: '/v1/auth/verify',
+    method: 'post',
+    data: { password },
+    silentToast: true
+  })
+}
+
 export function updateProjectPassword(password) {
   return request({
     url: '/v1/auth/password',

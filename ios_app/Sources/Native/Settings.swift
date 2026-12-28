@@ -104,6 +104,7 @@ private struct GeneralSettings: View {
                 Text("这三项只保存在这台手机上。分P、选集、文件夹播放列表和漫画章节超过这个数就分页。")
             }
             WallpaperSettings(model: model)
+            AppLockSettings()
             Section {
                 Picker("列表加载方式", selection: $listPaged) {
                     Text("滚到底自动加载").tag(false)

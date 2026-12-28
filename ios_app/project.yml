@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.99.17"
-    CURRENT_PROJECT_VERSION: "122"
+    MARKETING_VERSION: "0.99.18"
+    CURRENT_PROJECT_VERSION: "123"
     TARGETED_DEVICE_FAMILY: "1,2"
 packages:
   # 手机上直接播放 mkv / avi 等（FFmpeg）
@@ -47,6 +47,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: 在同一 Wi-Fi 里查找并连接电脑上的 Ultimate
         NSCameraUsageDescription: 扫描电脑上显示的二维码来连接
+        NSFaceIDUsageDescription: 设了锁屏码后，用面容解锁 Ultimate
         NSPhotoLibraryAddUsageDescription: 把图片保存到相册
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

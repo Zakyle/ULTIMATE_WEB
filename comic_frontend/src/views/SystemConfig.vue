@@ -77,6 +77,37 @@
       </van-cell-group>
     </section>
 
+    <section v-if="appLock.available" class="settings-section settings-section--compact">
+      <div class="section-heading">
+        <div>
+          <h2>锁屏</h2>
+        </div>
+      </div>
+      <van-cell-group inset class="config-group settings-card">
+        <van-cell title="锁屏码" :label="lockDescription()">
+          <template #right-icon>
+            <van-switch :model-value="appLock.enabled" aria-label="锁屏码" @update:model-value="openLockPrompt($event ? 'set' : 'disable')" />
+          </template>
+        </van-cell>
+        <template v-if="appLock.enabled">
+          <div class="select-row" @click.stop="toggleDropdown('lockTimeout', $event)">
+            <div class="setting-copy">
+              <span class="select-label">自动锁定</span>
+              <span class="setting-description">{{ appLock.native ? '离开 App 多久后再回来要输锁屏码' : '多久没操作就锁上' }}</span>
+            </div>
+            <span class="select-value">{{ lockTimeoutLabel() }} <van-icon name="arrow-down" size="12" /></span>
+          </div>
+          <van-cell v-for="item in lockSwitches" :key="item.key" :title="item.title" :label="item.description">
+            <template #right-icon>
+              <van-switch :model-value="appLock[item.key]" :aria-label="item.title" @update:model-value="setLockOption(item.key, $event)" />
+            </template>
+          </van-cell>
+          <van-cell title="更改锁屏码" is-link @click="openLockPrompt('change')" />
+          <van-cell title="立即锁定" is-link @click="lockNow" />
+        </template>
+      </van-cell-group>
+    </section>
+
     <section class="settings-section settings-section--compact">
       <div class="section-heading">
         <div>
@@ -466,6 +497,7 @@
     <Teleport to="body">
       <div
         v-if="activeDropdown"
+        ref="dropdownEl"
         class="select-dropdown-overlay"
         :style="dropdownStyle"
         @click.stop
@@ -483,11 +515,14 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast } from '@/composables/vantFeedback'
 import PrefList from '@/components/settings/PrefList.vue'
 import { setTabletLayout, tabletLayoutSelectable, tabletWantsDesktop } from '@/desktop/tabletLayout'
 import { useSystemConfig } from '@/composables/useSystemConfig'
+import {
+  LOCK_TIMEOUTS, appLock, lockDescription, lockNow, lockSwitches, lockTimeoutLabel, openLockPrompt, setLockOption
+} from '@/runtime/appLock'
 import { slideIn, vSlider } from '@/utils/motion'
 
 defineOptions({ name: 'SystemConfigMobile' })
@@ -531,14 +566,16 @@ function selectTab(key) {
 
 // ---------- 手机版的下拉框（贴着设置行弹出）
 const activeDropdown = ref('')
+const dropdownEl = ref(null)
 const dropdownPos = ref({ top: 0, left: 0, width: 0 })
 const dropdownStyle = computed(() => ({
   top: `${dropdownPos.value.top}px`,
   left: `${dropdownPos.value.left}px`,
   minWidth: `${dropdownPos.value.width}px`,
 }))
-const activeDropdownColumns = computed(() => dropdownColumnMap[activeDropdown.value] || [])
-const activeDropdownValue = computed(() => dropdownValueMap.value[activeDropdown.value])
+const lockColumns = LOCK_TIMEOUTS.map((item) => ({ text: item.label, value: item.value }))
+const activeDropdownColumns = computed(() => (activeDropdown.value === 'lockTimeout' ? lockColumns : dropdownColumnMap[activeDropdown.value] || []))
+const activeDropdownValue = computed(() => (activeDropdown.value === 'lockTimeout' ? appLock.timeout : dropdownValueMap.value[activeDropdown.value]))
 
 function closeAllDropdowns() {
   activeDropdown.value = ''
@@ -556,11 +593,18 @@ function toggleDropdown(name, event) {
     width: rect.width,
   }
   activeDropdown.value = name
+  // 靠近屏幕底部时往上弹，不然下面几项在屏幕外点不到
+  void nextTick(() => {
+    const height = dropdownEl.value?.offsetHeight || 0
+    if (rect.bottom + 4 + height <= window.innerHeight - 8) return
+    dropdownPos.value = { ...dropdownPos.value, top: Math.max(8, rect.top - 4 - height) }
+  })
 }
 
 function onDropdownSelect(value) {
   const name = activeDropdown.value
   activeDropdown.value = ''
+  if (name === 'lockTimeout') return setLockOption('timeout', value)
   return selectOption(name, value)
 }
 

@@ -1,5 +1,7 @@
+import hmac
 import json
 import os
+import time
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from flask import Blueprint, current_app, request, session, jsonify
@@ -153,6 +155,20 @@ def status():
             "mode": mode
         }
     })
+
+
+@auth_bp.route("/verify", methods=["POST"])
+def verify():
+    """只核对项目密码，不改变登录状态（忘记锁屏码时用它去掉锁屏码）"""
+    payload = request.get_json(silent=True)
+    password = str(payload.get("password") or "").strip() if isinstance(payload, dict) else ""
+    correct = get_correct_password()
+    valid = is_auth_enabled() and bool(correct) and hmac.compare_digest(password.encode("utf-8"), correct.encode("utf-8"))
+    if not valid:
+        # 拖慢一个个试
+        time.sleep(0.5)
+        app_logger.info("[auth] verify failed from %s", request.remote_addr)
+    return jsonify({"code": 200, "msg": "success", "data": {"valid": valid}})
 
 
 @auth_bp.route("/password", methods=["PUT"])

@@ -777,8 +777,22 @@ final class ReaderOverlay extends FrameLayout {
         flash(p.name);
     }
 
+    private android.app.AlertDialog openDialog;
+
     private android.app.AlertDialog.Builder dialog() {
-        return new android.app.AlertDialog.Builder(host.activity(), android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        return new android.app.AlertDialog.Builder(host.activity(), android.R.style.Theme_DeviceDefault_Dialog_Alert) {
+            @Override
+            public android.app.AlertDialog show() {
+                openDialog = super.show();
+                return openDialog;
+            }
+        };
+    }
+
+    /** 锁屏时：对话框是单独的窗口，会盖在锁屏上面 */
+    void dismissDialog() {
+        if (openDialog != null && openDialog.isShowing()) openDialog.dismiss();
+        openDialog = null;
     }
 
     private void savePreset() {

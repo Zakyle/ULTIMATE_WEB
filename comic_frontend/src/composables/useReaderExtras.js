@@ -3,6 +3,7 @@
  */
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { androidKeepScreenOn, androidSetVolumeKeys } from '@/runtime/androidShell'
+import { noteActivity } from '@/runtime/appLock'
 import { readerPrefs } from '@/composables/readerPrefs'
 
 export function useReaderExtras({
@@ -66,7 +67,11 @@ export function useReaderExtras({
   }
 
   // 手动翻页后重新计时
-  watch(currentPage, () => { pageElapsed = 0 })
+  watch(currentPage, () => {
+    pageElapsed = 0
+    // 自动翻页时没有操作，别让它锁屏
+    if (autoPlaying.value) noteActivity()
+  })
 
   function openPanel(name) {
     showMenu.value = false

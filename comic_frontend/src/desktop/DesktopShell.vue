@@ -69,6 +69,9 @@
       <div class="tb-right">
         <!-- 全局的小操作：手机访问（只在桌面窗口里）、主题切换 -->
         <div class="tb-actions">
+          <button v-if="appLock.enabled" type="button" class="tb-btn" title="立即锁定" aria-label="立即锁定" @click="lockNow">
+            <i class="f-glyph">&#xE72E;</i>
+          </button>
           <button
             v-if="inShell"
             type="button"
@@ -169,6 +172,7 @@ import MissingFilesWatch from '@/components/library/MissingFilesWatch.vue'
 import FOverlayHost from './ui/FOverlayHost.vue'
 import FPageScrollbar from './ui/FPageScrollbar.vue'
 import { syncTheme } from '@/runtime/androidShell'
+import { appLock, lockNow } from '@/runtime/appLock'
 import NavPane from './NavPane.vue'
 import { useNavPane } from './useNavPane'
 import { useNavPaneData } from './useNavPaneData'

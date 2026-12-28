@@ -192,6 +192,25 @@
         </FSettingsCard>
       </section>
 
+      <section v-if="appLock.available" class="f-settings-group">
+        <h2 class="f-settings-group__title">锁屏</h2>
+        <FSettingsCard glyph="&#xE72E;" title="锁屏码" :description="lockDescription()">
+          <FToggle :key="lockToggleKey" :model-value="appLock.enabled" @update:model-value="onLockToggle">{{ appLock.enabled ? '开' : '关' }}</FToggle>
+        </FSettingsCard>
+        <template v-if="appLock.enabled">
+          <FSettingsCard glyph="&#xE916;" title="自动锁定" :description="lockTimeoutNote">
+            <FComboBox :model-value="appLock.timeout" :options="LOCK_TIMEOUTS" aria-label="自动锁定" @change="setLockOption('timeout', $event)" />
+          </FSettingsCard>
+          <FSettingsCard v-for="item in lockSwitches" :key="item.key" :glyph="item.glyph" :title="item.title" :description="item.description">
+            <FToggle :model-value="appLock[item.key]" @update:model-value="setLockOption(item.key, $event)">{{ appLock[item.key] ? '开' : '关' }}</FToggle>
+          </FSettingsCard>
+          <FSettingsCard glyph="&#xE8D7;" title="更改锁屏码" description="先输现在的，再设新的">
+            <FButton @click="openLockPrompt('change')">更改</FButton>
+            <FButton @click="lockNow">立即锁定</FButton>
+          </FSettingsCard>
+        </template>
+      </section>
+
       <section class="f-settings-group">
         <h2 class="f-settings-group__title">列表与内容</h2>
         <FSettingsCard glyph="&#xE8FD;" title="列表分页数量" description="本地库、预览库等列表每页显示多少条">
@@ -448,6 +467,9 @@ import FTextBox from '@/desktop/ui/FTextBox.vue'
 import FToggle from '@/desktop/ui/FToggle.vue'
 import { setTabletLayout, tabletLayoutSelectable, tabletWantsDesktop } from '@/desktop/tabletLayout'
 import { isAndroidShell } from '@/runtime/androidShell'
+import {
+  LOCK_TIMEOUTS, appLock, lockDescription, lockNow, lockSwitches, openLockPrompt, setLockOption
+} from '@/runtime/appLock'
 import { androidUpdate, androidUpdateReady, checkAndroidUpdateNow } from '@/runtime/androidUpdate'
 import { confirmDialog, toast, vTip } from '@/desktop/ui/overlays'
 
@@ -551,6 +573,16 @@ async function onWallpaperRemove() {
 }
 
 const appVersion = String(import.meta.env.VITE_APP_VERSION || '').trim()
+
+// 锁屏码：开关要等输完锁屏码才真的变，先弹回原来的位置
+const lockToggleKey = ref(0)
+function onLockToggle(on) {
+  lockToggleKey.value += 1
+  openLockPrompt(on ? 'set' : 'disable')
+}
+const lockTimeoutNote = computed(() => (appLock.native
+  ? '离开 App 多久后再回来要输锁屏码'
+  : `多久没操作就锁上。${desktopReady.value ? '退出后' : '关掉网页'}再打开一定要输锁屏码`))
 
 // 平板布局：换了要重新载入，路由按当前布局选页面组件
 const tabletDesktop = tabletWantsDesktop()
