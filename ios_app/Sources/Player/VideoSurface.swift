@@ -160,11 +160,13 @@ final class VideoSurface: UIView {
 
     /// 换了视频时调用，之后再设置 source。view：播放内核自带的画面，没有就用系统图层。
     func attach(_ player: AVPlayer?, view: UIView?) {
-        detach()
+        // 播放器和画面都没换、只是换了视频：别拆下来再装，小窗正接着它，拆一下会黑
+        detach(keepPicture: player === self.player && view === pictureView)
         self.player = player
-        playerLayer.player = view == nil && !suspended ? player : nil
+        let shown = view == nil && !suspended ? player : nil
+        if playerLayer.player !== shown { playerLayer.player = shown }
         pictureView = view
-        if let view {
+        if let view, view.superview !== self {
             view.isUserInteractionEnabled = false
             view.frame = bounds
             insertSubview(view, belowSubview: metalView)
@@ -183,14 +185,16 @@ final class VideoSurface: UIView {
         rebuild()
     }
 
-    func detach() {
+    func detach(keepPicture: Bool = false) {
         link?.invalidate()
         link = nil
         if let output { player?.currentItem?.remove(output) }
-        player = nil
-        playerLayer.player = nil
-        pictureView?.removeFromSuperview()
-        pictureView = nil
+        if !keepPicture {
+            player = nil
+            playerLayer.player = nil
+            pictureView?.removeFromSuperview()
+            pictureView = nil
+        }
         output = nil
         pipeline = nil
         pipelineKey = ""

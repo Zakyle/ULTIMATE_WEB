@@ -55,7 +55,7 @@ final class PlayerModel: NSObject {
     private var bufferAhead = 0
     /// 退出应用后只放声音；关着时退出应用会变成小窗
     private(set) var backgroundAudio = UserDefaults.standard.bool(forKey: "backgroundAudio")
-    private(set) var subtitleStyle = SubtitleStyle()
+    private(set) var subtitleStyle = SubtitleStyle() { didSet { updatePipCaption() } }
     private(set) var thumbnail: UIImage?
     private(set) var toast: Toast?
     private(set) var networkSpeed = ""
@@ -81,8 +81,6 @@ final class PlayerModel: NSObject {
     }
     /// 没开关过画质增强的视频，打开时默认开着
     private(set) var enhanceByDefault = UserDefaults.standard.bool(forKey: "enhanceByDefault")
-    /// 小窗里显示的字幕（特效字幕也给纯文字）
-    private(set) var pipSubtitle = ""
     /// 控制栏显示着才刷新进度，藏起来时省电
     var controlsVisible = true { didSet { if controlsVisible { publish() } } }
 
@@ -137,8 +135,16 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var videoKey = ""
     @ObservationIgnored private var pipOrientation: UIInterfaceOrientationMask?
     @ObservationIgnored private var pendingOrientation: UIInterfaceOrientationMask?
-    @ObservationIgnored private weak var pipWindow: UIWindow?
-    @ObservationIgnored private var pipCaption: UIHostingController<PipCaptionView>?
+    /// 小窗里显示的字幕（特效字幕也给纯文字）
+    @ObservationIgnored private var pipSubtitle = ""
+    @ObservationIgnored private var pipCaptions: [PipCaptionView] = []
+    @ObservationIgnored private var pipCaptionPlaced = false
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var lastBeat: ContinuousClock.Instant?
+    @ObservationIgnored private var pausedAt: ContinuousClock.Instant?
+    /// 在后台被系统冻结过（解码器、本机转发都收走了），画面还没重新接上
+    @ObservationIgnored private var stale = false
+    @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var sleepEnds = Date.distantFuture
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var loopTask: Task<Void, Never>?
@@ -188,7 +194,9 @@ final class PlayerModel: NSObject {
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isOpen, !self.pictureInPicture else { return }
+                guard let self else { return }
+                self.inBackground = true
+                guard self.isOpen, !self.pictureInPicture else { return }
                 self.leftAt = CACurrentMediaTime()
                 guard self.backgroundAudio else { return }
                 self.stage.surface.suspended = true
@@ -200,6 +208,8 @@ final class PlayerModel: NSObject {
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.beat()
+                self.inBackground = false
                 if let mask = self.pendingOrientation {
                     self.pendingOrientation = nil
                     if self.isOpen, !self.pictureInPicture { Orientation.lock(mask) }
@@ -210,8 +220,7 @@ final class PlayerModel: NSObject {
         // 系统的小窗窗口：字幕加在它上面
         center.addObserver(forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let window = note.object as? UIWindow, Self.isPipWindow(window) else { return }
-                self?.pipWindow = window
+                guard let window = note.object as? UIWindow, PipWindows.isSure(window) else { return }
                 if self?.pictureInPicture == true { self?.showPipCaption() }
             }
         }
@@ -514,6 +523,8 @@ final class PlayerModel: NSObject {
         sleepRemaining = ""
         isPlaying = false
         pictureInPicture = false
+        stale = false
+        endBackgroundTask()
         UIApplication.shared.isIdleTimerDisabled = false
         pendingOrientation = nil
         pipOrientation = nil
@@ -536,7 +547,9 @@ final class PlayerModel: NSObject {
             offline = false
             return restart()
         }
-        if let kernel, kernel.needsReload { return reload() }
+        beat()
+        // 锁屏上接着放：冻结过的话本机转发已经断了
+        if let kernel, kernel.needsReload || (stale && ready && kernel.usesLoopback) { return reload() }
         kernel?.play(rate: rate)
     }
 
@@ -552,7 +565,9 @@ final class PlayerModel: NSObject {
         guard isOpen, !pictureInPicture, let kernel else { return }
         // 锁屏上按的暂停，有的不经过这里
         if ready, !kernel.isPlaying { wantsPlay = false }
-        if kernel.needsReload || (ready && kernel.usesLoopback && !kernel.isPlaying && CACurrentMediaTime() - left > 5) {
+        let frozen = stale
+        stale = false
+        if kernel.needsReload || (ready && kernel.usesLoopback && !kernel.isPlaying && (frozen || CACurrentMediaTime() - left > 5)) {
             return reload()
         }
         stage.surface.refresh()
@@ -563,6 +578,33 @@ final class PlayerModel: NSObject {
     private func reload() {
         attempts.insert(attempt, at: 0)
         startNext(at: position)
+    }
+
+    /// 定时器每次都来报到：在后台隔了好几秒没来，就是被系统冻结过
+    private func beat() {
+        let now = ContinuousClock.now
+        if inBackground, let lastBeat, lastBeat.duration(to: now) > .seconds(3) { stale = true }
+        lastBeat = now
+    }
+
+    /// 小窗里暂停久了，系统会冻结 App，收走解码器和本机转发，再播放就只剩声音：从现在的位置重新接上画面。
+    private func revive() {
+        guard let kernel else { return }
+        stale = false
+        pausedAt = nil
+        wantsPlay = kernel.isPlaying
+        if !seeking, seekTarget == nil, kernel.time > 0 { position = kernel.time }
+        // 重新打开时有一会没声音，别让系统趁机又冻结
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated { self?.endBackgroundTask() }
+        }
+        kernel.revivesBySeeking ? seek(position) : reload()
+    }
+
+    private func endBackgroundTask() {
+        if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
+        backgroundTask = .invalid
     }
 
     func toggle() {
@@ -611,6 +653,7 @@ final class PlayerModel: NSObject {
             self.seeking = false
             self.updateSubtitle()
             self.performSeek()
+            if self.ready { self.endBackgroundTask() }
         }
     }
 
@@ -1056,6 +1099,8 @@ final class PlayerModel: NSObject {
         kernel = picked
         picked.delegate = self
         ready = false
+        stale = false
+        pausedAt = wantsPlay ? nil : pausedAt ?? ContinuousClock.now
         buffering = true
         seeking = false
         seekTarget = nil
@@ -1083,7 +1128,11 @@ final class PlayerModel: NSObject {
         attachedView = kernel.pictureView
         stage.surface.attach(kernel.avPlayer, view: kernel.pictureView)
         kernel.setGravity(stage.surface.gravity)
-        if !pictureInPicture { backgroundAudio ? dropPip() : makePip() }
+        if pictureInPicture, let pip {
+            kernel.refreshPictureInPicture(pip)
+        } else {
+            backgroundAudio ? dropPip() : makePip()
+        }
         loadInfo()
     }
 
@@ -1173,6 +1222,7 @@ final class PlayerModel: NSObject {
 
     private func startTimer() {
         guard timer == nil else { return }
+        lastBeat = nil
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -1181,7 +1231,9 @@ final class PlayerModel: NSObject {
     }
 
     private func tick() {
+        beat()
         guard isOpen, let kernel else { return }
+        if stale, pictureInPicture, ready, kernel.isPlaying { return revive() }
         let now = CACurrentMediaTime()
         if isPlaying, !buffering, ready, lastTick > 0, now - lastTick < 2 { watched += now - lastTick }
         lastTick = now
@@ -1202,6 +1254,8 @@ final class PlayerModel: NSObject {
         guard now - lastSecond >= 1 else { return }
         lastSecond = now
         if controlsVisible { networkSpeed = meter.sample() }
+        // 小窗的窗口有时晚一点才出来，也可能换掉
+        if pictureInPicture { showPipCaption() }
         guard case .minutes = sleep else { return }
         let left = sleepEnds.timeIntervalSinceNow
         sleepRemaining = clock(left)
@@ -1234,7 +1288,10 @@ final class PlayerModel: NSObject {
         var lines: [String] = []
         for cue in cues where cue.start <= t && t < cue.end && !lines.contains(cue.text) { lines.append(cue.text) }
         let text = lines.joined(separator: "\n")
-        if text != pipSubtitle { pipSubtitle = text }
+        if text != pipSubtitle {
+            pipSubtitle = text
+            updatePipCaption()
+        }
         // 特效字幕自己画，这里的纯文字只给小窗用
         let shown = assWanted != 0 ? "" : text
         if shown != subtitleText { subtitleText = shown }
@@ -1252,12 +1309,22 @@ extension PlayerModel: KernelDelegate {
         loadInfo()
         kernelChanged(kernel)
         notifyTime(force: true)
+        if !seeking { endBackgroundTask() }
     }
 
     func kernelChanged(_ kernel: any Kernel) {
         guard isOpen, kernel === self.kernel else { return }
         let changed = isPlaying != kernel.isPlaying
-        if changed { isPlaying = kernel.isPlaying }
+        if changed {
+            isPlaying = kernel.isPlaying
+            if !isPlaying {
+                pausedAt = ContinuousClock.now
+            } else if let pausedAt {
+                // 没被冻结，但停得久了解码器也可能被收走
+                if inBackground, pictureInPicture, pausedAt.duration(to: ContinuousClock.now) > .seconds(15) { stale = true }
+                self.pausedAt = nil
+            }
+        }
         if buffering != kernel.isBuffering { buffering = kernel.isBuffering }
         if audioTracks != kernel.audioTracks { audioTracks = kernel.audioTracks }
         if activeAudio != kernel.activeAudio { activeAudio = kernel.activeAudio }
@@ -1294,6 +1361,8 @@ extension PlayerModel: KernelDelegate {
 
     private func failed(_ message: String) {
         guard let kernel else { return }
+        // 小窗上的播放、暂停不经过 play / pause；出错时会先停一下，那不算暂停
+        if pictureInPicture { wantsPlay = pausedAt.map { $0.duration(to: ContinuousClock.now) < .seconds(2) } ?? true }
         if !ready { return attempts.isEmpty ? giveUp(message) : startNext(at: position) }
         // 暂停着在后台断的：回来再重新打开
         if !wantsPlay, leftAt != nil { return }
@@ -1309,6 +1378,16 @@ extension PlayerModel: KernelDelegate {
 }
 
 extension PlayerModel: AVPictureInPictureControllerDelegate {
+    /// 退出应用时小窗自动弹出，动画没完 App 就进后台了：先告诉内核，不然它以为没人看，软件解码时只放声音
+    func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        kernel?.pictureInPictureChanged(true)
+        pipCaptionPlaced = false
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: any Error) {
+        kernel?.pictureInPictureChanged(false)
+    }
+
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         pictureInPicture = true
         kernel?.pictureInPictureChanged(true)
@@ -1331,6 +1410,13 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
         kernel?.pictureInPictureChanged(false)
         hidePipCaption()
         if backgroundAudio, controller === pip { dropPip() }
+        if inBackground {
+            // 在别的应用里关掉的小窗：回来时看画面还在不在
+            if isOpen, leftAt == nil { leftAt = CACurrentMediaTime() }
+        } else if isOpen {
+            if stale, ready { revive() }
+            if !pipCaptionPlaced, !cues.isEmpty { flash("系统没给出小窗的窗口，字幕没显示出来") }
+        }
         // 回到进小窗之前的横竖屏；还在别的应用里就等回来再转
         let mask = pipOrientation
         pipOrientation = nil
@@ -1435,26 +1521,27 @@ extension PlayerModel {
 // ---------- 小窗字幕：系统只把视频画面放进小窗，字幕要自己加到小窗的窗口上
 
 extension PlayerModel {
-    static func isPipWindow(_ window: UIWindow) -> Bool {
-        NSStringFromClass(type(of: window)).contains("PGHosted") || window.windowLevel.rawValue == -10_000_000
+    private func showPipCaption() {
+        for window in PipWindows.find(besides: stage.window) {
+            pipCaptionPlaced = true
+            let caption = pipCaptions.first { $0.superview === window } ?? PipCaptionView(frame: window.bounds)
+            if caption.superview == nil {
+                pipCaptions.append(caption)
+                window.addSubview(caption)
+            }
+            if caption.frame != window.bounds { caption.frame = window.bounds }
+            if window.subviews.last !== caption { window.bringSubviewToFront(caption) }
+        }
+        updatePipCaption()
     }
 
-    func showPipCaption() {
-        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-        guard let window = pipWindow ?? all.first(where: Self.isPipWindow) else { return }
-        pipWindow = window
-        let host = pipCaption ?? UIHostingController(rootView: PipCaptionView(model: self))
-        pipCaption = host
-        host.view.backgroundColor = .clear
-        host.view.isUserInteractionEnabled = false
-        host.view.frame = window.bounds
-        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        if host.view.superview !== window { window.addSubview(host.view) }
-        window.bringSubviewToFront(host.view)
+    private func updatePipCaption() {
+        for caption in pipCaptions { caption.show(pipSubtitle, subtitleStyle) }
     }
 
-    func hidePipCaption() {
-        pipCaption?.view.removeFromSuperview()
+    private func hidePipCaption() {
+        pipCaptions.forEach { $0.removeFromSuperview() }
+        pipCaptions = []
     }
 }
 

@@ -68,6 +68,10 @@ protocol Kernel: AnyObject {
     func setNowPlaying(_ info: [String: Any])
     func makePictureInPicture(_ layer: AVPlayerLayer) -> AVPictureInPictureController?
     func pictureInPictureChanged(_ active: Bool)
+    /// 小窗开着时换了视频：画面换了图层的话，让小窗接上新的
+    func refreshPictureInPicture(_ controller: AVPictureInPictureController)
+    /// 冻结过之后原地跳一下就能恢复画面；不行的要重新打开
+    var revivesBySeeking: Bool { get }
     func stop()
 }
 
@@ -192,6 +196,8 @@ final class SystemKernel: Kernel {
     }
 
     func pictureInPictureChanged(_ active: Bool) {}
+    func refreshPictureInPicture(_ controller: AVPictureInPictureController) {}
+    let revivesBySeeking = false
 
     func stop() {
         reset()
@@ -312,6 +318,8 @@ final class FFmpegKernel: Kernel {
     private var lastRaw = -1.0
     private var lastRawAt = 0.0
     private var lastShown = 0.0
+    /// 小窗接着的图层
+    private weak var pipLayer: CALayer?
 
     init?() {
         guard let engine = try? AetherEngine() else { return nil }
@@ -473,9 +481,29 @@ final class FFmpegKernel: Kernel {
     func pictureInPictureChanged(_ active: Bool) { engine.pictureInPictureActive = active }
 
     func makePictureInPicture(_ layer: AVPlayerLayer) -> AVPictureInPictureController? {
-        if let own = engine.nativePlayerLayer { return AVPictureInPictureController(playerLayer: own) }
+        if let own = engine.nativePlayerLayer {
+            pipLayer = own
+            return AVPictureInPictureController(playerLayer: own)
+        }
+        pipLayer = engine.softwarePiPSource?.layer
         return engine.softwarePiPSource?.makePictureInPictureController()
     }
+
+    func refreshPictureInPicture(_ controller: AVPictureInPictureController) {
+        if let own = engine.nativePlayerLayer {
+            guard own !== pipLayer else { return }
+            pipLayer = own
+            controller.contentSource = AVPictureInPictureController.ContentSource(playerLayer: own)
+        } else if let source = engine.softwarePiPSource, source.layer !== pipLayer {
+            // 软件解码每次打开都是新图层，不换的话小窗里只剩声音
+            pipLayer = source.layer
+            controller.contentSource = AVPictureInPictureController.ContentSource(
+                sampleBufferDisplayLayer: source.layer, playbackDelegate: source.playbackDelegate)
+        }
+    }
+
+    /// 软件解码：跳转时会把解码器和图层一起重置
+    var revivesBySeeking: Bool { engine.videoRoute == .software }
 
     func sourceInfo() async -> SourceInfo {
         var info = SourceInfo()
@@ -509,6 +537,11 @@ final class FFmpegKernel: Kernel {
 
     private func stateChanged(_ state: PlaybackState) {
         guard request != nil else { return }
+        // 小窗和锁屏上的播放、暂停不经过这里的 play / pause
+        if ready {
+            if state == .playing { wantsPlay = true }
+            if state == .paused { wantsPlay = false }
+        }
         switch state {
         case .ended: delegate?.kernelEnded(self)
         case .error(let message): fail(message)
