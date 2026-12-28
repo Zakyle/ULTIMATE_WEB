@@ -267,7 +267,8 @@ html.ulw-locked, html.ulw-locked body { overflow: hidden !important; }
   place-items: center;
   overflow: auto;
   padding: calc(24px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px));
-  background: var(--surface-0);
+  /* 桌面端用了壁纸、亚克力时 --surface-0 是透明的，锁屏必须是实色 */
+  background: var(--f-base-solid, var(--surface-0));
   color: var(--text-strong);
   font-family: var(--font-sans);
   user-select: none;

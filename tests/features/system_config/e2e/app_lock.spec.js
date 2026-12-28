@@ -186,6 +186,35 @@ test("tray lock can be turned off in the desktop window and survives a code chan
   await expect(lockOf(page)).toBeVisible();
 });
 
+test("the lock is opaque over wallpapers and window materials in every theme", async ({ page }) => {
+  await setup(page);
+  const themes = [["light", "rgb(243, 243, 243)"], ["dark", "rgb(32, 32, 32)"], ["sepia", "rgb(235, 227, 210)"]];
+  const look = (theme) => page.evaluate((value) => {
+    const root = document.documentElement;
+    root.dataset.theme = value;
+    root.classList.add("has-backdrop", "has-wallpaper");
+    root.style.setProperty("--f-wallpaper", "linear-gradient(135deg, #ff00c8, #00ffd5)");
+  }, theme);
+  const check = async (name) => {
+    for (const [theme, color] of themes) {
+      await look(theme);
+      // 底色真的透明了，不然这条测不出问题
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--f-mica").trim())).toBe("transparent");
+      await expect(lockOf(page)).toHaveCSS("background-color", color);
+      await expect(lockOf(page)).toHaveCSS("opacity", "1");
+      await shot(page, `lock-solid-${name}-${theme}`);
+    }
+  };
+  await page.getByRole("button", { name: "更改", exact: true }).click();
+  await expect(lockOf(page)).toBeVisible();
+  await check("prompt");
+  await page.keyboard.press("Escape");
+  await expect(lockOf(page)).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("ulw-desktop-away", { detail: "tray" })));
+  await expect(lockOf(page)).toBeVisible();
+  await check("locked");
+});
+
 test("the desktop mini player window is never locked", async ({ page }) => {
   await setup(page);
   const mini = await page.context().newPage();

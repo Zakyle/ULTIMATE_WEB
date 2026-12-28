@@ -31,7 +31,8 @@ html.ui-desktop {
   --f-normal: 250ms;
 
   /* 浅色 */
-  --f-mica: #f3f3f3;
+  --f-base-solid: #f3f3f3; /* 换了窗口背景（has-backdrop）也不透明的底色 */
+  --f-mica: var(--f-base-solid);
   --f-layer: rgba(255, 255, 255, 0.5);
   --f-layer-solid: #f9f9f9;
   --f-layer-stroke: rgba(0, 0, 0, 0.0578);
@@ -115,7 +116,7 @@ html.ui-desktop {
 }
 
 html.ui-desktop[data-theme='dark'] {
-  --f-mica: #202020;
+  --f-base-solid: #202020;
   /* 内容层比 Fluent 默认更暗，封面更跳（影院式） */
   --f-layer: #141414;
   --f-layer-solid: #141414;
@@ -162,7 +163,7 @@ html.ui-desktop[data-theme='dark'] {
 
 /* 护眼：Fluent 的结构，暖色的底 */
 html.ui-desktop[data-theme='sepia'] {
-  --f-mica: #ebe3d2;
+  --f-base-solid: #ebe3d2;
   --f-layer: rgba(250, 245, 235, 0.6);
   --f-layer-solid: #f4eddf;
   --f-card: rgba(252, 248, 240, 0.8);
