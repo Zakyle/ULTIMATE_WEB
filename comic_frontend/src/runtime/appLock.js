@@ -5,7 +5,7 @@
 import { computed, reactive } from 'vue'
 import { isAndroidShell } from './androidShell'
 import { isIosApp } from './iosShell'
-import { desktopReady, isDesktopShell } from './desktopShell'
+import { desktopReady, isDesktopShell, lockDesktopMiniPlayer, unlockDesktopMiniPlayer } from './desktopShell'
 import { hashPin, randomSalt } from '@/utils/pinHash'
 
 const CONFIG_KEY = 'ulw.lock'
@@ -21,8 +21,8 @@ const WAITS = [30, 60, 300, 900]
 const bridge = isAndroidShell && typeof window.UltimateAndroid?.lock === 'function' ? window.UltimateAndroid : null
 
 /** 旧版安卓 App 不会锁，也不给设置项；小窗跟着主窗口，不单独锁 */
-const webLock = typeof window !== 'undefined' && !isAndroidShell && !isIosApp
-  && !window.location.pathname.startsWith('/mini-player')
+const miniPage = typeof window !== 'undefined' && window.location.pathname.startsWith('/mini-player')
+const webLock = typeof window !== 'undefined' && !isAndroidShell && !isIosApp && !miniPage
 
 export const appLock = reactive({
   available: Boolean(bridge) || webLock,
@@ -42,8 +42,14 @@ export const appLock = reactive({
   /** 桌面端：缩到托盘时锁上 */
   trayLock: true,
   /** 放视频时不算没操作 */
-  playAwake: true
+  playAwake: true,
+  /** 系统的媒体卡片上不显示片名和封面；旧版安卓 App 没有这一项 */
+  hideMedia: true,
+  canHideMedia: webLock
 })
+
+/** 要不要对系统隐瞒正在放什么：设了锁屏码才有意义 */
+export const hidesMedia = computed(() => appLock.enabled && appLock.hideMedia)
 
 /** 设置页里的开关，桌面版和手机版设置页共用；只列这台设备上有用的 */
 export const lockSwitches = computed(() => [
@@ -55,6 +61,9 @@ export const lockSwitches = computed(() => [
   },
   !appLock.native && desktopReady.value && {
     key: 'trayLock', glyph: '\uE8A0', title: '缩到托盘时锁定', description: '关掉窗口、缩到托盘后，再打开要输锁屏码'
+  },
+  appLock.canHideMedia && {
+    key: 'hideMedia', glyph: '\uE8D6', title: '隐藏正在播放的片名', description: '系统锁屏、通知栏和音量旁边的播放卡片只显示「Ultimate」，没有片名和封面'
   },
   !appLock.native && {
     key: 'playAwake', glyph: '\uE714', title: '放视频时不锁', description: '正在播放就不算没操作；关掉后到时间照样锁'
@@ -113,6 +122,7 @@ function applyConfig() {
   appLock.timeout = LOCK_TIMEOUTS.some((item) => item.value === saved.timeout) ? saved.timeout : 5
   appLock.trayLock = saved.trayLock !== false
   appLock.playAwake = saved.playAwake !== false
+  appLock.hideMedia = saved.hideMedia !== false
 }
 
 function applyNative(state) {
@@ -122,6 +132,8 @@ function applyNative(state) {
   appLock.biometric = Boolean(state.biometric)
   appLock.biometricName = String(state.biometricName || '')
   appLock.hideRecents = state.hideRecents !== false
+  appLock.canHideMedia = 'hideMedia' in state
+  appLock.hideMedia = state.hideMedia !== false
 }
 
 function native(type, extra = {}) {
@@ -154,7 +166,7 @@ export function checkPin(pin) {
   return false
 }
 
-const options = () => ({ timeout: appLock.timeout, trayLock: appLock.trayLock, playAwake: appLock.playAwake })
+const options = () => ({ timeout: appLock.timeout, trayLock: appLock.trayLock, playAwake: appLock.playAwake, hideMedia: appLock.hideMedia })
 
 /** 存不下来（浏览器禁了本地存储）时返回 false */
 export function savePin(pin) {
@@ -201,7 +213,7 @@ export function lockNow() {
     return
   }
   for (const media of document.querySelectorAll('video, audio')) media.pause()
-  lock()
+  lock(true)
 }
 
 // ---------- 锁上 / 解开
@@ -218,9 +230,11 @@ function seen(force = false) {
   write(sessionStorage, SEEN_KEY, lastActive)
 }
 
-function lock() {
+/** byHand：点的「立即锁定」，桌面端正在放的小窗也收起来 */
+function lock(byHand = false) {
   if (!appLock.enabled || appLock.locked) return
   appLock.locked = true
+  lockDesktopMiniPlayer(byHand)
   appLock.prompt = ''
   write(sessionStorage, SEEN_KEY, null)
   document.documentElement.classList.add('ulw-locked')
@@ -236,6 +250,7 @@ export function unlock() {
   appLock.locked = false
   document.documentElement.classList.remove('ulw-locked')
   if (document.title === TITLE && title) document.title = title
+  unlockDesktopMiniPlayer()
   seen(true)
   const callbacks = waiting
   waiting = []
@@ -332,6 +347,12 @@ if (bridge) {
   window.addEventListener('ulw-lock-state', (event) => applyNative(event.detail))
 } else if (webLock) {
   setupWebLock()
+} else if (miniPage) {
+  // 小窗自己不锁，只要知道该不该藏片名
+  applyConfig()
+  window.addEventListener('storage', (event) => {
+    if (event.key === CONFIG_KEY || event.key === null) applyConfig()
+  })
 }
 
 /** 忘了怎么办：没设项目密码时只能清掉这台设备上的记录 */

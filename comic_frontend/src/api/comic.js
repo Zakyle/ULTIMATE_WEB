@@ -115,6 +115,11 @@ export const comicApi = {
   setReadingStatus: (comicId, status) => request.put('/v1/comic/reading-status', { comic_id: comicId, status }),
 
 
+  /** 书签存在电脑上；预览库的漫画也用这个接口，按 id 存 */
+  getBookmarks: (comicId) => request.get('/v1/comic/bookmarks', { params: { comic_id: comicId }, silentToast: true }),
+
+  setBookmark: (comicId, page, on) => request.put('/v1/comic/bookmarks', { comic_id: comicId, page, on }, { silentToast: true }),
+
   /** 详情 / 阅读器上报使用数据：opened=点开一次详情；readSeconds=这段时间在阅读器里实际停留的秒数（综合评分用） */
   recordActivity: ({ comicId, opened = false, readSeconds = 0 }) => {
     return request.post('/v1/comic/activity', {

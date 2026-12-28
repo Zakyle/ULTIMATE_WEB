@@ -1297,6 +1297,7 @@ class DesktopApp:
         self._early_start: Optional[Future] = None
         self.hwnd = 0
         self.mini_window = None
+        self._mini_locked = False  # 锁屏时藏起来的，解锁后要放回来
         self._activity_thread: Optional[threading.Thread] = None
         self.tray_menu = TrayMenu(self)
         self.service_settings = ServiceSettings(self)
@@ -1715,6 +1716,7 @@ class DesktopApp:
 
         if not str(path or "").startswith("/mini-player") or not self.app_loaded:
             return False
+        self._mini_locked = False
         url = self.services.app_url.rstrip("/") + path
         caption = f"{title} - 小窗" if title else "Ultimate 小窗"
         if self.mini_window is not None:
@@ -1757,6 +1759,32 @@ class DesktopApp:
         window.events.closed += on_closed
         self.mini_window = window
         return True
+
+    def lock_mini_player(self, force: bool) -> None:
+        """主窗口锁上了：小窗暂停并藏起来。自动锁的（force 为假）不打断正在放的，和手机上的小窗一样。"""
+        window = self.mini_window
+        if window is None:
+            return
+        try:
+            playing = window.evaluate_js(
+                "Array.from(document.querySelectorAll('video')).some((v) => !v.paused && !v.ended)")
+            if playing and not force:
+                return
+            window.evaluate_js("document.querySelectorAll('video').forEach((v) => v.pause())")
+            window.hide()
+            self._mini_locked = True
+        except Exception as exc:  # noqa: BLE001 - 窗口刚好关了
+            log.debug("收起小窗失败: %s", exc)
+
+    def unlock_mini_player(self) -> None:
+        window, locked = self.mini_window, self._mini_locked
+        self._mini_locked = False
+        if window is None or not locked:
+            return
+        try:
+            window.show()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("放回小窗失败: %s", exc)
 
     def open_mobile_access(self) -> None:
         import webview
@@ -2048,6 +2076,12 @@ class DesktopApi:
 
     def open_mini_player(self, path, title=""):
         return self._app.open_mini_player(str(path or ""), str(title or ""))
+
+    def lock_mini_player(self, force=False):
+        self._app.lock_mini_player(bool(force))
+
+    def unlock_mini_player(self):
+        self._app.unlock_mini_player()
 
     def set_fullscreen(self, on, mini=False):
         self._app.set_fullscreen(bool(on), bool(mini))

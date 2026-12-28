@@ -71,7 +71,9 @@ async function handleLogin() {
     router.replace(redirect)
   } catch (e) {
     // 网络异常不能等同于密码错误，否则后端未就绪时会绕过登录页。
-    errorMessage.value = '登录服务暂不可用，请稍后重试'
+    errorMessage.value = e?.response?.status === 429
+      ? e.response.data?.msg || '密码输错太多次，请稍后再试'
+      : '登录服务暂不可用，请稍后重试'
   } finally {
     loading.value = false
   }

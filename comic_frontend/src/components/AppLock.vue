@@ -232,8 +232,8 @@ async function resetByPassword() {
     const res = await verifyProjectPassword(password.value)
     if (res?.data?.valid) removePin()
     else say('项目密码不对', true)
-  } catch (_) {
-    say('连不上电脑，稍后再试', true)
+  } catch (error) {
+    say(error?.response?.status === 429 ? error.response.data?.msg || '密码输错太多次，稍后再试' : '连不上电脑，稍后再试', true)
   } finally {
     busy.value = false
     password.value = ''

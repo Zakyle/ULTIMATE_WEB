@@ -1,0 +1,19 @@
+name: ios-xcode-27
+
+# 用 Xcode 27 再编一份，有就优先用它。这种机器经常排不到，失败不代表代码有问题，所以和 ios 分开
+on:
+  push:
+    paths:
+      - "ios_app/**"
+      - ".github/workflows/ios-xcode-27.yml"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ios-build.yml
+    with:
+      runner: xcode-27

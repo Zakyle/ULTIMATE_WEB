@@ -47,6 +47,8 @@ test("watch folder comic layout can be corrected by hand", async ({ page, reques
   writePng(path.join(SOURCE_ROOT, "[作者A]", "1. 同人志", "作品2", "001.png"));
   writePng(path.join(SOURCE_ROOT, "[作者A]", "2. 画集", "画集1", "001.png"));
 
+  // 后台的自动同步可能正好抢在下面的手动同步前面，先关掉
+  await api(request, "PUT", "/local-library/watch/settings", { auto_sync: false });
   const folder = await api(request, "POST", "/local-library/watch/folders", { content_type: "comic", path: SOURCE_ROOT });
   let trashed = [];
   try {
@@ -116,6 +118,7 @@ test("watch folder comic layout can be corrected by hand", async ({ page, reques
     await editor.getByRole("button", { name: "返回" }).click();
     await expect(page.locator("li", { hasText: "watch-layout-e2e" })).toBeVisible();
   } finally {
+    await api(request, "PUT", "/local-library/watch/settings", { auto_sync: true });
     await api(request, "DELETE", `/local-library/watch/folders/${folder.id}`);
     if (trashed.length) await api(request, "DELETE", "/comic/trash/batch-delete", { comic_ids: trashed });
     fs.rmSync(SOURCE_ROOT, { recursive: true, force: true });

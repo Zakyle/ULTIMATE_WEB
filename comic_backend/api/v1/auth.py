@@ -1,12 +1,12 @@
 import hmac
 import json
 import os
-import time
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from flask import Blueprint, current_app, request, session, jsonify
 
 from core.config_paths import DEFAULT_SERVER_CONFIG, SERVER_CONFIG_PATH, _load_server_config
+from core.login_throttle import LoginThrottle, client_key
 from core.storage_layout import SPACE_MODE_NORMAL
 from infrastructure.logger import app_logger
 
@@ -15,6 +15,8 @@ auth_bp = Blueprint("auth", __name__)
 NORMAL_AUTH_TOKEN_HEADER = "X-Ultimate-Normal-Token"
 NORMAL_AUTH_TOKEN_SALT = "ultimate-web-normal-space"
 NORMAL_AUTH_TOKEN_MAX_AGE = 24 * 60 * 60
+# 登录和「忘记锁屏码」核对的是同一个密码，次数算在一起
+login_throttle = LoginThrottle()
 
 
 def _normal_auth_token_serializer():
@@ -77,6 +79,28 @@ def is_authenticated() -> bool:
     )
 
 
+def _client() -> str:
+    return client_key(request.remote_addr, request.headers.get("X-Forwarded-For"))
+
+
+def _check_password(password: str):
+    """核对项目密码，返回 (对不对, 要直接返回的响应)：输错太多次、还没等够时有后者。"""
+    client = _client()
+    wait = login_throttle.wait_seconds(client)
+    if wait:
+        text = f"{wait} 秒" if wait < 60 else f"{-(-wait // 60)} 分钟"
+        response = jsonify({"code": 429, "msg": f"密码输错太多次，请 {text}后再试", "data": {"wait_seconds": wait}})
+        response.headers["Retry-After"] = str(wait)
+        return False, (response, 429)
+    correct = get_correct_password()
+    if correct and hmac.compare_digest(password.encode("utf-8"), correct.encode("utf-8")):
+        login_throttle.passed(client)
+        return True, None
+    if correct and login_throttle.failed(client):
+        app_logger.warning("[auth] too many wrong passwords from %s", client)
+    return False, None
+
+
 def _is_normal_space() -> bool:
     return str(current_app.config.get("SPACE_MODE") or SPACE_MODE_NORMAL).strip() == SPACE_MODE_NORMAL
 
@@ -99,12 +123,13 @@ def login():
     except Exception:
         password = ""
 
-    correct = get_correct_password()
-    authenticated = correct and password == correct
+    authenticated, blocked = _check_password(password)
+    if blocked:
+        return blocked
 
     if authenticated:
         session["authenticated"] = True
-        app_logger.info("[auth] login success space=%s from %s", space_mode, request.remote_addr)
+        app_logger.info("[auth] login success space=%s from %s", space_mode, _client())
         return jsonify({
             "code": 200,
             "msg": "success",
@@ -118,7 +143,7 @@ def login():
     else:
         # 密码错误 - 静默失败，返回 "private" 模式
         session["authenticated"] = False
-        app_logger.info("[auth] login failed space=%s from %s", space_mode, request.remote_addr)
+        app_logger.info("[auth] login failed space=%s from %s", space_mode, _client())
         return jsonify({
             "code": 200,
             "msg": "success",
@@ -162,12 +187,13 @@ def verify():
     """只核对项目密码，不改变登录状态（忘记锁屏码时用它去掉锁屏码）"""
     payload = request.get_json(silent=True)
     password = str(payload.get("password") or "").strip() if isinstance(payload, dict) else ""
-    correct = get_correct_password()
-    valid = is_auth_enabled() and bool(correct) and hmac.compare_digest(password.encode("utf-8"), correct.encode("utf-8"))
+    valid = False
+    if is_auth_enabled():
+        valid, blocked = _check_password(password)
+        if blocked:
+            return blocked
     if not valid:
-        # 拖慢一个个试
-        time.sleep(0.5)
-        app_logger.info("[auth] verify failed from %s", request.remote_addr)
+        app_logger.info("[auth] verify failed from %s", _client())
     return jsonify({"code": 200, "msg": "success", "data": {"valid": valid}})
 
 
@@ -198,7 +224,7 @@ def update_password():
     auth_config["password"] = password
     _save_server_config(server_config)
     session["authenticated"] = True
-    app_logger.info("[auth] project password updated from %s", request.remote_addr)
+    app_logger.info("[auth] project password updated from %s", _client())
     return jsonify({
         "code": 200,
         "msg": "密码已更新",

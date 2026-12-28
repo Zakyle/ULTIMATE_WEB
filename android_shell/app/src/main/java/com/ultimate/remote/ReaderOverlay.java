@@ -36,6 +36,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -65,6 +66,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -77,7 +79,8 @@ import java.util.concurrent.Executors;
  * - 点按区域五种布局可反向、自动翻页 / 自动滚动、裁白边、背景色、单独亮度、夜间调暗、护眼暖色、黑白、
  *   锁定方向、常显页码时间电量、音量键 / 键盘翻页、每本漫画单独记住模式和方向
  * - 动图：先显示第一帧静态图，只给当前页下载原图播放（Android 9 起；8 只有第一帧）
- * 进度、阅读时长和网页阅读器存在同一个地方。
+ * - 书签：右上角给这一页加或去掉，缩略图上有标记，快捷栏里能看全部
+ * 进度、阅读时长、书签和网页阅读器存在同一个地方。
  */
 @SuppressLint("ViewConstructor")
 final class ReaderOverlay extends FrameLayout {
@@ -116,6 +119,10 @@ final class ReaderOverlay extends FrameLayout {
     private boolean doneBusy;
     private int doneTicks;
     private View doneCard;
+
+    private final TreeSet<Integer> bookmarks = new TreeSet<>();
+    private boolean bookmarkBusy;
+    private int bookmarkRound; // 改之前、改之后各加一：和保存同时进行的查询，结果可能是旧的，不用
 
     // 设置（native_reader）
     private boolean perComic;
@@ -159,6 +166,7 @@ final class ReaderOverlay extends FrameLayout {
     private final TextView totalView;
     private final View prevChapterButton;
     private final View nextChapterButton;
+    private final ImageButton bookmarkButton;
     private final RecyclerView thumbs;
     private final LinearLayoutManager thumbLayout;
     private final ThumbAdapter thumbAdapter = new ThumbAdapter();
@@ -260,6 +268,8 @@ final class ReaderOverlay extends FrameLayout {
         heading.addView(titleView);
         heading.addView(subtitleView);
         top.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bookmarkButton = Ui.icon(c, R.drawable.vp_bookmark, 48, v -> toggleBookmark());
+        top.addView(bookmarkButton);
         top.addView(Ui.icon(c, R.drawable.vp_playlist, 48, v -> showChapters()));
         top.addView(Ui.icon(c, R.drawable.vp_settings, 48, v -> showSettings()));
         menu.addView(top, Ui.frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
@@ -1018,6 +1028,7 @@ final class ReaderOverlay extends FrameLayout {
         noteView.setText(note);
         noteView.setVisibility(note.isEmpty() ? GONE : VISIBLE);
         rebuild();
+        loadBookmarks();
         ui.post(clockTick);
         ui.postDelayed(doneTick, DONE_TICK_MS);
         // 第一次用：标一下点按区域
@@ -2051,6 +2062,95 @@ final class ReaderOverlay extends FrameLayout {
         }, "ulw-read-done").start();
     }
 
+    // ================================================================ 书签
+
+    private void loadBookmarks() {
+        int round = bookmarkRound;
+        new Thread(() -> {
+            // 旧版电脑端没有这个接口，连不上时也保持原样
+            JSONArray items = Http.object(host, "/v1/comic/bookmarks?comic_id=" + Http.encode(comicId)).optJSONArray("items");
+            if (items == null) return;
+            ui.post(() -> {
+                if (!closed && round == bookmarkRound) showBookmarks(items);
+            });
+        }, "ulw-bookmarks").start();
+    }
+
+    private void showBookmarks(JSONArray items) {
+        TreeSet<Integer> latest = new TreeSet<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && item.optInt("page") > 0) latest.add(item.optInt("page"));
+        }
+        if (latest.equals(bookmarks)) return;
+        bookmarks.clear();
+        bookmarks.addAll(latest);
+        refreshChips();
+        refreshPageLabel();
+    }
+
+    /** 现在这一屏有书签的几页（双页时可能两页都有） */
+    private List<Integer> markedHere() {
+        List<Integer> marked = new ArrayList<>();
+        for (String text : pageLabel().split("-")) {
+            int number = Integer.parseInt(text);
+            if (bookmarks.contains(number)) marked.add(number);
+        }
+        return marked;
+    }
+
+    /** 这一屏有书签就去掉，没有就给当前页加上 */
+    private void toggleBookmark() {
+        if (bookmarkBusy || pages.isEmpty()) return;
+        bookmarkBusy = true;
+        bookmarkRound++;
+        List<Integer> marked = markedHere();
+        boolean on = marked.isEmpty();
+        if (on) marked.add(page);
+        new Thread(() -> {
+            JSONArray items = null;
+            String error = "";
+            try {
+                for (int number : marked) {
+                    JSONObject body = new JSONObject().put("comic_id", comicId).put("page", number).put("on", on);
+                    Object data = Http.api(host, "PUT", "/v1/comic/bookmarks", body, 20);
+                    items = Http.array(((JSONObject) data).opt("items"));
+                }
+            } catch (Exception e) {
+                error = "书签没有保存成功，请再试一次";
+            }
+            JSONArray saved = items;
+            String text = error;
+            ui.post(() -> {
+                bookmarkBusy = false;
+                bookmarkRound++;
+                if (closed) return;
+                if (saved != null) showBookmarks(saved);
+                if (!text.isEmpty()) host.toast(text);
+                else flash(on ? "第 " + marked.get(0) + " 页已加书签" : "已去掉书签");
+            });
+        }, "ulw-bookmark").start();
+    }
+
+    private void showBookmarkList() {
+        List<Ui.Option> options = new ArrayList<>();
+        List<Integer> here = markedHere();
+        for (int number : bookmarks) {
+            // 换过文件、页数变少时，超出的不显示
+            if (number > pages.size()) break;
+            int chapter = -1;
+            for (int i = 0; i < chapters.size(); i++) if (chapters.get(i) <= number) chapter = i;
+            String name = chapter < 0 ? "" : chapterTitles.get(chapter).isEmpty() ? "第 " + (chapter + 1) + " 章" : chapterTitles.get(chapter);
+            options.add(new Ui.Option("第 " + number + " 页", name, here.contains(number), () -> jump(number)));
+        }
+        if (options.isEmpty()) {
+            host.toast("还没有书签，点右上角的书签按钮给这一页加上");
+            return;
+        }
+        if (sheet != null) removeView(sheet);
+        sheet = Ui.sheet(this, "书签", options, () -> sheet = null);
+    }
+
     // ================================================================ 当前页 / 菜单
 
     private void pageChanged(int number) {
@@ -2112,6 +2212,10 @@ final class ReaderOverlay extends FrameLayout {
         String chapter = ci >= 0 ? (chapterTitles.get(ci).isEmpty() ? "第 " + (ci + 1) + " 章" : chapterTitles.get(ci)) : "";
         int percent = pages.isEmpty() ? 0 : Math.round(page * 100f / pages.size());
         subtitleView.setText((chapter.isEmpty() ? "" : chapter + " · ") + "第 " + pageLabel() + " / " + pages.size() + " 页 · " + percent + "%");
+        boolean marked = !markedHere().isEmpty();
+        bookmarkButton.setImageResource(marked ? R.drawable.vp_bookmark_on : R.drawable.vp_bookmark);
+        bookmarkButton.setContentDescription(marked ? "去掉这一页的书签" : "给这一页加书签");
+        bookmarkButton.setVisibility(pages.isEmpty() ? GONE : VISIBLE);
         if (menu.getVisibility() == VISIBLE) thumbAdapter.notifyDataSetChanged();
         refreshInfo();
     }
@@ -2250,6 +2354,8 @@ final class ReaderOverlay extends FrameLayout {
             refreshChips();
             flash(ORIENT_NAMES[orient]);
         });
+        int marks = bookmarks.headSet(pages.size() + 1).size();
+        addQuick(ReaderGlyph.BOOKMARK, marks > 0 ? "书签 " + marks : "书签", false, v -> showBookmarkList());
         addQuick(ReaderGlyph.SUN, "亮度色彩", brightnessOn || dim > 0 || warm > 0 || gray, v -> showSettings(TAB_COLOR));
         addQuick(autoRunning ? ReaderGlyph.STOP : ReaderGlyph.PLAY, autoRunning ? "停止" : (scrollMode ? "自动滚动" : "自动翻页"), autoRunning, v -> {
             if (autoRunning) stopAuto();
@@ -2266,6 +2372,8 @@ final class ReaderOverlay extends FrameLayout {
 
     private void showMenu() {
         refreshMenu();
+        // 别的设备可能加了
+        if (!pages.isEmpty()) loadBookmarks();
         menu.setVisibility(VISIBLE);
         menu.setAlpha(0f);
         menu.animate().alpha(1f).setDuration(120).start();
@@ -2309,10 +2417,12 @@ final class ReaderOverlay extends FrameLayout {
     private static final class ThumbHolder extends RecyclerView.ViewHolder {
         final ImageView image;
         final TextView number;
+        final View mark;
         String url = "";
 
-        ThumbHolder(FrameLayout root, ImageView image, TextView number) {
+        ThumbHolder(FrameLayout root, ImageView image, TextView number, View mark) {
             super(root);
+            this.mark = mark;
             this.image = image;
             this.number = number;
         }
@@ -2339,7 +2449,11 @@ final class ReaderOverlay extends FrameLayout {
             FrameLayout.LayoutParams nlp = Ui.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             nlp.bottomMargin = Ui.dp(c, 4);
             root.addView(number, nlp);
-            return new ThumbHolder(root, image, number);
+            ImageView mark = new ImageView(c);
+            mark.setImageResource(R.drawable.vp_bookmark_on);
+            FrameLayout.LayoutParams mlp = Ui.frame(Ui.dp(c, 22), Ui.dp(c, 22), Gravity.TOP | Gravity.END);
+            root.addView(mark, mlp);
+            return new ThumbHolder(root, image, number, mark);
         }
 
         @Override
@@ -2350,6 +2464,7 @@ final class ReaderOverlay extends FrameLayout {
                     && contains(spreads.get(pager.getCurrentItem()), number));
             holder.itemView.setBackground(Ui.round(current ? Ui.ACCENT : 0x00000000, Ui.dp(c, 6)));
             holder.number.setText(String.valueOf(number));
+            holder.mark.setVisibility(bookmarks.contains(number) ? VISIBLE : GONE);
             holder.itemView.setOnClickListener(v -> jump(number));
             String url = thumbUrl(pages.get(position));
             holder.url = url;

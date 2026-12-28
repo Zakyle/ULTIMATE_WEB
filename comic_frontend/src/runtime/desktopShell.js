@@ -166,6 +166,15 @@ export function openDesktopMiniPlayer(path, title = '') {
   return call('open_mini_player', path, title || '')
 }
 
+/** 锁屏时收起小窗；force 为假（自动锁的）时正在放的不打断 */
+export function lockDesktopMiniPlayer(force) {
+  return call('lock_mini_player', Boolean(force))
+}
+
+export function unlockDesktopMiniPlayer() {
+  return call('unlock_mini_player')
+}
+
 // 网页全屏（视频播放器、阅读器）在 pywebview 里只会铺满窗口内容区，标题栏和任务栏还在；
 // 进入 / 退出时通知桌面端把窗口本身也切成全屏。小窗里的全屏只作用于小窗。
 function syncDesktopFullscreen() {

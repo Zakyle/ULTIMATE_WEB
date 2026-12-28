@@ -9,8 +9,10 @@ const { test, expect } = require("../../../shared/e2e_helpers");
  *   3. 太久没操作、缩到托盘会锁上，快捷键不会漏给后面的页面。
  *   4. 忘了可以用项目密码去掉；核对过现在的锁屏码才能更改和关闭。
  *   5. 手机版设置页、安卓 App 的设置项。
+ *   6. 锁上时收起桌面小窗；设了锁屏码后系统的播放卡片不写片名；项目密码输错太多次要等。
  * - 历史变更:
  *   - 2026-12-28: 新增锁屏码。
+ *   - 2026-12-29: 锁上时收起小窗；隐藏正在播放的片名；项目密码输错太多次要等。
  */
 const SHOTS = process.env.E2E_SHOT_DIR;
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
@@ -223,6 +225,80 @@ test("the desktop mini player window is never locked", async ({ page }) => {
   await expect(lockOf(mini)).toHaveCount(0);
 });
 
+test("locking puts the mini player away and unlocking brings it back", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__calls = [];
+    const api = new Proxy({}, { get: (_, name) => (name === "then" ? undefined : async (...args) => {
+      if (String(name).includes("lock_mini")) window.__calls.push([name, ...args]);
+      return name === "capabilities" ? { custom_titlebar: true } : null;
+    }) });
+    window.pywebview = { api };
+  });
+  await setup(page);
+  await page.evaluate(() => { window.__calls = []; });
+  // 自动锁的不打断正在放的，点「立即锁定」的不管在不在放都收起来
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("ulw-desktop-away", { detail: "tray" })));
+  await expect(lockOf(page)).toBeVisible();
+  await type(page, "2580");
+  await expect(lockOf(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "立即锁定" }).first().click();
+  await expect(lockOf(page)).toBeVisible();
+  await type(page, "2580");
+  await expect(lockOf(page)).toHaveCount(0);
+  expect(await page.evaluate(() => window.__calls)).toEqual([
+    ["lock_mini_player", false], ["unlock_mini_player"], ["lock_mini_player", true], ["unlock_mini_player"],
+  ]);
+});
+
+test("the system media card hides what is playing once a lock code is set", async ({ page }) => {
+  const mini = await page.context().newPage();
+  const shown = () => mini.evaluate(() => {
+    const data = navigator.mediaSession.metadata;
+    return [data?.title, data?.artist, data?.artwork?.length, document.title];
+  });
+  const address = "/mini-player?src=%2Fnone.mp4&title=%E7%A7%98%E5%AF%86%E7%89%87%E5%90%8D";
+  await mini.goto(address);
+  await expect.poll(shown).toEqual(["秘密片名", "", 0, "秘密片名"]);
+
+  await page.goto("/config");
+  await expect(card(page, "隐藏正在播放的片名")).toHaveCount(0);
+  await setup(page);
+  // 已经开着的小窗马上跟着变
+  await expect.poll(async () => (await shown())[0]).toBe("Ultimate");
+  await mini.reload();
+  await expect.poll(shown).toEqual(["Ultimate", "", 0, "Ultimate"]);
+
+  const toggle = card(page, "隐藏正在播放的片名").getByRole("switch");
+  await expect(toggle).toBeChecked();
+  await toggle.scrollIntoViewIfNeeded();
+  await shot(page, "lock-hide-media");
+  await toggle.click({ force: true });
+  await expect.poll(async () => (await shown())[0]).toBe("秘密片名");
+});
+
+test("too many wrong project passwords say how long to wait", async ({ page }) => {
+  const reply = { status: 429, json: { code: 429, msg: "密码输错太多次，请 30 秒后再试", data: { wait_seconds: 30 } } };
+  await setup(page);
+  await page.route("**/api/v1/auth/status", (route) => route.fulfill({ json: { code: 200, data: { enabled: true, authenticated: true, mode: "normal" } } }));
+  await page.route("**/api/v1/auth/verify", (route) => route.fulfill(reply));
+  await page.route("**/api/v1/auth/login", (route) => route.fulfill(reply));
+  await page.getByRole("button", { name: "立即锁定" }).first().click();
+  await lockOf(page).getByRole("button", { name: "忘记锁屏码" }).click();
+  await lockOf(page).getByLabel("项目密码").pressSequentially("nope");
+  await page.keyboard.press("Enter");
+  await expect(lockOf(page)).toContainText("请 30 秒后再试");
+
+  const login = await page.context().newPage();
+  await login.addInitScript(() => localStorage.removeItem("ulw.lock"));
+  await login.route("**/api/v1/auth/status", (route) => route.fulfill({ json: { code: 200, data: { enabled: true, authenticated: false, mode: "private" } } }));
+  await login.route("**/api/v1/auth/login", (route) => route.fulfill(reply));
+  await login.goto("/login");
+  await login.locator("input[type=password]").fill("nope");
+  await login.keyboard.press("Enter");
+  await expect(login.getByText("请 30 秒后再试")).toBeVisible();
+  await shot(login, "login-throttled");
+});
+
 // 网页自己的锁不能管到 App：App 里由原生锁，网页这边再锁一次会输两遍、还会挡住原生界面要用的网页
 for (const app of ["ios", "android", "old android"]) {
   test(`the web lock stays out of the ${app} app`, async ({ page }) => {
@@ -330,7 +406,7 @@ test.describe("phone", () => {
 
   test("android app shows the native lock settings", async ({ page }) => {
     await page.addInitScript(() => {
-      const state = { enabled: true, timeout: 1, biometric: true, biometricName: "指纹" };
+      const state = { enabled: true, timeout: 1, biometric: true, biometricName: "指纹", hideMedia: true };
       window.__lockCalls = [];
       window.UltimateAndroid = {
         info: () => "{}", features: () => "", setTheme() {}, keyboardOverlay() {},
@@ -351,6 +427,8 @@ test.describe("phone", () => {
     await expect(page.getByRole("switch", { name: "指纹解锁" })).not.toBeChecked();
     await page.getByRole("switch", { name: "最近任务里隐藏画面" }).click();
     await expect(page.getByRole("switch", { name: "最近任务里隐藏画面" })).not.toBeChecked();
+    await page.getByRole("switch", { name: "隐藏正在播放的片名" }).click();
+    await expect(page.getByRole("switch", { name: "隐藏正在播放的片名" })).not.toBeChecked();
     await expect(page.getByText("放视频时不锁")).toHaveCount(0);
     await page.locator(".select-row", { hasText: "自动锁定" }).click();
     await page.locator(".select-option", { hasText: "一离开就锁" }).click();
@@ -358,7 +436,7 @@ test.describe("phone", () => {
     await page.getByText("更改锁屏码").click();
     await page.getByRole("switch", { name: "锁屏码", exact: true }).click();
     const calls = await page.evaluate(() => window.__lockCalls.map((item) => item.type));
-    expect(calls).toEqual(["state", "biometric", "hideRecents", "timeout", "change", "disable"]);
+    expect(calls).toEqual(["state", "biometric", "hideRecents", "hideMedia", "timeout", "change", "disable"]);
     // 外壳关掉后通知网页
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("ulw-lock-state", { detail: { enabled: false, timeout: 0 } })));
     await expect(page.getByText("更改锁屏码")).toHaveCount(0);

@@ -253,6 +253,12 @@ final class ReaderModel {
     @ObservationIgnored private var doneTicks = 0
     /// 预览库的漫画一共几页，没下完时最后一页不是真的最后一页
     @ObservationIgnored private var declaredTotal = 0
+    /// 有书签的页，存在电脑上，各设备共用
+    private(set) var bookmarks: Set<Int> = []
+    var bookmarkFailed = false
+    @ObservationIgnored private var bookmarkBusy = false
+    /// 改之前、改之后各加一：和保存同时进行的查询，结果可能是旧的，不用
+    @ObservationIgnored private var bookmarkRound = 0
 
     init(api: Api, id: String, startPage: Int, preview: Bool = false, onClose: @escaping (Int) -> Void) {
         self.api = api
@@ -413,6 +419,44 @@ final class ReaderModel {
         strip.scrollTo(id: first, anchor: .top)
         loading = false
         preload()
+    }
+
+    // ---------- 书签
+
+    /// 能显示的书签，按页码排；换过文件、页数变少时，超出的不显示
+    var shownBookmarks: [Int] { bookmarks.filter { $0 <= count }.sorted() }
+
+    /// 现在这一屏有书签的几页（双页时可能两页都有）
+    var markedHere: [Int] { (spreads.isEmpty ? [page] : spread(page)).filter { bookmarks.contains($0) } }
+
+    func loadBookmarks() async {
+        let round = bookmarkRound
+        // 旧版电脑端没有这个接口
+        guard let data = try? await api.object("/v1/comic/bookmarks", [("comic_id", id)]), round == bookmarkRound else { return }
+        bookmarks = Set(data.list("items").map { $0.int("page") }.filter { $0 > 0 })
+    }
+
+    /// 不给页码：这一屏有书签就去掉，没有就给当前页加上
+    func toggleBookmark(_ number: Int? = nil) async {
+        guard !bookmarkBusy, count > 0 else { return }
+        bookmarkBusy = true
+        bookmarkRound += 1
+        bookmarkFailed = false
+        defer {
+            bookmarkBusy = false
+            bookmarkRound += 1
+        }
+        let marked = number.map { [$0] } ?? markedHere
+        let on = marked.isEmpty || !bookmarks.contains(marked[0])
+        for target in marked.isEmpty ? [page] : marked {
+            do {
+                let data = try await api.call("/v1/comic/bookmarks", method: "PUT", body: ["comic_id": id, "page": target, "on": on])
+                bookmarks = Set((data as? JSON ?? [:]).list("items").map { $0.int("page") }.filter { $0 > 0 })
+            } catch {
+                bookmarkFailed = true
+                return
+            }
+        }
     }
 
     // ---------- 双页
@@ -782,8 +826,13 @@ struct ReaderScreen: View {
         .persistentSystemOverlays(model.menu ? .automatic : .hidden)
         .task { await model.load() }
         .task { await model.watchDone() }
+        .task { await model.loadBookmarks() }
+        .alert("书签没有保存成功", isPresented: $model.bookmarkFailed) {} message: { Text("请再试一次") }
         .onChange(of: phase) { _, phase in
-            if phase == .active { Task { await model.followOthers() } }
+            if phase == .active {
+                Task { await model.followOthers() }
+                Task { await model.loadBookmarks() }
+            }
         }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = model.settings.keepAwake }
         .onDisappear { model.stopAuto() }
@@ -865,6 +914,19 @@ struct ReaderScreen: View {
                     }
                     .glassEffect(.regular.interactive(), in: .circle)
                     .accessibilityLabel(model.twoPages ? "现在双页，换成单页" : "现在单页，换成双页")
+                }
+                if model.count > 0 {
+                    let marked = !model.markedHere.isEmpty
+                    Button { Task { await model.toggleBookmark() } } label: {
+                        Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(marked ? Color.yellow : Color.white)
+                            .frame(width: 44, height: 44)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .sensoryFeedback(.selection, trigger: model.bookmarks)
+                    .accessibilityLabel(marked ? "去掉这一页的书签" : "给这一页加书签")
                 }
                 Button { model.panel = .settings } label: {
                     Image(systemName: "textformat.size").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
@@ -1127,17 +1189,25 @@ private struct ChapterListSheet: View {
     }
 }
 
-/// 所有页面的缩略图，点了跳过去
+/// 所有页面的缩略图，点了跳过去；可以只看有书签的
 private struct PageGridSheet: View {
     let model: ReaderModel
+    @State private var onlyMarked = false
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
+                    Picker("显示", selection: $onlyMarked) {
+                        Text("全部页面").tag(false)
+                        Text("书签 \(model.shownBookmarks.count)").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 10)], spacing: 14) {
                         let shown = model.spread(model.page)
-                        ForEach(1...max(1, model.count), id: \.self) { number in
+                        ForEach(onlyMarked ? model.shownBookmarks : Array(1...max(1, model.count)), id: \.self) { number in
                             let current = shown.contains(number)
                             Button {
                                 model.panel = nil
@@ -1152,6 +1222,15 @@ private struct PageGridSheet: View {
                                                 RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
                                             }
                                         }
+                                        .overlay(alignment: .topTrailing) {
+                                            if model.bookmarks.contains(number) {
+                                                Image(systemName: "bookmark.fill")
+                                                    .font(.system(size: 17))
+                                                    .foregroundStyle(.yellow)
+                                                    .shadow(color: .black.opacity(0.6), radius: 2)
+                                                    .padding(6)
+                                            }
+                                        }
                                     Text("\(number)")
                                         .font(.caption.weight(current ? .bold : .regular))
                                         .monospacedDigit()
@@ -1159,10 +1238,19 @@ private struct PageGridSheet: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                let marked = model.bookmarks.contains(number)
+                                Button(marked ? "去掉书签" : "加书签", systemImage: marked ? "bookmark.slash" : "bookmark") {
+                                    Task { await model.toggleBookmark(number) }
+                                }
+                            }
                             .id(number)
                         }
                     }
                     .padding(16)
+                    if onlyMarked, model.shownBookmarks.isEmpty {
+                        ContentUnavailableView("还没有书签", systemImage: "bookmark", description: Text("翻到想记住的那一页，点菜单上的书签按钮"))
+                    }
                 }
                 .onAppear { proxy.scrollTo(model.page, anchor: .center) }
             }

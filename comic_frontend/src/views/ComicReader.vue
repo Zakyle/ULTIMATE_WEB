@@ -31,6 +31,7 @@ const reader = useReaderPage({
   isDirect: () => isThirdPartyMode.value,
   loadImages: (...args) => loadImages(...args),
   markRead: async () => Boolean(comicId.value && await comicStore.setReadingStatus(comicId.value, 'read')),
+  bookmarkId: () => comicId.value,
   onHidden: () => flushReadTime(),
   fetchLatest: async () => (await comicApi.getDetail(comicId.value))?.data
 })

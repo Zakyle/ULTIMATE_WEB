@@ -1250,19 +1250,23 @@ class VideoAppService(BaseContentAppService):
         if not opened and not seconds:
             return ServiceResult.ok({"changed": False})
 
-        repo = self._get_repo_by_source("preview" if source == "preview" else "local")
+        source = "preview" if source == "preview" else "local"
         try:
-            with self._activity_lock:
-                video = repo.get_by_id(video_id)
-                if not video:
-                    return ServiceResult.error("视频不存在")
-                if opened:
-                    video.view_count = int(getattr(video, "view_count", 0) or 0) + 1
-                    video.last_view_time = get_current_time()
-                if seconds:
-                    video.watch_seconds = int(getattr(video, "watch_seconds", 0) or 0) + seconds
-                if not repo.save(video):
-                    return ServiceResult.error("保存失败")
+            repo = self._get_repo_by_source(source)
+            if not repo.get_by_id(video_id):
+                return ServiceResult.error("视频不存在")
+            if opened and not self._merge_watch_time(source, video_id):
+                return ServiceResult.error("保存失败")
+            waiting = 0
+            if seconds:
+                waiting = self._watch_buffer().add(f"{source}:{video_id}", seconds)
+                self._schedule_watch_merge()
+            video = repo.get_by_id(video_id)
+            if not video:
+                return ServiceResult.error("视频不存在")
+            # 返回的算上还没并进库里的，页面上看到的和实际一致
+            video = copy.copy(video)
+            video.watch_seconds = int(getattr(video, "watch_seconds", 0) or 0) + waiting
             return ServiceResult.ok({
                 "changed": True,
                 "view_count": video.view_count,
@@ -1272,7 +1276,78 @@ class VideoAppService(BaseContentAppService):
         except Exception as e:
             error_logger.error(f"记录视频使用数据失败: id={video_id}, error={e}")
             return ServiceResult.error("记录失败")
-    
+
+    # 观看时长攒着：停止上报这么久、或者攒了这么久，就并进视频库（打开任何一个详情页时也会）
+    WATCH_MERGE_IDLE_SECONDS = 90
+    WATCH_MERGE_MAX_SECONDS = 600
+    _watch_timer_lock = threading.Lock()
+    _watch_timers: Dict[str, Tuple[threading.Timer, float]] = {}
+
+    @staticmethod
+    def _watch_buffer():
+        from application.watch_time_buffer import WatchTimeBuffer
+
+        return WatchTimeBuffer()
+
+    def _schedule_watch_merge(self) -> None:
+        mode = get_current_space_mode()
+        now = time.monotonic()
+        with self._watch_timer_lock:
+            waiting = self._watch_timers.get(mode)
+            since = waiting[1] if waiting else now
+            if waiting:
+                waiting[0].cancel()
+            delay = max(1.0, min(self.WATCH_MERGE_IDLE_SECONDS, since + self.WATCH_MERGE_MAX_SECONDS - now))
+            timer = threading.Timer(delay, self._merge_watch_time_later, args=(mode,))
+            timer.daemon = True
+            self._watch_timers[mode] = (timer, since)
+            timer.start()
+
+    def _merge_watch_time_later(self, mode: str) -> None:
+        with self._watch_timer_lock:
+            self._watch_timers.pop(mode, None)
+        # 定时器在别的线程里，要先切到上报时的那个空间
+        set_current_space_mode(mode)
+        try:
+            self._merge_watch_time()
+        except Exception as e:
+            error_logger.error(f"合并观看时长失败: {e}")
+
+    def _merge_watch_time(self, opened_source: str = "", opened_id: str = "") -> bool:
+        """把攒着的观看时长并进库里，顺便给刚打开的那个加一次点开；每个库最多写一次。返回点开有没有记上。"""
+        opened_saved = False
+        with self._activity_lock:
+            buffer = self._watch_buffer()
+            pending = buffer.pending()
+            for source in ("local", "preview"):
+                prefix = f"{source}:"
+                seconds = {key[len(prefix):]: value for key, value in pending.items() if key.startswith(prefix)}
+                opening = opened_id if opened_source == source else ""
+                ids = [*seconds, *([opening] if opening and opening not in seconds else [])]
+                if not ids:
+                    continue
+                touched = set()
+
+                def apply(video, seconds=seconds, opening=opening, touched=touched):
+                    video.watch_seconds = int(getattr(video, "watch_seconds", 0) or 0) + seconds.get(video.id, 0)
+                    if video.id == opening:
+                        video.view_count = int(getattr(video, "view_count", 0) or 0) + 1
+                        video.last_view_time = get_current_time()
+                    touched.add(video.id)
+
+                repo = self._get_repo_by_source(source)
+                saved = bool(repo.update_many_by_ids(ids, apply))
+                if saved and opening in touched:
+                    opened_saved = True
+                # 已经删掉的视频也清掉；没写成功的留着下次再并
+                done = {
+                    f"{prefix}{video_id}": value for video_id, value in seconds.items()
+                    if (saved if video_id in touched else not repo.get_by_id(video_id))
+                }
+                if done:
+                    buffer.settle(done)
+        return opened_saved
+
     def move_to_trash(self, video_id: str) -> ServiceResult:
         return self._move_to_trash_impl(self._video_repo, video_id)
     

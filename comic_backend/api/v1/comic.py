@@ -3,6 +3,7 @@ import copy
 from flask import Blueprint, Response, request, jsonify, send_file, stream_with_context
 from application import animated_webp
 from application.comic_app_service import ComicAppService
+from application.comic_bookmark_service import ComicBookmarkService
 from application.database_organize_service import DatabaseOrganizeService
 from application.local_comic_import_service import local_comic_import_service
 from application.page_dimension_service import page_dimension_service
@@ -825,6 +826,34 @@ def update_comic_reading_status():
         return error_response(400, result.message)
     except Exception as e:
         error_logger.error(f"更新阅读状态失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@comic_bp.route('/bookmarks', methods=['GET'])
+def get_comic_bookmarks():
+    """一本漫画的书签；本地库和预览库都用漫画 id 查。"""
+    try:
+        comic_id = str(request.args.get('comic_id') or '').strip()
+        if not comic_id:
+            return error_response(400, "缺少参数")
+        return success_response({"items": ComicBookmarkService().list(comic_id)})
+    except Exception as e:
+        error_logger.error(f"读取书签失败: {e}")
+        return error_response(500, "服务器内部错误")
+
+
+@comic_bp.route('/bookmarks', methods=['PUT'])
+def set_comic_bookmark():
+    """加或去掉一页的书签：{comic_id, page, on}，返回改完后的全部书签。"""
+    try:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get('on'), bool):
+            return error_response(400, "缺少参数")
+        return success_response({"items": ComicBookmarkService().set(data.get('comic_id'), data.get('page'), data['on'])})
+    except ValueError as e:
+        return error_response(400, str(e))
+    except Exception as e:
+        error_logger.error(f"保存书签失败: {e}")
         return error_response(500, "服务器内部错误")
 
 

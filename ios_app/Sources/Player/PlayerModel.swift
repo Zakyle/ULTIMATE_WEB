@@ -120,7 +120,12 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var infoTask: Task<Void, Never>?
     @ObservationIgnored private var pip: AVPictureInPictureController?
     @ObservationIgnored private var nowPlaying: MPNowPlayingSession?
-    @ObservationIgnored private var nowPlayingInfo: [String: Any] = [:]
+    /// 系统锁屏、控制中心显示的片名、作者、封面
+    @ObservationIgnored private var mediaInfo: [String: Any] = [:]
+    /// 设了锁屏码、又没关掉「隐藏正在播放的片名」：对系统只说是 Ultimate
+    private var nowPlayingInfo: [String: Any] {
+        AppLock.shared.hidesMedia ? [MPMediaItemPropertyTitle: "Ultimate"] : mediaInfo
+    }
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var position = 0.0
     @ObservationIgnored private var temporaryRate: Float?
@@ -196,6 +201,8 @@ final class PlayerModel: NSObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.inBackground = true
+                // 放着的时候可能刚设了锁屏码、改了「隐藏正在播放的片名」
+                if self.isOpen { self.kernel?.setNowPlaying(self.nowPlayingInfo) }
                 guard self.isOpen, !self.pictureInPicture else { return }
                 self.leftAt = CACurrentMediaTime()
                 guard self.backgroundAudio else { return }
@@ -295,8 +302,8 @@ final class PlayerModel: NSObject {
         stage.videoSize = .zero
         update(data)
 
-        nowPlayingInfo = [MPMediaItemPropertyTitle: title]
-        if let artist = data["artist"] as? String, !artist.isEmpty { nowPlayingInfo[MPMediaItemPropertyArtist] = artist }
+        mediaInfo = [MPMediaItemPropertyTitle: title]
+        if let artist = data["artist"] as? String, !artist.isEmpty { mediaInfo[MPMediaItemPropertyArtist] = artist }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         isOpen = true
@@ -1210,7 +1217,7 @@ final class PlayerModel: NSObject {
         Task { @MainActor [weak self] in
             guard let data = await Self.fetch(url, request), let image = UIImage(data: data),
                   let self, self.request?.url == request.url else { return }
-            self.nowPlayingInfo[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            self.mediaInfo[MPMediaItemPropertyArtwork] = Self.artwork(image)
             self.kernel?.setNowPlaying(self.nowPlayingInfo)
         }
     }

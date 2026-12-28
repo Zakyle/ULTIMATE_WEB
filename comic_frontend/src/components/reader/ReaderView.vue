@@ -12,6 +12,15 @@
       :style="{ background: 'transparent' }"
     >
       <template #right>
+        <span
+          v-if="canBookmark"
+          class="bookmark-switch glass-button"
+          :class="{ 'is-on': isBookmarked }"
+          role="button"
+          :aria-label="isBookmarked ? '去掉这一页的书签' : '给这一页加书签'"
+          :aria-pressed="isBookmarked"
+          @click="toggleBookmark()"
+        ><UiIcon :name="isBookmarked ? 'bookmark' : 'bookmark-o'" size="18" /></span>
         <span class="mode-switch glass-button" role="button" :title="isSinglePageBrowsing ? '当前单页浏览，点击切换为多页' : '当前多页浏览，点击切换为单页'" @click="toggleSinglePageBrowsing">
           {{ isSinglePageBrowsing ? '单页' : '多页' }}
         </span>
@@ -184,6 +193,10 @@
       :total="totalPage"
       :animated-loading="isAnimatedLoading(currentPage)"
       :images="images"
+      :can-bookmark="canBookmark"
+      :bookmarks="bookmarks"
+      :bookmarked="isBookmarked"
+      @bookmark="toggleBookmark"
       @jump="(page) => jumpToPage(page, false, { reason: 'thumbs' })"
     />
     <ReadDonePrompt :show="donePrompt && !panel" :busy="doneBusy" :raised="showMenu" @confirm="confirmDone" @later="dismissDone" />
@@ -268,6 +281,10 @@ const {
   handleZoomWheel,
   getImageSrc,
   isAnimatedLoading,
+  canBookmark,
+  bookmarks,
+  isBookmarked,
+  toggleBookmark,
   donePrompt,
   doneBusy,
   confirmDone,

@@ -18,6 +18,7 @@
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
+import { hidesMedia } from '@/runtime/appLock'
 
 const route = useRoute()
 
@@ -45,7 +46,8 @@ function attach(el) {
 
 onMounted(() => {
   document.documentElement.classList.add('mini-player-page')
-  if (title) document.title = title
+  // 没有单独给媒体信息时，系统的播放卡片显示网页标题
+  if (title) document.title = hidesMedia.value ? 'Ultimate' : title
 })
 </script>
 

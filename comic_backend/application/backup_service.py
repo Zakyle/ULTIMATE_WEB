@@ -34,6 +34,7 @@ BACKUP_FILES = (
     "authors_database.json",
     "reading_history_database.json",
     "playback_positions.json",
+    "comic_bookmarks.json",
     "user_config.json",
     "ui_state_database.json",
     WATCH_FOLDERS_FILE,

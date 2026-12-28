@@ -273,6 +273,7 @@
  */
 import { BUFFER_OPTIONS, PLAYER_PREF_KEY, PLAYER_PREFS_EVENT, SUBTITLE_DEFAULTS, pickSubtitlePrefs } from './player/playerPrefs'
 import { computed, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
+import { hidesMedia } from '@/runtime/appLock'
 import { desktopReady, openDesktopMiniPlayer, openLocalItem, openNvidiaApp, openWindowsDisplaySettings } from '@/runtime/desktopShell'
 import { androidPlayer, isAndroidShell } from '@/runtime/androidShell'
 // 原生播放器：iOS App 或安卓外壳（两边同一套消息）
@@ -2189,6 +2190,10 @@ function absoluteUrl(url) {
 
 function updateMediaMetadata() {
   if (!mediaSession || typeof MediaMetadata === 'undefined' || !props.mediaTitle) return
+  if (hidesMedia.value) {
+    mediaSession.metadata = new MediaMetadata({ title: 'Ultimate' })
+    return
+  }
   const artwork = absoluteUrl(props.mediaArtwork)
   mediaSession.metadata = new MediaMetadata({
     title: props.mediaTitle,
@@ -2231,7 +2236,7 @@ function unbindMediaSession() {
   mediaSession.metadata = null
 }
 
-watch(() => [props.mediaTitle, props.mediaArtist, props.mediaArtwork], updateMediaMetadata)
+watch(() => [props.mediaTitle, props.mediaArtist, props.mediaArtwork, hidesMedia.value], updateMediaMetadata)
 watch(() => [props.hasPrev, props.hasNext], bindTrackActions)
 
 // ---------- 桌面端置顶小窗

@@ -6,7 +6,9 @@ from application.composite_score import (
     sql_composite_score,
 )
 from application.content_sorting import sort_content_items
+import application.video_app_service as video_app_module
 from application.video_app_service import VideoAppService
+from application.watch_time_buffer import WatchTimeBuffer
 from domain.video.entity import Video
 
 
@@ -105,31 +107,135 @@ def test_sql_function_tolerates_bad_payload():
 
 
 class _Repo:
-    def __init__(self, video):
-        self.video = video
-        self.saved = 0
+    """和真的仓库一样：取出来的是副本，只有 update_many_by_ids 会改到库里。"""
+
+    def __init__(self, *videos):
+        self.videos = {video.id: video for video in videos}
+        self.writes = 0
+        self.broken = False
 
     def get_by_id(self, video_id):
-        return self.video if video_id == self.video.id else None
+        video = self.videos.get(video_id)
+        return Video.from_dict(video.to_dict()) if video else None
 
-    def save(self, video):
-        self.saved += 1
+    def update_many_by_ids(self, ids, mutator):
+        if self.broken:
+            return 0
+        found = [self.videos[i] for i in ids if i in self.videos]
+        for video in found:
+            mutator(video)
+        self.writes += bool(found)
+        return len(found)
+
+
+class _WatchStorage:
+    def __init__(self):
+        self.document = {"pending": {}}
+
+    def read_document(self):
+        return self.document
+
+    def atomic_update_document(self, update):
+        self.document = update(self.document)
         return True
 
 
-def test_record_activity_counts_opens_and_clamps_watch_seconds():
-    video = Video.from_dict({"id": "V1"})
-    repo = _Repo(video)
+def _watch_service(local, preview=None):
     service = VideoAppService.__new__(VideoAppService)
-    service._get_repo_by_source = lambda source: repo
+    buffer = WatchTimeBuffer(_WatchStorage())
+    service._watch_buffer = lambda: buffer
+    service._get_repo_by_source = lambda source: preview if source == "preview" else local
+    service._schedule_watch_merge = lambda: None
+    return service, buffer
 
-    assert service.record_video_activity("V1", opened=True).success
+
+def test_record_activity_counts_opens_and_clamps_watch_seconds():
+    repo = _Repo(Video.from_dict({"id": "V1"}))
+    service, buffer = _watch_service(repo)
+
+    assert service.record_video_activity("V1", opened=True).data["view_count"] == 1
     assert service.record_video_activity("V1", watch_seconds=99999).success
-    assert service.record_video_activity("V1", watch_seconds="30").success
+    result = service.record_video_activity("V1", watch_seconds="30")
     assert service.record_video_activity("V1").data == {"changed": False}
     assert not service.record_video_activity("missing", opened=True).success
+    assert not service.record_video_activity("missing", watch_seconds=20).success
 
-    assert video.view_count == 1
-    assert video.last_view_time
-    assert video.watch_seconds == VideoAppService.MAX_WATCH_SECONDS_PER_REPORT + 30
-    assert repo.saved == 3
+    expected = VideoAppService.MAX_WATCH_SECONDS_PER_REPORT + 30
+    # 还没并进库里，但返回的已经算上了
+    assert result.data["watch_seconds"] == expected
+    assert buffer.pending() == {"local:V1": expected}
+    assert repo.writes == 1 and repo.videos["V1"].watch_seconds == 0
+
+    service._merge_watch_time()
+    assert repo.writes == 2 and repo.videos["V1"].watch_seconds == expected
+    assert repo.videos["V1"].view_count == 1 and repo.videos["V1"].last_view_time
+    assert buffer.pending() == {}
+    service._merge_watch_time()
+    assert repo.writes == 2
+
+
+def test_opening_another_video_merges_everything_in_one_write():
+    local = _Repo(Video.from_dict({"id": "V1", "watch_seconds": 5}), Video.from_dict({"id": "V2"}))
+    preview = _Repo(Video.from_dict({"id": "P1"}))
+    service, buffer = _watch_service(local, preview)
+    service.record_video_activity("V1", watch_seconds=20)
+    service.record_video_activity("P1", source="preview", watch_seconds=40)
+
+    assert service.record_video_activity("V2", opened=True).success
+    assert local.writes == 1 and preview.writes == 1
+    assert local.videos["V1"].watch_seconds == 25 and local.videos["V1"].view_count == 0
+    assert local.videos["V2"].view_count == 1 and local.videos["V2"].watch_seconds == 0
+    assert preview.videos["P1"].watch_seconds == 40
+    assert buffer.pending() == {}
+
+
+def test_watch_time_survives_a_failed_write_and_forgets_deleted_videos():
+    repo = _Repo(Video.from_dict({"id": "V1"}), Video.from_dict({"id": "V2"}))
+    service, buffer = _watch_service(repo)
+    service.record_video_activity("V1", watch_seconds=20)
+    service.record_video_activity("V2", watch_seconds=20)
+    repo.broken = True
+    service._merge_watch_time()
+    assert not service.record_video_activity("V1", opened=True).success
+    assert buffer.pending() == {"local:V1": 20, "local:V2": 20}
+
+    repo.broken = False
+    del repo.videos["V2"]
+    service._merge_watch_time()
+    assert repo.videos["V1"].watch_seconds == 20
+    assert buffer.pending() == {}
+
+
+def test_watch_merge_waits_while_reports_keep_coming(monkeypatch):
+    class FakeTimer:
+        made = []
+
+        def __init__(self, delay, target, args=()):
+            self.delay, self.target, self.args, self.cancelled = delay, target, args, False
+            FakeTimer.made.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            self.cancelled = True
+
+    now = [0.0]
+    monkeypatch.setattr(video_app_module.threading, "Timer", FakeTimer)
+    monkeypatch.setattr(video_app_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(VideoAppService, "_watch_timers", {})
+    repo = _Repo(Video.from_dict({"id": "V1"}))
+    service, _buffer = _watch_service(repo)
+    del service._schedule_watch_merge
+    for _ in range(30):
+        service.record_video_activity("V1", watch_seconds=20)
+        now[0] += 20
+    made = FakeTimer.made
+    assert all(timer.cancelled for timer in made[:-1]) and not made[-1].cancelled
+    assert made[0].delay == VideoAppService.WATCH_MERGE_IDLE_SECONDS
+    # 一直在看也不会超过上限
+    assert made[-1].delay == VideoAppService.WATCH_MERGE_MAX_SECONDS - 29 * 20
+    assert repo.writes == 0
+    made[-1].target(*made[-1].args)
+    assert repo.writes == 1 and repo.videos["V1"].watch_seconds == 600
+    assert VideoAppService._watch_timers == {}

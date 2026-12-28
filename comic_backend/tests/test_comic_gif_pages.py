@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+import werkzeug
 from flask import Flask
 from PIL import Image
 
@@ -12,6 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from api.v1 import comic as comic_api
 from test_comic_folder_archives import _Env
+
+if not hasattr(werkzeug, "__version__"):
+    werkzeug.__version__ = "test"
 
 
 def _gif(transparent=False):

@@ -40,6 +40,7 @@ from core.storage_layout import (
     get_video_dir,
     get_recommendation_cache_dir,
 )
+from core.session_secret import session_secret
 from core.ssl_cert import get_ssl_context_tuple
 from infrastructure.archive import ensure_rar_backend_configured, probe_7z_encryption_capability
 from application.backup_service import init_backup_system, shutdown_backup_system
@@ -172,14 +173,11 @@ def _resolve_normal_port() -> int:
     return int(SERVER_CONFIG.get("auth", {}).get("normal_port", 5001))
 
 
-def _resolve_secret_key() -> str:
+def _resolve_secret_key(persist: bool) -> str:
     env_key = str(os.environ.get("BACKEND_SECRET_KEY", "")).strip()
     if env_key:
         return env_key
-    cfg_key = str(SERVER_CONFIG.get("auth", {}).get("secret_key", "") or "").strip()
-    if cfg_key:
-        return cfg_key
-    return "ultimate-web-default-secret-key-change-me"
+    return session_secret(SERVER_CONFIG.get("auth", {}).get("secret_key", ""), persist=persist)
 
 
 # ========== 后端 host/ssl 配置 ==========
@@ -370,7 +368,8 @@ def create_app(space_mode: str = SPACE_MODE_NORMAL, require_auth: bool = False) 
     app = Flask(__name__)
     app.request_class = _BracketTolerantRequest
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 300
-    app.config['SECRET_KEY'] = _resolve_secret_key()
+    # 登录凭证两个空间通用，开了登录就要用同一个存下来的密钥
+    app.config['SECRET_KEY'] = _resolve_secret_key(persist=require_auth or _resolve_auth_enabled())
     app.config['SPACE_MODE'] = space_mode
     app.config['REQUIRE_AUTH'] = require_auth
     # Ports do not isolate browser cookies. Keep normal/private sessions separate
@@ -409,12 +408,13 @@ def create_app(space_mode: str = SPACE_MODE_NORMAL, require_auth: bool = False) 
 
         # 认证检查（仅 normal 空间需要）
         if require_auth:
-            # 白名单：认证接口和健康检查不需要正常空间登录。
+            # 白名单：认证接口和健康检查不需要正常空间登录。verify 是忘记锁屏码时用的，那时登录可能已经过期。
             path = request.path
             public_paths = (
                 '/api/v1/auth/login',
                 '/api/v1/auth/status',
                 '/api/v1/auth/logout',
+                '/api/v1/auth/verify',
                 '/health',
             )
             if path in public_paths:

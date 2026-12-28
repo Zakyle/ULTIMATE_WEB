@@ -1,11 +1,13 @@
 name: ios
 
-# 编译未签名的 IPA，在 Actions 页面的 Artifacts 里下载，自己签名后安装
+# 编译未签名的 IPA，在 Actions 页面的 Artifacts 里下载，自己签名后安装。
+# 这份用 Intel 的 macos-26 编（Xcode 26，插帧分辨率上限低一些），机器随时有，编不编得过看它
 on:
   push:
     paths:
       - "ios_app/**"
       - ".github/workflows/ios.yml"
+      - ".github/workflows/ios-build.yml"
   workflow_dispatch:
 
 permissions:
@@ -13,53 +15,6 @@ permissions:
 
 jobs:
   build:
-    # xcode-27 的机器经常排不到，同时用 Intel 的 macos-26 编一份（Xcode 26，插帧分辨率上限低一些）
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [xcode-27, macos-26-intel]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Generate project
-        working-directory: ios_app
-        run: |
-          # Xcode 26 起 Metal 编译器要单独装，多数机器上已经有了
-          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
-          brew install xcodegen
-          xcodegen generate
-
-      - name: Build
-        working-directory: ios_app
-        run: |
-          set -o pipefail
-          xcodebuild -project Ultimate.xcodeproj -scheme Ultimate -derivedDataPath build -resolvePackageDependencies
-          # 跑分用的文件，播放用不到，Xcode 26 又编译不过，清空
-          bench=build/SourcePackages/checkouts/AetherEngine/Sources/AetherEngine/Diagnostics/PerFrameBenchmark.swift
-          chmod u+w "$bench" && echo > "$bench"
-          xcodebuild -IDEBuildingContinueBuildingAfterErrors=YES -project Ultimate.xcodeproj -scheme Ultimate -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 | tee build.log
-
-      - name: Show errors
-        if: failure()
-        working-directory: ios_app
-        # GitHub 每步最多显示 10 条，合成一条
-        run: |
-          errors=$(grep -E "error:" build.log | sed -E "s#^.*/ios_app/##" | sort -u | head -60 | awk '{printf "%s%%0A", $0}')
-          echo "::error::$errors"
-
-      - name: Package IPA
-        working-directory: ios_app
-        run: |
-          mkdir -p ipa/Payload
-          cp -R build/Build/Products/Release-iphoneos/Ultimate.app ipa/Payload/
-          cd ipa && zip -qry ../Ultimate-unsigned.ipa Payload
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: Ultimate-iOS-unsigned-${{ matrix.runner }}
-          path: ios_app/Ultimate-unsigned.ipa
-          if-no-files-found: error
+    uses: ./.github/workflows/ios-build.yml
+    with:
+      runner: macos-26-intel

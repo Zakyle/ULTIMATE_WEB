@@ -71,6 +71,15 @@ final class AppLock {
         prefs.edit().putBoolean("hideRecents", on).apply();
     }
 
+    /** 通知栏、系统锁屏的播放卡片不写片名和封面 */
+    boolean hideMedia() {
+        return prefs.getBoolean("hideMedia", true);
+    }
+
+    void setHideMedia(boolean on) {
+        prefs.edit().putBoolean("hideMedia", on).apply();
+    }
+
     // ---------------------------------------------------------------- 锁屏码（散列要算一会儿，别在界面线程里调）
 
     boolean save(String pin) {
@@ -205,6 +214,7 @@ final class AppLock {
                     .put("biometric", biometric())
                     .put("biometricName", biometricName())
                     .put("hideRecents", hideRecents())
+                    .put("hideMedia", hideMedia())
                     .toString();
         } catch (Exception e) {
             return "{}";

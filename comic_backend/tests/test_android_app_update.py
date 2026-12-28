@@ -1,6 +1,10 @@
+import werkzeug
 from flask import Flask
 
 from api.v1 import android_app
+
+if not hasattr(werkzeug, "__version__"):
+    werkzeug.__version__ = "test"
 
 
 def _client(monkeypatch, directory):

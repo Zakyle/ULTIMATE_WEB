@@ -31,6 +31,11 @@ final class AppLock {
     /// 切换 App 的界面里不显示画面
     var hidePreview: Bool { didSet { store.set(hidePreview, forKey: "lock.hidePreview") } }
 
+    /// 系统锁屏、控制中心的播放卡片不写片名和封面
+    var hideMedia: Bool { didSet { store.set(hideMedia, forKey: "lock.hideMedia") } }
+    /// 对系统只说在放 Ultimate
+    var hidesMedia: Bool { enabled && hideMedia }
+
     @ObservationIgnored private let store = UserDefaults.standard
     @ObservationIgnored private var window: LockWindow?
     @ObservationIgnored private weak var previous: UIWindow?
@@ -48,6 +53,7 @@ final class AppLock {
         timeout = store.integer(forKey: "lock.timeout")
         biometric = store.object(forKey: "lock.biometric") as? Bool ?? true
         hidePreview = store.object(forKey: "lock.hidePreview") as? Bool ?? true
+        hideMedia = store.object(forKey: "lock.hideMedia") as? Bool ?? true
     }
 
     /// App 启动时调用一次
@@ -434,13 +440,14 @@ struct AppLockSettings: View {
                     Toggle("\(biometry.name)解锁", isOn: $lock.biometric)
                 }
                 Toggle("切换 App 时隐藏画面", isOn: $lock.hidePreview)
+                Toggle("隐藏正在播放的片名", isOn: $lock.hideMedia)
                 Button("更改锁屏码") { setup = .change }
                 Button("立即锁定") { lock.lockNow() }
             }
         } header: {
             Text("锁屏")
         } footer: {
-            Text("打开 App 或离开一会儿再回来时要输锁屏码。只对这台设备有效，和项目密码无关。")
+            Text("打开 App 或离开一会儿再回来时要输锁屏码。只对这台设备有效，和项目密码无关。隐藏片名后，系统锁屏和控制中心的播放卡片只显示「Ultimate」，没有片名和封面。")
         }
     }
 }

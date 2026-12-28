@@ -1,7 +1,7 @@
 <template>
   <div class="reader-extras" @click.stop>
     <div v-if="readerPrefs.showPageNumber && !menuVisible && !panel && total > 0" class="reader-page-no">
-      {{ page }} / {{ total }}<template v-if="autoPlaying"> · 自动</template><template v-if="animatedLoading"> · 动图加载中</template>
+      {{ page }} / {{ total }}<template v-if="bookmarked"> · 书签</template><template v-if="autoPlaying"> · 自动</template><template v-if="animatedLoading"> · 动图加载中</template>
     </div>
 
     <template v-if="panel === 'settings' || panel === 'thumbs'">
@@ -33,19 +33,25 @@
           <strong>第 {{ page }} 页，共 {{ total }} 页</strong>
           <button type="button" class="reader-panel-close" aria-label="关闭" @click="$emit('update:panel', '')"><UiIcon name="cross" /></button>
         </header>
-        <div ref="thumbsRef" class="reader-panel-body reader-thumbs">
-          <button
-            v-for="n in total"
-            :key="n"
-            type="button"
-            class="reader-thumb"
-            :class="{ 'is-current': n === page }"
-            :aria-label="`跳到第 ${n} 页`"
-            @click="pick(n)"
-          >
-            <span class="reader-thumb-img"><img :src="thumbUrl(images[n - 1])" loading="lazy" decoding="async" alt="" /></span>
-            <span class="reader-thumb-no">{{ n }}</span>
-          </button>
+        <div v-if="canBookmark" class="reader-tabs" role="tablist">
+          <button type="button" role="tab" :aria-selected="!onlyMarked" :class="{ 'is-active': !onlyMarked }" @click="onlyMarked = false">全部页</button>
+          <button type="button" role="tab" :aria-selected="onlyMarked" :class="{ 'is-active': onlyMarked }" @click="onlyMarked = true">书签 {{ bookmarks.length }}</button>
+        </div>
+        <p v-if="onlyMarked && !bookmarks.length" class="reader-thumbs-empty">还没有书签。翻到想记住的那一页，点菜单上的书签按钮。</p>
+        <div v-else ref="thumbsRef" class="reader-panel-body reader-thumbs">
+          <div v-for="n in onlyMarked ? bookmarks : total" :key="n" class="reader-thumb-cell">
+            <button
+              type="button"
+              class="reader-thumb"
+              :class="{ 'is-current': n === page, 'is-marked': bookmarks.includes(n) }"
+              :aria-label="`跳到第 ${n} 页`"
+              @click="pick(n)"
+            >
+              <span class="reader-thumb-img"><img :src="thumbUrl(images[n - 1])" loading="lazy" decoding="async" alt="" /></span>
+              <span class="reader-thumb-no">{{ n }}</span>
+            </button>
+            <button v-if="onlyMarked" type="button" class="reader-thumb-remove" :aria-label="`去掉第 ${n} 页的书签`" @click="emit('bookmark', n)"><UiIcon name="cross" /></button>
+          </div>
         </div>
       </section>
     </template>
@@ -65,12 +71,17 @@ const props = defineProps({
   page: { type: Number, default: 1 },
   total: { type: Number, default: 0 },
   animatedLoading: Boolean,
-  images: { type: Array, default: () => [] }
+  images: { type: Array, default: () => [] },
+  canBookmark: Boolean,
+  bookmarks: { type: Array, default: () => [] },
+  bookmarked: Boolean
 })
-const emit = defineEmits(['update:panel', 'jump'])
+const emit = defineEmits(['update:panel', 'jump', 'bookmark'])
 
 const tab = ref(0)
 const thumbsRef = ref(null)
+/** 缩略图只看有书签的 */
+const onlyMarked = ref(false)
 
 // 自己后端的图片可以要小图；第三方地址没有小图，直接用原图
 function thumbUrl(url) {
@@ -83,11 +94,16 @@ function pick(n) {
   emit('update:panel', '')
 }
 
-watch(() => props.panel, async (panel) => {
-  if (panel !== 'thumbs') return
+watch(() => props.panel, (panel) => {
+  if (panel === 'thumbs') onlyMarked.value = false
+  scrollToCurrent()
+})
+watch(onlyMarked, scrollToCurrent)
+
+async function scrollToCurrent() {
   await nextTick()
   thumbsRef.value?.querySelector('.is-current')?.scrollIntoView({ block: 'center' })
-})
+}
 
 // 面板打开时按键归面板：Esc 关闭，方向键不翻背后的页
 function onKeydown(event) {
@@ -225,8 +241,50 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
   padding: 4px 16px 16px;
 }
 
+.reader-thumb-cell {
+  position: relative;
+}
+
+.reader-thumbs-empty {
+  margin: 0;
+  padding: 40px 24px;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  text-align: center;
+}
+
+.reader-thumb-remove {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.66);
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* 有书签的页：右上角一条书签带 */
+.reader-thumb.is-marked .reader-thumb-img::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 8px;
+  width: 12px;
+  height: 20px;
+  background: #ffc83d;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+}
+
 .reader-thumb {
   display: block;
+  width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -237,6 +295,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
 }
 
 .reader-thumb-img {
+  position: relative;
   display: block;
   aspect-ratio: 5 / 7;
   margin-bottom: 4px;

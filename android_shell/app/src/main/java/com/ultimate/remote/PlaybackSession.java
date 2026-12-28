@@ -64,6 +64,7 @@ final class PlaybackSession {
     private final Context context;
     private final String pin;
     private final Controls controls;
+    private final AppLock lock;
     private final MediaSession session;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final PowerManager.WakeLock wakeLock;
@@ -104,6 +105,7 @@ final class PlaybackSession {
         this.context = activity.getApplicationContext();
         this.pin = pin;
         this.controls = controls;
+        lock = new AppLock(context);
         session = new MediaSession(context, "Ultimate");
         session.setCallback(new MediaSession.Callback() {
             @Override
@@ -248,6 +250,8 @@ final class PlaybackSession {
     void setBackground(boolean on) {
         if (released || background == on) return;
         background = on;
+        // 放着的时候可能刚设了锁屏码
+        if (on) republish();
         ui.removeCallbacks(idleStop);
         if (on && !playing) ui.postDelayed(idleStop, IDLE_STOP_MS);
         updateLocks();
@@ -265,12 +269,28 @@ final class PlaybackSession {
         }
     }
 
+    /** 设了锁屏码、又没关掉「隐藏正在播放的片名」：对系统只说是 Ultimate */
+    private boolean secret() {
+        return lock.enabled() && lock.hideMedia();
+    }
+
+    private void republish() {
+        pushMetadata();
+        refreshNotification();
+    }
+
+    /** 设置改了 */
+    static void refresh() {
+        if (current != null && !current.released) current.republish();
+    }
+
     private void pushMetadata() {
+        boolean secret = secret();
         MediaMetadata.Builder b = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                .putString(MediaMetadata.METADATA_KEY_TITLE, secret ? "Ultimate" : title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, secret ? "" : artist)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.round(duration * 1000));
-        if (art != null) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+        if (art != null && !secret) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
         session.setMetadata(b.build());
     }
 
@@ -332,16 +352,17 @@ final class PlaybackSession {
     }
 
     private Notification build() {
+        boolean secret = secret();
         Notification.MediaStyle style = new Notification.MediaStyle().setMediaSession(session.getSessionToken());
         Notification.Builder b = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.vp_play)
-                .setContentTitle(title.isEmpty() ? "Ultimate" : title)
-                .setContentText(artist)
+                .setContentTitle(secret || title.isEmpty() ? "Ultimate" : title)
+                .setContentText(secret ? "" : artist)
                 .setContentIntent(openApp())
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setShowWhen(false)
                 .setOngoing(playing);
-        if (art != null) b.setLargeIcon(art);
+        if (art != null && !secret) b.setLargeIcon(art);
         int count = 0;
         if (hasPrev) {
             b.addAction(action(R.drawable.vp_prev, "上一个", ACTION_PREV));

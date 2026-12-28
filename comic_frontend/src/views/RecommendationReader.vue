@@ -26,6 +26,7 @@ const reader = useReaderPage({
   loadImages: (...args) => loadImages(...args),
   markRead: async () => Boolean(recommendationId.value && await recommendationStore.setReadingStatus(recommendationId.value, 'read')),
   canFinish: () => !activeDownloadInProgress.value && totalPage.value >= declaredTotalPage.value,
+  bookmarkId: () => recommendationId.value,
   onDispose: () => clearCacheStatusPolling(),
   fetchLatest: async () => (await recommendationApi.getDetail(recommendationId.value))?.data
 })

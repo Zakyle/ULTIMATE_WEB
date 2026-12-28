@@ -1259,6 +1259,9 @@ public class MainActivity extends Activity implements NativeHost {
                 else if ("hideRecents".equals(type)) {
                     lock.setHideRecents(data.optBoolean("value"));
                     ui.post(MainActivity.this::hideFromRecents);
+                } else if ("hideMedia".equals(type)) {
+                    lock.setHideMedia(data.optBoolean("value"));
+                    ui.post(PlaybackSession::refresh);
                 } else if (!"state".equals(type)) ui.post(() -> onLockAction(type));
             } catch (Exception ignored) {
             }

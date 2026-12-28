@@ -938,12 +938,22 @@ class ComicAppService:
             if not self._comic_repo.delete(comic_id):
                 return ServiceResult.error("永久删除失败")
             
+            self._drop_bookmarks([comic_id])
             app_logger.info(f"漫画已永久删除: {comic_id}")
             return ServiceResult.ok({"comic_id": comic_id}, "已永久删除")
         except Exception as e:
             error_logger.error(f"永久删除失败: {e}")
             return ServiceResult.error("永久删除失败")
     
+    @staticmethod
+    def _drop_bookmarks(comic_ids: List[str]) -> None:
+        try:
+            from application.comic_bookmark_service import ComicBookmarkService
+
+            ComicBookmarkService().drop(comic_ids)
+        except Exception as e:
+            error_logger.error(f"删除书签失败: {e}")
+
     @staticmethod
     def _is_soft_ref_storage_mode(storage_mode: str) -> bool:
         return str(storage_mode or "").strip().lower() == "soft_ref"
@@ -1290,6 +1300,7 @@ class ComicAppService:
             if deleted_count == 0:
                 return ServiceResult.error("没有找到有效的漫画")
             
+            self._drop_bookmarks(comic_ids)
             app_logger.info(f"批量永久删除成功: {deleted_count}个漫画")
             return ServiceResult.ok({"deleted_count": deleted_count}, f"已永久删除{deleted_count}个漫画")
         except Exception as e:

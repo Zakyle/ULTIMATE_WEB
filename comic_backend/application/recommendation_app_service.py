@@ -1601,12 +1601,22 @@ class RecommendationAppService:
             if not self._recommendation_repo.delete(recommendation_id):
                 return ServiceResult.error("永久删除失败")
             
+            self._drop_bookmarks([recommendation_id])
             app_logger.info(f"漫画已永久删除: {recommendation_id}")
             return ServiceResult.ok({"id": recommendation_id}, "已永久删除")
         except Exception as e:
             error_logger.error(f"永久删除失败: {e}")
             return ServiceResult.error("永久删除失败")
     
+    def _drop_bookmarks(self, recommendation_ids: List[str]) -> None:
+        try:
+            from application.comic_bookmark_service import ComicBookmarkService
+
+            # 已经移到本地库的还在用同一份书签
+            ComicBookmarkService().drop([i for i in recommendation_ids if not self._comic_repo.get_by_id(i)])
+        except Exception as e:
+            error_logger.error(f"删除书签失败: {e}")
+
     def _cleanup_recommendation_files(self, recommendation):
         """清理推荐漫画相关的缓存文件"""
         import shutil
@@ -1639,6 +1649,7 @@ class RecommendationAppService:
             if deleted_count == 0:
                 return ServiceResult.error("没有找到有效的漫画")
             
+            self._drop_bookmarks(recommendation_ids)
             app_logger.info(f"批量永久删除成功: {deleted_count}个漫画")
             return ServiceResult.ok({"deleted_count": deleted_count}, f"已永久删除{deleted_count}个漫画")
         except Exception as e:

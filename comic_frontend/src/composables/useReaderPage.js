@@ -9,6 +9,7 @@ import { getVisibilityState } from '@/runtime/browser'
 import { useReaderEngine } from '@/composables/useReaderEngine'
 import { showToast } from '@/composables/vantFeedback'
 import { useForeground } from '@/composables/useForeground'
+import { useReaderBookmarks } from '@/composables/useReaderBookmarks'
 
 /**
  * 两个阅读器（本地库 / 预览库）共用：在阅读引擎上补齐图片预加载队列和进度保存。
@@ -23,6 +24,7 @@ import { useForeground } from '@/composables/useForeground'
  * - loadImages()          加载图片列表
  * - markRead()            确认读完，返回是否成功
  * - canFinish()           现在的最后一页是不是真的最后一页（预览库可能还没下完）
+ * - bookmarkId()          书签存在哪本漫画名下，空的没有书签
  * - onHidden() / onDispose()
  */
 export function useReaderPage({
@@ -34,6 +36,7 @@ export function useReaderPage({
   loadImages,
   markRead = async () => false,
   canFinish = () => true,
+  bookmarkId = () => '',
   onHidden,
   onDispose,
   fetchLatest
@@ -80,6 +83,13 @@ export function useReaderPage({
     preloadImages,
     cancelProgressSaveTimer
   } = engine
+
+  const bookmark = useReaderBookmarks({
+    comicId: () => (isDirect() ? '' : bookmarkId()),
+    currentPage,
+    currentPageLabel: engine.currentPageLabel,
+    totalPage
+  })
 
   // 开着没关，期间在别的设备上读到了后面：回来时跟过去。只往后跟，免得刚才没存上时又退回去
   useForeground(async () => {
@@ -405,5 +415,5 @@ export function useReaderPage({
     }
   }
 
-  return { ...engine, readingStatus, donePrompt, doneBusy, confirmDone, dismissDone, loadImages, getImageSrc, isAnimatedLoading, processLoadQueue, rebuildLoadQueue, commitReadingPage, flushProgressSave }
+  return { ...engine, ...bookmark, readingStatus, donePrompt, doneBusy, confirmDone, dismissDone, loadImages, getImageSrc, isAnimatedLoading, processLoadQueue, rebuildLoadQueue, commitReadingPage, flushProgressSave }
 }

@@ -48,6 +48,23 @@
   background: rgba(255, 255, 255, 0.3);
 }
 
+.comic-reader .bookmark-switch {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: 8px;
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+  user-select: none;
+}
+
+.comic-reader .bookmark-switch.is-on,
+.comic-reader .bookmark-switch.is-on .van-icon {
+  color: #ffc83d;
+}
+
 .left-right-mode {
   display: flex;
   align-items: stretch;

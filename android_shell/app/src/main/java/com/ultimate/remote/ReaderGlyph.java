@@ -38,6 +38,7 @@ final class ReaderGlyph extends View {
     static final int COMIC = 21;         // 预设：美漫（两页 + 向右箭头）
     static final int CUSTOM = 22;        // 预设：自己存的（星）
     static final int ADD = 23;
+    static final int BOOKMARK = 24;
 
     private final int kind;
     private int color;
@@ -245,6 +246,17 @@ final class ReaderGlyph extends View {
                 path.close();
                 fill.setColor(ink());
                 canvas.drawPath(path, fill);
+                break;
+            }
+            case BOOKMARK: {
+                path.reset();
+                path.moveTo(cx - u * 0.24f, cy - u * 0.38f);
+                path.lineTo(cx + u * 0.24f, cy - u * 0.38f);
+                path.lineTo(cx + u * 0.24f, cy + u * 0.38f);
+                path.lineTo(cx, cy + u * 0.18f);
+                path.lineTo(cx - u * 0.24f, cy + u * 0.38f);
+                path.close();
+                canvas.drawPath(path, line);
                 break;
             }
             case ADD:

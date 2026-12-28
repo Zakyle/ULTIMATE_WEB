@@ -55,6 +55,16 @@
             @click="togglePanel('thumbs')"
           />
           <FButton
+            v-if="canBookmark"
+            v-tip="isBookmarked ? '去掉这一页的书签（B）' : '给这一页加书签（B）'"
+            variant="subtle"
+            class="f-btn--icon rdc-bookmark"
+            :aria-label="isBookmarked ? '去掉这一页的书签' : '给这一页加书签'"
+            :aria-pressed="isBookmarked"
+            :class="{ 'is-on': isBookmarked }"
+            @click="toggleBookmark()"
+          ><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4.5 2h7a.8.8 0 0 1 .8.8v11L8 10.9l-4.3 2.9v-11a.8.8 0 0 1 .8-.8z" /></svg></FButton>
+          <FButton
             v-tip="autoPlaying ? '停止自动阅读（A）' : '自动阅读（A）'"
             variant="subtle"
             :glyph="autoPlaying ? '&#xE769;' : '&#xE768;'"
@@ -92,16 +102,25 @@
       >
         <FButton v-tip="prevTip" variant="subtle" :glyph="prevGlyph" aria-label="上一页" @click="prevPage" />
         <span class="rdc-page">{{ pageLabel }}</span>
-        <input
-          class="rdc-slider"
-          type="range"
-          min="1"
-          :max="total"
-          :value="page"
-          :style="{ '--rdc-fill': `${total > 1 ? ((page - 1) / (total - 1)) * 100 : 100}%` }"
-          aria-label="跳到页"
-          @change="onSlide"
-        >
+        <div class="rdc-track">
+          <i
+            v-for="mark in total > 1 ? bookmarks : []"
+            :key="mark"
+            class="rdc-mark"
+            :style="{ '--at': (mark - 1) / (total - 1) }"
+            aria-hidden="true"
+          />
+          <input
+            class="rdc-slider"
+            type="range"
+            min="1"
+            :max="total"
+            :value="page"
+            :style="{ '--rdc-fill': `${total > 1 ? ((page - 1) / (total - 1)) * 100 : 100}%` }"
+            aria-label="跳到页"
+            @change="onSlide"
+          >
+        </div>
         <span class="rdc-page">{{ total }}</span>
         <FButton v-tip="nextTip" variant="subtle" :glyph="nextGlyph" aria-label="下一页" @click="nextPage" />
       </footer>
@@ -169,7 +188,11 @@ const {
   nextPage,
   readerRoot,
   isDoublePage,
-  currentPageLabel
+  currentPageLabel,
+  canBookmark,
+  bookmarks,
+  isBookmarked,
+  toggleBookmark
 } = props.reader
 
 const page = computed(() => Math.max(1, Math.round(currentPage.value || 1)))
@@ -290,6 +313,8 @@ function onKeydown(event) {
     togglePanel('thumbs')
   } else if (key === 'c' && chapters.value.length > 1) {
     togglePanel('chapters')
+  } else if (key === 'b') {
+    if (!event.repeat) void toggleBookmark()
   } else if (key === 'a') {
     toggleAuto()
   } else if (key === 'd' && pageMode.value === 'left_right') {
@@ -372,6 +397,9 @@ defineExpose({ readerRoot })
 
 .rdc-tools { display: flex; align-items: center; gap: 2px; }
 .rdc-tools :deep(.f-btn.is-on) { background: rgba(255, 255, 255, 0.0837); color: var(--f-accent-light, #99ebff); }
+.rdc-bookmark svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linejoin: round; }
+.rdc-tools :deep(.rdc-bookmark.is-on) { color: #ffc83d; }
+.rdc-bookmark.is-on svg { fill: currentColor; }
 .rdc-sep { width: 1px; height: 20px; margin: 0 6px; background: rgba(255, 255, 255, 0.14); }
 
 .rdc-page {
@@ -382,11 +410,24 @@ defineExpose({ readerRoot })
   font-variant-numeric: tabular-nums;
 }
 
+.rdc-track { position: relative; display: flex; flex: 1; margin: 0 4px; }
+/* 书签在进度条上的位置；滑块宽 20，两头各留半个 */
+.rdc-mark {
+  position: absolute;
+  top: -3px;
+  left: calc(10px + var(--at) * (100% - 20px));
+  width: 3px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: #ffc83d;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 .rdc-slider {
   --rdc-fill: 0%;
   flex: 1;
   height: 20px;
-  margin: 0 4px;
+  margin: 0;
   background: transparent;
   appearance: none;
   -webkit-appearance: none;

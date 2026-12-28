@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 from urllib.parse import quote
@@ -9,6 +10,9 @@ from flask import Flask
 if not hasattr(werkzeug, "__version__"):
     werkzeug.__version__ = "test"
 
+
+# 别往真正的配置目录里存密钥
+os.environ.setdefault("BACKEND_SECRET_KEY", "test-secret")
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
